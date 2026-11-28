@@ -907,6 +907,66 @@ export interface SpeechEnhancement extends HybridObject<SpeechPlatforms> {
 }
 
 // ------------------------------------------------------------------------------
+// Source separation (music stem splitting)
+// ------------------------------------------------------------------------------
+
+/**
+ * Source separation configuration. Configure either the Spleeter pair
+ * (`spleeterVocals` + `spleeterAccompaniment`) or a single `uvrModel`
+ * (MDX-Net), never both.
+ */
+export interface SourceSeparationConfig {
+  /** Directory containing the model files. */
+  modelDir: string;
+  /** Spleeter vocals model (e.g. `vocals.fp16.onnx`). */
+  spleeterVocals?: string;
+  /** Spleeter accompaniment model (e.g. `accompaniment.fp16.onnx`). */
+  spleeterAccompaniment?: string;
+  /** UVR (MDX-Net) model (e.g. `UVR-MDX-NET-Inst_HQ_3.onnx`). */
+  uvrModel?: string;
+  numThreads?: number;
+  debug?: boolean;
+  provider?: string;
+}
+
+/** One separated track. */
+export interface SourceSeparationStem {
+  /**
+   * One ArrayBuffer per channel, each holding f32 PCM (`numSamples` values).
+   * A mono input yields mono stems; a stereo input yields stereo stems.
+   */
+  channels: ArrayBuffer[];
+  /** Samples per channel. */
+  numSamples: number;
+}
+
+/** Result of a separation run. */
+export interface SourceSeparationResult {
+  /** Ordered stems: Spleeter 2-stems returns [vocals, accompaniment]. */
+  stems: SourceSeparationStem[];
+  /** Sample rate of the stems (44100 for Spleeter and UVR). */
+  sampleRate: number;
+  /** Number of input channels that were separated. */
+  numChannels: number;
+}
+
+/** Music source separation hybrid object. */
+export interface SourceSeparation extends HybridObject<SpeechPlatforms> {
+  load(config: SourceSeparationConfig): Promise<void>;
+  isLoaded(): boolean;
+  /** Output sample rate of the loaded model (44100). */
+  readonly outputSampleRate: number;
+  /** Number of stems the loaded model produces (2 for Spleeter 2-stems). */
+  readonly numStems: number;
+  /**
+   * Separate audio. `channels` holds one f32 ArrayBuffer per channel, all of
+   * the same length; any input sample rate is resampled internally.
+   */
+  separate(channels: ArrayBuffer[], sampleRate: number): Promise<SourceSeparationResult>;
+  unload(): Promise<void>;
+}
+
+// ------------------------------------------------------------------------------
 // Audio tagging (environmental sound classification)
 // ------------------------------------------------------------------------------
 
@@ -1121,6 +1181,8 @@ export interface OnnxSpeech extends HybridObject<SpeechPlatforms> {
   createPunctuation(): Punctuation;
   /** Create an environmental audio tagging instance. */
   createAudioTagging(): AudioTagging;
+  /** Create a music source separation instance. */
+  createSourceSeparation(): SourceSeparation;
   /** Get the module version. */
   readonly version: string;
   /**

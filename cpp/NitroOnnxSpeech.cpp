@@ -10,6 +10,7 @@
 #include "OfflineAsr.hpp"
 #include "Punctuation.hpp"
 #include "ResourceDir.hpp"
+#include "SourceSeparation.hpp"
 #include "SpeakerDiarization.hpp"
 #include "SpeakerManager.hpp"
 #include "SpeechEnhancement.hpp"
@@ -84,6 +85,10 @@ std::shared_ptr<HybridPunctuationSpec> NitroOnnxSpeech::createPunctuation() {
 
 std::shared_ptr<HybridAudioTaggingSpec> NitroOnnxSpeech::createAudioTagging() {
   return std::make_shared<AudioTagging>();
+}
+
+std::shared_ptr<HybridSourceSeparationSpec> NitroOnnxSpeech::createSourceSeparation() {
+  return std::make_shared<SourceSeparation>();
 }
 
 std::string NitroOnnxSpeech::getVersion() {

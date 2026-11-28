@@ -39,6 +39,8 @@ namespace margelo::nitro::onnx::speech { class HybridKeywordSpotterSpec; }
 namespace margelo::nitro::onnx::speech { class HybridPunctuationSpec; }
 // Forward declaration of `HybridAudioTaggingSpec` to properly resolve imports.
 namespace margelo::nitro::onnx::speech { class HybridAudioTaggingSpec; }
+// Forward declaration of `HybridSourceSeparationSpec` to properly resolve imports.
+namespace margelo::nitro::onnx::speech { class HybridSourceSeparationSpec; }
 
 #include <string>
 #include <memory>
@@ -55,6 +57,7 @@ namespace margelo::nitro::onnx::speech { class HybridAudioTaggingSpec; }
 #include "HybridKeywordSpotterSpec.hpp"
 #include "HybridPunctuationSpec.hpp"
 #include "HybridAudioTaggingSpec.hpp"
+#include "HybridSourceSeparationSpec.hpp"
 
 namespace margelo::nitro::onnx::speech {
 
@@ -100,6 +103,7 @@ namespace margelo::nitro::onnx::speech {
       virtual std::shared_ptr<HybridKeywordSpotterSpec> createKeywordSpotter() = 0;
       virtual std::shared_ptr<HybridPunctuationSpec> createPunctuation() = 0;
       virtual std::shared_ptr<HybridAudioTaggingSpec> createAudioTagging() = 0;
+      virtual std::shared_ptr<HybridSourceSeparationSpec> createSourceSeparation() = 0;
       virtual double getCpuCoreCount() = 0;
       virtual std::string getQualcommSoc() = 0;
 

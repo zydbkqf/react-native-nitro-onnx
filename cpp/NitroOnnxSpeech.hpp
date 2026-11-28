@@ -11,6 +11,7 @@
 #include <HybridLanguageIdSpec.hpp>
 #include <HybridOfflineAsrSpec.hpp>
 #include <HybridAudioTaggingSpec.hpp>
+#include <HybridSourceSeparationSpec.hpp>
 #include <HybridPunctuationSpec.hpp>
 #include <HybridSpeakerDiarizationSpec.hpp>
 #include <HybridSpeakerManagerSpec.hpp>
@@ -45,6 +46,7 @@ class NitroOnnxSpeech : public HybridOnnxSpeechSpec {
   std::shared_ptr<HybridKeywordSpotterSpec> createKeywordSpotter() override;
   std::shared_ptr<HybridPunctuationSpec> createPunctuation() override;
   std::shared_ptr<HybridAudioTaggingSpec> createAudioTagging() override;
+  std::shared_ptr<HybridSourceSeparationSpec> createSourceSeparation() override;
   std::string getVersion() override;
   double getCpuCoreCount() override;
   std::string getQualcommSoc() override;

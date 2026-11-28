@@ -114,7 +114,14 @@ std::vector<float> resample(const std::vector<float>& samples, uint32_t fromRate
 
 }  // namespace
 
-std::vector<float> readWavFile(const std::string& path) {
+namespace {
+
+struct WavPayload {
+  std::vector<float> samples;  // interleaved
+  WavHeader header;
+};
+
+WavPayload readWavPayload(const std::string& path) {
   std::ifstream file(path, std::ios::binary);
   if (!file) {
     throw std::runtime_error("Cannot open WAV file: " + path);
@@ -168,10 +175,36 @@ std::vector<float> readWavFile(const std::string& path) {
     throw std::runtime_error("WAV file missing fmt or data chunk: " + path);
   }
 
-  auto samples = decodeSamples(dataChunk, dataChunkSize, header->audioFormat, header->bitsPerSample);
-  samples = toMono(samples, header->numChannels);
-  samples = resample(samples, header->sampleRate, kTargetSampleRate);
-  return samples;
+  WavPayload payload;
+  payload.samples =
+      decodeSamples(dataChunk, dataChunkSize, header->audioFormat, header->bitsPerSample);
+  payload.header = *header;
+  return payload;
+}
+
+}  // namespace
+
+std::vector<float> readWavFile(const std::string& path) {
+  auto payload = readWavPayload(path);
+  auto samples = toMono(payload.samples, payload.header.numChannels);
+  return resample(samples, payload.header.sampleRate, kTargetSampleRate);
+}
+
+std::vector<std::vector<float>> readWavFileChannels(const std::string& path, int32_t* sampleRate) {
+  auto payload = readWavPayload(path);
+  const int32_t channels = static_cast<int32_t>(payload.header.numChannels);
+  if (sampleRate != nullptr) {
+    *sampleRate = static_cast<int32_t>(payload.header.sampleRate);
+  }
+  const size_t frames = payload.samples.size() / static_cast<size_t>(channels);
+  std::vector<std::vector<float>> out(static_cast<size_t>(channels));
+  for (int32_t c = 0; c < channels; ++c) {
+    out[c].resize(frames);
+    for (size_t i = 0; i < frames; ++i) {
+      out[c][i] = payload.samples[i * static_cast<size_t>(channels) + static_cast<size_t>(c)];
+    }
+  }
+  return out;
 }
 
 std::vector<float> readRawPcmFile(const std::string& path) {

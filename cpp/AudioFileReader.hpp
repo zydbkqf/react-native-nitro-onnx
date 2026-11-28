@@ -19,6 +19,12 @@ namespace margelo::nitro::onnx::speech {
 std::vector<float> readWavFile(const std::string& path);
 
 /**
+ * Read a WAV file without downmixing or resampling, one vector per channel.
+ * `sampleRate` receives the native sample rate of the file.
+ */
+std::vector<std::vector<float>> readWavFileChannels(const std::string& path, int32_t* sampleRate);
+
+/**
  * Read a raw PCM file (16 kHz mono f32le) and return the samples directly.
  */
 std::vector<float> readRawPcmFile(const std::string& path);

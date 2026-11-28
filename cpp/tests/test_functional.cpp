@@ -10,6 +10,7 @@
 #include "ForcedAlignerEngine.hpp"
 #include "AudioFileReader.hpp"
 #include "AudioTaggingEngine.hpp"
+#include "SourceSeparationEngine.hpp"
 #include "PunctuationEngine.hpp"
 #include "SpeakerDiarizationEngine.hpp"
 #include "SpeechEnhancementEngine.hpp"
@@ -612,6 +613,118 @@ static void testAudioTagging() {
          ordered && inRange && hasSpeech && topKRespected && !noiseEvents.empty(), buf);
 }
 
+static double rmsDouble(const std::vector<float>& v) {
+  if (v.empty()) return 0.0;
+  double sum = 0.0;
+  for (float x : v) sum += static_cast<double>(x) * x;
+  return std::sqrt(sum / static_cast<double>(v.size()));
+}
+
+static void testSourceSeparation() {
+  const char* title = "Source separation (Spleeter 2-stems)";
+  const std::string dir = g_data + "/sherpa-onnx-spleeter-2stems-fp16";
+  const std::string vocals = dir + "/vocals.fp16.onnx";
+  const std::string accompaniment = dir + "/accompaniment.fp16.onnx";
+  const std::string wav = g_data + "/ss_example.wav";
+  if (!fs::exists(vocals) || !fs::exists(accompaniment))
+    return skip(title, "spleeter fp16 model missing");
+  if (!fs::exists(wav)) return skip(title, "ss_example.wav missing");
+
+  int32_t sampleRate = 0;
+  auto channels = readWavFileChannels(wav, &sampleRate);
+  if (channels.empty() || channels[0].empty() || sampleRate <= 0)
+    return skip(title, "ss_example.wav unreadable");
+
+  SourceSeparationEngine eng;
+  SourceSeparationEngineConfig cfg;
+  cfg.modelDir = dir;
+  cfg.spleeterVocals = "vocals.fp16.onnx";
+  cfg.spleeterAccompaniment = "accompaniment.fp16.onnx";
+  cfg.numThreads = 2;
+  eng.load(cfg);
+
+  const int32_t declaredRate = eng.outputSampleRate();
+  const int32_t declaredStems = eng.numStems();
+  const auto result = eng.separate(channels, sampleRate);
+
+  const double inRms = rmsDouble(channels[0]);
+  const bool stemsOk = result.stems.size() == 2 &&
+                       declaredStems == static_cast<int32_t>(result.stems.size());
+  const bool rateOk = result.sampleRate == 44100 && declaredRate == 44100;
+  // Spleeter masks are supposed to partition the input: vocals + accompaniment
+  // should reconstruct the (resampled) mix, so their summed energy must be in
+  // the same ballpark as the input.
+  double outRms = 0.0;
+  bool lengthsOk = true;
+  if (stemsOk) {
+    const size_t n = result.stems[0].channels[0].size();
+    std::vector<double> mix(n, 0.0);
+    for (const auto& stem : result.stems) {
+      for (size_t c = 0; c < stem.channels.size(); ++c) {
+        if (stem.channels[c].size() != n) lengthsOk = false;
+        for (size_t i = 0; i < std::min(n, stem.channels[c].size()); ++i) mix[i] += stem.channels[c][i];
+      }
+    }
+    std::vector<float> mixf(mix.begin(), mix.end());
+    outRms = rmsDouble(mixf);
+  }
+  const bool energyOk = !stemsOk ? false : (outRms > inRms * 0.5 && outRms < inRms * 2.0);
+
+  std::string extra;
+  if (stemsOk) {
+    char buf[220];
+    snprintf(buf, sizeof(buf), "n_stems=%zu sr=%d n=%zu rms_in=%.4f rms_stem0=%.4f rms_sum=%.4f",
+             result.stems.size(), result.sampleRate, result.stems[0].channels[0].size(), inRms,
+             rmsDouble(result.stems[0].channels[0]), outRms);
+    extra = buf;
+  } else {
+    extra = "n_stems=" + std::to_string(result.stems.size());
+  }
+  report(title, stemsOk && rateOk && lengthsOk && energyOk, extra);
+}
+
+static void testSourceSeparationValidation() {
+  const char* title = "Source separation (config validation)";
+  const std::string dir = g_data + "/sherpa-onnx-spleeter-2stems-fp16";
+  const std::string wav = g_data + "/ss_example.wav";
+  if (!fs::exists(dir + "/vocals.fp16.onnx")) return skip(title, "spleeter fp16 model missing");
+  if (!fs::exists(wav)) return skip(title, "ss_example.wav missing");
+  int32_t sampleRate = 0;
+  auto channels = readWavFileChannels(wav, &sampleRate);
+  if (channels.empty() || channels[0].size() < 10) return skip(title, "ss_example.wav unreadable");
+
+  SourceSeparationEngine eng;
+  SourceSeparationEngineConfig cfg;
+  cfg.modelDir = dir;
+  cfg.spleeterVocals = "vocals.fp16.onnx";
+  cfg.spleeterAccompaniment = "accompaniment.fp16.onnx";
+  eng.load(cfg);
+
+  bool mismatchRejected = false;
+  try {
+    std::vector<std::vector<float>> bad = {channels[0],
+                                           std::vector<float>(channels[0].size() - 5)};
+    eng.separate(bad, sampleRate);
+  } catch (const std::exception&) {
+    mismatchRejected = true;
+  }
+  bool bothFamiliesRejected = false;
+  try {
+    SourceSeparationEngine tmp;
+    SourceSeparationEngineConfig badCfg;
+    badCfg.modelDir = dir;
+    badCfg.spleeterVocals = "vocals.fp16.onnx";
+    badCfg.spleeterAccompaniment = "accompaniment.fp16.onnx";
+    badCfg.uvrModel = "UVR-MDX-NET-Inst_HQ_3.onnx";
+    tmp.load(badCfg);
+  } catch (const std::exception&) {
+    bothFamiliesRejected = true;
+  }
+  report(title, mismatchRejected && bothFamiliesRejected,
+         std::string("mismatch_rejected=") + (mismatchRejected ? "1" : "0") +
+             " both_families_rejected=" + (bothFamiliesRejected ? "1" : "0"));
+}
+
 static void testPunctuation() {
   const char* title = "Punctuation zh / en / empty / long";
   // Accept any of the released ct-transformer bundles (fp32 or int8).
@@ -977,13 +1090,15 @@ int main() {
                          "streaming-asr", "offline-asr", "tts", "speaker", "diarization",
                          "streaming-diarization", "forced-alignment", "punctuation",
                          "voxlock", "tts-chunks", "offline-asr-batch",
-                         "audio-tagging"};
+                         "audio-tagging",
+                         "source-separation", "source-separation-validation"};
   void (*tests[])() = {testVadFlushTail, testVadEnginePreBuffer, testVadEngineFlush,
                        testVadTrimSilence, testStreamingAsr, testOfflineAsr, testTts, testSpeaker,
                        testDiarization, testStreamingDiarization, testForcedAlignment,
                        testPunctuation, testVoxLockTargetSpeaker,
                        testTtsStreamingAndOptions, testOfflineAsrBatch,
-                       testAudioTagging};
+                       testAudioTagging, testSourceSeparation,
+                       testSourceSeparationValidation};
   for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
     printf(">> %s\n", names[i]);
     try {

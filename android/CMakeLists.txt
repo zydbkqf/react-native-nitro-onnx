@@ -38,6 +38,7 @@ if(BUILD_ONNX_SPEECH_TESTS)
     ../cpp/PunctuationEngine.cpp
     ../cpp/SpeechEnhancementEngine.cpp
     ../cpp/AudioTaggingEngine.cpp
+    ../cpp/SourceSeparationEngine.cpp
     ../cpp/AudioUtils.cpp
     ../cpp/AudioFileReader.cpp
     ../cpp/SpeakerRecord.cpp
