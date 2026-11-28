@@ -12,11 +12,14 @@ Pod::Spec.new do |s|
   s.platforms    = { :ios => "15.0" }
   s.source       = { :git => package["homepage"], :tag => "#{s.version}" }
 
+  # `cpp/*` is deliberately non-recursive: the engine sources are flat, and a
+  # recursive glob pulls in cpp/tests (test harness + shims) and cpp/build-tests.
+  # Excluded files still get project file references, which end up in the target
+  # header maps — cpp/tests/shims/TtsModelType.hpp then shadows the generated
+  # enum and every TU including Tts.hpp fails with "redefinition".
   s.source_files = [
     "ios/**/*.{swift,m,mm,h,hpp,c,cpp}",
-    "cpp/**/*.{h,hpp,c,cpp}",
-    "!cpp/build*/**",
-    "!cpp/tests/**",
+    "cpp/*.{h,hpp,c,cpp}",
     "nitrogen/generated/ios/**/*.{swift,m,mm,h,hpp,c,cpp}"
   ]
 
