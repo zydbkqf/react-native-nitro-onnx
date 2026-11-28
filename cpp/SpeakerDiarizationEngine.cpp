@@ -7,6 +7,7 @@
 #include "sherpa-onnx/c-api/c-api.h"
 
 #include <cstring>
+#include <exception>
 #include <stdexcept>
 
 namespace margelo::nitro::onnx::speech {
@@ -88,7 +89,33 @@ int32_t SpeakerDiarizationEngine::getSampleRate() const {
   return SherpaOnnxOfflineSpeakerDiarizationGetSampleRate(diarization_.get());
 }
 
-SpeakerDiarizationEngineResult SpeakerDiarizationEngine::process(const std::vector<float>& samples) {
+namespace {
+
+// Forwards chunk progress from the inference thread. sherpa-onnx ignores the
+// return value, so 1 is always reported; exceptions are parked here and re-raised
+// after the run so nothing unwinds through the C ABI.
+struct ProgressBridge {
+  DiarizationProgressListener* listener = nullptr;
+  std::exception_ptr error;
+
+  static int32_t cb(int32_t processed, int32_t total, void* arg) {
+    auto* self = static_cast<ProgressBridge*>(arg);
+    if (self == nullptr || self->listener == nullptr || self->error != nullptr) {
+      return 1;
+    }
+    try {
+      self->listener->onProgress(processed, total);
+    } catch (...) {
+      self->error = std::current_exception();
+    }
+    return 1;
+  }
+};
+
+}  // namespace
+
+SpeakerDiarizationEngineResult SpeakerDiarizationEngine::process(
+    const std::vector<float>& samples, DiarizationProgressListener* listener) {
   std::shared_ptr<const SherpaOnnxOfflineSpeakerDiarization> diarization;
   {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -98,8 +125,20 @@ SpeakerDiarizationEngineResult SpeakerDiarizationEngine::process(const std::vect
     throw std::runtime_error("Speaker diarization not loaded");
   }
 
-  const SherpaOnnxOfflineSpeakerDiarizationResult* raw = SherpaOnnxOfflineSpeakerDiarizationProcess(
-      diarization.get(), samples.data(), static_cast<int32_t>(samples.size()));
+  ProgressBridge bridge;
+  bridge.listener = listener;
+  const SherpaOnnxOfflineSpeakerDiarizationResult* raw =
+      listener != nullptr
+          ? SherpaOnnxOfflineSpeakerDiarizationProcessWithCallback(
+                diarization.get(), samples.data(), static_cast<int32_t>(samples.size()),
+                &ProgressBridge::cb, &bridge)
+          : SherpaOnnxOfflineSpeakerDiarizationProcess(
+                diarization.get(), samples.data(), static_cast<int32_t>(samples.size()));
+  if (bridge.error != nullptr) {
+    // Discard the completed result and surface the listener's exception.
+    if (raw != nullptr) SherpaOnnxOfflineSpeakerDiarizationDestroyResult(raw);
+    std::rethrow_exception(bridge.error);
+  }
   if (raw == nullptr) {
     throw std::runtime_error("Speaker diarization failed");
   }
@@ -123,14 +162,15 @@ SpeakerDiarizationEngineResult SpeakerDiarizationEngine::process(const std::vect
   return result;
 }
 
-SpeakerDiarizationEngineResult SpeakerDiarizationEngine::processFile(const std::string& path) {
+SpeakerDiarizationEngineResult SpeakerDiarizationEngine::processFile(
+    const std::string& path, DiarizationProgressListener* listener) {
   std::vector<float> samples;
   if (path.size() >= 4 && path.substr(path.size() - 4) == ".wav") {
     samples = readWavFile(path);
   } else {
     samples = readRawPcmFile(path);
   }
-  return process(samples);
+  return process(samples, listener);
 }
 
 void SpeakerDiarizationEngine::unload() {

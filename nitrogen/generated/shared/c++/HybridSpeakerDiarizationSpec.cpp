@@ -14,6 +14,8 @@ namespace margelo::nitro::onnx::speech {
     HybridObject::loadHybridMethods();
     // load custom methods/properties
     registerHybrids(this, [](Prototype& prototype) {
+      prototype.registerHybridGetter("onProgress", &HybridSpeakerDiarizationSpec::getOnProgress);
+      prototype.registerHybridSetter("onProgress", &HybridSpeakerDiarizationSpec::setOnProgress);
       prototype.registerHybridMethod("load", &HybridSpeakerDiarizationSpec::load);
       prototype.registerHybridMethod("isLoaded", &HybridSpeakerDiarizationSpec::isLoaded);
       prototype.registerHybridMethod("getSampleRate", &HybridSpeakerDiarizationSpec::getSampleRate);

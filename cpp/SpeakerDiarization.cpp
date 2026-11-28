@@ -9,6 +9,23 @@ namespace margelo::nitro::onnx::speech {
 
 namespace {
 
+/** Forwards diarization chunk progress into JS. */
+class ProgressBridge final : public DiarizationProgressListener {
+ public:
+  explicit ProgressBridge(SpeakerDiarization* self) : self_(self) {}
+
+  void onProgress(int32_t processedChunks, int32_t totalChunks) override {
+    auto callback = self_->getOnProgress();
+    if (!callback.has_value()) {
+      return;
+    }
+    callback.value()(static_cast<double>(processedChunks), static_cast<double>(totalChunks));
+  }
+
+ private:
+  SpeakerDiarization* self_;
+};
+
 DiarizationResult toDiarizationResult(const SpeakerDiarizationEngineResult& native) {
   std::vector<DiarizationSegment> segments;
   segments.reserve(native.segments.size());
@@ -57,6 +74,17 @@ bool SpeakerDiarization::isLoaded() {
   return engine_.isLoaded();
 }
 
+std::optional<std::function<void(double, double)>> SpeakerDiarization::getOnProgress() {
+  std::lock_guard<std::mutex> lock(callbackMutex_);
+  return onProgress_;
+}
+
+void SpeakerDiarization::setOnProgress(
+    const std::optional<std::function<void(double, double)>>& onProgress) {
+  std::lock_guard<std::mutex> lock(callbackMutex_);
+  onProgress_ = onProgress;
+}
+
 double SpeakerDiarization::getSampleRate() {
   return static_cast<double>(engine_.getSampleRate());
 }
@@ -65,13 +93,19 @@ std::shared_ptr<Promise<DiarizationResult>> SpeakerDiarization::process(
     const std::shared_ptr<ArrayBuffer>& samples) {
   auto floatSamples = bytesToFloatVector(samples->data(), samples->size());
   return Promise<DiarizationResult>::async([self = shared_cast<SpeakerDiarization>(), floatSamples]() {
-    return toDiarizationResult(self->engine_.process(floatSamples));
+    ProgressBridge bridge(self.get());
+    const bool wantsProgress = self->getOnProgress().has_value();
+    return toDiarizationResult(
+        self->engine_.process(floatSamples, wantsProgress ? &bridge : nullptr));
   });
 }
 
 std::shared_ptr<Promise<DiarizationResult>> SpeakerDiarization::processFile(const std::string& path) {
   return Promise<DiarizationResult>::async([self = shared_cast<SpeakerDiarization>(), path]() {
-    return toDiarizationResult(self->engine_.processFile(path));
+    ProgressBridge bridge(self.get());
+    const bool wantsProgress = self->getOnProgress().has_value();
+    return toDiarizationResult(
+        self->engine_.processFile(path, wantsProgress ? &bridge : nullptr));
   });
 }
 

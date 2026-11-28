@@ -725,6 +725,76 @@ static void testSourceSeparationValidation() {
              " both_families_rejected=" + (bothFamiliesRejected ? "1" : "0"));
 }
 
+/** Counts diarization progress callbacks; optionally throws on a given call. */
+struct DiarizationProgressCounter final : DiarizationProgressListener {
+  int32_t calls = 0;
+  int32_t lastProcessed = 0;
+  int32_t lastTotal = 0;
+  bool monotonicallyOk = true;
+  int32_t throwOnCall = -1;
+
+  void onProgress(int32_t processed, int32_t total) override {
+    ++calls;
+    if (processed < lastProcessed) monotonicallyOk = false;
+    lastProcessed = processed;
+    lastTotal = total;
+    if (throwOnCall > 0 && calls == throwOnCall) {
+      throw std::runtime_error("listener asked to stop");
+    }
+  }
+};
+
+static void testDiarizationProgress() {
+  const char* title = "Diarization progress callback";
+  const std::string dir = g_data + "/sherpa-onnx-pyannote-segmentation-3-0";
+  const std::string seg = dir + "/model.onnx";
+  const std::string emb = g_data + "/campplus.onnx";
+  if (!fs::exists(seg) || !fs::exists(emb)) return skip(title, "diarization models missing");
+
+  SpeakerDiarizationEngine eng;
+  SpeakerDiarizationEngineConfig cfg;
+  cfg.modelDir = dir;
+  cfg.segmentationModel = "model.onnx";
+  cfg.embeddingModel = emb;
+  cfg.numClusters = 2;
+  cfg.computeConfidence = true;
+  eng.load(cfg);
+
+  auto samples = readWavFile(audio("two_speakers.wav"));
+  if (samples.empty()) return skip(title, "two_speakers.wav missing");
+
+  DiarizationProgressCounter counter;
+  auto result = eng.process(samples, &counter);
+  const bool progressOk =
+      counter.calls > 0 && counter.lastTotal > 0 && counter.lastProcessed == counter.lastTotal &&
+      counter.monotonicallyOk;
+  char detail[200];
+  snprintf(detail, sizeof(detail), "calls=%d processed=%d total=%d speakers=%d segments=%zu",
+           counter.calls, counter.lastProcessed, counter.lastTotal, result.numSpeakers,
+           result.segments.size());
+
+  // Without a listener the result must be identical and no callback fired.
+  const auto plain = eng.process(samples, nullptr);
+  const bool sameAsPlain = plain.segments.size() == result.segments.size() &&
+                           plain.numSpeakers == result.numSpeakers;
+  report(title, progressOk && sameAsPlain, detail);
+
+  // A throwing listener must not unwind through the C ABI: the run completes
+  // and the exception resurfaces as a rejected call.
+  DiarizationProgressCounter throwing;
+  throwing.throwOnCall = 1;
+  bool listenerErrorSurfaced = false;
+  try {
+    eng.process(samples, &throwing);
+  } catch (const std::exception&) {
+    listenerErrorSurfaced = true;
+  }
+  report(std::string(title) + " (listener exception)",
+         listenerErrorSurfaced && throwing.calls == throwing.lastProcessed,
+         std::string("error_surfaced=") + (listenerErrorSurfaced ? "1" : "0") +
+             " calls=" + std::to_string(throwing.calls));
+}
+
 static void testPunctuation() {
   const char* title = "Punctuation zh / en / empty / long";
   // Accept any of the released ct-transformer bundles (fp32 or int8).
@@ -1091,14 +1161,16 @@ int main() {
                          "streaming-diarization", "forced-alignment", "punctuation",
                          "voxlock", "tts-chunks", "offline-asr-batch",
                          "audio-tagging",
-                         "source-separation", "source-separation-validation"};
+                         "source-separation", "source-separation-validation",
+                         "diarization-progress"};
   void (*tests[])() = {testVadFlushTail, testVadEnginePreBuffer, testVadEngineFlush,
                        testVadTrimSilence, testStreamingAsr, testOfflineAsr, testTts, testSpeaker,
                        testDiarization, testStreamingDiarization, testForcedAlignment,
                        testPunctuation, testVoxLockTargetSpeaker,
                        testTtsStreamingAndOptions, testOfflineAsrBatch,
                        testAudioTagging, testSourceSeparation,
-                       testSourceSeparationValidation};
+                       testSourceSeparationValidation,
+                       testDiarizationProgress};
   for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
     printf(">> %s\n", names[i]);
     try {

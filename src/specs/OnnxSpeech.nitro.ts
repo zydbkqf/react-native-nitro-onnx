@@ -663,6 +663,17 @@ export interface DiarizationResult {
 
 /** Offline speaker diarization hybrid object. */
 export interface SpeakerDiarization extends HybridObject<SpeechPlatforms> {
+  /**
+   * Optional progress callback fired once per processed embedding chunk while
+   * `process` / `processFile` runs. Both arguments are chunk counts, so
+   * `processed / total` is the completion ratio; `total` is 0 until known.
+   *
+   * Runs on the inference thread — keep the body cheap and never block.
+   * This is a notification only: sherpa-onnx ignores the native callback's
+   * return value, so progress cannot cancel the run. Throwing from the callback
+   * makes the promise reject once the run finishes (the result is dropped).
+   */
+  onProgress?: (processedChunks: number, totalChunks: number) => void;
   load(config: SpeakerDiarizationConfig): Promise<void>;
   isLoaded(): boolean;
   /** Required input sample rate in Hz. */

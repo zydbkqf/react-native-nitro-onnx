@@ -1410,6 +1410,27 @@ for (const seg of result.segments) {
 
 `getSampleRate()` returns the input sample rate the diarization model expects (commonly 16000 Hz).
 
+### Progress callback
+
+Long recordings take a while, so diarization reports chunk-level progress:
+
+```typescript
+diarization.onProgress = (processedChunks, totalChunks) => {
+  setProgress(totalChunks > 0 ? processedChunks / totalChunks : 0);
+};
+
+const result = await diarization.process(pcmBuffer);
+diarization.onProgress = undefined; // clear it when done
+```
+
+Behavior notes:
+
+- The callback fires once per embedded chunk (the unit the segmentation model works on), not per audio frame — a 1-minute clip typically produces a handful of calls.
+- It runs on the inference thread; keep the body cheap (set state, no heavy work) and never block.
+- This is a notification only. sherpa-onnx discards the native callback's return value, so returning early cannot cancel the run — implement cancellation at the UI level instead (e.g. ignore the result).
+- Throwing inside the callback doesn't unwind through the C library: the run finishes, the result is dropped, and `process` rejects with your error.
+- `onProgress` applies to both `process()` and `processFile()`. Without a listener the engine takes the plain (callback-free) code path.
+
 ## Spoken Language Identification
 
 Detect the language of an utterance with a Whisper-based SLID model (`sherpa-onnx-whisper-tiny` family works well):

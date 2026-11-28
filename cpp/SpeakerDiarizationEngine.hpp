@@ -48,6 +48,21 @@ struct SpeakerDiarizationEngineSegment {
   float confidence = -2.0f;
 };
 
+/**
+ * Progress sink for offline diarization. Called once per embedded chunk with
+ * the number of chunks already processed and the total chunk count.
+ *
+ * sherpa-onnx discards the C callback's return value, so the run cannot be
+ * cancelled from here - this is a notification only. Throwing from
+ * `onProgress` is caught at the C ABI boundary and re-raised once the run
+ * finishes, so the result is discarded but nothing escapes into the library.
+ */
+class DiarizationProgressListener {
+ public:
+  virtual ~DiarizationProgressListener() = default;
+  virtual void onProgress(int32_t processedChunks, int32_t totalChunks) = 0;
+};
+
 /** Native diarization result. */
 struct SpeakerDiarizationEngineResult {
   int32_t numSpeakers = 0;
@@ -66,8 +81,11 @@ class SpeakerDiarizationEngine final {
   void load(const SpeakerDiarizationEngineConfig& config);
   bool isLoaded() const;
   int32_t getSampleRate() const;
-  SpeakerDiarizationEngineResult process(const std::vector<float>& samples);
-  SpeakerDiarizationEngineResult processFile(const std::string& path);
+  /** Pass `listener` (nullable) to observe chunk-level progress. */
+  SpeakerDiarizationEngineResult process(const std::vector<float>& samples,
+                                         DiarizationProgressListener* listener = nullptr);
+  SpeakerDiarizationEngineResult processFile(const std::string& path,
+                                             DiarizationProgressListener* listener = nullptr);
   void unload();
 
  private:

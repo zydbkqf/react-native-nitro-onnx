@@ -9,7 +9,10 @@
 #include <NitroModules/HybridObject.hpp>
 #include <HybridSpeakerDiarizationSpec.hpp>
 
+#include <functional>
 #include <memory>
+#include <mutex>
+#include <optional>
 
 namespace margelo::nitro::onnx::speech {
 
@@ -19,6 +22,12 @@ class SpeakerDiarization : public HybridSpeakerDiarizationSpec {
 
   SpeakerDiarization();
   ~SpeakerDiarization() override;
+
+  std::optional<std::function<void(double /* processedChunks */, double /* totalChunks */)>>
+  getOnProgress() override;
+  void setOnProgress(
+      const std::optional<std::function<void(double /* processedChunks */, double /* totalChunks */)>>&
+          onProgress) override;
 
   std::shared_ptr<Promise<void>> load(const SpeakerDiarizationConfig& config) override;
   bool isLoaded() override;
@@ -30,6 +39,10 @@ class SpeakerDiarization : public HybridSpeakerDiarizationSpec {
 
  private:
   SpeakerDiarizationEngine engine_;
+  // Guards onProgress_, which is set from the JS thread and read from the
+  // inference thread inside the chunk callback.
+  mutable std::mutex callbackMutex_;
+  std::optional<std::function<void(double, double)>> onProgress_;
 };
 
 }  // namespace margelo::nitro::onnx::speech

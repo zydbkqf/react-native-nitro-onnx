@@ -18,6 +18,8 @@ namespace margelo::nitro::onnx::speech { struct SpeakerDiarizationConfig; }
 // Forward declaration of `DiarizationResult` to properly resolve imports.
 namespace margelo::nitro::onnx::speech { struct DiarizationResult; }
 
+#include <functional>
+#include <optional>
 #include <NitroModules/Promise.hpp>
 #include "SpeakerDiarizationConfig.hpp"
 #include "DiarizationResult.hpp"
@@ -51,7 +53,8 @@ namespace margelo::nitro::onnx::speech {
 
     public:
       // Properties
-      
+      virtual std::optional<std::function<void(double /* processedChunks */, double /* totalChunks */)>> getOnProgress() = 0;
+      virtual void setOnProgress(const std::optional<std::function<void(double /* processedChunks */, double /* totalChunks */)>>& onProgress) = 0;
 
     public:
       // Methods
