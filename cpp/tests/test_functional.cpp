@@ -301,6 +301,61 @@ static void testOfflineAsr() {
   report(title, ok, buf);
 }
 
+static void testOfflineAsrBatch() {
+  const char* title = "Offline ASR batched decode";
+  const std::string dir = g_data + "/sherpa-onnx-whisper-tiny.en";
+  if (!fs::exists(dir)) return skip(title, "whisper-tiny.en missing");
+
+  OfflineAsrEngine eng;
+  AsrEngineConfig cfg;
+  cfg.type = AsrModelType::WHISPER;
+  cfg.modelDir = dir;
+  cfg.whisperEncoder = findFile(dir, "encoder");
+  cfg.whisperDecoder = findFile(dir, "decoder");
+  cfg.tokensPath = dir + "/tiny.en-tokens.txt";
+  cfg.language = "en";
+  cfg.numThreads = 2;
+  eng.load(cfg);
+
+  const std::vector<std::string> files = {"s1.wav", "d1.wav", "short_1s.wav"};
+  std::vector<std::vector<float>> batch;
+  std::vector<AsrEngineResult> sequential;
+  for (const auto& f : files) {
+    auto pcm = readWavFile(audio(f));
+    if (pcm.empty()) return skip(title, f + " missing");
+    sequential.push_back(eng.recognize(pcm));
+    batch.push_back(std::move(pcm));
+  }
+
+  const auto batched = eng.recognizeBatch(batch);
+
+  bool sameSize = batched.size() == sequential.size();
+  bool sameText = sameSize;
+  for (size_t i = 0; i < std::min(batched.size(), sequential.size()); ++i) {
+    if (batched[i].text != sequential[i].text) sameText = false;
+  }
+  bool nonEmpty = true;
+  for (const auto& r : batched) {
+    if (r.text.empty()) nonEmpty = false;
+  }
+  // An empty utterance must be rejected up front: sherpa segfaults when a
+  // batched stream never received a waveform (whisper feature extraction).
+  std::vector<std::vector<float>> withEmpty(batch);
+  withEmpty.insert(withEmpty.begin() + 1, std::vector<float>());
+  bool emptyRejected = false;
+  try {
+    eng.recognizeBatch(withEmpty);
+  } catch (const std::invalid_argument&) {
+    emptyRejected = true;
+  }
+
+  char buf[260];
+  snprintf(buf, sizeof(buf), "n=%zu texts_equal=%d first=\"%.24s\" empty_rejected=%d",
+           batched.size(), sameText ? 1 : 0, batched.empty() ? "" : batched[0].text.c_str(),
+           emptyRejected ? 1 : 0);
+  report(title, sameSize && sameText && nonEmpty && emptyRejected, buf);
+}
+
 static void testTts() {
   // sherpa-onnx 2.0+ dropped espeak-ng, so VITS now needs an explicit lexicon.
   // Prefer the English piper bundle when it ships one, otherwise fall back to
@@ -875,12 +930,12 @@ int main() {
   const char* names[] = {"vad-flush", "vad-engine", "vad-engine-flush", "vad-trim-silence",
                          "streaming-asr", "offline-asr", "tts", "speaker", "diarization",
                          "streaming-diarization", "forced-alignment", "punctuation",
-                         "voxlock", "tts-chunks"};
+                         "voxlock", "tts-chunks", "offline-asr-batch"};
   void (*tests[])() = {testVadFlushTail, testVadEnginePreBuffer, testVadEngineFlush,
                        testVadTrimSilence, testStreamingAsr, testOfflineAsr, testTts, testSpeaker,
                        testDiarization, testStreamingDiarization, testForcedAlignment,
                        testPunctuation, testVoxLockTargetSpeaker,
-                       testTtsStreamingAndOptions};
+                       testTtsStreamingAndOptions, testOfflineAsrBatch};
   for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
     printf(">> %s\n", names[i]);
     try {

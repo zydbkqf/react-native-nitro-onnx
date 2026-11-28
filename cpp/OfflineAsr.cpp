@@ -93,6 +93,36 @@ std::shared_ptr<Promise<AsrResult>> OfflineAsr::recognizeWithHotwords(
   });
 }
 
+std::shared_ptr<Promise<std::vector<AsrResult>>> OfflineAsr::recognizeBatch(
+    const std::vector<std::shared_ptr<ArrayBuffer>>& samples,
+    const std::optional<std::string>& hotwords) {
+  if (samples.empty()) {
+    throw std::invalid_argument("recognizeBatch needs at least one buffer");
+  }
+  // Copy every buffer on the JS thread: Promise::async runs on a background
+  // pool where hybrid-held ArrayBuffers must not be touched.
+  std::vector<std::vector<float>> pcmList;
+  pcmList.reserve(samples.size());
+  for (const auto& buffer : samples) {
+    if (buffer == nullptr) {
+      throw std::invalid_argument("recognizeBatch received a null buffer");
+    }
+    pcmList.push_back(bytesToFloatVector(buffer->data(), buffer->size()));
+  }
+  const std::string hw = hotwords.value_or("");
+
+  return Promise<std::vector<AsrResult>>::async(
+      [self = shared_cast<OfflineAsr>(), pcmList = std::move(pcmList), hw]() {
+        const auto native = self->engine_.recognizeBatch(pcmList, hw);
+        std::vector<AsrResult> results;
+        results.reserve(native.size());
+        for (const auto& item : native) {
+          results.push_back(toAsrResult(item));
+        }
+        return results;
+      });
+}
+
 std::shared_ptr<Promise<void>> OfflineAsr::unload() {
   return Promise<void>::async([self = shared_cast<OfflineAsr>()]() { self->engine_.unload(); });
 }

@@ -109,6 +109,14 @@ class OfflineAsrEngine final {
   AsrEngineResult recognize(const std::vector<float>& samples);
   /** Recognize with per-utterance hotwords via CreateOfflineStreamWithHotwords. */
   AsrEngineResult recognizeWithHotwords(const std::vector<float>& samples, const std::string& hotwords);
+  /**
+   * Decode several complete utterances in one call
+   * (SherpaOnnxDecodeMultipleOfflineStreams), which lets sherpa batch the
+   * encoder/decoder runs instead of paying the per-call overhead N times.
+   * Results come back in input order.
+   */
+  std::vector<AsrEngineResult> recognizeBatch(const std::vector<std::vector<float>>& samples,
+                                             const std::string& hotwords = std::string());
   AsrEngineResult recognizeFile(const std::string& path);
   void unload();
 

@@ -400,6 +400,82 @@ AsrEngineResult OfflineAsrEngine::recognizeWithHotwords(
   return result;
 }
 
+std::vector<AsrEngineResult> OfflineAsrEngine::recognizeBatch(
+    const std::vector<std::vector<float>>& samples, const std::string& hotwords) {
+  std::shared_ptr<const SherpaOnnxOfflineRecognizer> recognizer;
+  std::string configuredHotwords;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!hotwords.empty()) {
+      requireHotwordsCompatible(config_.decodingMethod, "recognizeBatch");
+    }
+    recognizer = recognizer_;
+    configuredHotwords = config_.hotwordsBuf;
+  }
+  if (recognizer == nullptr) {
+    throw std::runtime_error("Offline ASR not loaded");
+  }
+  if (samples.empty()) {
+    return {};
+  }
+
+  const std::string& hw = !hotwords.empty() ? hotwords : configuredHotwords;
+  std::vector<const SherpaOnnxOfflineStream*> streams;
+  streams.reserve(samples.size());
+  // Owns the streams for the whole call; freed on every exit path below.
+  struct StreamGuard {
+    std::vector<const SherpaOnnxOfflineStream*> owned;
+    ~StreamGuard() {
+      for (const auto* s : owned) {
+        SherpaOnnxDestroyOfflineStream(s);
+      }
+    }
+  } guard;
+  guard.owned.reserve(samples.size());
+  for (size_t i = 0; i < samples.size(); ++i) {
+    const auto& pcm = samples[i];
+    // An offline stream without any accepted waveform makes the batched decode
+    // crash inside sherpa (whisper feature extraction gets an empty buffer), so
+    // reject it here instead of forwarding it.
+    if (pcm.empty()) {
+      throw std::invalid_argument(
+          "recognizeBatch got an empty utterance at index " + std::to_string(i) +
+          "; every buffer must contain audio");
+    }
+    const SherpaOnnxOfflineStream* stream =
+        hw.empty() ? SherpaOnnxCreateOfflineStream(recognizer.get())
+                   : SherpaOnnxCreateOfflineStreamWithHotwords(recognizer.get(), hw.c_str());
+    if (stream == nullptr) {
+      throw std::runtime_error("Failed to create offline ASR stream");
+    }
+    guard.owned.push_back(stream);
+    SherpaOnnxAcceptWaveformOffline(stream, 16000, pcm.data(),
+                                    static_cast<int32_t>(pcm.size()));
+    streams.push_back(stream);
+  }
+
+  SherpaOnnxDecodeMultipleOfflineStreams(recognizer.get(), streams.data(),
+                                         static_cast<int32_t>(streams.size()));
+
+
+  std::vector<AsrEngineResult> results;
+  results.reserve(samples.size());
+  for (size_t i = 0; i < samples.size(); ++i) {
+    const SherpaOnnxOfflineRecognizerResult* raw =
+        SherpaOnnxGetOfflineStreamResult(streams[i]);
+    AsrEngineResult result;
+    if (raw != nullptr) {
+      result = fromOfflineResult(
+          *raw, samplesToMs(static_cast<int32_t>(samples[i].size())));
+      SherpaOnnxDestroyOfflineRecognizerResult(raw);
+    } else {
+      result.endMs = samplesToMs(static_cast<int32_t>(samples[i].size()));
+    }
+    results.push_back(std::move(result));
+  }
+  return results;
+}
+
 AsrEngineResult OfflineAsrEngine::recognizeFile(const std::string& path) {
   std::vector<float> samples;
   if (path.size() >= 4 && path.substr(path.size() - 4) == ".wav") {

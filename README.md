@@ -820,7 +820,16 @@ await asr.load({
 
 // Per-utterance override:
 const result = await asr.recognizeWithHotwords(pcm, "▁NITRO ▁MODULE");
+
+// Batch several complete utterances into one decode call
+// (SherpaOnnxDecodeMultipleOfflineStreams):
+const results = await asr.recognizeBatch([pcmA, pcmB, pcmC]);
+console.log(results.map((r) => r.text), results.length === 3);
 ```
+
+`recognizeBatch` returns results in input order and accepts an optional shared
+`hotwords` string as the second argument. Empty buffers are rejected — a stream
+without audio crashes the batched decode inside sherpa.
 
 ```typescript
 const streaming = speech.createStreamingAsr();

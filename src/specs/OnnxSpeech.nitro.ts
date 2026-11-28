@@ -273,6 +273,20 @@ export interface OfflineAsr extends HybridObject<SpeechPlatforms> {
    * `hotwords` is a space-separated list of BPE tokens, e.g. "▁HELLO ▁WORLD".
    */
   recognizeWithHotwords(samples: ArrayBuffer, hotwords: string): Promise<AsrResult>;
+  /**
+   * Decode several complete utterances in one batched call
+   * (`SherpaOnnxDecodeMultipleOfflineStreams`). Results come back in input
+   * order, one per buffer. `hotwords` applies to every utterance and is
+   * optional (requires `decodingMethod: "modified_beam_search"`).
+   *
+   * Batched decoding amortises the per-call overhead of the encoder/decoder,
+   * at the cost of higher peak memory (every stream keeps its own features
+   * and encoder state). Measure the win on your own clips before relying on
+   * it; for long audio or memory-constrained devices N sequential calls may
+   * be the better trade. Empty buffers are rejected: a stream without audio
+   * crashes the batched decode inside sherpa.
+   */
+  recognizeBatch(samples: ArrayBuffer[], hotwords?: string): Promise<AsrResult[]>;
   unload(): Promise<void>;
 }
 
