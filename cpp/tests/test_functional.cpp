@@ -350,6 +350,98 @@ static void testTts() {
   report(title, ok, buf);
 }
 
+/** Collects incremental TTS chunks and tracks progress monotonicity. */
+struct TtsChunkCollector : public TtsProgressListener {
+  std::vector<float> samples;
+  std::vector<float> progress;
+  size_t calls = 0;
+  bool onAudioChunk(const std::vector<float>& chunk, float p) override {
+    ++calls;
+    samples.insert(samples.end(), chunk.begin(), chunk.end());
+    progress.push_back(p);
+    return true;
+  }
+};
+
+static void testTtsStreamingAndOptions() {
+  const char* title = "TTS incremental chunks + generation options";
+  std::string dir = g_data + "/vits-icefall-zh-aishell3";
+  if (!fs::exists(dir + "/lexicon.txt") || !fs::exists(dir + "/model.onnx"))
+    return skip(title, "vits-icefall-zh-aishell3 bundle missing");
+
+  TtsEngine eng;
+  TtsEngineConfig cfg;
+  cfg.type = TtsModelType::VITS;
+  cfg.modelDir = dir;
+  cfg.model = "model.onnx";
+  cfg.tokens = "tokens.txt";
+  cfg.lexicon = "lexicon.txt";
+  cfg.ruleFsts = "phone.fst,date.fst,number.fst";
+  cfg.numThreads = 2;
+  // Keep the model sample rate: this bundle is 8 kHz while the wrapper's
+  // default outputSampleRate is 16 kHz, and resampling would make the returned
+  // audio longer than the concatenated chunks.
+  cfg.outputSampleRate = 0;
+  eng.load(cfg);
+
+  // Same text twice: once without a listener (baseline), once streaming.
+  const std::string text = "今天天气不错。我们去公园散步。";
+  const auto plain = eng.synthesize(text, 0, 1.0f);
+
+  TtsChunkCollector collector;
+  const auto streamed = eng.synthesize(text, 0, 1.0f, nullptr, nullptr, nullptr, &collector);
+
+  bool progressOk = !collector.progress.empty() && collector.progress.front() >= 0.0f;
+  for (size_t i = 1; i < collector.progress.size(); ++i) {
+    if (collector.progress[i] + 1e-4f < collector.progress[i - 1]) progressOk = false;
+  }
+  if (progressOk && !collector.progress.empty()) {
+    // ZipVoice-free models end at 1.0; accept >= 0.99 to stay robust.
+    if (collector.progress.back() < 0.99f) progressOk = false;
+  }
+
+  // silenceScale 0.2 (default) versus 1.0: more inter-sentence silence must not
+  // shorten the audio.
+  TtsGenOptions wide;
+  wide.silenceScale = 1.0f;
+  const auto withSilence = eng.synthesize(text, 0, 1.0f, nullptr, nullptr, &wide);
+  // numSteps / extra must be accepted without failing the call.
+  TtsGenOptions stepped;
+  stepped.numSteps = 5;
+  stepped.extra = "{\"seed\":42}";
+  const auto withSteps = eng.synthesize(text, 0, 1.0f, nullptr, nullptr, &stepped);
+
+  const bool chunkSumMatches = collector.samples.size() == streamed.samples.size();
+  float maxDiff = 0.0f;
+  const size_t n = std::min(streamed.samples.size(), plain.samples.size());
+  for (size_t i = 0; i < n; ++i) {
+    maxDiff = std::max(maxDiff, std::fabs(streamed.samples[i] - plain.samples[i]));
+  }
+  // VITS durations are not bit-stable across calls (they vary by a few
+  // percent), so the baseline comparison stays coarse: same ballpark, not
+  // sample-identical.
+  const bool sameBallpark = plain.samples.size() > 0 &&
+                            std::abs(static_cast<double>(plain.samples.size()) -
+                                     static_cast<double>(streamed.samples.size())) <
+                                0.25 * static_cast<double>(plain.samples.size());
+  const bool ok = !plain.samples.empty() && collector.calls > 0 && chunkSumMatches &&
+                  progressOk && sameBallpark &&
+                  !withSilence.samples.empty() &&
+                  withSilence.durationMs + 1.0 >= plain.durationMs &&
+                  !withSteps.samples.empty();
+
+  char buf[280];
+  snprintf(buf, sizeof(buf),
+           "calls=%zu chunk_sum=%zu final=%zu first_p=%.2f last_p=%.2f baseline_diff=%.4f "
+           "silence=%.2fs steps=%.2fs",
+           collector.calls, collector.samples.size(), streamed.samples.size(),
+           collector.progress.empty() ? -1.0f : collector.progress.front(),
+           collector.progress.empty() ? -1.0f : collector.progress.back(),
+           static_cast<double>(maxDiff), withSilence.durationMs / 1000.0,
+           withSteps.durationMs / 1000.0);
+  report(title, ok, buf);
+}
+
 static float cosine(const std::vector<float>& a, const std::vector<float>& b) {
   double dot = 0, na = 0, nb = 0;
   for (size_t i = 0; i < std::min(a.size(), b.size()); i++) {
@@ -783,11 +875,12 @@ int main() {
   const char* names[] = {"vad-flush", "vad-engine", "vad-engine-flush", "vad-trim-silence",
                          "streaming-asr", "offline-asr", "tts", "speaker", "diarization",
                          "streaming-diarization", "forced-alignment", "punctuation",
-                         "voxlock"};
+                         "voxlock", "tts-chunks"};
   void (*tests[])() = {testVadFlushTail, testVadEnginePreBuffer, testVadEngineFlush,
                        testVadTrimSilence, testStreamingAsr, testOfflineAsr, testTts, testSpeaker,
                        testDiarization, testStreamingDiarization, testForcedAlignment,
-                       testPunctuation, testVoxLockTargetSpeaker};
+                       testPunctuation, testVoxLockTargetSpeaker,
+                       testTtsStreamingAndOptions};
   for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
     printf(">> %s\n", names[i]);
     try {

@@ -88,6 +88,27 @@ struct TtsReferenceAudio {
   std::string text;
 };
 
+/** Per-call generation parameters mapped to SherpaOnnxGenerationConfig. */
+struct TtsGenOptions {
+  /** Scale applied to pauses between sentences. 0 keeps the model default. */
+  float silenceScale = 0.0f;
+  /** Flow-matching steps. 0 keeps the model default. */
+  int32_t numSteps = 0;
+  /** Model-specific JSON string, e.g. `{"seed":42}`. Empty means unset. */
+  std::string extra;
+};
+
+/**
+ * Incremental generation callback. `samples` are new (never repeated) f32 PCM
+ * at the model sample rate; `progress` is in [0, 1]. Return false to stop
+ * generation early (the returned audio then holds only what was produced).
+ */
+class TtsProgressListener {
+ public:
+  virtual ~TtsProgressListener() = default;
+  virtual bool onAudioChunk(const std::vector<float>& samples, float progress) = 0;
+};
+
 /** Text-to-speech engine. */
 class TtsEngine final {
  public:
@@ -107,7 +128,9 @@ class TtsEngine final {
       // Pre-phonemized input, one entry per sentence. When set, `text` is
       // ignored and no lexicon lookup happens (maps to
       // SherpaOnnxGenerationConfig.phoneme_codepoints / _lens / _num_sentences).
-      const std::vector<std::vector<int32_t>>* phonemeCodepoints = nullptr);
+      const std::vector<std::vector<int32_t>>* phonemeCodepoints = nullptr,
+      const TtsGenOptions* options = nullptr,
+      TtsProgressListener* listener = nullptr);
   void unload();
 
  private:

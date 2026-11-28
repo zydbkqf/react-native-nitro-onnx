@@ -7,6 +7,7 @@
 #include "sherpa-onnx/c-api/c-api.h"
 
 #include <cstring>
+#include <exception>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -239,7 +240,9 @@ TtsEngineResult TtsEngine::synthesize(
     int32_t speakerId,
     float speed,
     const TtsReferenceAudio* referenceAudio,
-    const std::vector<std::vector<int32_t>>* phonemeCodepoints) {
+    const std::vector<std::vector<int32_t>>* phonemeCodepoints,
+    const TtsGenOptions* options,
+    TtsProgressListener* listener) {
   std::lock_guard<std::mutex> lock(mutex_);
   if (tts_ == nullptr) {
     throw std::runtime_error("TTS not loaded");
@@ -269,6 +272,17 @@ TtsEngineResult TtsEngine::synthesize(
   std::memset(&genConfig, 0, sizeof(genConfig));
   genConfig.sid = sid;
   genConfig.speed = playbackSpeed;
+  if (options != nullptr) {
+    if (options->silenceScale > 0.0f) {
+      genConfig.silence_scale = options->silenceScale;
+    }
+    if (options->numSteps > 0) {
+      genConfig.num_steps = options->numSteps;
+    }
+    if (!options->extra.empty()) {
+      genConfig.extra = options->extra.c_str();
+    }
+  }
   if (hasPhonemes) {
     int32_t total = 0;
     for (const auto& sentence : *phonemeCodepoints) {
@@ -310,8 +324,38 @@ TtsEngineResult TtsEngine::synthesize(
         "synthesize without a prompt sample");
   }
 
+  SherpaOnnxGeneratedAudioProgressCallbackWithArg callback = nullptr;
+  void* callbackArg = nullptr;
+  // The bridge struct lives on this stack frame, which outlives the synchronous
+  // Generate call that is the only consumer of the callback.
+  struct CallbackBridge {
+    TtsProgressListener* listener;
+    bool cancelled;
+    std::exception_ptr error;
+  };
+  CallbackBridge bridge{listener, false, nullptr};
+  if (listener != nullptr) {
+    callbackArg = &bridge;
+    callback = [](const float* samples, int32_t n, float p, void* arg) -> int32_t {
+      auto* state = static_cast<CallbackBridge*>(arg);
+      try {
+        std::vector<float> chunk(samples, samples + n);
+        return state->listener->onAudioChunk(chunk, p) ? 1 : 0;
+      } catch (...) {
+        // A throwing listener must not unwind through the C API; remember the
+        // error, stop generation and rethrow once the native call returned.
+        state->cancelled = true;
+        state->error = std::current_exception();
+        return 0;
+      }
+    };
+  }
+
   const SherpaOnnxGeneratedAudio* audio = SherpaOnnxOfflineTtsGenerateWithConfig(
-      tts_.get(), text.c_str(), &genConfig, nullptr, nullptr);
+      tts_.get(), text.c_str(), &genConfig, callback, callbackArg);
+  if (bridge.error != nullptr) {
+    std::rethrow_exception(bridge.error);
+  }
   if (audio == nullptr) {
     throw std::runtime_error("TTS synthesis failed");
   }

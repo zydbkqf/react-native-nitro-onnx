@@ -13,19 +13,26 @@
 #error NitroModules cannot be found! Are you sure you installed NitroModules properly?
 #endif
 
+// Forward declaration of `TtsAudioChunk` to properly resolve imports.
+namespace margelo::nitro::onnx::speech { struct TtsAudioChunk; }
 // Forward declaration of `TtsModelConfig` to properly resolve imports.
 namespace margelo::nitro::onnx::speech { struct TtsModelConfig; }
 // Forward declaration of `TtsResult` to properly resolve imports.
 namespace margelo::nitro::onnx::speech { struct TtsResult; }
 // Forward declaration of `TtsReference` to properly resolve imports.
 namespace margelo::nitro::onnx::speech { struct TtsReference; }
+// Forward declaration of `TtsGenerationOptions` to properly resolve imports.
+namespace margelo::nitro::onnx::speech { struct TtsGenerationOptions; }
 
+#include "TtsAudioChunk.hpp"
+#include <functional>
+#include <optional>
 #include <NitroModules/Promise.hpp>
 #include "TtsModelConfig.hpp"
 #include "TtsResult.hpp"
 #include <string>
-#include <optional>
 #include "TtsReference.hpp"
+#include "TtsGenerationOptions.hpp"
 #include <vector>
 
 namespace margelo::nitro::onnx::speech {
@@ -55,15 +62,16 @@ namespace margelo::nitro::onnx::speech {
 
     public:
       // Properties
-      
+      virtual std::optional<std::function<void(const TtsAudioChunk& /* chunk */)>> getOnAudioChunk() = 0;
+      virtual void setOnAudioChunk(const std::optional<std::function<void(const TtsAudioChunk& /* chunk */)>>& onAudioChunk) = 0;
 
     public:
       // Methods
       virtual std::shared_ptr<Promise<void>> load(const TtsModelConfig& config) = 0;
       virtual bool isLoaded() = 0;
-      virtual std::shared_ptr<Promise<TtsResult>> synthesize(const std::string& text, std::optional<double> speed, const std::optional<TtsReference>& reference) = 0;
-      virtual std::shared_ptr<Promise<TtsResult>> synthesizePhonemes(const std::vector<std::vector<double>>& phonemeCodepoints, std::optional<double> speed, const std::optional<TtsReference>& reference) = 0;
-      virtual std::shared_ptr<Promise<TtsResult>> synthesizeWithSpeaker(const std::string& text, const std::string& speakerId, std::optional<double> speed, const std::optional<std::string>& referenceText) = 0;
+      virtual std::shared_ptr<Promise<TtsResult>> synthesize(const std::string& text, std::optional<double> speed, const std::optional<TtsReference>& reference, const std::optional<TtsGenerationOptions>& options) = 0;
+      virtual std::shared_ptr<Promise<TtsResult>> synthesizePhonemes(const std::vector<std::vector<double>>& phonemeCodepoints, std::optional<double> speed, const std::optional<TtsReference>& reference, const std::optional<TtsGenerationOptions>& options) = 0;
+      virtual std::shared_ptr<Promise<TtsResult>> synthesizeWithSpeaker(const std::string& text, const std::string& speakerId, std::optional<double> speed, const std::optional<std::string>& referenceText, const std::optional<TtsGenerationOptions>& options) = 0;
       virtual std::shared_ptr<Promise<void>> saveWav(const TtsResult& result, const std::string& path) = 0;
       virtual std::shared_ptr<Promise<void>> unload() = 0;
 

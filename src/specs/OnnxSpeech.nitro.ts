@@ -423,14 +423,53 @@ export interface TtsReference {
 }
 
 /** Text-to-speech hybrid object. */
+/**
+ * Per-generation overrides mapped straight onto SherpaOnnxGenerationConfig.
+ * Every field is optional; omitting one (or passing 0 / "") keeps the sherpa
+ * default (silenceScale 0.2, numSteps 5, no extras).
+ */
+export interface TtsGenerationOptions {
+  /** Scale applied to the silence between sentences (default 0.2). */
+  silenceScale?: number;
+  /** Flow-matching steps for ZipVoice / Pocket style models (default 5). */
+  numSteps?: number;
+  /**
+   * Model-specific JSON object as a string, e.g. `{"seed":42}` or
+   * `{"lang":"en"}`. Invalid JSON is logged and ignored by sherpa.
+   */
+  extra?: string;
+}
+
+/** One incrementally generated audio chunk. */
+export interface TtsAudioChunk {
+  /**
+   * Newly generated f32 PCM (never repeated across chunks) at the model
+   * sample rate — not resampled to `outputSampleRate`.
+   */
+  samples: ArrayBuffer;
+  /** Generation progress in [0, 1]. */
+  progress: number;
+}
+
 export interface Tts extends HybridObject<SpeechPlatforms> {
+  /**
+   * Optional incremental callback fired while a `synthesize*` call runs. Chunks
+   * arrive on the inference thread, so keep the handler cheap (copy and hand
+   * off). The promise still resolves with the complete audio.
+   */
+  onAudioChunk?: (chunk: TtsAudioChunk) => void;
   load(config: TtsModelConfig): Promise<void>;
   isLoaded(): boolean;
   /**
    * Synthesize text into audio on a background thread. Optional speed override.
    * Pass `reference` for zero-shot voice cloning (Pocket / ZipVoice).
    */
-  synthesize(text: string, speed?: number, reference?: TtsReference): Promise<TtsResult>;
+  synthesize(
+    text: string,
+    speed?: number,
+    reference?: TtsReference,
+    options?: TtsGenerationOptions
+  ): Promise<TtsResult>;
   /**
    * Synthesize from pre-phonemized input (external G2P), bypassing the lexicon.
    *
@@ -446,7 +485,8 @@ export interface Tts extends HybridObject<SpeechPlatforms> {
   synthesizePhonemes(
     phonemeCodepoints: number[][],
     speed?: number,
-    reference?: TtsReference
+    reference?: TtsReference,
+    options?: TtsGenerationOptions
   ): Promise<TtsResult>;
   /**
    * Synthesize with a speaker reference.
@@ -462,7 +502,8 @@ export interface Tts extends HybridObject<SpeechPlatforms> {
     text: string,
     speakerId: string,
     speed?: number,
-    referenceText?: string
+    referenceText?: string,
+    options?: TtsGenerationOptions
   ): Promise<TtsResult>;
   /** Save TTS result as a WAV file at the given path. */
   saveWav(result: TtsResult, path: string): Promise<void>;

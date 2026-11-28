@@ -50,9 +50,72 @@ std::optional<TtsReferenceAudio> toNativeReference(const std::optional<TtsRefere
   return audio;
 }
 
+TtsGenOptions toNativeOptions(const std::optional<TtsGenerationOptions>& options) {
+  TtsGenOptions native;
+  if (!options.has_value()) {
+    return native;
+  }
+  const TtsGenerationOptions& src = options.value();
+  if (src.silenceScale.has_value()) {
+    const double v = src.silenceScale.value();
+    if (!std::isfinite(v) || v < 0.0) {
+      throw std::invalid_argument("silenceScale must be a finite non-negative number");
+    }
+    native.silenceScale = static_cast<float>(v);
+  }
+  if (src.numSteps.has_value()) {
+    const double v = src.numSteps.value();
+    if (!std::isfinite(v) || v < 0.0 || v > 1000.0) {
+      throw std::invalid_argument("numSteps must be a finite number in [0, 1000]");
+    }
+    native.numSteps = static_cast<int32_t>(v);
+  }
+  native.extra = src.extra.value_or("");
+  return native;
+}
+
+}  // namespace
+
+/**
+ * Bridges engine progress callbacks into the JS `onAudioChunk` property. The
+ * callback is dispatched from the inference thread, exactly like the VAD and
+ * streaming ASR listeners.
+ */
+namespace {
+
+class ChunkBridge final : public TtsProgressListener {
+ public:
+  explicit ChunkBridge(Tts* self) : self_(self) {}
+
+  bool onAudioChunk(const std::vector<float>& samples, float progress) override {
+    auto callback = self_->getOnAudioChunk();
+    if (!callback.has_value()) {
+      return true;
+    }
+    std::vector<uint8_t> bytes = floatVectorToBytes(samples);
+    callback.value()(TtsAudioChunk(
+        ArrayBuffer::move(std::move(bytes)), static_cast<double>(progress)));
+    return true;
+  }
+
+ private:
+  Tts* self_;
+};
+
 }  // namespace
 
 Tts::Tts() : HybridObject(TAG) {}
+
+std::optional<std::function<void(const TtsAudioChunk& /* chunk */)>> Tts::getOnAudioChunk() {
+  std::lock_guard<std::mutex> lock(callbackMutex_);
+  return onAudioChunk_;
+}
+
+void Tts::setOnAudioChunk(
+    const std::optional<std::function<void(const TtsAudioChunk& /* chunk */)>>& onAudioChunk) {
+  std::lock_guard<std::mutex> lock(callbackMutex_);
+  onAudioChunk_ = onAudioChunk;
+}
 
 Tts::~Tts() {
   engine_.unload();
@@ -101,28 +164,33 @@ bool Tts::isLoaded() {
 std::shared_ptr<Promise<TtsResult>> Tts::synthesize(
     const std::string& text,
     std::optional<double> speed,
-    const std::optional<TtsReference>& reference) {
+    const std::optional<TtsReference>& reference,
+    const std::optional<TtsGenerationOptions>& options) {
   // Copy the reference samples on the JS thread. Promise::async runs on a
   // background pool, and Nitro forbids synchronous size()/data() access to an
   // ArrayBuffer held inside a hybrid struct off the JS thread (unlike a
   // direct method arg). Only the copied vector reaches the async body.
   auto nativeRef = toNativeReference(reference);
+  const TtsGenOptions nativeOptions = toNativeOptions(options);
 
   return Promise<TtsResult>::async(
-      [self = shared_cast<Tts>(), text, speed, nativeRef = std::move(nativeRef)]() {
+      [self = shared_cast<Tts>(), text, speed, nativeRef = std::move(nativeRef), nativeOptions]() {
         if (text.empty()) {
           throw std::invalid_argument("TTS text must not be empty");
         }
         float spd = speed.has_value() ? static_cast<float>(speed.value()) : -1.0f;
+        ChunkBridge bridge(self.get());
         return toTtsResult(self->engine_.synthesize(
-            text, -1, spd, nativeRef.has_value() ? &nativeRef.value() : nullptr));
+            text, -1, spd, nativeRef.has_value() ? &nativeRef.value() : nullptr, nullptr,
+            &nativeOptions, &bridge));
       });
 }
 
 std::shared_ptr<Promise<TtsResult>> Tts::synthesizePhonemes(
     const std::vector<std::vector<double>>& phonemeCodepoints,
     std::optional<double> speed,
-    const std::optional<TtsReference>& reference) {
+    const std::optional<TtsReference>& reference,
+    const std::optional<TtsGenerationOptions>& options) {
   if (phonemeCodepoints.empty()) {
     throw std::invalid_argument("phonemeCodepoints must not be empty");
   }
@@ -146,13 +214,16 @@ std::shared_ptr<Promise<TtsResult>> Tts::synthesizePhonemes(
   }
 
   auto nativeRef = toNativeReference(reference);
+  const TtsGenOptions nativeOptions = toNativeOptions(options);
 
   return Promise<TtsResult>::async(
       [self = shared_cast<Tts>(), codepoints = std::move(codepoints), speed,
-       nativeRef = std::move(nativeRef)]() {
+       nativeRef = std::move(nativeRef), nativeOptions]() {
         float spd = speed.has_value() ? static_cast<float>(speed.value()) : -1.0f;
+        ChunkBridge bridge(self.get());
         return toTtsResult(self->engine_.synthesize(
-            "", -1, spd, nativeRef.has_value() ? &nativeRef.value() : nullptr, &codepoints));
+            "", -1, spd, nativeRef.has_value() ? &nativeRef.value() : nullptr, &codepoints,
+            &nativeOptions, &bridge));
       });
 }
 
@@ -160,9 +231,13 @@ std::shared_ptr<Promise<TtsResult>> Tts::synthesizeWithSpeaker(
     const std::string& text,
     const std::string& speakerId,
     std::optional<double> speed,
-    const std::optional<std::string>& referenceText) {
+    const std::optional<std::string>& referenceText,
+    const std::optional<TtsGenerationOptions>& options) {
+  const TtsGenOptions nativeOptions = toNativeOptions(options);
+
   return Promise<TtsResult>::async(
-      [self = shared_cast<Tts>(), text, speakerId, speed, referenceText]() {
+      [self = shared_cast<Tts>(), text, speakerId, speed, referenceText, nativeOptions]() {
+        ChunkBridge bridge(self.get());
         if (text.empty()) {
           throw std::invalid_argument("TTS text must not be empty");
         }
@@ -175,7 +250,8 @@ std::shared_ptr<Promise<TtsResult>> Tts::synthesizeWithSpeaker(
         // Numeric IDs are model-internal speaker indices (Kokoro / VITS multi-speaker).
         int32_t sid = -1;
         if (tryParseSpeakerIndex(speakerId, sid)) {
-          return toTtsResult(self->engine_.synthesize(text, sid, spd));
+          return toTtsResult(self->engine_.synthesize(text, sid, spd, nullptr, nullptr,
+                                                     &nativeOptions, &bridge));
         }
 
         // String IDs refer to registered speakers (voice-cloning path).
@@ -187,7 +263,8 @@ std::shared_ptr<Promise<TtsResult>> Tts::synthesizeWithSpeaker(
           reference.sampleRate =
               record.referenceSampleRate > 0 ? record.referenceSampleRate : 16000;
           reference.text = refText;
-          return toTtsResult(self->engine_.synthesize(text, -1, spd, &reference));
+          return toTtsResult(self->engine_.synthesize(text, -1, spd, &reference, nullptr,
+                                                     &nativeOptions, &bridge));
         }
 
         throw std::invalid_argument(

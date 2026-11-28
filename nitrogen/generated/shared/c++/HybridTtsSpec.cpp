@@ -14,6 +14,8 @@ namespace margelo::nitro::onnx::speech {
     HybridObject::loadHybridMethods();
     // load custom methods/properties
     registerHybrids(this, [](Prototype& prototype) {
+      prototype.registerHybridGetter("onAudioChunk", &HybridTtsSpec::getOnAudioChunk);
+      prototype.registerHybridSetter("onAudioChunk", &HybridTtsSpec::setOnAudioChunk);
       prototype.registerHybridMethod("load", &HybridTtsSpec::load);
       prototype.registerHybridMethod("isLoaded", &HybridTtsSpec::isLoaded);
       prototype.registerHybridMethod("synthesize", &HybridTtsSpec::synthesize);
