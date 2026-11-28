@@ -21,6 +21,51 @@ if(BUILD_ONNX_SPEECH_TESTS)
   find_package(Threads REQUIRED)
   target_link_libraries(NitroOnnxSpeechTests Threads::Threads)
   add_test(NAME NitroOnnxSpeechTests COMMAND NitroOnnxSpeechTests)
+
+  # Functional tests drive the real engines against vendored libraries and
+  # models under $SHERPA_TEST_DATA (see cpp/tests/test_functional.cpp).
+  set(_ONNX_TEST_PREBUILT_DIR "${CMAKE_SOURCE_DIR}/../thirdparty/sherpa-onnx")
+  link_directories(${_ONNX_TEST_PREBUILT_DIR}/lib)
+  add_executable(NitroOnnxSpeechFunctionalTests
+    ../cpp/tests/test_functional.cpp
+    ../cpp/AsrEngine.cpp
+    ../cpp/VadEngine.cpp
+    ../cpp/TtsEngine.cpp
+    ../cpp/SpeakerEngine.cpp
+    ../cpp/SpeakerDiarizationEngine.cpp
+    ../cpp/PunctuationEngine.cpp
+    ../cpp/AudioUtils.cpp
+    ../cpp/AudioFileReader.cpp
+    ../cpp/SpeakerRecord.cpp
+    ../cpp/ProviderSupport.cpp
+    ../cpp/ResourceDir.cpp
+  )
+  target_include_directories(NitroOnnxSpeechFunctionalTests PRIVATE
+    ../cpp
+    ../cpp/tests/shims
+    ${_ONNX_TEST_PREBUILT_DIR}/include
+  )
+  target_link_libraries(NitroOnnxSpeechFunctionalTests
+    sherpa-onnx-c-api
+    sherpa-onnx-core
+    sherpa-onnx-fst
+    sherpa-onnx-fstfar
+    sherpa-onnx-kaldifst-core
+    kaldi-decoder-core
+    kaldi-hmm-gmm-core
+    kaldi-native-fbank-core
+    kaldi-native-io-core
+    kissfft-float
+    ssentencepiece_core
+    utf8proc
+    onnxruntime
+    Threads::Threads
+  )
+  if(APPLE)
+    # onnxruntime's bundled abseil cctz touches CoreFoundation on Apple hosts.
+    target_link_libraries(NitroOnnxSpeechFunctionalTests "-framework CoreFoundation" "-framework Foundation")
+  endif()
+  add_test(NAME NitroOnnxSpeechFunctionalTests COMMAND NitroOnnxSpeechFunctionalTests)
   return()
 endif()
 
@@ -106,11 +151,15 @@ if(ANDROID)
 else()
   # Host static library layout. Mainly useful for local C++ development.
   # thirdparty/sherpa-onnx/lib is gitignored and rebuilt locally (see README);
-  # it holds the sherpa-onnx 2.0.1 macOS static archives plus libonnxruntime.a.
+  # it holds the sherpa-onnx 2.0.3 macOS static archives plus libonnxruntime.a.
+  # kaldi-hmm-gmm / kaldi-native-io back the forced aligner that 2.0.3 compiles
+  # into the core library unconditionally.
   link_directories("${_ONNX_PREBUILT_DIR}/lib")
   target_link_libraries(${PROJECT_NAME}
     sherpa-onnx-c-api
     sherpa-onnx-core
+    kaldi-hmm-gmm-core
+    kaldi-native-io-core
     onnxruntime
   )
 endif()

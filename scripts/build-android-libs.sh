@@ -41,14 +41,14 @@
 #                      (default: "arm64-v8a armeabi-v7a x86 x86_64")
 #   SKIP_QNN=1         skip the qnn variant
 #   SKIP_PLAIN=1       skip the plain variants
-#   SHERPA_TAG / ORT_TAG  optional git refs (default v2.0.1 / v1.28.2)
+#   SHERPA_TAG / ORT_TAG  optional git refs (default v2.0.3 / v1.28.2)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD="$ROOT/build"
 SHERPA_SRC="$BUILD/sherpa-onnx"
 ORT_SRC="$BUILD/onnxruntime"
-SHERPA_TAG="${SHERPA_TAG:-v2.0.1}"
+SHERPA_TAG="${SHERPA_TAG:-v2.0.3}"
 ORT_TAG="${ORT_TAG:-v1.28.2}"
 PLAIN_API=21
 # NNAPI needs __ANDROID_API__ >= 27 for libneuralnetworks and for sherpa's own

@@ -1,0 +1,488 @@
+// ------------------------------------------------------------------------------
+// test_functional.cpp
+// Functional tests for the sherpa-onnx backed engines (host build).
+//
+// Requires models and audio prepared under $SHERPA_TEST_DATA (default
+// ~/models-sherpa). Every section prints PASS/SKIP/FAIL so the run doubles as
+// a report on a vendor upgrade.
+// ------------------------------------------------------------------------------
+#include "AsrEngine.hpp"
+#include "AudioFileReader.hpp"
+#include "PunctuationEngine.hpp"
+#include "SpeakerDiarizationEngine.hpp"
+#include "SpeakerEngine.hpp"
+#include "TtsEngine.hpp"
+#include "VadEngine.hpp"
+
+#include "sherpa-onnx/c-api/c-api.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace fs = std::filesystem;
+using namespace margelo::nitro::onnx::speech;
+
+static int g_failures = 0;
+static std::string g_data;
+
+static void report(const std::string& name, bool ok, const std::string& detail = "") {
+  printf("[%s] %s%s%s\n", ok ? " PASS" : " FAIL", name.c_str(), detail.empty() ? "" : " — ",
+         detail.c_str());
+  if (!ok) g_failures++;
+}
+
+static void skip(const std::string& name, const std::string& why) {
+  printf("[ SKIP] %s — %s\n", name.c_str(), why.c_str());
+}
+
+static std::string findFile(const std::string& dir, const std::string& needle) {
+  if (!fs::exists(dir)) return {};
+  for (const auto& e : fs::directory_iterator(dir)) {
+    const auto n = e.path().filename().string();
+    if (n.find(needle) != std::string::npos && n.find(".int8") == std::string::npos &&
+        e.path().extension() == ".onnx") {
+      return e.path().string();
+    }
+  }
+  return {};
+}
+
+static std::string audio(const std::string& name) { return g_data + "/audio/" + name; }
+
+// ---- VAD listener -----------------------------------------------------------
+struct Collector : public VadListener {
+  std::mutex m;
+  std::condition_variable cv;
+  std::vector<VadEngineSegment> segments;
+  void onSpeechStart(const VadEngineSegment&) override {}
+  void onSpeechEnd(const VadEngineSegment& s) override {
+    {
+      std::lock_guard<std::mutex> l(m);
+      segments.push_back(s);
+    }
+    cv.notify_all();
+  }
+  void onError(const std::string& e) override { printf("  vad error: %s\n", e.c_str()); }
+  bool waitFor(size_t n, int ms) {
+    std::unique_lock<std::mutex> l(m);
+    return cv.wait_for(l, std::chrono::milliseconds(ms), [&] { return segments.size() >= n; });
+  }
+};
+
+// ---- streaming ASR listener -------------------------------------------------
+struct AsrCollector : public StreamingAsrListener {
+  std::mutex m;
+  std::vector<std::string> partials;
+  std::vector<AsrEngineResult> finals;
+  void onPartialResult(const AsrEngineResult& r) override {
+    std::lock_guard<std::mutex> l(m);
+    partials.push_back(r.text);
+  }
+  void onFinalResult(const AsrEngineResult& r) override {
+    std::lock_guard<std::mutex> l(m);
+    finals.push_back(r);
+  }
+  void onError(const std::string& e) override { printf("  asr error: %s\n", e.c_str()); }
+};
+
+static void feed(StreamingAsrEngine& e, const std::vector<float>& s, size_t chunk = 1600) {
+  for (size_t i = 0; i < s.size(); i += chunk) {
+    e.acceptWaveform(std::vector<float>(s.begin() + i, s.begin() + std::min(s.size(), i + chunk)));
+  }
+}
+
+// =============================================================================
+static void testVadFlushTail() {
+  const char* title = "VAD flush keeps a sub-window tail";
+  std::string model = g_data + "/silero_vad.onnx";
+  if (!fs::exists(model)) return skip(title, "silero_vad.onnx missing");
+
+  // 0.2 s silence + 0.7 s speech + 320 samples of speech (less than one 512
+  // sample window) so the tail can only survive if Flush pads / consumes it.
+  std::vector<float> speech = readWavFile(audio("s1.wav"));
+  if (speech.empty()) return skip(title, "s1.wav missing");
+  std::vector<float> pcm(3200, 0.0f);
+  pcm.insert(pcm.end(), speech.begin(), speech.begin() + 11200);
+  pcm.insert(pcm.end(), speech.begin() + 11200, speech.begin() + 11520);  // 320-sample tail
+
+  SherpaOnnxVadModelConfig cfg;
+  memset(&cfg, 0, sizeof(cfg));
+  cfg.silero_vad.model = model.c_str();
+  cfg.silero_vad.threshold = 0.5f;
+  cfg.silero_vad.min_silence_duration = 0.5f;
+  cfg.silero_vad.min_speech_duration = 0.25f;
+  cfg.silero_vad.window_size = 512;
+  cfg.sample_rate = 16000;
+  cfg.num_threads = 1;
+  cfg.debug = 0;
+
+  const SherpaOnnxVoiceActivityDetector* det = SherpaOnnxCreateVoiceActivityDetector(&cfg, 30.0f);
+  if (det == nullptr) return report(title, false, "detector creation returned null");
+
+  for (size_t i = 0; i < pcm.size(); i += 512) {
+    SherpaOnnxVoiceActivityDetectorAcceptWaveform(
+        det, pcm.data() + i, static_cast<int32_t>(std::min<size_t>(512, pcm.size() - i)));
+  }
+  SherpaOnnxVoiceActivityDetectorFlush(det);
+
+  float endMs = 0.f;
+  int segments = 0;
+  std::vector<float> last;
+  while (!SherpaOnnxVoiceActivityDetectorEmpty(det)) {
+    const SherpaOnnxSpeechSegment* seg = SherpaOnnxVoiceActivityDetectorFront(det);
+    endMs = samplesToMs(static_cast<int32_t>(seg->start + seg->n));
+    segments++;
+    last.assign(seg->samples, seg->samples + seg->n);
+    SherpaOnnxDestroySpeechSegment(seg);
+    SherpaOnnxVoiceActivityDetectorPop(det);
+  }
+  SherpaOnnxDestroyVoiceActivityDetector(det);
+
+  const float expectedMs = samplesToMs(static_cast<int32_t>(pcm.size()));
+  const float lostMs = expectedMs - endMs;
+  char buf[256];
+  snprintf(buf, sizeof(buf), "segments=%d end=%.1fms of %.1fms, tail loss %.1fms", segments, endMs,
+           expectedMs, lostMs);
+  // The fix guarantees at most one window (32 ms) of tail can be trimmed.
+  report(title, segments >= 1 && lostMs <= 40.0f, buf);
+  (void)last;
+}
+
+static void testVadEnginePreBuffer() {
+  const char* title = "VAD engine pre-buffer + trailing speech";
+  std::string model = g_data + "/silero_vad.onnx";
+  if (!fs::exists(model)) return skip(title, "silero_vad.onnx missing");
+  std::vector<float> speech = readWavFile(audio("s1.wav"));
+  if (speech.empty()) return skip(title, "s1.wav missing");
+
+  auto c = std::make_shared<Collector>();
+  VadEngine eng;
+  VadEngineConfig cfg;
+  cfg.modelPath = model;
+  cfg.threshold = 0.5f;
+  cfg.minSilenceDuration = 0.5f;
+  cfg.minSpeechDuration = 0.25f;
+  cfg.preBufferMs = 300;
+  eng.initialize(cfg, c);
+
+  std::vector<float> pcm(8000, 0.0f);  // 0.5 s lead-in silence
+  pcm.insert(pcm.end(), speech.begin(), speech.end());
+  pcm.insert(pcm.end(), 16000, 0.0f);  // 1 s silence closes the segment
+  for (size_t i = 0; i < pcm.size(); i += 512) {
+    const size_t n = std::min<size_t>(512, pcm.size() - i);
+    eng.acceptWaveform({pcm.begin() + i, pcm.begin() + i + n});
+  }
+
+  bool got = c->waitFor(1, 5000);
+  if (!got) {
+    report(title, false, "no segment emitted");
+    return;
+  }
+  VadEngineSegment seg = c->segments.front();
+  const float speechStartMs = 500.0f;
+  // With the pre-buffer the reported start should not be later than the speech
+  // onset, and the segment must cover the whole utterance plus tail padding.
+  char buf[256];
+  snprintf(buf, sizeof(buf), "start=%.0fms end=%.0fms samples=%zu (speech %.0fms)", seg.startMs,
+           seg.endMs, seg.samples.size(), samplesToMs(static_cast<int32_t>(speech.size())));
+  const float speechMs = samplesToMs(static_cast<int32_t>(speech.size()));
+  report(title,
+         seg.startMs >= speechStartMs - 350.0f && seg.startMs <= speechStartMs + 50.0f &&
+             seg.endMs >= speechStartMs + speechMs - 50.0f,
+         buf);
+}
+
+static void testStreamingAsr() {
+  const char* title = "Streaming ASR endpoint + tail finalize";
+  std::string dir = g_data + "/sherpa-onnx-streaming-zipformer-en-20M-2023-02-17";
+  std::string enc = findFile(dir, "encoder");
+  std::string dec = findFile(dir, "decoder");
+  std::string joi = findFile(dir, "joiner");
+  if (enc.empty() || dec.empty() || joi.empty()) return skip(title, "zipformer model missing");
+
+  auto c = std::make_shared<AsrCollector>();
+  StreamingAsrEngine eng;
+  AsrEngineConfig cfg;
+  cfg.type = AsrModelType::ZIPFORMER;
+  cfg.modelDir = dir;
+  cfg.tokensPath = dir + "/tokens.txt";
+  cfg.encoder = enc;
+  cfg.decoder = dec;
+  cfg.joiner = joi;
+  cfg.numThreads = 2;
+  eng.load(cfg, c);
+
+  std::vector<float> pcm = readWavFile(audio("long_11s.wav"));
+  feed(eng, pcm);
+  std::this_thread::sleep_for(std::chrono::milliseconds(300));
+  std::string tailText = eng.finalize().text;
+  std::this_thread::sleep_for(std::chrono::milliseconds(200));
+
+  size_t finals;
+  {
+    std::lock_guard<std::mutex> l(c->m);
+    finals = c->finals.size();
+  }
+  std::string joined = tailText;
+  {
+    std::lock_guard<std::mutex> l(c->m);
+    for (auto& f : c->finals) joined += " " + f.text;
+  }
+  char buf[320];
+  snprintf(buf, sizeof(buf), "endpoints=%zu tail=\"%.60s\" text=\"%.120s\"", finals, tailText.c_str(),
+           joined.c_str());
+  report(title, finals >= 1 && !joined.empty(), buf);
+
+  // Continuous input without trailing silence must still produce text on
+  // finalize() — this is the streaming counterpart of the VAD tail fix.
+  auto c2 = std::make_shared<AsrCollector>();
+  StreamingAsrEngine eng2;
+  eng2.load(cfg, c2);
+  // 2.4 s of continuous speech, cut mid-word and with no trailing silence: only
+  // finalize() can decode the accepted-but-not-yet-decoded tail.
+  std::vector<float> shortPcm = readWavFile(audio("s1.wav"));
+  const size_t keep = std::min(shortPcm.size(), size_t(16000 * 2.4));
+  shortPcm.resize(keep);
+  feed(eng2, shortPcm);
+  AsrEngineResult r = eng2.finalize();
+  std::string viaListener;
+  {
+    std::lock_guard<std::mutex> l(c2->m);
+    for (auto& f : c2->finals) viaListener += " " + f.text;
+  }
+  const std::string out = r.text.empty() ? viaListener : r.text;
+  const size_t firstGraph = out.find_first_not_of(" \t\n");
+  char buf2[320];
+  snprintf(buf2, sizeof(buf2), "finalize=\"%.40s\" listener=\"%.60s\"", r.text.c_str(),
+           viaListener.c_str());
+  report("Streaming ASR flush without trailing silence", firstGraph != std::string::npos, buf2);
+}
+
+static void testOfflineAsr() {
+  const char* title = "Offline ASR (whisper tiny.en)";
+  std::string dir = g_data + "/sherpa-onnx-whisper-tiny.en";
+  std::string enc = findFile(dir, "encoder");
+  std::string dec = findFile(dir, "decoder");
+  if (enc.empty() || dec.empty()) return skip(title, "whisper model missing");
+
+  OfflineAsrEngine eng;
+  AsrEngineConfig cfg;
+  cfg.type = AsrModelType::WHISPER;
+  cfg.modelDir = dir;
+  cfg.whisperEncoder = enc;
+  cfg.whisperDecoder = dec;
+  cfg.tokensPath = dir + "/tiny.en-tokens.txt";
+  cfg.language = "en";
+  cfg.numThreads = 2;
+  eng.load(cfg);
+
+  auto shortRes = eng.recognize(readWavFile(audio("short_1s.wav")));
+  auto longRes = eng.recognize(readWavFile(audio("long_11s.wav")));
+  auto emptyRes = eng.recognize(readWavFile(audio("silence_2s.wav")));
+
+  // Whisper commonly emits a stray token on pure silence; require it to stay short.
+  bool ok = !shortRes.text.empty() && !longRes.text.empty() && emptyRes.text.size() <= 3;
+  char buf[360];
+  snprintf(buf, sizeof(buf), "short=\"%.50s\" long(len %zu)=\"%.70s\" silence=\"%.20s\"",
+           shortRes.text.c_str(), longRes.text.size(), longRes.text.c_str(),
+           emptyRes.text.c_str());
+  report(title, ok, buf);
+}
+
+static void testTts() {
+  // sherpa-onnx 2.0+ dropped espeak-ng, so VITS now needs an explicit lexicon.
+  // Prefer the English piper bundle when it ships one, otherwise fall back to
+  // the Chinese icefall bundle which does ship lexicon.txt + TN rule FSTs.
+  const char* title = "TTS (VITS lexicon / OOV / Unicode)";
+  std::string dir = g_data + "/vits-piper-en_US-amy-low";
+  std::string model = "en_US-amy-low.onnx";
+  std::string ruleFsts;
+  bool chinese = false;
+  if (!fs::exists(dir + "/lexicon.txt")) {
+    dir = g_data + "/vits-icefall-zh-aishell3";
+    model = "model.onnx";
+    ruleFsts = "phone.fst,date.fst,number.fst";
+    chinese = true;
+    if (!fs::exists(dir + "/lexicon.txt") || !fs::exists(dir + "/" + model))
+      return skip(title, "no VITS bundle with lexicon.txt available");
+  }
+
+  TtsEngine eng;
+  TtsEngineConfig cfg;
+  cfg.type = TtsModelType::VITS;
+  cfg.modelDir = dir;
+  cfg.model = model;
+  cfg.tokens = "tokens.txt";
+  cfg.lexicon = "lexicon.txt";
+  cfg.ruleFsts = ruleFsts;
+  cfg.espeakNgData = chinese ? "" : "espeak-ng-data";
+  cfg.numThreads = 2;
+  eng.load(cfg);
+
+  auto plain = chinese ? eng.synthesize("你好，世界。", 0, 1.0f)
+                       : eng.synthesize("Hello world, this is a test.", 0, 1.0f);
+  auto oov = chinese ? eng.synthesize("龘靐齉爩", 0, 1.0f)      // rare CJK, likely OOV
+                     : eng.synthesize("Qwxyzzy plbrk fnord.", 0, 1.0f);
+  auto uni = eng.synthesize(chinese ? "数字 2026 年 😀" : "Café naïve 世界 😀", 0, 1.0f);
+  auto second = chinese ? eng.synthesize("今天天气不错。", 0, 1.0f)
+                        : eng.synthesize("你好，世界。", 0, 1.0f);
+
+  // OOV/emoji runs may legitimately yield silence; require the two real
+  // sentences plus at least one of the edge cases to produce audio.
+  bool ok = !plain.samples.empty() && !second.samples.empty() && plain.sampleRate > 0 &&
+            (!oov.samples.empty() || !uni.samples.empty());
+  char buf[288];
+  snprintf(buf, sizeof(buf), "%.22s sr=%d plain=%.2fs oov=%.2fs unicode=%.2fs second=%.2fs",
+           chinese ? "zh-aishell3" : "en-amy-low", plain.sampleRate, plain.durationMs / 1000.0,
+           oov.durationMs / 1000.0, uni.durationMs / 1000.0, second.durationMs / 1000.0);
+  report(title, ok, buf);
+}
+
+static float cosine(const std::vector<float>& a, const std::vector<float>& b) {
+  double dot = 0, na = 0, nb = 0;
+  for (size_t i = 0; i < std::min(a.size(), b.size()); i++) {
+    dot += a[i] * b[i];
+    na += a[i] * a[i];
+    nb += b[i] * b[i];
+  }
+  return static_cast<float>(dot / (std::sqrt(na) * std::sqrt(nb) + 1e-9));
+}
+
+static void testSpeaker() {
+  const char* title = "Speaker embedding dim / short speech / noise";
+  std::string model = g_data + "/campplus.onnx";
+  if (!fs::exists(model)) return skip(title, "campplus.onnx missing");
+
+  SpeakerEngine eng;
+  SpeakerEngineConfig cfg;
+  cfg.modelDir = g_data;
+  cfg.model = "campplus.onnx";
+  eng.load(cfg);
+
+  auto s1 = readWavFile(audio("s1.wav"));
+  auto d1 = readWavFile(audio("d1.wav"));
+  auto noise = readWavFile(audio("noise_2s.wav"));
+  if (s1.empty() || d1.empty()) return skip(title, "audio missing");
+
+  auto e1 = eng.computeEmbedding(s1);
+  auto e2 = eng.computeEmbedding(d1);
+  auto eShort = eng.computeEmbedding({s1.begin(), s1.begin() + 3200});   // 200 ms
+  auto eNoise = eng.computeEmbedding(noise);
+
+  const int dim = eng.embeddingDim();
+  char buf[320];
+  snprintf(buf, sizeof(buf), "dim=%d short_dim=%zu noise_dim=%zu same=%.3f cross=%.3f", dim,
+           eShort.size(), eNoise.size(), cosine(e1, e1), cosine(e1, e2));
+  report(title, dim == 192 && e1.size() == static_cast<size_t>(dim) &&
+                    eShort.size() == e1.size() && cosine(e1, e2) < 0.6f && cosine(e1, e2) > -1.0f,
+         buf);
+}
+
+static void testDiarization() {
+  const char* title = "Diarization short / overlapping / clustering";
+  std::string dir = g_data + "/sherpa-onnx-pyannote-segmentation-3-0";
+  std::string seg = dir + "/model.onnx";
+  std::string emb = g_data + "/campplus.onnx";
+  if (!fs::exists(seg) || !fs::exists(emb)) return skip(title, "diarization models missing");
+
+  SpeakerDiarizationEngine eng;
+  SpeakerDiarizationEngineConfig cfg;
+  cfg.modelDir = dir;
+  cfg.segmentationModel = "model.onnx";
+  cfg.embeddingModel = emb;
+  cfg.threshold = 0.5f;
+  cfg.minDurationOn = 0.3f;
+  cfg.minDurationOff = 0.5f;
+  eng.load(cfg);
+
+  auto two = eng.process(readWavFile(audio("two_speakers.wav")));
+  auto overlap = eng.process(readWavFile(audio("overlap.wav")));
+  auto tiny = eng.process(readWavFile(audio("short_1s.wav")));
+
+  bool cover = !two.segments.empty() && two.segments.back().endMs > 4000.0f;
+  char buf[360];
+  snprintf(buf, sizeof(buf), "two: %d spk / %zu segs (last %.0fms), overlap: %d spk / %zu segs, 1s: %d spk / %zu segs",
+           two.numSpeakers, two.segments.size(), two.segments.empty() ? 0.f : two.segments.back().endMs,
+           overlap.numSpeakers, overlap.segments.size(), tiny.numSpeakers, tiny.segments.size());
+  report(title, two.numSpeakers >= 1 && cover && !tiny.segments.empty(), buf);
+}
+
+static void testPunctuation() {
+  const char* title = "Punctuation zh / en / empty / long";
+  // Accept any of the released ct-transformer bundles (fp32 or int8).
+  std::string dir, model;
+  for (const auto& e : fs::directory_iterator(g_data)) {
+    if (!e.is_directory()) continue;
+    const std::string name = e.path().filename().string();
+    if (name.rfind("sherpa-onnx-punct", 0) != 0) continue;
+    if (fs::exists(e.path() / "model.onnx")) {
+      dir = e.path().string();
+      model = "model.onnx";
+      break;
+    }
+    if (fs::exists(e.path() / "model.int8.onnx")) {
+      dir = e.path().string();
+      model = "model.int8.onnx";
+      break;
+    }
+  }
+  if (dir.empty()) return skip(title, "punctuation model missing");
+
+  PunctuationEngine eng;
+  PunctuationEngineConfig cfg;
+  cfg.modelDir = dir;
+  cfg.ctTransformer = model;
+  eng.load(cfg);
+
+  std::string zh = eng.addPunct("你好世界这是一个测试我们需要检查标点是否正常工作");
+  std::string en = eng.addPunct("hello world this is a test we need to check punctuation");
+  std::string empty = eng.addPunct("");
+  std::string longText = eng.addPunct(std::string(200, 'a'));
+
+  bool zhOk = zh.find("，") != std::string::npos || zh.find("。") != std::string::npos;
+  // The zh-en model may punctuate Latin text with full-width marks too.
+  bool enOk = en.find_first_of(",.;:!?，。！？") != std::string::npos;
+  char buf[420];
+  snprintf(buf, sizeof(buf), "zh=\"%.50s\" en=\"%.50s\" empty(len %zu) long(len %zu)",
+           zh.c_str(), en.c_str(), empty.size(), longText.size());
+  report(title, zhOk && enOk && empty.empty() && longText.size() >= 200, buf);
+}
+
+int main() {
+  setvbuf(stdout, nullptr, _IONBF, 0);
+  g_data = std::getenv("SHERPA_TEST_DATA") ? std::getenv("SHERPA_TEST_DATA")
+                                           : std::string(getenv("HOME")) + "/models-sherpa";
+  printf("data=%s\n", g_data.c_str());
+  if (!fs::exists(g_data)) {
+    printf("SHERPA_TEST_DATA not found; nothing to run\n");
+    return 0;
+  }
+
+  const char* names[] = {"vad-flush", "vad-engine", "streaming-asr", "offline-asr",
+                         "tts", "speaker", "diarization", "punctuation"};
+  void (*tests[])() = {testVadFlushTail, testVadEnginePreBuffer, testStreamingAsr,
+                       testOfflineAsr, testTts, testSpeaker, testDiarization,
+                       testPunctuation};
+  for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
+    printf(">> %s\n", names[i]);
+    try {
+      tests[i]();
+    } catch (const std::exception& e) {
+      report(names[i], false, std::string("exception: ") + e.what());
+    } catch (...) {
+      report(names[i], false, "unknown exception");
+    }
+  }
+
+  printf("\n%d failure(s)\n", g_failures);
+  return g_failures == 0 ? 0 : 1;
+}

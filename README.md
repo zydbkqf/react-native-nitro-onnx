@@ -258,7 +258,7 @@ zipvoice/
 
 sherpa-onnx 2.0 removed the bundled espeak-ng frontend, so the models that phonemize through a lexicon — Kokoro, Matcha and ZipVoice — can only pronounce words their `lexicon.txt` contains. **Check that the lexicon covers the language you intend to synthesize** — an incomplete lexicon does not fail loudly, it produces missing words or empty audio.
 
-VITS is the exception: in sherpa-onnx 2.0.1 `vits-lexicon` is registered and existence-checked, but the VITS model never reads it (`OfflineTtsVitsModel` takes only `model`, and text-to-token mapping comes from `tokens.txt`). Passing `lexicon.txt` for a VITS model is therefore harmless but has no effect; only `model.onnx` and `tokens.txt` are actually consulted.
+VITS is the exception: in sherpa-onnx 2.0.3 `vits-lexicon` is registered and existence-checked, but the VITS model never reads it (`OfflineTtsVitsModel` takes only `model`, and text-to-token mapping comes from `tokens.txt`). Passing `lexicon.txt` for a VITS model is therefore harmless but has no effect; only `model.onnx` and `tokens.txt` are actually consulted.
 
 Two failure modes are silent, which is why this needs checking up front:
 
@@ -408,7 +408,7 @@ Build requirements:
 The sherpa-onnx prebuilt tree (host static libraries, Android shared libraries,
 iOS xcframework, and C API headers) is **vendored and committed under
 `thirdparty/sherpa-onnx`** and ships with the package, so no download happens at
-install, configure, or build time. The vendored tree tracks **sherpa-onnx v2.0.1**
+install, configure, or build time. The vendored tree tracks **sherpa-onnx v2.0.3**
 (on Android it is paired with onnxruntime 1.28.2).
 
 Android ships two variants of `libsherpa-onnx-c-api.so` + `libonnxruntime.so`:
@@ -419,7 +419,7 @@ Android ships two variants of `libsherpa-onnx-c-api.so` + `libonnxruntime.so`:
 | `thirdparty/sherpa-onnx/android/qnn/arm64-v8a/` | onnxruntime with the Qualcomm QNN execution provider |
 
 To rebuild both from source, run `scripts/build-android-libs.sh`. It clones
-sherpa-onnx v2.0.1 and onnxruntime 1.28.2 into `build/` (gitignored), builds
+sherpa-onnx v2.0.3 and onnxruntime 1.28.2 into `build/` (gitignored), builds
 them for all four ABIs (`arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`) and installs
 the results back into `thirdparty/`. Set `ABIS` to build a subset, and set
 `QNN_ROOT` for the QNN variant (arm64-v8a only).
