@@ -5,6 +5,7 @@
 #pragma once
 
 #include <NitroModules/HybridObject.hpp>
+#include <HybridForcedAlignerSpec.hpp>
 #include <HybridKeywordSpotterSpec.hpp>
 #include <HybridOnnxSpeechSpec.hpp>
 #include <HybridLanguageIdSpec.hpp>
@@ -14,6 +15,7 @@
 #include <HybridSpeakerManagerSpec.hpp>
 #include <HybridSpeechEnhancementSpec.hpp>
 #include <HybridStreamingAsrSpec.hpp>
+#include <HybridStreamingDiarizationSpec.hpp>
 #include <HybridTtsSpec.hpp>
 #include <HybridVadSpec.hpp>
 
@@ -35,6 +37,8 @@ class NitroOnnxSpeech : public HybridOnnxSpeechSpec {
   std::shared_ptr<HybridTtsSpec> createTts() override;
   std::shared_ptr<HybridSpeakerManagerSpec> createSpeakerManager() override;
   std::shared_ptr<HybridSpeakerDiarizationSpec> createSpeakerDiarization() override;
+  std::shared_ptr<HybridStreamingDiarizationSpec> createStreamingDiarization() override;
+  std::shared_ptr<HybridForcedAlignerSpec> createForcedAligner() override;
   std::shared_ptr<HybridLanguageIdSpec> createLanguageId() override;
   std::shared_ptr<HybridSpeechEnhancementSpec> createSpeechEnhancement() override;
   std::shared_ptr<HybridKeywordSpotterSpec> createKeywordSpotter() override;

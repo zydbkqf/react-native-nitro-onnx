@@ -9,6 +9,9 @@
 #include <NitroModules/ArrayBuffer.hpp>
 #include <NitroModules/Promise.hpp>
 
+#include <chrono>
+#include <thread>
+
 namespace margelo::nitro::onnx::speech {
 
 namespace {
@@ -72,6 +75,26 @@ std::shared_ptr<Promise<void>> Vad::process(const std::shared_ptr<ArrayBuffer>& 
 std::shared_ptr<Promise<std::vector<VadSegment>>> Vad::pullSegments() {
   return Promise<std::vector<VadSegment>>::async([self = shared_cast<Vad>()]() {
     return toVadSegments(self->engine_.pullSegments());
+  });
+}
+
+std::shared_ptr<Promise<std::vector<VadSegment>>> Vad::flush() {
+  return Promise<std::vector<VadSegment>>::async([self = shared_cast<Vad>()]() {
+    self->engine_.flush();
+    // Flush is asynchronous by nature (the processor thread owns the detector);
+    // wait until the tail segment actually arrives so the JS caller gets it in
+    // the resolved value instead of a later pullSegments().
+    std::vector<VadSegment> out;
+    for (int32_t i = 0; i < 50; ++i) {
+      auto segments = self->engine_.pullSegments();
+      if (!segments.empty()) {
+        auto converted = toVadSegments(std::move(segments));
+        out.insert(out.end(), converted.begin(), converted.end());
+        break;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    return out;
   });
 }
 

@@ -31,6 +31,14 @@ export type {
   DiarizationSegment,
   DiarizationResult,
   SpeakerDiarization,
+  StreamingDiarizationConfig,
+  StreamingDiarizationSegment,
+  StreamingDiarization,
+  ForcedAlignerConfig,
+  ForcedAlignmentInterval,
+  ForcedAlignmentTier,
+  ForcedAlignmentResult,
+  ForcedAligner,
   LanguageIdConfig,
   LanguageIdResult,
   LanguageId,
@@ -50,8 +58,8 @@ export type {
  * Get the shared OnnxSpeech Nitro module instance.
  * Heavy AI models are loaded on demand and cached as singletons behind
  * the individual hybrid objects (Vad, Asr, Tts, SpeakerManager,
- * SpeakerDiarization, LanguageId, SpeechEnhancement, KeywordSpotter,
- * Punctuation).
+ * SpeakerDiarization, StreamingDiarization, ForcedAligner, LanguageId,
+ * SpeechEnhancement, KeywordSpotter, Punctuation).
  */
 export function getOnnxSpeech(): OnnxSpeech {
   return NitroModules.createHybridObject<OnnxSpeech>("NitroOnnxSpeech");

@@ -21,6 +21,8 @@ namespace margelo::nitro::onnx::speech {
       prototype.registerHybridMethod("createTts", &HybridOnnxSpeechSpec::createTts);
       prototype.registerHybridMethod("createSpeakerManager", &HybridOnnxSpeechSpec::createSpeakerManager);
       prototype.registerHybridMethod("createSpeakerDiarization", &HybridOnnxSpeechSpec::createSpeakerDiarization);
+      prototype.registerHybridMethod("createStreamingDiarization", &HybridOnnxSpeechSpec::createStreamingDiarization);
+      prototype.registerHybridMethod("createForcedAligner", &HybridOnnxSpeechSpec::createForcedAligner);
       prototype.registerHybridMethod("createLanguageId", &HybridOnnxSpeechSpec::createLanguageId);
       prototype.registerHybridMethod("createSpeechEnhancement", &HybridOnnxSpeechSpec::createSpeechEnhancement);
       prototype.registerHybridMethod("createKeywordSpotter", &HybridOnnxSpeechSpec::createKeywordSpotter);

@@ -80,6 +80,19 @@ std::vector<VadEngineSegment> VadEngine::pullSegments() {
   return result;
 }
 
+void VadEngine::flush() {
+  if (!initialized_.load() || stop_.load()) {
+    return;
+  }
+  flushRequested_ = true;
+  {
+    std::lock_guard<std::mutex> lock(inputMutex_);
+    // Empty chunk = sentinel that only wakes the processor thread.
+    inputQueue_.emplace();
+  }
+  inputCv_.notify_one();
+}
+
 void VadEngine::reset() {
   {
     std::lock_guard<std::mutex> lock(inputMutex_);
@@ -138,13 +151,24 @@ void VadEngine::processLoop() {
       inputQueue_.pop();
     }
 
+    // An empty chunk is our flush sentinel: it carries no audio, but it wakes
+    // the processor so the in-flight turn (including the tail that does not
+    // fill a full window) is emitted instead of being dropped.
+    bool flushed = false;
     if (chunk.empty()) {
-      continue;
+      if (!flushRequested_.exchange(false)) {
+        continue;
+      }
+      flushed = true;
+      SherpaOnnxVoiceActivityDetectorFlush(vad_);
     }
 
-    // Update the sliding pre-buffer with the newest chunk. This is the key
-    // mechanism that preserves leading audio for onSpeechStart/onSpeechEnd.
-    {
+    std::shared_ptr<VadListener> listener = listener_.lock();
+
+    if (!flushed) {
+      // Update the sliding pre-buffer with the newest chunk. This is the key
+      // mechanism that preserves leading audio for onSpeechStart/onSpeechEnd.
+      {
       std::lock_guard<std::mutex> lock(preBufferMutex_);
       preBuffer_.insert(preBuffer_.end(), chunk.begin(), chunk.end());
       while (preBuffer_.size() > preBufferCapacity_) {
@@ -157,7 +181,6 @@ void VadEngine::processLoop() {
     streamMs_ += samplesToMs(static_cast<int32_t>(chunk.size()));
 
     const bool speechDetected = SherpaOnnxVoiceActivityDetectorDetected(vad_) != 0;
-    std::shared_ptr<VadListener> listener = listener_.lock();
 
     if (speechDetected && !inSpeech_) {
       // Transition to speech: the sliding pre-buffer already contains the
@@ -188,6 +211,7 @@ void VadEngine::processLoop() {
       // already contains the triggering chunk, so we skip it here.)
       currentSpeechSamples_.insert(currentSpeechSamples_.end(), chunk.begin(), chunk.end());
     }
+    }  // if (!flushed)
 
     // Drain completed segments from sherpa-onnx. The segment returned by Front
     // does not include our pre-buffer, so we emit the accumulated buffer

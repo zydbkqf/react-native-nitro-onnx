@@ -3,6 +3,7 @@
 // ------------------------------------------------------------------------------
 #include "NitroOnnxSpeech.hpp"
 
+#include "ForcedAligner.hpp"
 #include "KeywordSpotter.hpp"
 #include "LanguageId.hpp"
 #include "OfflineAsr.hpp"
@@ -12,6 +13,7 @@
 #include "SpeakerManager.hpp"
 #include "SpeechEnhancement.hpp"
 #include "StreamingAsr.hpp"
+#include "StreamingDiarization.hpp"
 #include "Tts.hpp"
 #include "Vad.hpp"
 #include "Version.hpp"
@@ -53,6 +55,14 @@ std::shared_ptr<HybridSpeakerManagerSpec> NitroOnnxSpeech::createSpeakerManager(
 
 std::shared_ptr<HybridSpeakerDiarizationSpec> NitroOnnxSpeech::createSpeakerDiarization() {
   return std::make_shared<SpeakerDiarization>();
+}
+
+std::shared_ptr<HybridStreamingDiarizationSpec> NitroOnnxSpeech::createStreamingDiarization() {
+  return std::make_shared<StreamingDiarization>();
+}
+
+std::shared_ptr<HybridForcedAlignerSpec> NitroOnnxSpeech::createForcedAligner() {
+  return std::make_shared<ForcedAligner>();
 }
 
 std::shared_ptr<HybridLanguageIdSpec> NitroOnnxSpeech::createLanguageId() {

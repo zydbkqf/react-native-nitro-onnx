@@ -363,6 +363,37 @@ diarization/
   embedding.onnx       # speaker embedding extractor (e.g. speech_eres2net / campplus)
 ```
 
+### Streaming diarization (model files)
+
+```
+streaming-diarization/
+  campplus.onnx        # speaker embedding extractor (any SpeakerManager-compatible model)
+  silero_vad.onnx      # optional; the bundled VAD is used when omitted
+```
+
+`sherpa-onnx` only ships offline diarization, so `createStreamingDiarization()` builds
+the streaming variant from the pieces that are available: VAD cuts the turns as audio
+arrives, every finished turn is embedded and assigned to an existing speaker (cosine
+similarity against running centroids, `threshold`, default 0.7) or starts a new one.
+Turns are therefore VAD cuts rather than pyannote segmentation cuts, and ids are
+assigned greedily in order of appearance — use the offline `createSpeakerDiarization()`
+when the whole recording is available and accuracy matters more than latency.
+
+### Forced alignment (MFA model files)
+
+```
+english-mfa-v3.1.0/
+  meta.json       # feature chain + silence/OOV parameters
+  final.alimdl    # kaldi alignment model (TransitionModel + AmDiagGmm)
+  tree            # context dependency tree
+  lda.mat         # only for splice+LDA chains
+  lexicon.txt     # pronunciation dictionary (one pronunciation per line)
+```
+
+Alignment models come from the `fa-models` release of sherpa-onnx (MFA-trained GMM
+models, e.g. `english-mfa-v2.2.1`, `zh-aishell3-pinyin`). The lexicon decides
+phonemization exactly like VITS after sherpa-onnx 2.0, so it has to match the model.
+
 The diarization `embedding.onnx` is the same class of model as the `SpeakerManager` embedding model above (e.g. `3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx`). The two stages use it differently: diarization extracts embeddings for every speech segment to cluster them into speakers, while `SpeakerManager` extracts embeddings for enrollment / search. You can share one ONNX file between both if you want.
 
 ### Spoken language identification (model files)
@@ -613,6 +644,47 @@ vad.onSpeechEnd = (segment) => {
 
 // Feed microphone chunks.
 await vad.process(microphoneChunk);
+
+// When the stream ends, flush so the last turn — including audio that does not
+// fill a whole VAD window — is emitted instead of being dropped.
+const tail = await vad.flush(); // VadSegment[]
+```
+
+### Streaming diarization example
+
+```typescript
+const diarization = speech.createStreamingDiarization();
+await diarization.load({
+  modelDir: modelsDir,
+  embeddingModel: "campplus.onnx",
+  threshold: 0.7, // cosine similarity needed to join an existing speaker
+});
+
+for (const chunk of micChunks) {
+  // Only turns completed by this chunk are returned.
+  for (const turn of await diarization.acceptWaveform(chunk)) {
+    console.log(`speaker ${turn.speaker}: ${turn.startMs}-${turn.endMs} ms`);
+  }
+}
+// Flush the final turn at the end of the stream.
+for (const turn of await diarization.flush()) {
+  console.log(`speaker ${turn.speaker}: ${turn.startMs}-${turn.endMs} ms`);
+}
+```
+
+### Forced alignment example
+
+```typescript
+const aligner = speech.createForcedAligner();
+await aligner.load({ modelDir: mfaDir, lexicon: "lexicon.txt" });
+
+const result = await aligner.align(pcm, "the quick brown fox jumps over the lazy dog");
+
+const words = result.tiers.find((t) => t.name === "words");
+for (const w of words?.intervals ?? []) {
+  if (w.text) console.log(`${w.text}: ${w.startSec.toFixed(2)}-${w.endSec.toFixed(2)} s`);
+}
+// result.textgrid is a Praat TextGrid document you can save as .TextGrid.
 ```
 
 ### TTS example

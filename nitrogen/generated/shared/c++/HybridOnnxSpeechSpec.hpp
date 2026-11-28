@@ -25,6 +25,10 @@ namespace margelo::nitro::onnx::speech { class HybridTtsSpec; }
 namespace margelo::nitro::onnx::speech { class HybridSpeakerManagerSpec; }
 // Forward declaration of `HybridSpeakerDiarizationSpec` to properly resolve imports.
 namespace margelo::nitro::onnx::speech { class HybridSpeakerDiarizationSpec; }
+// Forward declaration of `HybridStreamingDiarizationSpec` to properly resolve imports.
+namespace margelo::nitro::onnx::speech { class HybridStreamingDiarizationSpec; }
+// Forward declaration of `HybridForcedAlignerSpec` to properly resolve imports.
+namespace margelo::nitro::onnx::speech { class HybridForcedAlignerSpec; }
 // Forward declaration of `HybridLanguageIdSpec` to properly resolve imports.
 namespace margelo::nitro::onnx::speech { class HybridLanguageIdSpec; }
 // Forward declaration of `HybridSpeechEnhancementSpec` to properly resolve imports.
@@ -42,6 +46,8 @@ namespace margelo::nitro::onnx::speech { class HybridPunctuationSpec; }
 #include "HybridTtsSpec.hpp"
 #include "HybridSpeakerManagerSpec.hpp"
 #include "HybridSpeakerDiarizationSpec.hpp"
+#include "HybridStreamingDiarizationSpec.hpp"
+#include "HybridForcedAlignerSpec.hpp"
 #include "HybridLanguageIdSpec.hpp"
 #include "HybridSpeechEnhancementSpec.hpp"
 #include "HybridKeywordSpotterSpec.hpp"
@@ -84,6 +90,8 @@ namespace margelo::nitro::onnx::speech {
       virtual std::shared_ptr<HybridTtsSpec> createTts() = 0;
       virtual std::shared_ptr<HybridSpeakerManagerSpec> createSpeakerManager() = 0;
       virtual std::shared_ptr<HybridSpeakerDiarizationSpec> createSpeakerDiarization() = 0;
+      virtual std::shared_ptr<HybridStreamingDiarizationSpec> createStreamingDiarization() = 0;
+      virtual std::shared_ptr<HybridForcedAlignerSpec> createForcedAligner() = 0;
       virtual std::shared_ptr<HybridLanguageIdSpec> createLanguageId() = 0;
       virtual std::shared_ptr<HybridSpeechEnhancementSpec> createSpeechEnhancement() = 0;
       virtual std::shared_ptr<HybridKeywordSpotterSpec> createKeywordSpotter() = 0;

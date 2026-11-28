@@ -33,6 +33,8 @@ if(BUILD_ONNX_SPEECH_TESTS)
     ../cpp/TtsEngine.cpp
     ../cpp/SpeakerEngine.cpp
     ../cpp/SpeakerDiarizationEngine.cpp
+    ../cpp/StreamingDiarizationEngine.cpp
+    ../cpp/ForcedAlignerEngine.cpp
     ../cpp/PunctuationEngine.cpp
     ../cpp/AudioUtils.cpp
     ../cpp/AudioFileReader.cpp

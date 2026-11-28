@@ -67,6 +67,7 @@ namespace margelo::nitro::onnx::speech {
       virtual bool isInitialized() = 0;
       virtual std::shared_ptr<Promise<void>> process(const std::shared_ptr<ArrayBuffer>& samples) = 0;
       virtual std::shared_ptr<Promise<std::vector<VadSegment>>> pullSegments() = 0;
+      virtual std::shared_ptr<Promise<std::vector<VadSegment>>> flush() = 0;
       virtual std::shared_ptr<Promise<void>> reset() = 0;
 
     protected:

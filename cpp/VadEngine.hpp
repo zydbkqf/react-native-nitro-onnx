@@ -81,6 +81,13 @@ class VadEngine final {
   /** Return any buffered segments without waiting for speech end. */
   std::vector<VadEngineSegment> pullSegments();
 
+  /**
+   * Flush the in-flight turn: sherpa-onnx is told the stream ended, so the
+   * trailing audio that does not fill a whole VAD window is emitted too.
+   * Asynchronous; pull the result via pullSegments().
+   */
+  void flush();
+
   /** Reset VAD state and pre-buffer. */
   void reset();
 
@@ -97,6 +104,7 @@ class VadEngine final {
   std::atomic<bool> initialized_{false};
   std::atomic<bool> stop_{false};
   std::atomic<bool> resetRequested_{false};
+  std::atomic<bool> flushRequested_{false};
 
   // Input queue.
   std::mutex inputMutex_;

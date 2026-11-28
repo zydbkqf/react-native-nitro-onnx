@@ -7,10 +7,12 @@
 // a report on a vendor upgrade.
 // ------------------------------------------------------------------------------
 #include "AsrEngine.hpp"
+#include "ForcedAlignerEngine.hpp"
 #include "AudioFileReader.hpp"
 #include "PunctuationEngine.hpp"
 #include "SpeakerDiarizationEngine.hpp"
 #include "SpeakerEngine.hpp"
+#include "StreamingDiarizationEngine.hpp"
 #include "TtsEngine.hpp"
 #include "VadEngine.hpp"
 
@@ -457,6 +459,155 @@ static void testPunctuation() {
   report(title, zhOk && enOk && empty.empty() && longText.size() >= 200, buf);
 }
 
+
+// ------------------------------------------------------------------------------
+// New in 2.0.3: engine-level VAD flush, forced alignment, streaming diarization
+// ------------------------------------------------------------------------------
+
+static void testVadEngineFlush() {
+  const char* title = "VAD engine flush emits the sub-window tail";
+  const std::string model = g_data + "/silero_vad.onnx";
+  if (!fs::exists(model)) return skip(title, "silero_vad.onnx missing");
+
+  struct Collector : VadListener {
+    std::mutex m;
+    std::vector<VadEngineSegment> ends;
+    void onSpeechStart(const VadEngineSegment&) override {}
+    void onSpeechEnd(const VadEngineSegment& s) override {
+      std::lock_guard<std::mutex> l(m);
+      ends.push_back(s);
+    }
+    void onError(const std::string&) override {}
+  };
+
+  auto c = std::make_shared<Collector>();
+  VadEngine eng;
+  VadEngineConfig cfg;
+  cfg.modelPath = model;
+  cfg.minSilenceDuration = 0.5f;
+  cfg.minSpeechDuration = 0.25f;
+  cfg.preBufferMs = 300;
+  eng.initialize(cfg, c);
+
+  std::vector<float> silence(3200, 0.0f);  // 0.2 s
+  std::vector<float> speech = readWavFile(audio("s1.wav"));
+  speech.resize(std::min<size_t>(speech.size(), 11200));  // 0.7 s, mid-word cut
+  std::vector<float> tail(320, 0.01f);                    // 20 ms, under one VAD window
+
+  std::vector<float> all;
+  all.insert(all.end(), silence.begin(), silence.end());
+  all.insert(all.end(), speech.begin(), speech.end());
+  all.insert(all.end(), tail.begin(), tail.end());
+
+  for (size_t i = 0; i < all.size(); i += 512) {
+    const size_t n = std::min<size_t>(512, all.size() - i);
+    eng.acceptWaveform(std::vector<float>(all.begin() + i, all.begin() + i + n));
+  }
+  std::this_thread::sleep_for(std::chrono::milliseconds(200));
+  eng.flush();
+
+  std::vector<VadEngineSegment> segs;
+  for (int i = 0; i < 20 && segs.empty(); ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    segs = eng.pullSegments();
+  }
+  for (auto& s : eng.pullSegments()) segs.push_back(s);
+
+  const float expectedMs = static_cast<float>(all.size()) * 1000.0f / 16000.0f;
+  const float endMs = segs.empty() ? 0.0f : segs.back().endMs;
+  char buf[200];
+  snprintf(buf, sizeof(buf), "segments=%zu end=%.1fms of %.1fms, tail loss %.1fms", segs.size(),
+           endMs, expectedMs, expectedMs - endMs);
+  report(title, !segs.empty() && expectedMs - endMs <= 40.0f, buf);
+}
+
+static void testForcedAlignment() {
+  const char* title = "Forced alignment word timestamps (MFA english)";
+  std::string dir = g_data + "/english-mfa-v2.2.1";
+  if (!fs::exists(dir)) dir = g_data + "/english-mfa-v3.1.0";
+  if (!fs::exists(dir) || !fs::exists(dir + "/lexicon.txt"))
+    return skip(title, "MFA alignment model / lexicon missing");
+  const std::string wav = audio("align.wav");
+  if (!fs::exists(wav)) return skip(title, "align.wav missing");
+
+  ForcedAlignerEngine eng;
+  ForcedAlignerEngineConfig cfg;
+  cfg.modelDir = dir;
+  cfg.lexicon = "lexicon.txt";
+  eng.load(cfg);
+
+  const std::string text = "the quick brown fox jumps over the lazy dog";
+  auto res = eng.alignFile(wav, text);
+
+  const ForcedAlignmentTierNative* words = nullptr;
+  const ForcedAlignmentTierNative* phones = nullptr;
+  for (const auto& t : res.tiers) {
+    if (t.name == "words") words = &t;
+    if (t.name == "phones") phones = &t;
+  }
+
+  float quickStart = -1.0f, foxStart = -1.0f, dogEnd = -1.0f;
+  int wordCount = 0;
+  if (words != nullptr) {
+    for (const auto& iv : words->intervals) {
+      if (iv.text.empty()) continue;
+      ++wordCount;
+      if (iv.text == "quick") quickStart = iv.start;
+      if (iv.text == "fox") foxStart = iv.start;
+      if (iv.text == "dog") dogEnd = iv.end;
+    }
+  }
+
+  bool ok = words != nullptr && phones != nullptr && wordCount >= 8 && quickStart >= 0 &&
+            foxStart > quickStart && dogEnd > 0 && res.duration > 0 && !res.textgrid.empty();
+  char buf[260];
+  snprintf(buf, sizeof(buf),
+           "dur=%.2fs words=%d quick=%.2fs fox=%.2fs dogEnd=%.2fs phones=%d textgrid=%zuB",
+           res.duration, wordCount, quickStart, foxStart, dogEnd,
+           phones != nullptr ? static_cast<int>(phones->intervals.size()) : -1,
+           res.textgrid.size());
+  report(title, ok, buf);
+}
+
+static void testStreamingDiarization() {
+  const char* title = "Streaming diarization turns + speaker ids";
+  const std::string embedding = g_data + "/campplus.onnx";
+  const std::string vadModel = g_data + "/silero_vad.onnx";
+  if (!fs::exists(embedding) || !fs::exists(vadModel))
+    return skip(title, "campplus.onnx / silero_vad.onnx missing");
+  const std::string wav = audio("two_speakers.wav");
+  if (!fs::exists(wav)) return skip(title, "two_speakers.wav missing");
+
+  StreamingDiarizationEngine eng;
+  StreamingDiarizationEngineConfig cfg;
+  cfg.modelDir = g_data;
+  cfg.embeddingModel = "campplus.onnx";
+  cfg.vadModel = vadModel;  // absolute path: joined() keeps it as-is
+  cfg.threshold = 0.7f;
+  cfg.minSegmentDuration = 0.3f;
+  eng.load(cfg);
+
+  std::vector<float> pcm = readWavFile(wav);
+  std::vector<StreamingDiarizationSegmentNative> turns;
+  for (size_t i = 0; i < pcm.size(); i += 1600) {  // 100 ms chunks
+    const size_t n = std::min<size_t>(1600, pcm.size() - i);
+    auto batch = eng.accept(std::vector<float>(pcm.begin() + i, pcm.begin() + i + n));
+    turns.insert(turns.end(), batch.begin(), batch.end());
+  }
+  auto tail = eng.flush();
+  turns.insert(turns.end(), tail.begin(), tail.end());
+
+  int32_t speakers = eng.speakerCount();
+  bool ordered = true;
+  for (size_t i = 1; i < turns.size(); ++i) {
+    if (turns[i].startMs < turns[i - 1].startMs) ordered = false;
+  }
+  char buf[220];
+  snprintf(buf, sizeof(buf), "turns=%zu speakers=%d last=%.0fms ordered=%d", turns.size(),
+           speakers, turns.empty() ? 0.0f : turns.back().endMs, ordered ? 1 : 0);
+  report(title, turns.size() >= 2 && speakers >= 2 && ordered, buf);
+}
+
 int main() {
   setvbuf(stdout, nullptr, _IONBF, 0);
   g_data = std::getenv("SHERPA_TEST_DATA") ? std::getenv("SHERPA_TEST_DATA")
@@ -467,10 +618,12 @@ int main() {
     return 0;
   }
 
-  const char* names[] = {"vad-flush", "vad-engine", "streaming-asr", "offline-asr",
-                         "tts", "speaker", "diarization", "punctuation"};
-  void (*tests[])() = {testVadFlushTail, testVadEnginePreBuffer, testStreamingAsr,
-                       testOfflineAsr, testTts, testSpeaker, testDiarization,
+  const char* names[] = {"vad-flush", "vad-engine", "vad-engine-flush", "streaming-asr",
+                         "offline-asr", "tts", "speaker", "diarization",
+                         "streaming-diarization", "forced-alignment", "punctuation"};
+  void (*tests[])() = {testVadFlushTail, testVadEnginePreBuffer, testVadEngineFlush,
+                       testStreamingAsr, testOfflineAsr, testTts, testSpeaker,
+                       testDiarization, testStreamingDiarization, testForcedAlignment,
                        testPunctuation};
   for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
     printf(">> %s\n", names[i]);

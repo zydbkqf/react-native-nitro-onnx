@@ -84,6 +84,11 @@ export interface Vad extends HybridObject<SpeechPlatforms> {
   process(samples: ArrayBuffer): Promise<void>;
   /** Pull any buffered speech segment(s) without waiting for speech end. */
   pullSegments(): Promise<VadSegment[]>;
+  /**
+   * Flush the in-flight speech turn so its tail — including the audio that does
+   * not fill a full VAD window — is emitted instead of being dropped.
+   */
+  flush(): Promise<VadSegment[]>;
   /** Reset internal state and buffers. */
   reset(): Promise<void>;
 }
@@ -574,6 +579,132 @@ export interface SpeakerDiarization extends HybridObject<SpeechPlatforms> {
 }
 
 // ------------------------------------------------------------------------------
+// Streaming speaker diarization
+// ------------------------------------------------------------------------------
+
+export interface StreamingDiarizationConfig {
+  /** Directory containing the embedding model (and the VAD model when given). */
+  modelDir: string;
+  /** Speaker embedding model file name, e.g. "campplus.onnx". */
+  embeddingModel: string;
+  /**
+   * Optional Silero VAD model file name (relative to `modelDir`) or absolute
+   * path. Omitted: the bundled silero_vad.onnx is used.
+   */
+  vadModel?: string;
+  /**
+   * Cosine similarity a turn must reach to join an existing speaker.
+   * Lower assigns fewer speakers (more merging); default 0.7.
+   */
+  threshold?: number;
+  /** Silence in seconds that ends a turn. Default: 0.5. */
+  minSilenceDuration?: number;
+  /** Minimum speech in seconds to open a turn. Default: 0.25. */
+  minSpeechDuration?: number;
+  /** Turns shorter than this (seconds) are dropped. Default: 0.3. */
+  minSegmentDuration?: number;
+  numThreads?: number;
+  debug?: boolean;
+}
+
+export interface StreamingDiarizationSegment {
+  /** Turn start offset in milliseconds from the beginning of the stream. */
+  startMs: number;
+  /** Turn end offset in milliseconds. */
+  endMs: number;
+  /** Speaker id (0-based, assigned in order of appearance); -1 if unknown. */
+  speaker: number;
+}
+
+/**
+ * Streaming speaker diarization hybrid object.
+ *
+ * Turns are cut by VAD and labelled by incremental embedding clustering, so
+ * this runs with bounded latency instead of waiting for the whole recording.
+ * Use `SpeakerDiarization` for the more accurate offline pipeline.
+ */
+export interface StreamingDiarization extends HybridObject<SpeechPlatforms> {
+  load(config: StreamingDiarizationConfig): Promise<void>;
+  isLoaded(): boolean;
+  /** Required input sample rate in Hz (always 16000). */
+  getSampleRate(): number;
+  /** Feed 16 kHz mono f32 PCM; resolves with the turns completed by this chunk. */
+  acceptWaveform(samples: ArrayBuffer): Promise<StreamingDiarizationSegment[]>;
+  /** Flush the last (possibly sub-window) turn and return it. */
+  flush(): Promise<StreamingDiarizationSegment[]>;
+  /** Number of speakers discovered so far. */
+  getSpeakerCount(): number;
+  /** Drop buffered audio and speakers, keeping the loaded models. */
+  reset(): Promise<void>;
+  unload(): Promise<void>;
+}
+
+// ------------------------------------------------------------------------------
+// Forced alignment
+// ------------------------------------------------------------------------------
+
+export interface ForcedAlignerConfig {
+  /**
+   * Directory of the alignment model bundle: meta.json, final.alimdl, tree and
+   * (for splice+LDA chains) lda.mat.
+   */
+  modelDir: string;
+  /** Pronunciation lexicon file name (relative to modelDir) or absolute path. */
+  lexicon: string;
+  /** Decoding beam; 0 keeps the sherpa-onnx default (10). */
+  beam?: number;
+  /** Retry beam used when the first pass fails; 0 keeps the default (40). */
+  retryBeam?: number;
+  /** Transition-probability scale; 0 keeps the default (1). */
+  transitionScale?: number;
+  /** Self-loop scale; 0 keeps the default (0.1). */
+  selfLoopScale?: number;
+  /** Acoustic likelihood scale; 0 keeps the default (0.1). */
+  acousticScale?: number;
+  debug?: boolean;
+}
+
+export interface ForcedAlignmentInterval {
+  /** Start time in seconds. */
+  startSec: number;
+  /** End time in seconds. */
+  endSec: number;
+  /** Word (words tier) or phone symbol (phones tier); empty across silence gaps. */
+  text: string;
+}
+
+export interface ForcedAlignmentTier {
+  /** "phones" or "words". */
+  name: string;
+  intervals: ForcedAlignmentInterval[];
+}
+
+export interface ForcedAlignmentResult {
+  /** Duration of the aligned audio in seconds. */
+  durationSec: number;
+  /** The whole alignment as a Praat TextGrid document. */
+  textgrid: string;
+  /** Tiers in order: phones, then words. Empty when nothing could be aligned. */
+  tiers: ForcedAlignmentTier[];
+}
+
+/**
+ * Word-level forced alignment (audio + transcript -> timestamps).
+ * Backed by sherpa-onnx MFA GMM models.
+ */
+export interface ForcedAligner extends HybridObject<SpeechPlatforms> {
+  load(config: ForcedAlignerConfig): Promise<void>;
+  isLoaded(): boolean;
+  /** Required input sample rate in Hz (always 16000). */
+  getSampleRate(): number;
+  /** Align 16 kHz mono f32 PCM against `text` (space-separated words). */
+  align(samples: ArrayBuffer, text: string): Promise<ForcedAlignmentResult>;
+  /** Align a WAV / raw PCM file against `text`. */
+  alignFile(path: string, text: string): Promise<ForcedAlignmentResult>;
+  unload(): Promise<void>;
+}
+
+// ------------------------------------------------------------------------------
 // Spoken language identification
 // ------------------------------------------------------------------------------
 
@@ -810,6 +941,10 @@ export interface OnnxSpeech extends HybridObject<SpeechPlatforms> {
   createSpeakerManager(): SpeakerManager;
   /** Create an offline speaker diarization instance. */
   createSpeakerDiarization(): SpeakerDiarization;
+  /** Create a streaming speaker diarization instance. */
+  createStreamingDiarization(): StreamingDiarization;
+  /** Create a forced aligner (word-level timestamps) instance. */
+  createForcedAligner(): ForcedAligner;
   /** Create a spoken language identification instance. */
   createLanguageId(): LanguageId;
   /** Create a speech enhancement (denoising) instance. */
