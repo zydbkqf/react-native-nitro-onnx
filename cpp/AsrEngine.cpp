@@ -3,6 +3,8 @@
 // ------------------------------------------------------------------------------
 #include "AsrEngine.hpp"
 
+#include "ModelPaths.hpp"
+
 #include "AudioFileReader.hpp"
 #include "ProviderSupport.hpp"
 #include "sherpa-onnx/c-api/c-api.h"
@@ -310,11 +312,14 @@ void OfflineAsrEngine::load(const AsrEngineConfig& config) {
     QnnFields qnn = makeQnnFields(config_);
     applyQnnFields(&c.model_config, qnn);
 
-    std::string hotwordsFile = joinPath(config_.modelDir, config_.hotwordsFile);
+    // Optional: an unset name must stay empty (joinPath(dir, "") would hand
+    // sherpa a real-but-bogus path); the guard below then leaves hotwords_file
+    // nullptr, which is the only "unset" the C config understands.
+    std::string hotwordsFile = optionalModelPath(config_.modelDir, config_.hotwordsFile);
     // SherpaOnnxOfflineRecognizerConfig has no hotwords_buf — only hotwords_file.
     // Config-level hotwordsBuf is applied at stream creation instead.
     if (!config_.hotwordsFile.empty()) {
-      c.hotwords_file = hotwordsFile.c_str();
+      c.hotwords_file = cPathOrNull(hotwordsFile);
     }
     c.hotwords_score = config_.hotwordsScore;
 
@@ -543,12 +548,13 @@ void StreamingAsrEngine::load(
     QnnFields qnn = makeQnnFields(config_);
     applyQnnFields(&c.model_config, qnn);
 
-    std::string hotwordsFile = joinPath(config_.modelDir, config_.hotwordsFile);
+    // Optional path, same rule as the offline config above: empty stays empty.
+    std::string hotwordsFile = optionalModelPath(config_.modelDir, config_.hotwordsFile);
     if (!config_.hotwordsBuf.empty()) {
       c.hotwords_buf = config_.hotwordsBuf.c_str();
       c.hotwords_buf_size = static_cast<int32_t>(config_.hotwordsBuf.size());
     } else if (!config_.hotwordsFile.empty()) {
-      c.hotwords_file = hotwordsFile.c_str();
+      c.hotwords_file = cPathOrNull(hotwordsFile);
     }
     c.hotwords_score = config_.hotwordsScore;
 

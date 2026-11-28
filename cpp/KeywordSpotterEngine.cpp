@@ -3,6 +3,8 @@
 // ------------------------------------------------------------------------------
 #include "KeywordSpotterEngine.hpp"
 
+#include "ModelPaths.hpp"
+
 #include "ProviderSupport.hpp"
 #include "sherpa-onnx/c-api/c-api.h"
 
@@ -52,7 +54,10 @@ void KeywordSpotterEngine::load(const KeywordSpotterEngineConfig& config) {
     std::string encoder = joinPath(config_.modelDir, config_.encoder);
     std::string decoder = joinPath(config_.modelDir, config_.decoder);
     std::string joiner = joinPath(config_.modelDir, config_.joiner);
-    std::string keywordsFile = joinPath(config_.modelDir, config_.keywordsFile);
+    // Optional: keep an unset file name empty rather than collapsing it to
+    // modelDir (joinPath(dir, "") == dir), so the branch below can rely on
+    // keywords_file staying nullptr when the caller only supplied keywordsBuf.
+    std::string keywordsFile = optionalModelPath(config_.modelDir, config_.keywordsFile);
 
     c.model_config.transducer.encoder = encoder.c_str();
     c.model_config.transducer.decoder = decoder.c_str();
@@ -70,7 +75,7 @@ void KeywordSpotterEngine::load(const KeywordSpotterEngineConfig& config) {
       c.keywords_buf = config_.keywordsBuf.c_str();
       c.keywords_buf_size = static_cast<int32_t>(config_.keywordsBuf.size());
     } else if (!config_.keywordsFile.empty()) {
-      c.keywords_file = keywordsFile.c_str();
+      c.keywords_file = cPathOrNull(keywordsFile);
     }
 
     const SherpaOnnxKeywordSpotter* kws = SherpaOnnxCreateKeywordSpotter(&c);

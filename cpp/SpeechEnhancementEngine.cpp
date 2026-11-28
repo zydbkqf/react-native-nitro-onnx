@@ -3,6 +3,8 @@
 // ------------------------------------------------------------------------------
 #include "SpeechEnhancementEngine.hpp"
 
+#include "ModelPaths.hpp"
+
 #include "AudioFileReader.hpp"
 #include "sherpa-onnx/c-api/c-api.h"
 
@@ -52,7 +54,11 @@ void fillModelConfig(
     case DenoiserEngineType::VOXLOCK:
       m.voxlock.enroll_model = enrollPath.c_str();
       m.voxlock.chunk_model = chunkPath.c_str();
-      // Empty means "take the sample from the input audio".
+      // Exception to the general "empty string is not unset" rule: upstream
+      // documents "" for this slot as "no enrollment file, take the loudest
+      // 3 s of the input audio instead". So an empty std::string is passed
+      // through as "" (not nullptr) - nullptr would lose that documented
+      // meaning even though it happens to behave the same today.
       m.voxlock.voice_sample = voiceSamplePath.c_str();
       break;
   }
@@ -110,9 +116,11 @@ void SpeechEnhancementEngine::ensureOfflineLocked() {
   const std::string modelPath = joinPath(config_.modelDir, config_.model);
   const std::string enrollPath = joinPath(config_.modelDir, config_.enrollModel);
   const std::string chunkPath = joinPath(config_.modelDir, config_.chunkModel);
-  const std::string voiceSamplePath =
-      config_.voiceSamplePath.empty() ? std::string()
-                                      : joinPath(config_.modelDir, config_.voiceSamplePath);
+  // Optional file: keep it empty when unset. joinPath(modelDir, "") returns
+  // modelDir itself, and model.voice_sample would then point at a directory
+  // that sherpa tries to open as a WAV (VoxLock can also enroll later via
+  // setVoiceSample instead of a file).
+  const std::string voiceSamplePath = optionalModelPath(config_.modelDir, config_.voiceSamplePath);
 
   auto create = [&]() {
     SherpaOnnxOfflineSpeechDenoiserConfig c;
@@ -150,9 +158,11 @@ void SpeechEnhancementEngine::ensureOnlineLocked() {
   const std::string modelPath = joinPath(config_.modelDir, config_.model);
   const std::string enrollPath = joinPath(config_.modelDir, config_.enrollModel);
   const std::string chunkPath = joinPath(config_.modelDir, config_.chunkModel);
-  const std::string voiceSamplePath =
-      config_.voiceSamplePath.empty() ? std::string()
-                                      : joinPath(config_.modelDir, config_.voiceSamplePath);
+  // Optional file: keep it empty when unset. joinPath(modelDir, "") returns
+  // modelDir itself, and model.voice_sample would then point at a directory
+  // that sherpa tries to open as a WAV (VoxLock can also enroll later via
+  // setVoiceSample instead of a file).
+  const std::string voiceSamplePath = optionalModelPath(config_.modelDir, config_.voiceSamplePath);
 
   auto create = [&]() {
     SherpaOnnxOnlineSpeechDenoiserConfig c;

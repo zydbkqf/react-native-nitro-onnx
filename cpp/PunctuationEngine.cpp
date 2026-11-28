@@ -85,6 +85,9 @@ void PunctuationEngine::load(const PunctuationEngineConfig& config) {
           SherpaOnnxOnlinePunctuationConfig c;
           std::memset(&c, 0, sizeof(c));
 
+          // Both fields are mandatory for the online model and already checked
+          // to be non-empty above, so joinPath can never see an empty name
+          // (which would resolve to modelDir itself).
           std::string model = joinPath(config_.modelDir, config_.cnnBilstm);
           std::string bpeVocab = joinPath(config_.modelDir, config_.bpeVocab);
           c.model.cnn_bilstm = model.c_str();

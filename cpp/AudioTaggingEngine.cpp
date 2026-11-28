@@ -3,6 +3,8 @@
 // ------------------------------------------------------------------------------
 #include "AudioTaggingEngine.hpp"
 
+#include "ModelPaths.hpp"
+
 #include "AudioFileReader.hpp"
 #include "sherpa-onnx/c-api/c-api.h"
 
@@ -53,9 +55,12 @@ void AudioTaggingEngine::load(const AudioTaggingEngineConfig& config) {
   if (config.labelsPath.empty()) {
     throw std::invalid_argument("Audio tagging needs labelsPath (class_labels_indices.csv)");
   }
-  const std::string zipformerPath = joinPath(config.modelDir, config.zipformerModel);
-  const std::string cedPath = joinPath(config.modelDir, config.cedModel);
-  const std::string labelsPath = joinPath(config.modelDir, config.labelsPath);
+  // Optional slots go through optionalModelPath() so an unset file name stays
+  // empty instead of collapsing to modelDir (joinPath(dir, "") == dir, which the
+  // tagger's validator would then report as a missing model file).
+  const std::string zipformerPath = optionalModelPath(config.modelDir, config.zipformerModel);
+  const std::string cedPath = optionalModelPath(config.modelDir, config.cedModel);
+  const std::string labelsPath = optionalModelPath(config.modelDir, config.labelsPath);
   if (!config.zipformerModel.empty()) {
     requireFile(zipformerPath, "Audio tagging zipformer model");
   } else {
@@ -67,9 +72,12 @@ void AudioTaggingEngine::load(const AudioTaggingEngineConfig& config) {
   tagger_ = gAudioTaggingCache.getOrCreate(key, [&](const std::string&) {
     SherpaOnnxAudioTaggingConfig c;
     std::memset(&c, 0, sizeof(c));
-    c.model.zipformer.model = zipformerPath.c_str();
+    c.model.zipformer.model = cPathOrNull(zipformerPath);
+    // The tagger keys its model family off non-null/non-empty fields; both slots
+    // are therefore nullable here even though exactly one is always filled.
     // Empty string means "use the zipformer model", so only pass a real path.
-    c.model.ced = config.cedModel.empty() ? nullptr : cedPath.c_str();
+    // "" would be read as a real path by the validator, so "unset" must be nullptr.
+    c.model.ced = cPathOrNull(cedPath);
     c.model.num_threads = config.numThreads;
     c.model.debug = config.debug ? 1 : 0;
     c.model.provider = config.provider.c_str();

@@ -3,6 +3,8 @@
 // ------------------------------------------------------------------------------
 #include "SourceSeparationEngine.hpp"
 
+#include "ModelPaths.hpp"
+
 #include "sherpa-onnx/c-api/c-api.h"
 
 #include <cstring>
@@ -61,9 +63,12 @@ void SourceSeparationEngine::load(const SourceSeparationEngineConfig& config) {
         "Spleeter needs both spleeterVocals and spleeterAccompaniment");
   }
 
-  const std::string vocalsPath = joinPath(config.modelDir, config.spleeterVocals);
-  const std::string accompanimentPath = joinPath(config.modelDir, config.spleeterAccompaniment);
-  const std::string uvrPath = joinPath(config.modelDir, config.uvrModel);
+  // Optional slots: an empty file name must stay empty (joinPath(dir, "") would
+  // yield the directory itself and look like a configured-but-missing model).
+  const std::string vocalsPath = optionalModelPath(config.modelDir, config.spleeterVocals);
+  const std::string accompanimentPath =
+      optionalModelPath(config.modelDir, config.spleeterAccompaniment);
+  const std::string uvrPath = optionalModelPath(config.modelDir, config.uvrModel);
   if (hasSpleeter) {
     requireFile(vocalsPath, "Spleeter vocals model");
     requireFile(accompanimentPath, "Spleeter accompaniment model");
@@ -75,10 +80,12 @@ void SourceSeparationEngine::load(const SourceSeparationEngineConfig& config) {
   engine_ = gSourceSeparationCache.getOrCreate(key, [&](const std::string&) {
     SherpaOnnxOfflineSourceSeparationConfig c;
     std::memset(&c, 0, sizeof(c));
-    // Empty strings select the other family upstream, so pass nullptrs.
-    c.model.spleeter.vocals = hasSpleeter ? vocalsPath.c_str() : nullptr;
-    c.model.spleeter.accompaniment = hasSpleeter ? accompanimentPath.c_str() : nullptr;
-    c.model.uvr.model = hasUvr ? uvrPath.c_str() : nullptr;
+    // The engine decides which family to build from `if (!field.empty())`, and
+    // an "" here is not "unset" but an empty path, so the unused family's slots
+    // must be nullptr rather than empty C strings.
+    c.model.spleeter.vocals = hasSpleeter ? cPathOrNull(vocalsPath) : nullptr;
+    c.model.spleeter.accompaniment = hasSpleeter ? cPathOrNull(accompanimentPath) : nullptr;
+    c.model.uvr.model = hasUvr ? cPathOrNull(uvrPath) : nullptr;
     c.model.num_threads = config.numThreads;
     c.model.debug = config.debug ? 1 : 0;
     c.model.provider = config.provider.c_str();

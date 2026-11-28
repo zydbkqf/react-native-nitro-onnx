@@ -50,6 +50,9 @@ void ForcedAlignerEngine::load(const ForcedAlignerEngineConfig& config) {
     // Keep the resolved path alive for the whole create call: config copies
     // the string internally, but the pointer must still be valid when
     // SherpaOnnxCreateForcedAligner() reads it.
+    // `lexicon` is mandatory here (upstream throws "lexicon does not exist" if
+    // it cannot stat it), so joinPath never receives an empty name - the empty
+    // name would resolve to modelDir and fail that stat with a confusing path.
     const std::string lexiconPath = joinPath(config_.modelDir, config_.lexicon);
 
     c.model_dir = config_.modelDir.c_str();
