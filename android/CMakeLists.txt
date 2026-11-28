@@ -36,6 +36,7 @@ if(BUILD_ONNX_SPEECH_TESTS)
     ../cpp/StreamingDiarizationEngine.cpp
     ../cpp/ForcedAlignerEngine.cpp
     ../cpp/PunctuationEngine.cpp
+    ../cpp/SpeechEnhancementEngine.cpp
     ../cpp/AudioUtils.cpp
     ../cpp/AudioFileReader.cpp
     ../cpp/SpeakerRecord.cpp

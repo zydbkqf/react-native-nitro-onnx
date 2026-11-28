@@ -37,8 +37,14 @@ std::shared_ptr<Promise<void>> SpeechEnhancement::load(const SpeechEnhancementCo
       case DenoiserType::DPDFNET:
         native.type = DenoiserEngineType::DPDFNET;
         break;
+      case DenoiserType::VOXLOCK:
+        native.type = DenoiserEngineType::VOXLOCK;
+        break;
     }
     native.attenuationLimitDb = static_cast<float>(config.attenuationLimitDb.value_or(0.0));
+    native.enrollModel = config.enrollModel.value_or("");
+    native.chunkModel = config.chunkModel.value_or("");
+    native.voiceSamplePath = config.voiceSamplePath.value_or("");
     native.numThreads = static_cast<int32_t>(config.numThreads.value_or(1));
     native.debug = config.debug.value_or(false);
     native.provider = config.provider.value_or("cpu");
@@ -84,6 +90,21 @@ std::shared_ptr<Promise<EnhancedAudio>> SpeechEnhancement::flush() {
   return Promise<EnhancedAudio>::async([self = shared_cast<SpeechEnhancement>()]() {
     return toEnhancedAudio(self->engine_.flush());
   });
+}
+
+std::shared_ptr<Promise<void>> SpeechEnhancement::setVoiceSample(
+    const std::shared_ptr<ArrayBuffer>& samples, std::optional<double> sampleRate) {
+  auto floatSamples = bytesToFloatVector(samples->data(), samples->size());
+  const int32_t rate = static_cast<int32_t>(sampleRate.value_or(16000));
+  return Promise<void>::async(
+      [self = shared_cast<SpeechEnhancement>(), floatSamples = std::move(floatSamples), rate]() {
+        self->engine_.setVoiceSample(floatSamples, rate);
+      });
+}
+
+std::shared_ptr<Promise<void>> SpeechEnhancement::setVoiceSampleFile(const std::string& path) {
+  return Promise<void>::async(
+      [self = shared_cast<SpeechEnhancement>(), path]() { self->engine_.setVoiceSampleFromFile(path); });
 }
 
 std::shared_ptr<Promise<void>> SpeechEnhancement::reset() {

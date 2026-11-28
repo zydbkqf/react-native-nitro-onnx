@@ -46,13 +46,16 @@ namespace margelo::nitro::onnx::speech {
     std::string model     SWIFT_PRIVATE;
     std::optional<DenoiserType> denoiserType     SWIFT_PRIVATE;
     std::optional<double> attenuationLimitDb     SWIFT_PRIVATE;
+    std::optional<std::string> enrollModel     SWIFT_PRIVATE;
+    std::optional<std::string> chunkModel     SWIFT_PRIVATE;
+    std::optional<std::string> voiceSamplePath     SWIFT_PRIVATE;
     std::optional<double> numThreads     SWIFT_PRIVATE;
     std::optional<bool> debug     SWIFT_PRIVATE;
     std::optional<std::string> provider     SWIFT_PRIVATE;
 
   public:
     SpeechEnhancementConfig() = default;
-    explicit SpeechEnhancementConfig(std::string modelDir, std::string model, std::optional<DenoiserType> denoiserType, std::optional<double> attenuationLimitDb, std::optional<double> numThreads, std::optional<bool> debug, std::optional<std::string> provider): modelDir(modelDir), model(model), denoiserType(denoiserType), attenuationLimitDb(attenuationLimitDb), numThreads(numThreads), debug(debug), provider(provider) {}
+    explicit SpeechEnhancementConfig(std::string modelDir, std::string model, std::optional<DenoiserType> denoiserType, std::optional<double> attenuationLimitDb, std::optional<std::string> enrollModel, std::optional<std::string> chunkModel, std::optional<std::string> voiceSamplePath, std::optional<double> numThreads, std::optional<bool> debug, std::optional<std::string> provider): modelDir(modelDir), model(model), denoiserType(denoiserType), attenuationLimitDb(attenuationLimitDb), enrollModel(enrollModel), chunkModel(chunkModel), voiceSamplePath(voiceSamplePath), numThreads(numThreads), debug(debug), provider(provider) {}
 
   public:
     friend bool operator==(const SpeechEnhancementConfig& lhs, const SpeechEnhancementConfig& rhs) = default;
@@ -72,6 +75,9 @@ namespace margelo::nitro {
         JSIConverter<std::string>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "model"))),
         JSIConverter<std::optional<margelo::nitro::onnx::speech::DenoiserType>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "denoiserType"))),
         JSIConverter<std::optional<double>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "attenuationLimitDb"))),
+        JSIConverter<std::optional<std::string>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "enrollModel"))),
+        JSIConverter<std::optional<std::string>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "chunkModel"))),
+        JSIConverter<std::optional<std::string>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "voiceSamplePath"))),
         JSIConverter<std::optional<double>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "numThreads"))),
         JSIConverter<std::optional<bool>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "debug"))),
         JSIConverter<std::optional<std::string>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "provider")))
@@ -83,6 +89,9 @@ namespace margelo::nitro {
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "model"), JSIConverter<std::string>::toJSI(runtime, arg.model));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "denoiserType"), JSIConverter<std::optional<margelo::nitro::onnx::speech::DenoiserType>>::toJSI(runtime, arg.denoiserType));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "attenuationLimitDb"), JSIConverter<std::optional<double>>::toJSI(runtime, arg.attenuationLimitDb));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "enrollModel"), JSIConverter<std::optional<std::string>>::toJSI(runtime, arg.enrollModel));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "chunkModel"), JSIConverter<std::optional<std::string>>::toJSI(runtime, arg.chunkModel));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "voiceSamplePath"), JSIConverter<std::optional<std::string>>::toJSI(runtime, arg.voiceSamplePath));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "numThreads"), JSIConverter<std::optional<double>>::toJSI(runtime, arg.numThreads));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "debug"), JSIConverter<std::optional<bool>>::toJSI(runtime, arg.debug));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "provider"), JSIConverter<std::optional<std::string>>::toJSI(runtime, arg.provider));
@@ -100,6 +109,9 @@ namespace margelo::nitro {
       if (!JSIConverter<std::string>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "model")))) return false;
       if (!JSIConverter<std::optional<margelo::nitro::onnx::speech::DenoiserType>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "denoiserType")))) return false;
       if (!JSIConverter<std::optional<double>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "attenuationLimitDb")))) return false;
+      if (!JSIConverter<std::optional<std::string>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "enrollModel")))) return false;
+      if (!JSIConverter<std::optional<std::string>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "chunkModel")))) return false;
+      if (!JSIConverter<std::optional<std::string>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "voiceSamplePath")))) return false;
       if (!JSIConverter<std::optional<double>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "numThreads")))) return false;
       if (!JSIConverter<std::optional<bool>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "debug")))) return false;
       if (!JSIConverter<std::optional<std::string>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "provider")))) return false;

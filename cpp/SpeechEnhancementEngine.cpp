@@ -33,7 +33,10 @@ std::string joinPath(const std::string& dir, const std::string& file) {
 void fillModelConfig(
     SherpaOnnxOfflineSpeechDenoiserModelConfig& m,
     const SpeechEnhancementEngineConfig& config,
-    const std::string& modelPath) {
+    const std::string& modelPath,
+    const std::string& enrollPath,
+    const std::string& chunkPath,
+    const std::string& voiceSamplePath) {
   std::memset(&m, 0, sizeof(m));
   m.num_threads = config.numThreads;
   m.debug = config.debug ? 1 : 0;
@@ -46,6 +49,12 @@ void fillModelConfig(
       m.dpdfnet.model = modelPath.c_str();
       m.dpdfnet.attenuation_limit_db = config.attenuationLimitDb;
       break;
+    case DenoiserEngineType::VOXLOCK:
+      m.voxlock.enroll_model = enrollPath.c_str();
+      m.voxlock.chunk_model = chunkPath.c_str();
+      // Empty means "take the sample from the input audio".
+      m.voxlock.voice_sample = voiceSamplePath.c_str();
+      break;
   }
 }
 
@@ -56,6 +65,12 @@ SpeechEnhancementEngineAudio fromDenoised(const SherpaOnnxDenoisedAudio* audio) 
     result.sampleRate = audio->sample_rate;
   }
   return result;
+}
+
+void requireFile(const std::string& path, const char* what) {
+  if (path.empty() || !std::filesystem::exists(path)) {
+    throw std::runtime_error(std::string(what) + " not found: " + path);
+  }
 }
 
 ModelSingleton<const SherpaOnnxOfflineSpeechDenoiser> gOfflineDenoiserCache;
@@ -72,12 +87,18 @@ void SpeechEnhancementEngine::load(const SpeechEnhancementEngineConfig& config) 
   config_ = config;
   offline_.reset();
   online_.reset();
+  // A new configuration starts without a leftover enrollment clip; use
+  // config.voiceSamplePath or setVoiceSample() to enroll again.
+  voiceSample_.clear();
+  voiceSampleRate_ = 16000;
 
-  // Fail fast on a missing model file; actual denoiser construction is lazy so
+  // Fail fast on missing model files; actual denoiser construction is lazy so
   // pure-offline users never pay for the online model (and vice versa).
-  const std::string modelPath = joinPath(config_.modelDir, config_.model);
-  if (!std::filesystem::exists(modelPath)) {
-    throw std::runtime_error("Speech enhancement model not found: " + modelPath);
+  if (config_.type == DenoiserEngineType::VOXLOCK) {
+    requireFile(joinPath(config_.modelDir, config_.enrollModel), "VoxLock enroll model");
+    requireFile(joinPath(config_.modelDir, config_.chunkModel), "VoxLock chunk model");
+  } else {
+    requireFile(joinPath(config_.modelDir, config_.model), "Speech enhancement model");
   }
   loaded_ = true;
 }
@@ -87,18 +108,39 @@ void SpeechEnhancementEngine::ensureOfflineLocked() {
     return;
   }
   const std::string modelPath = joinPath(config_.modelDir, config_.model);
-  const std::string offlineKey = config_.cacheSignature() + "|offline";
-  offline_ = gOfflineDenoiserCache.getOrCreate(offlineKey, [&](const std::string&) {
+  const std::string enrollPath = joinPath(config_.modelDir, config_.enrollModel);
+  const std::string chunkPath = joinPath(config_.modelDir, config_.chunkModel);
+  const std::string voiceSamplePath =
+      config_.voiceSamplePath.empty() ? std::string()
+                                      : joinPath(config_.modelDir, config_.voiceSamplePath);
+
+  auto create = [&]() {
     SherpaOnnxOfflineSpeechDenoiserConfig c;
     std::memset(&c, 0, sizeof(c));
-    fillModelConfig(c.model, config_, modelPath);
+    fillModelConfig(c.model, config_, modelPath, enrollPath, chunkPath, voiceSamplePath);
     const SherpaOnnxOfflineSpeechDenoiser* sd = SherpaOnnxCreateOfflineSpeechDenoiser(&c);
     if (sd == nullptr) {
       throw std::runtime_error("Failed to create offline speech denoiser");
     }
     return std::shared_ptr<const SherpaOnnxOfflineSpeechDenoiser>(
         sd, SherpaOnnxDestroyOfflineSpeechDenoiser);
-  });
+  };
+
+  if (config_.type == DenoiserEngineType::VOXLOCK) {
+    // VoxLock holds per-speaker enrollment state, so it must not be shared
+    // through the model cache: another engine enrolling a different speaker
+    // would silently take over this one's denoiser.
+    offline_ = create();
+  } else {
+    const std::string offlineKey = config_.cacheSignature() + "|offline";
+    offline_ = gOfflineDenoiserCache.getOrCreate(offlineKey, [&](const std::string&) { return create(); });
+  }
+
+  if (!voiceSample_.empty()) {
+    SherpaOnnxOfflineSpeechDenoiserSetVoiceSample(
+        offline_.get(), voiceSample_.data(), static_cast<int32_t>(voiceSample_.size()),
+        voiceSampleRate_);
+  }
 }
 
 void SpeechEnhancementEngine::ensureOnlineLocked() {
@@ -106,18 +148,36 @@ void SpeechEnhancementEngine::ensureOnlineLocked() {
     return;
   }
   const std::string modelPath = joinPath(config_.modelDir, config_.model);
-  const std::string onlineKey = config_.cacheSignature() + "|online";
-  online_ = gOnlineDenoiserCache.getOrCreate(onlineKey, [&](const std::string&) {
+  const std::string enrollPath = joinPath(config_.modelDir, config_.enrollModel);
+  const std::string chunkPath = joinPath(config_.modelDir, config_.chunkModel);
+  const std::string voiceSamplePath =
+      config_.voiceSamplePath.empty() ? std::string()
+                                      : joinPath(config_.modelDir, config_.voiceSamplePath);
+
+  auto create = [&]() {
     SherpaOnnxOnlineSpeechDenoiserConfig c;
     std::memset(&c, 0, sizeof(c));
-    fillModelConfig(c.model, config_, modelPath);
+    fillModelConfig(c.model, config_, modelPath, enrollPath, chunkPath, voiceSamplePath);
     const SherpaOnnxOnlineSpeechDenoiser* sd = SherpaOnnxCreateOnlineSpeechDenoiser(&c);
     if (sd == nullptr) {
       throw std::runtime_error("Failed to create online speech denoiser");
     }
     return std::shared_ptr<const SherpaOnnxOnlineSpeechDenoiser>(
         sd, SherpaOnnxDestroyOnlineSpeechDenoiser);
-  });
+  };
+
+  if (config_.type == DenoiserEngineType::VOXLOCK) {
+    online_ = create();  // per-speaker state, see ensureOfflineLocked()
+  } else {
+    const std::string onlineKey = config_.cacheSignature() + "|online";
+    online_ = gOnlineDenoiserCache.getOrCreate(onlineKey, [&](const std::string&) { return create(); });
+  }
+
+  if (!voiceSample_.empty()) {
+    SherpaOnnxOnlineSpeechDenoiserSetVoiceSample(
+        online_.get(), voiceSample_.data(), static_cast<int32_t>(voiceSample_.size()),
+        voiceSampleRate_);
+  }
 }
 
 bool SpeechEnhancementEngine::isLoaded() const {
@@ -232,6 +292,40 @@ void SpeechEnhancementEngine::reset() {
   if (online_ != nullptr) {
     SherpaOnnxOnlineSpeechDenoiserReset(online_.get());
   }
+}
+
+void SpeechEnhancementEngine::setVoiceSample(const std::vector<float>& samples,
+                                             int32_t sampleRate) {
+  if (samples.empty()) {
+    throw std::invalid_argument("Voice sample is empty");
+  }
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (!loaded_) {
+    throw std::runtime_error("Speech enhancement not loaded");
+  }
+  voiceSample_ = samples;
+  voiceSampleRate_ = sampleRate > 0 ? sampleRate : 16000;
+
+  if (offline_ != nullptr) {
+    if (SherpaOnnxOfflineSpeechDenoiserSetVoiceSample(
+            offline_.get(), voiceSample_.data(), static_cast<int32_t>(voiceSample_.size()),
+            voiceSampleRate_) != 0) {
+      throw std::runtime_error("Failed to set the VoxLock voice sample (offline)");
+    }
+  }
+  if (online_ != nullptr) {
+    // The online denoiser resets itself on success, so the new clip applies to
+    // the next chunk instead of the rest of the current utterance.
+    if (SherpaOnnxOnlineSpeechDenoiserSetVoiceSample(
+            online_.get(), voiceSample_.data(), static_cast<int32_t>(voiceSample_.size()),
+            voiceSampleRate_) != 0) {
+      throw std::runtime_error("Failed to set the VoxLock voice sample (online)");
+    }
+  }
+}
+
+void SpeechEnhancementEngine::setVoiceSampleFromFile(const std::string& path) {
+  setVoiceSample(readWavFile(path), 16000);
 }
 
 void SpeechEnhancementEngine::unload() {

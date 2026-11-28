@@ -23,6 +23,7 @@ namespace margelo::nitro::onnx::speech { struct EnhancedAudio; }
 #include "EnhancedAudio.hpp"
 #include <NitroModules/ArrayBuffer.hpp>
 #include <string>
+#include <optional>
 
 namespace margelo::nitro::onnx::speech {
 
@@ -63,6 +64,8 @@ namespace margelo::nitro::onnx::speech {
       virtual double getFrameShiftInSamples() = 0;
       virtual std::shared_ptr<Promise<EnhancedAudio>> processChunk(const std::shared_ptr<ArrayBuffer>& samples) = 0;
       virtual std::shared_ptr<Promise<EnhancedAudio>> flush() = 0;
+      virtual std::shared_ptr<Promise<void>> setVoiceSample(const std::shared_ptr<ArrayBuffer>& samples, std::optional<double> sampleRate) = 0;
+      virtual std::shared_ptr<Promise<void>> setVoiceSampleFile(const std::string& path) = 0;
       virtual std::shared_ptr<Promise<void>> reset() = 0;
       virtual std::shared_ptr<Promise<void>> unload() = 0;
 

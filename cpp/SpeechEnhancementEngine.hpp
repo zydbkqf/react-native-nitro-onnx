@@ -1,7 +1,7 @@
 // ------------------------------------------------------------------------------
 // SpeechEnhancementEngine.hpp
 // Offline and streaming speech enhancement (denoising) backed by sherpa-onnx.
-// Supports GTCRN and DPDFNet denoisers.
+// Supports GTCRN, DPDFNet and VoxLock (target-speaker isolation) denoisers.
 // ------------------------------------------------------------------------------
 #pragma once
 
@@ -19,7 +19,7 @@ struct SherpaOnnxOnlineSpeechDenoiser;
 namespace margelo::nitro::onnx::speech {
 
 /** Denoiser model family. */
-enum class DenoiserEngineType { GTCRN, DPDFNET };
+enum class DenoiserEngineType { GTCRN, DPDFNET, VOXLOCK };
 
 /** Native configuration for the speech enhancement engine. */
 struct SpeechEnhancementEngineConfig {
@@ -27,6 +27,10 @@ struct SpeechEnhancementEngineConfig {
   std::string model;
   DenoiserEngineType type = DenoiserEngineType::GTCRN;
   float attenuationLimitDb = 0.0f;
+  // VoxLock only.
+  std::string enrollModel;
+  std::string chunkModel;
+  std::string voiceSamplePath;
   int32_t numThreads = 1;
   bool debug = false;
   std::string provider = "cpu";
@@ -34,8 +38,8 @@ struct SpeechEnhancementEngineConfig {
   std::string cacheSignature() const {
     return modelDir + "|enhancement|" + model + "|" +
            std::to_string(static_cast<int>(type)) + "|" +
-           std::to_string(attenuationLimitDb) + "|" + std::to_string(numThreads) + "|" +
-           provider;
+           std::to_string(attenuationLimitDb) + "|" + enrollModel + "|" + chunkModel +
+           "|" + voiceSamplePath + "|" + std::to_string(numThreads) + "|" + provider;
   }
 };
 
@@ -78,6 +82,14 @@ class SpeechEnhancementEngine final {
   /** Streaming: reset internal state. */
   void reset();
 
+  /**
+   * VoxLock only: enroll the target speaker from a voice sample. Applied to any
+   * denoiser that already exists (the streaming one is reset so the clip takes
+   * effect immediately) and remembered for denoisers created later.
+   */
+  void setVoiceSample(const std::vector<float>& samples, int32_t sampleRate);
+  void setVoiceSampleFromFile(const std::string& path);
+
   void unload();
 
  private:
@@ -87,6 +99,9 @@ class SpeechEnhancementEngine final {
   mutable std::mutex mutex_;
   SpeechEnhancementEngineConfig config_;
   bool loaded_ = false;
+  // Pending VoxLock enrollment, applied when a denoiser is created.
+  std::vector<float> voiceSample_;
+  int32_t voiceSampleRate_ = 16000;
   std::shared_ptr<const SherpaOnnxOfflineSpeechDenoiser> offline_;
   std::shared_ptr<const SherpaOnnxOnlineSpeechDenoiser> online_;
 };

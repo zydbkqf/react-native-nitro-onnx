@@ -781,7 +781,7 @@ export interface LanguageId extends HybridObject<SpeechPlatforms> {
 // Speech enhancement
 // ------------------------------------------------------------------------------
 
-export type DenoiserType = "gtcrn" | "dpdfnet";
+export type DenoiserType = "gtcrn" | "dpdfnet" | "voxlock";
 
 export interface SpeechEnhancementConfig {
   /** Directory containing the denoiser model. */
@@ -792,6 +792,18 @@ export interface SpeechEnhancementConfig {
   denoiserType?: DenoiserType;
   /** DPDFNet only: attenuation limit in dB. 0 disables the limit. */
   attenuationLimitDb?: number;
+  /**
+   * VoxLock only: enrollment encoder model file (`enroll.onnx`). Required.
+   * Alternatively a chunked model variant can be given (see `chunkModel`).
+   */
+  enrollModel?: string;
+  /** VoxLock only: chunk stream model file (`chunk.onnx`, int8 variants work). */
+  chunkModel?: string;
+  /**
+   * VoxLock only: enrollment clip of the target speaker (WAV, ≥ 3 s). When
+   * omitted, the speaker is taken from the input audio itself.
+   */
+  voiceSamplePath?: string;
   numThreads?: number;
   debug?: boolean;
   provider?: string;
@@ -825,6 +837,15 @@ export interface SpeechEnhancement extends HybridObject<SpeechPlatforms> {
   processChunk(samples: ArrayBuffer): Promise<EnhancedAudio>;
   /** Streaming: flush buffered samples and reset for a new utterance. */
   flush(): Promise<EnhancedAudio>;
+  /**
+   * VoxLock only: enroll the speaker to keep from a voice sample (≥ 3 s of that
+   * speaker). Overrides the configured `voiceSamplePath`, resets the streaming
+   * denoiser so the clip takes effect immediately, and is remembered for the
+   * other denoiser if it has not been created yet.
+   */
+  setVoiceSample(samples: ArrayBuffer, sampleRate?: number): Promise<void>;
+  /** VoxLock only: `setVoiceSample` from a WAV file. */
+  setVoiceSampleFile(path: string): Promise<void>;
   /** Streaming: reset internal state. */
   reset(): Promise<void>;
   unload(): Promise<void>;

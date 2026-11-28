@@ -22,6 +22,8 @@ namespace margelo::nitro::onnx::speech {
       prototype.registerHybridMethod("getFrameShiftInSamples", &HybridSpeechEnhancementSpec::getFrameShiftInSamples);
       prototype.registerHybridMethod("processChunk", &HybridSpeechEnhancementSpec::processChunk);
       prototype.registerHybridMethod("flush", &HybridSpeechEnhancementSpec::flush);
+      prototype.registerHybridMethod("setVoiceSample", &HybridSpeechEnhancementSpec::setVoiceSample);
+      prototype.registerHybridMethod("setVoiceSampleFile", &HybridSpeechEnhancementSpec::setVoiceSampleFile);
       prototype.registerHybridMethod("reset", &HybridSpeechEnhancementSpec::reset);
       prototype.registerHybridMethod("unload", &HybridSpeechEnhancementSpec::unload);
     });

@@ -11,6 +11,7 @@
 #include "AudioFileReader.hpp"
 #include "PunctuationEngine.hpp"
 #include "SpeakerDiarizationEngine.hpp"
+#include "SpeechEnhancementEngine.hpp"
 #include "SpeakerEngine.hpp"
 #include "StreamingDiarizationEngine.hpp"
 #include "TtsEngine.hpp"
@@ -681,6 +682,94 @@ static void testVadTrimSilence() {
   report(title, ok, buf);
 }
 
+// =============================================================================
+static float rmsOf(const std::vector<float>& x) {
+  if (x.empty()) return 0.0f;
+  double acc = 0.0;
+  for (float v : x) acc += static_cast<double>(v) * v;
+  return static_cast<float>(std::sqrt(acc / static_cast<double>(x.size())));
+}
+
+static void testVoxLockTargetSpeaker() {
+  const char* title = "VoxLock target-speaker isolation";
+  const std::string dir = g_data + "/voxlock";
+  if (!fs::exists(dir + "/voxlock_enroll.onnx"))
+    return skip(title, "voxlock_enroll.onnx missing (see README for the model link)");
+  std::string chunkModel;
+  for (const char* n : {"voxlock_chunk_int8_full.onnx", "voxlock_chunk_int8.onnx",
+                        "voxlock_chunk.onnx"}) {
+    if (fs::exists(dir + "/" + n)) {
+      chunkModel = dir + "/" + n;
+      break;
+    }
+  }
+  if (chunkModel.empty()) return skip(title, "voxlock chunk model missing");
+  std::vector<float> call = readWavFile(audio("voxlock_test_call.wav"));
+  std::vector<float> enrollTruth = readWavFile(audio("voxlock_test_voice_sample.wav"));
+  std::vector<float> other = readWavFile(audio("s1.wav"));
+  if (call.empty() || enrollTruth.empty()) return skip(title, "voxlock test audio missing");
+
+  SpeechEnhancementEngineConfig cfg;
+  cfg.modelDir = dir;
+  cfg.type = DenoiserEngineType::VOXLOCK;
+  cfg.enrollModel = "voxlock_enroll.onnx";
+  cfg.chunkModel = fs::path(chunkModel).filename().string();
+  // Case 1: enrollment clip supplied through the config.
+  cfg.voiceSamplePath = audio("voxlock_test_voice_sample.wav");
+
+  SpeechEnhancementEngine eng;
+  eng.load(cfg);
+  const SpeechEnhancementEngineAudio a = eng.denoise(call);
+
+  // Case 2: re-enroll at runtime with a different speaker; the output must
+  // change, otherwise setVoiceSample() silently no-ops.
+  SpeechEnhancementEngineAudio b;
+  bool setOk = true;
+  if (!other.empty()) {
+    try {
+      eng.setVoiceSample(other, 16000);
+      b = eng.denoise(call);
+    } catch (const std::exception& e) {
+      setOk = false;
+      printf("  setVoiceSample error: %s\n", e.what());
+    }
+  }
+
+  // Case 3: streaming path with the pending sample applied at creation time.
+  SpeechEnhancementEngine stream;
+  SpeechEnhancementEngineConfig scfg = cfg;
+  scfg.voiceSamplePath = audio("voxlock_test_voice_sample.wav");
+  stream.load(scfg);
+  std::vector<float> streamed;
+  const int32_t shift = stream.getFrameShiftInSamples();
+  for (size_t i = 0; i < call.size(); i += static_cast<size_t>(std::max(1, shift))) {
+    const auto out = stream.processChunk(
+        std::vector<float>(call.begin() + i, call.begin() + std::min(call.size(), i + static_cast<size_t>(shift))));
+    streamed.insert(streamed.end(), out.samples.begin(), out.samples.end());
+  }
+  const auto tail = stream.flush();
+  streamed.insert(streamed.end(), tail.samples.begin(), tail.samples.end());
+
+  float diff = 0.0f;
+  if (!b.samples.empty() && b.samples.size() == a.samples.size()) {
+    for (size_t i = 0; i < a.samples.size(); ++i) {
+      diff = std::max(diff, std::fabs(a.samples[i] - b.samples[i]));
+    }
+  }
+  const bool lengthsMatch = a.samples.size() == call.size() && a.sampleRate == 16000;
+  const bool notSilent = rmsOf(a.samples) > 0.002f;
+  const bool enrollChangedOutput = other.empty() || (setOk && diff > 1e-4f);
+  const bool streamingWorks = streamed.size() >= call.size() - 4 && rmsOf(streamed) > 0.002f;
+
+  char buf[240];
+  snprintf(buf, sizeof(buf),
+           "in=%zu offline_out=%zu rms_in=%.4f rms_out=%.4f stream_out=%zu shift=%d "
+           "enroll_diff=%.6f setOk=%d",
+           call.size(), a.samples.size(), rmsOf(call), rmsOf(a.samples), streamed.size(), shift,
+           static_cast<double>(diff), setOk ? 1 : 0);
+  report(title, lengthsMatch && notSilent && enrollChangedOutput && streamingWorks, buf);
+}
+
 int main() {
   setvbuf(stdout, nullptr, _IONBF, 0);
   g_data = std::getenv("SHERPA_TEST_DATA") ? std::getenv("SHERPA_TEST_DATA")
@@ -693,11 +782,12 @@ int main() {
 
   const char* names[] = {"vad-flush", "vad-engine", "vad-engine-flush", "vad-trim-silence",
                          "streaming-asr", "offline-asr", "tts", "speaker", "diarization",
-                         "streaming-diarization", "forced-alignment", "punctuation"};
+                         "streaming-diarization", "forced-alignment", "punctuation",
+                         "voxlock"};
   void (*tests[])() = {testVadFlushTail, testVadEnginePreBuffer, testVadEngineFlush,
                        testVadTrimSilence, testStreamingAsr, testOfflineAsr, testTts, testSpeaker,
                        testDiarization, testStreamingDiarization, testForcedAlignment,
-                       testPunctuation};
+                       testPunctuation, testVoxLockTargetSpeaker};
   for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
     printf(">> %s\n", names[i]);
     try {

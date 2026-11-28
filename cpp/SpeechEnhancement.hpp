@@ -30,6 +30,9 @@ class SpeechEnhancement : public HybridSpeechEnhancementSpec {
   std::shared_ptr<Promise<EnhancedAudio>> processChunk(
       const std::shared_ptr<ArrayBuffer>& samples) override;
   std::shared_ptr<Promise<EnhancedAudio>> flush() override;
+  std::shared_ptr<Promise<void>> setVoiceSample(const std::shared_ptr<ArrayBuffer>& samples,
+                                                std::optional<double> sampleRate) override;
+  std::shared_ptr<Promise<void>> setVoiceSampleFile(const std::string& path) override;
   std::shared_ptr<Promise<void>> reset() override;
   std::shared_ptr<Promise<void>> unload() override;
 

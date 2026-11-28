@@ -31,6 +31,7 @@ namespace margelo::nitro::onnx::speech {
   enum class DenoiserType {
     GTCRN      SWIFT_NAME(gtcrn) = 0,
     DPDFNET      SWIFT_NAME(dpdfnet) = 1,
+    VOXLOCK      SWIFT_NAME(voxlock) = 2,
   } CLOSED_ENUM;
 
 } // namespace margelo::nitro::onnx::speech
@@ -45,6 +46,7 @@ namespace margelo::nitro {
       switch (hashString(unionValue.c_str(), unionValue.size())) {
         case hashString("gtcrn"): return margelo::nitro::onnx::speech::DenoiserType::GTCRN;
         case hashString("dpdfnet"): return margelo::nitro::onnx::speech::DenoiserType::DPDFNET;
+        case hashString("voxlock"): return margelo::nitro::onnx::speech::DenoiserType::VOXLOCK;
         default: [[unlikely]]
           throw std::invalid_argument("Cannot convert \"" + unionValue + "\" to enum DenoiserType - invalid value!");
       }
@@ -53,6 +55,7 @@ namespace margelo::nitro {
       switch (arg) {
         case margelo::nitro::onnx::speech::DenoiserType::GTCRN: return JSIConverter<std::string>::toJSI(runtime, "gtcrn");
         case margelo::nitro::onnx::speech::DenoiserType::DPDFNET: return JSIConverter<std::string>::toJSI(runtime, "dpdfnet");
+        case margelo::nitro::onnx::speech::DenoiserType::VOXLOCK: return JSIConverter<std::string>::toJSI(runtime, "voxlock");
         default: [[unlikely]]
           throw std::invalid_argument("Cannot convert DenoiserType to JS - invalid value: "
                                     + std::to_string(static_cast<int>(arg)) + "!");
@@ -66,6 +69,7 @@ namespace margelo::nitro {
       switch (hashString(unionValue.c_str(), unionValue.size())) {
         case hashString("gtcrn"):
         case hashString("dpdfnet"):
+        case hashString("voxlock"):
           return true;
         default:
           return false;
