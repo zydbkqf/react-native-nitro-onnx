@@ -61,6 +61,36 @@ export interface VadSegment {
   samples: ArrayBuffer;
 }
 
+/** Options for {@link Vad.trimSilence}. */
+export interface VadTrimOptions {
+  /**
+   * Milliseconds of audio kept on each side of a speech turn. VAD detects the
+   * onset one window late, so 0 clips word onsets (/s/, /f/, /θ/). Default: 120.
+   */
+  padMs?: number;
+  /**
+   * Merge turns separated by a gap no larger than this into a single output
+   * segment. 0 keeps every turn separate. Default: 0.
+   */
+  mergeGapMs?: number;
+  /**
+   * Return the untouched input audio when no speech is detected, instead of an
+   * empty buffer. Default: false.
+   */
+  keepAudioWhenSilent?: boolean;
+}
+
+/** Result of a one-shot silence trim over a whole buffer. */
+export interface VadTrimResult {
+  /** Concatenated speech, 16 kHz mono f32 PCM. */
+  samples: ArrayBuffer;
+  /**
+   * Spans of the ORIGINAL buffer that were kept, so callers can map timestamps
+   * of downstream results (ASR, alignment) back to the untrimmed timeline.
+   */
+  segments: VadSegment[];
+}
+
 /** VAD events delivered asynchronously to JS. */
 export interface VadEvents {
   onSpeechStart?: (segment: VadSegment) => void;
@@ -89,6 +119,17 @@ export interface Vad extends HybridObject<SpeechPlatforms> {
    * not fill a full VAD window — is emitted instead of being dropped.
    */
   flush(): Promise<VadSegment[]>;
+  /**
+   * Trim silence from a complete 16 kHz mono f32 buffer in one call.
+   *
+   * Unlike `process`/`flush`, this does not touch the streaming state: it runs on
+   * a dedicated detector owned internally by this object, so it can be called
+   * while a microphone stream is running.
+   *
+   * Returns the concatenated speech plus the spans of the input it came from.
+   * When nothing is detected the result is empty unless `keepAudioWhenSilent`.
+   */
+  trimSilence(samples: ArrayBuffer, options?: VadTrimOptions): Promise<VadTrimResult>;
   /** Reset internal state and buffers. */
   reset(): Promise<void>;
 }

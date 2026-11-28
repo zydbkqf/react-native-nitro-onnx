@@ -25,6 +25,7 @@ namespace margelo::nitro::onnx::speech {
       prototype.registerHybridMethod("process", &HybridVadSpec::process);
       prototype.registerHybridMethod("pullSegments", &HybridVadSpec::pullSegments);
       prototype.registerHybridMethod("flush", &HybridVadSpec::flush);
+      prototype.registerHybridMethod("trimSilence", &HybridVadSpec::trimSilence);
       prototype.registerHybridMethod("reset", &HybridVadSpec::reset);
     });
   }

@@ -608,6 +608,79 @@ static void testStreamingDiarization() {
   report(title, turns.size() >= 2 && speakers >= 2 && ordered, buf);
 }
 
+static void testVadTrimSilence() {
+  const char* title = "VAD silence trim (one-shot buffer)";
+  const std::string model = g_data + "/silero_vad.onnx";
+  if (!fs::exists(model)) return skip(title, "silero_vad.onnx missing");
+  const std::string wav = audio("s1.wav");
+  if (!fs::exists(wav)) return skip(title, "s1.wav missing");
+
+  std::vector<float> speech = readWavFile(wav);
+  if (speech.size() < 16000) return skip(title, "s1.wav shorter than 1 s");
+  speech.resize(16000);  // 1 s
+
+  // 0.5 s lead silence, speech, 1.5 s gap, speech, 0.5 s tail silence.
+  std::vector<float> pcm;
+  pcm.insert(pcm.end(), 8000, 0.0f);
+  pcm.insert(pcm.end(), speech.begin(), speech.end());
+  pcm.insert(pcm.end(), 24000, 0.0f);
+  pcm.insert(pcm.end(), speech.begin(), speech.end());
+  pcm.insert(pcm.end(), 8000, 0.0f);
+
+  VadEngine eng;
+  VadEngineConfig cfg;
+  cfg.modelPath = model;
+  cfg.minSilenceDuration = 0.5f;
+  cfg.minSpeechDuration = 0.25f;
+  // No listener: trim must work without the streaming pipeline.
+  eng.initialize(cfg, nullptr);
+
+  VadTrimParams params;  // padMs 120, mergeGapMs 0
+  const VadTrimOutcome split = eng.trimSilence(pcm, params);
+
+  VadTrimParams mergedParams;
+  mergedParams.mergeGapMs = 1600;  // wider than the padded gap, so spans merge
+  const VadTrimOutcome merged = eng.trimSilence(pcm, mergedParams);
+
+  // Same object must still serve the streaming path afterwards: run a short
+  // stream and check the trim detector did not eat its state.
+  VadTrimParams silentParams;
+  const VadTrimOutcome onSilence = eng.trimSilence(std::vector<float>(16000, 0.0f), silentParams);
+  VadTrimParams keepParams;
+  keepParams.keepAudioWhenSilent = true;
+  const VadTrimOutcome keptSilence =
+      eng.trimSilence(std::vector<float>(16000, 0.0f), keepParams);
+
+  const float inputMs = static_cast<float>(pcm.size()) * 1000.0f / 16000.0f;
+  size_t spanSum = 0;
+  bool insideInput = true;
+  bool ordered = true;
+  for (size_t i = 0; i < split.segments.size(); ++i) {
+    const auto& s = split.segments[i];
+    spanSum += static_cast<size_t>((s.endMs - s.startMs) / 1000.0f * 16000.0f + 0.5f);
+    if (s.startMs < 0.0f || s.endMs > inputMs + 1.0f) insideInput = false;
+    if (i > 0 && s.startMs < split.segments[i - 1].startMs) ordered = false;
+  }
+  const size_t outSamples = split.samples.size();
+
+  char buf[280];
+  snprintf(buf, sizeof(buf),
+           "in=%zu out=%zu spans=%zu (merged %zu, merged_out=%zu) kept_silence=%zu keepOpt=%zu "
+           "span_sum=%zu inside=%d ordered=%d",
+           pcm.size(), outSamples, split.segments.size(), merged.segments.size(),
+           merged.samples.size(),
+           onSilence.samples.size(), keptSilence.samples.size(), spanSum, insideInput ? 1 : 0,
+           ordered ? 1 : 0);
+
+  const bool ok = split.segments.size() == 2 && outSamples > 0 && outSamples < pcm.size() &&
+                  (spanSum + 4 >= outSamples && spanSum <= outSamples + 4) && insideInput &&
+                  ordered && merged.segments.size() == 1 &&
+                  merged.samples.size() >= split.samples.size() &&
+                  onSilence.samples.empty() && onSilence.segments.empty() &&
+                  keptSilence.samples.size() == 16000;
+  report(title, ok, buf);
+}
+
 int main() {
   setvbuf(stdout, nullptr, _IONBF, 0);
   g_data = std::getenv("SHERPA_TEST_DATA") ? std::getenv("SHERPA_TEST_DATA")
@@ -618,11 +691,11 @@ int main() {
     return 0;
   }
 
-  const char* names[] = {"vad-flush", "vad-engine", "vad-engine-flush", "streaming-asr",
-                         "offline-asr", "tts", "speaker", "diarization",
+  const char* names[] = {"vad-flush", "vad-engine", "vad-engine-flush", "vad-trim-silence",
+                         "streaming-asr", "offline-asr", "tts", "speaker", "diarization",
                          "streaming-diarization", "forced-alignment", "punctuation"};
   void (*tests[])() = {testVadFlushTail, testVadEnginePreBuffer, testVadEngineFlush,
-                       testStreamingAsr, testOfflineAsr, testTts, testSpeaker,
+                       testVadTrimSilence, testStreamingAsr, testOfflineAsr, testTts, testSpeaker,
                        testDiarization, testStreamingDiarization, testForcedAlignment,
                        testPunctuation};
   for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {

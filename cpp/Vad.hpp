@@ -34,6 +34,9 @@ class Vad : public HybridVadSpec,
   std::shared_ptr<Promise<void>> process(const std::shared_ptr<ArrayBuffer>& samples) override;
   std::shared_ptr<Promise<std::vector<VadSegment>>> pullSegments() override;
   std::shared_ptr<Promise<std::vector<VadSegment>>> flush() override;
+  std::shared_ptr<Promise<VadTrimResult>> trimSilence(
+      const std::shared_ptr<ArrayBuffer>& samples,
+      const std::optional<VadTrimOptions>& options) override;
   std::shared_ptr<Promise<void>> reset() override;
 
   // Nitro event callback getters/setters.

@@ -11,6 +11,8 @@ export type {
   VadConfig,
   VadSegment,
   VadEvents,
+  VadTrimOptions,
+  VadTrimResult,
   Vad,
   AsrModelType,
   AsrModelConfig,

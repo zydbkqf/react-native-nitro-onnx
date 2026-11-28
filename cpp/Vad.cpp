@@ -98,6 +98,38 @@ std::shared_ptr<Promise<std::vector<VadSegment>>> Vad::flush() {
   });
 }
 
+std::shared_ptr<Promise<VadTrimResult>> Vad::trimSilence(
+    const std::shared_ptr<ArrayBuffer>& samples,
+    const std::optional<VadTrimOptions>& options) {
+  auto floatSamples = bytesToFloatVector(samples->data(), samples->size());
+
+  VadTrimParams params;
+  if (options.has_value()) {
+    params.padMs = static_cast<int32_t>(options->padMs.value_or(120));
+    params.mergeGapMs = static_cast<int32_t>(options->mergeGapMs.value_or(0));
+    params.keepAudioWhenSilent = options->keepAudioWhenSilent.value_or(false);
+  }
+
+  return Promise<VadTrimResult>::async(
+      [self = shared_cast<Vad>(), floatSamples = std::move(floatSamples), params]() {
+        const VadTrimOutcome outcome = self->engine_.trimSilence(floatSamples, params);
+
+        // `segments` carry offsets only: the audio for every span lives in the
+        // single concatenated buffer, so shipping per-segment samples would
+        // duplicate the whole trimmed recording across the JSI boundary.
+        static const auto kEmptyAudio = ArrayBuffer::allocate(0);
+        std::vector<VadSegment> segments;
+        segments.reserve(outcome.segments.size());
+        for (const auto& native : outcome.segments) {
+          segments.push_back(VadSegment(static_cast<double>(native.startMs),
+                                        static_cast<double>(native.endMs), kEmptyAudio));
+        }
+
+        return VadTrimResult(ArrayBuffer::move(floatVectorToBytes(outcome.samples)),
+                             std::move(segments));
+      });
+}
+
 std::shared_ptr<Promise<void>> Vad::reset() {
   return Promise<void>::async([self = shared_cast<Vad>()]() { self->engine_.reset(); });
 }

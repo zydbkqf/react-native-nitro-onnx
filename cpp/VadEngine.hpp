@@ -45,6 +45,20 @@ struct VadEngineSegment {
   std::vector<float> samples;
 };
 
+/** Options for VadEngine::trimSilence. */
+struct VadTrimParams {
+  int32_t padMs = 120;
+  int32_t mergeGapMs = 0;
+  bool keepAudioWhenSilent = false;
+};
+
+/** Output of a one-shot trim: concatenated audio plus its source spans. */
+struct VadTrimOutcome {
+  std::vector<float> samples;
+  /** Source spans in the ORIGINAL buffer, i.e. offsets, not output offsets. */
+  std::vector<VadEngineSegment> segments;
+};
+
 /** Consumer callbacks. Implemented by the Nitro hybrid object. */
 class VadListener {
  public:
@@ -91,11 +105,23 @@ class VadEngine final {
   /** Reset VAD state and pre-buffer. */
   void reset();
 
+  /**
+   * One-shot silence trim over a whole buffer.
+   *
+   * Runs on a second detector that this engine owns privately, so the streaming
+   * detector (and its in-flight turn) is untouched. Blocking; the caller runs it
+   * on a background thread.
+   */
+  VadTrimOutcome trimSilence(const std::vector<float>& samples, const VadTrimParams& options);
+
   /** Release native resources. */
   void dispose();
 
  private:
   void processLoop();
+
+  /** Lazily create the trim detector. Requires trimMutex_ to be held. */
+  const SherpaOnnxVoiceActivityDetector* ensureTrimDetector();
 
   std::weak_ptr<VadListener> listener_;
 
@@ -122,6 +148,11 @@ class VadEngine final {
 
   // Processor thread.
   std::thread processorThread_;
+
+  // Detector reserved for trimSilence(), so one-shot trims never disturb the
+  // streaming detector (which may hold half a turn, a pre-buffer and a clock).
+  std::mutex trimMutex_;
+  const SherpaOnnxVoiceActivityDetector* trimVad_ = nullptr;
 
   // Stream time tracking. Only touched by the processor thread.
   float streamMs_ = 0.0f;

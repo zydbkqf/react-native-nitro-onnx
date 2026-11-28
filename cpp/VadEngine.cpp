@@ -5,6 +5,7 @@
 
 #include "sherpa-onnx/c-api/c-api.h"
 
+#include <algorithm>
 #include <cstring>
 #include <stdexcept>
 
@@ -13,6 +14,23 @@ namespace margelo::nitro::onnx::speech {
 namespace {
 
 constexpr int32_t kSampleRate = 16000;
+
+SherpaOnnxVadModelConfig makeModelConfig(const VadEngineConfig& config) {
+  SherpaOnnxVadModelConfig vadConfig;
+  std::memset(&vadConfig, 0, sizeof(vadConfig));
+  vadConfig.silero_vad.model = config.modelPath.c_str();
+  vadConfig.silero_vad.threshold = config.threshold;
+  vadConfig.silero_vad.min_silence_duration = config.minSilenceDuration;
+  vadConfig.silero_vad.min_speech_duration = config.minSpeechDuration;
+  // Silero expects 512-sample frames at 16 kHz; 0 leaves the frame splitter
+  // unconfigured, which upstream also treats as "use the default" only for some
+  // builds, so set it explicitly.
+  vadConfig.silero_vad.window_size = 512;
+  vadConfig.sample_rate = kSampleRate;
+  vadConfig.num_threads = 1;
+  vadConfig.debug = config.debug ? 1 : 0;
+  return vadConfig;
+}
 
 }  // namespace
 
@@ -30,19 +48,7 @@ void VadEngine::initialize(const VadEngineConfig& config, std::shared_ptr<VadLis
   streamMs_ = 0.0f;
   inSpeech_ = false;
 
-  SherpaOnnxVadModelConfig vadConfig;
-  std::memset(&vadConfig, 0, sizeof(vadConfig));
-  vadConfig.silero_vad.model = config_.modelPath.c_str();
-  vadConfig.silero_vad.threshold = config_.threshold;
-  vadConfig.silero_vad.min_silence_duration = config_.minSilenceDuration;
-  vadConfig.silero_vad.min_speech_duration = config_.minSpeechDuration;
-  // Silero expects 512-sample frames at 16 kHz; 0 leaves the frame splitter
-  // unconfigured, which upstream also treats as "use the default" only for some
-  // builds, so set it explicitly.
-  vadConfig.silero_vad.window_size = 512;
-  vadConfig.sample_rate = kSampleRate;
-  vadConfig.num_threads = 1;
-  vadConfig.debug = config_.debug ? 1 : 0;
+  SherpaOnnxVadModelConfig vadConfig = makeModelConfig(config_);
 
   // The second argument is buffer_size_in_seconds, i.e. how much audio the
   // detector keeps internally before Front/Pop. Passing milliseconds here used
@@ -123,8 +129,140 @@ void VadEngine::dispose() {
     SherpaOnnxDestroyVoiceActivityDetector(vad_);
     vad_ = nullptr;
   }
+  {
+    std::lock_guard<std::mutex> lock(trimMutex_);
+    if (trimVad_) {
+      SherpaOnnxDestroyVoiceActivityDetector(trimVad_);
+      trimVad_ = nullptr;
+    }
+  }
   initialized_ = false;
   listener_.reset();
+}
+
+const SherpaOnnxVoiceActivityDetector* VadEngine::ensureTrimDetector() {
+  if (trimVad_ == nullptr) {
+    SherpaOnnxVadModelConfig vadConfig = makeModelConfig(config_);
+    trimVad_ = SherpaOnnxCreateVoiceActivityDetector(&vadConfig, 30.0f);
+  }
+  return trimVad_;
+}
+
+VadTrimOutcome VadEngine::trimSilence(const std::vector<float>& samples,
+                                     const VadTrimParams& options) {
+  if (!initialized_.load()) {
+    throw std::runtime_error("VAD is not initialized");
+  }
+
+  VadTrimOutcome result;
+  const size_t total = samples.size();
+  if (total == 0) {
+    return result;
+  }
+
+  std::lock_guard<std::mutex> lock(trimMutex_);
+  const SherpaOnnxVoiceActivityDetector* detector = ensureTrimDetector();
+  if (detector == nullptr) {
+    throw std::runtime_error("Failed to create sherpa-onnx VAD for trimming");
+  }
+
+  // The detector is stateful: Reset (not Clear, which only drops the segment
+  // queue) also resets the model's hidden state, the ring buffer and the
+  // half-filled window, so a previous trim cannot leak into this call. Without
+  // it the second trim on the same object reported garbage offsets.
+  SherpaOnnxVoiceActivityDetectorReset(detector);
+
+  struct Span {
+    int64_t start;  // samples, absolute in `samples`
+    int64_t end;
+  };
+  std::vector<Span> spans;
+
+  auto drain = [&]() {
+    while (!SherpaOnnxVoiceActivityDetectorEmpty(detector)) {
+      const SherpaOnnxSpeechSegment* seg = SherpaOnnxVoiceActivityDetectorFront(detector);
+      if (seg == nullptr) {
+        break;
+      }
+      if (seg->start >= 0 && seg->n > 0) {
+        spans.push_back({static_cast<int64_t>(seg->start),
+                         static_cast<int64_t>(seg->start) + seg->n});
+      }
+      SherpaOnnxDestroySpeechSegment(seg);
+      SherpaOnnxVoiceActivityDetectorPop(detector);
+    }
+  };
+
+  // Feed in bounded chunks: the detector keeps a 30 s internal ring buffer, so a
+  // huge single AcceptWaveform would overflow it for long recordings. Draining
+  // between chunks keeps it bounded.
+  constexpr size_t kFeedChunk = 4096;
+  for (size_t pos = 0; pos < total; pos += kFeedChunk) {
+    const size_t n = std::min(kFeedChunk, total - pos);
+    SherpaOnnxVoiceActivityDetectorAcceptWaveform(detector, samples.data() + pos,
+                                                 static_cast<int32_t>(n));
+    drain();
+  }
+
+  // Flush pushes the trailing samples that do not fill a full window into the
+  // ring buffer, so the last turn is emitted with its real tail.
+  SherpaOnnxVoiceActivityDetectorFlush(detector);
+  drain();
+
+  const int64_t padSamples =
+      static_cast<int64_t>(std::max(0, options.padMs)) * kSampleRate / 1000;
+  const int64_t mergeGapSamples =
+      static_cast<int64_t>(std::max(0, options.mergeGapMs)) * kSampleRate / 1000;
+
+  if (spans.empty()) {
+    if (options.keepAudioWhenSilent) {
+      result.samples = samples;
+    }
+    return result;
+  }
+
+  // Pad, clamp, then merge. Padding is applied before merging so two turns
+  // separated by a small gap become one continuous span.
+  std::vector<Span> padded;
+  padded.reserve(spans.size());
+  for (const auto& span : spans) {
+    padded.push_back({std::max<int64_t>(0, span.start - padSamples),
+                      std::min<int64_t>(static_cast<int64_t>(total), span.end + padSamples)});
+  }
+
+  std::vector<Span> merged;
+  for (const auto& span : padded) {
+    if (!merged.empty() && span.start <= merged.back().end + mergeGapSamples) {
+      merged.back().end = std::max(merged.back().end, span.end);
+    } else {
+      merged.push_back(span);
+    }
+  }
+
+  size_t totalOut = 0;
+  for (const auto& span : merged) {
+    if (span.end > span.start) {
+      totalOut += static_cast<size_t>(span.end - span.start);
+    }
+  }
+
+  result.samples.reserve(totalOut);
+  result.segments.reserve(merged.size());
+  for (const auto& span : merged) {
+    if (span.end <= span.start) {
+      continue;
+    }
+    result.samples.insert(result.samples.end(), samples.begin() + span.start,
+                          samples.begin() + span.end);
+    VadEngineSegment segment;
+    segment.startMs = static_cast<float>(span.start) * 1000.0f / kSampleRate;
+    segment.endMs = static_cast<float>(span.end) * 1000.0f / kSampleRate;
+    // The caller already has the concatenated buffer; per-segment audio would
+    // duplicate it across the JSI boundary.
+    result.segments.push_back(std::move(segment));
+  }
+
+  return result;
 }
 
 void VadEngine::processLoop() {

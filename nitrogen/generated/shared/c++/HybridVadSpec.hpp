@@ -17,6 +17,10 @@
 namespace margelo::nitro::onnx::speech { struct VadSegment; }
 // Forward declaration of `VadConfig` to properly resolve imports.
 namespace margelo::nitro::onnx::speech { struct VadConfig; }
+// Forward declaration of `VadTrimResult` to properly resolve imports.
+namespace margelo::nitro::onnx::speech { struct VadTrimResult; }
+// Forward declaration of `VadTrimOptions` to properly resolve imports.
+namespace margelo::nitro::onnx::speech { struct VadTrimOptions; }
 
 #include "VadSegment.hpp"
 #include <functional>
@@ -26,6 +30,8 @@ namespace margelo::nitro::onnx::speech { struct VadConfig; }
 #include "VadConfig.hpp"
 #include <NitroModules/ArrayBuffer.hpp>
 #include <vector>
+#include "VadTrimResult.hpp"
+#include "VadTrimOptions.hpp"
 
 namespace margelo::nitro::onnx::speech {
 
@@ -68,6 +74,7 @@ namespace margelo::nitro::onnx::speech {
       virtual std::shared_ptr<Promise<void>> process(const std::shared_ptr<ArrayBuffer>& samples) = 0;
       virtual std::shared_ptr<Promise<std::vector<VadSegment>>> pullSegments() = 0;
       virtual std::shared_ptr<Promise<std::vector<VadSegment>>> flush() = 0;
+      virtual std::shared_ptr<Promise<VadTrimResult>> trimSilence(const std::shared_ptr<ArrayBuffer>& samples, const std::optional<VadTrimOptions>& options) = 0;
       virtual std::shared_ptr<Promise<void>> reset() = 0;
 
     protected:
