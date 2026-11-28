@@ -1501,6 +1501,56 @@ Behaviour worth knowing:
 - `attenuationLimitDb` and `numThreads` are ignored by the upstream VoxLock pipeline; `provider` still applies.
 - The enrollment clip must be 16 kHz mono; `setVoiceSampleFile` reads the WAV and assumes 16 kHz.
 
+## Audio Tagging (environmental sound classification)
+
+Classifies a whole recording into AudioSet labels such as `Speech`, `Music`,
+`Dog bark`, `White noise`. Useful for gating ASR ("is there speech at all?"),
+routing files in a batch pipeline, or building sound-event triggers.
+
+Two model families are supported; configure exactly one per instance:
+
+| Model | File | Size | Notes |
+|---|---|---|---|
+| Zipformer | `model.onnx` / `model.int8.onnx` | 88 MB / 26 MB | Default. `int8` is ~3x smaller with negligible accuracy loss. |
+| CED | `model.onnx` | 28–390 MB | Transformer tagger (`ced-tiny` 28 MB up to `ced-base` 390 MB). |
+
+Both need the `class_labels_indices.csv` that ships with the model — the label
+names come from it, not from the ONNX graph.
+
+```ts
+import { createAudioTagging } from 'react-native-nitro-onnx';
+
+const tagger = createAudioTagging();
+await tagger.load({
+  modelDir: modelsDir,                       // contains the model files
+  zipformerModel: 'model.int8.onnx',         // or cedModel: 'model.onnx'
+  labelsPath: 'class_labels_indices.csv',
+  topK: 5,
+});
+
+// 16 kHz mono f32 PCM as a Float32Array-backed ArrayBuffer
+const labels = await tagger.tag(pcm, 5);
+// [{ name: 'Speech', index: 0, prob: 0.983 }, { name: 'Male speech...', ... }]
+
+// Or let native decode a WAV file for you
+const fromFile = await tagger.tagFile(wavPath, 1);
+```
+
+Behavior notes:
+
+- Use `cedModel` instead of `zipformerModel` to pick the CED family. Setting both
+  is a configuration error — the upstream picks one arbitrarily.
+- Input must be 16 kHz mono float PCM. `tagFile` accepts WAV; resample to 16 kHz
+  yourself for other formats / sample rates.
+- Results are ordered by descending probability. `topK` on the call overrides the
+  configured default; `-1` (or `0`) returns every label, and `topK` above the
+  model's class count is clamped by upstream.
+- The tagger is cached by model signature, so several instances that load the
+  same model share one ONNX session.
+- `tag` rejects an empty buffer instead of returning an empty array.
+- `int8` and `fp32` models give near-identical top-1 labels; pick `int8` for
+  mobile. `numThreads` above 2 rarely pays off for a single 1–10 s clip.
+
 ## Threading
 
 Every native inference task runs on a background thread pool (`Promise::async` from react-native-nitro-modules):
@@ -1512,6 +1562,7 @@ Every native inference task runs on a background thread pool (`Promise::async` f
 - Speaker diarization
 - Spoken language identification
 - Speech enhancement
+- Audio tagging
 - Keyword spotting
 
 JS calls return promises that resolve on the JS thread when the background work completes. Native event callbacks (VAD speech start/end, streaming partial/final results, ASR/TTS errors) are dispatched to JS without blocking inference.

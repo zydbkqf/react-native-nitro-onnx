@@ -27,6 +27,7 @@ namespace margelo::nitro::onnx::speech {
       prototype.registerHybridMethod("createSpeechEnhancement", &HybridOnnxSpeechSpec::createSpeechEnhancement);
       prototype.registerHybridMethod("createKeywordSpotter", &HybridOnnxSpeechSpec::createKeywordSpotter);
       prototype.registerHybridMethod("createPunctuation", &HybridOnnxSpeechSpec::createPunctuation);
+      prototype.registerHybridMethod("createAudioTagging", &HybridOnnxSpeechSpec::createAudioTagging);
       prototype.registerHybridMethod("getCpuCoreCount", &HybridOnnxSpeechSpec::getCpuCoreCount);
       prototype.registerHybridMethod("getQualcommSoc", &HybridOnnxSpeechSpec::getQualcommSoc);
     });

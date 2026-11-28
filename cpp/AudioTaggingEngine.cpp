@@ -1,0 +1,140 @@
+// ------------------------------------------------------------------------------
+// AudioTaggingEngine.cpp
+// ------------------------------------------------------------------------------
+#include "AudioTaggingEngine.hpp"
+
+#include "AudioFileReader.hpp"
+#include "sherpa-onnx/c-api/c-api.h"
+
+#include <cstring>
+#include <filesystem>
+#include <stdexcept>
+
+namespace margelo::nitro::onnx::speech {
+
+namespace {
+
+std::string joinPath(const std::string& dir, const std::string& file) {
+  if (file.empty()) {
+    return dir;
+  }
+  if (file[0] == '/') {
+    return file;
+  }
+  if (dir.empty()) {
+    return file;
+  }
+  if (dir.back() == '/') {
+    return dir + file;
+  }
+  return dir + "/" + file;
+}
+
+void requireFile(const std::string& path, const char* what) {
+  if (path.empty() || !std::filesystem::exists(path)) {
+    throw std::invalid_argument(std::string(what) + " not found: " + path);
+  }
+}
+
+ModelSingleton<const SherpaOnnxAudioTagging> gAudioTaggingCache;
+
+}  // namespace
+
+AudioTaggingEngine::~AudioTaggingEngine() {
+  unload();
+}
+
+void AudioTaggingEngine::load(const AudioTaggingEngineConfig& config) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (config.zipformerModel.empty() && config.cedModel.empty()) {
+    throw std::invalid_argument(
+        "Audio tagging needs either zipformerModel (model.onnx) or cedModel");
+  }
+  if (config.labelsPath.empty()) {
+    throw std::invalid_argument("Audio tagging needs labelsPath (class_labels_indices.csv)");
+  }
+  const std::string zipformerPath = joinPath(config.modelDir, config.zipformerModel);
+  const std::string cedPath = joinPath(config.modelDir, config.cedModel);
+  const std::string labelsPath = joinPath(config.modelDir, config.labelsPath);
+  if (!config.zipformerModel.empty()) {
+    requireFile(zipformerPath, "Audio tagging zipformer model");
+  } else {
+    requireFile(cedPath, "Audio tagging CED model");
+  }
+  requireFile(labelsPath, "Audio tagging labels file");
+
+  const std::string key = config.cacheSignature();
+  tagger_ = gAudioTaggingCache.getOrCreate(key, [&](const std::string&) {
+    SherpaOnnxAudioTaggingConfig c;
+    std::memset(&c, 0, sizeof(c));
+    c.model.zipformer.model = zipformerPath.c_str();
+    // Empty string means "use the zipformer model", so only pass a real path.
+    c.model.ced = config.cedModel.empty() ? nullptr : cedPath.c_str();
+    c.model.num_threads = config.numThreads;
+    c.model.debug = config.debug ? 1 : 0;
+    c.model.provider = config.provider.c_str();
+    c.labels = labelsPath.c_str();
+    c.top_k = config.topK;
+    const SherpaOnnxAudioTagging* t = SherpaOnnxCreateAudioTagging(&c);
+    if (t == nullptr) {
+      throw std::runtime_error("Failed to create the audio tagger");
+    }
+    return std::shared_ptr<const SherpaOnnxAudioTagging>(t, SherpaOnnxDestroyAudioTagging);
+  });
+}
+
+bool AudioTaggingEngine::isLoaded() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return tagger_ != nullptr;
+}
+
+std::vector<AudioTaggingEngineEvent> AudioTaggingEngine::tag(
+    const std::vector<float>& samples, int32_t topK) {
+  std::shared_ptr<const SherpaOnnxAudioTagging> tagger;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    tagger = tagger_;
+  }
+  if (tagger == nullptr) {
+    throw std::runtime_error("Audio tagging not loaded");
+  }
+  if (samples.empty()) {
+    throw std::invalid_argument("Audio tagging needs a non-empty buffer");
+  }
+
+  const SherpaOnnxOfflineStream* stream = SherpaOnnxAudioTaggingCreateOfflineStream(tagger.get());
+  if (stream == nullptr) {
+    throw std::runtime_error("Failed to create the audio tagging stream");
+  }
+  SherpaOnnxAcceptWaveformOffline(stream, 16000, samples.data(),
+                                  static_cast<int32_t>(samples.size()));
+
+  const int32_t k = topK > 0 ? topK : -1;
+  const SherpaOnnxAudioEvent* const* raw = SherpaOnnxAudioTaggingCompute(tagger.get(), stream, k);
+
+  std::vector<AudioTaggingEngineEvent> events;
+  if (raw != nullptr) {
+    for (int32_t i = 0; raw[i] != nullptr; ++i) {
+      AudioTaggingEngineEvent e;
+      e.name = raw[i]->name != nullptr ? raw[i]->name : "";
+      e.index = raw[i]->index;
+      e.prob = raw[i]->prob;
+      events.push_back(std::move(e));
+    }
+    SherpaOnnxAudioTaggingFreeResults(raw);
+  }
+  SherpaOnnxDestroyOfflineStream(stream);
+  return events;
+}
+
+std::vector<AudioTaggingEngineEvent> AudioTaggingEngine::tagFile(const std::string& path,
+                                                                 int32_t topK) {
+  return tag(readWavFile(path), topK);
+}
+
+void AudioTaggingEngine::unload() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  tagger_.reset();
+}
+
+}  // namespace margelo::nitro::onnx::speech

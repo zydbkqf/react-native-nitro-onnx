@@ -3,6 +3,7 @@
 // ------------------------------------------------------------------------------
 #include "NitroOnnxSpeech.hpp"
 
+#include "AudioTagging.hpp"
 #include "ForcedAligner.hpp"
 #include "KeywordSpotter.hpp"
 #include "LanguageId.hpp"
@@ -79,6 +80,10 @@ std::shared_ptr<HybridKeywordSpotterSpec> NitroOnnxSpeech::createKeywordSpotter(
 
 std::shared_ptr<HybridPunctuationSpec> NitroOnnxSpeech::createPunctuation() {
   return std::make_shared<Punctuation>();
+}
+
+std::shared_ptr<HybridAudioTaggingSpec> NitroOnnxSpeech::createAudioTagging() {
+  return std::make_shared<AudioTagging>();
 }
 
 std::string NitroOnnxSpeech::getVersion() {

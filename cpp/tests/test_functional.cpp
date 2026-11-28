@@ -9,6 +9,7 @@
 #include "AsrEngine.hpp"
 #include "ForcedAlignerEngine.hpp"
 #include "AudioFileReader.hpp"
+#include "AudioTaggingEngine.hpp"
 #include "PunctuationEngine.hpp"
 #include "SpeakerDiarizationEngine.hpp"
 #include "SpeechEnhancementEngine.hpp"
@@ -566,6 +567,51 @@ static void testDiarization() {
   report(title, two.numSpeakers >= 1 && cover && !tiny.segments.empty(), buf);
 }
 
+static void testAudioTagging() {
+  const char* title = "Audio tagging (AudioSet labels)";
+  const std::string dir = g_data + "/sherpa-onnx-zipformer-small-audio-tagging-2024-04-15";
+  if (!fs::exists(dir + "/class_labels_indices.csv"))
+    return skip(title, "zipformer-small-audio-tagging model missing");
+  std::string model = "model.int8.onnx";
+  if (!fs::exists(dir + "/" + model)) model = "model.onnx";
+  if (!fs::exists(dir + "/" + model)) return skip(title, "no audio tagging model file");
+
+  AudioTaggingEngine eng;
+  AudioTaggingEngineConfig cfg;
+  cfg.modelDir = dir;
+  cfg.zipformerModel = model;
+  cfg.labelsPath = "class_labels_indices.csv";
+  cfg.topK = 5;
+  cfg.numThreads = 2;
+  eng.load(cfg);
+
+  // s1.wav is synthesized speech, so "Speech" must rank in the top-5 and the
+  // probabilities must be valid and ordered.
+  auto pcm = readWavFile(audio("s1.wav"));
+  if (pcm.empty()) return skip(title, "s1.wav missing");
+  const auto events = eng.tag(pcm, 5);
+  const auto noiseEvents = eng.tag(readWavFile(audio("noise_2s.wav")), 5);
+  const auto single = eng.tagFile(audio("s1.wav"), 1);
+
+  bool ordered = !events.empty();
+  bool inRange = true;
+  bool hasSpeech = false;
+  for (size_t i = 0; i < events.size(); ++i) {
+    if (events[i].prob < 0.0f || events[i].prob > 1.0f) inRange = false;
+    if (i > 0 && events[i].prob > events[i - 1].prob + 1e-6f) ordered = false;
+    if (events[i].name.find("Speech") != std::string::npos) hasSpeech = true;
+  }
+  const bool topKRespected = single.size() == 1;
+
+  char buf[260];
+  snprintf(buf, sizeof(buf), "top1=\"%s\" prob=%.3f n=%zu noise_top1=\"%s\" topK1=%zu",
+           events.empty() ? "" : events[0].name.c_str(), events.empty() ? 0.0 : events[0].prob,
+           events.size(), noiseEvents.empty() ? "" : noiseEvents[0].name.c_str(),
+           single.size());
+  report(title,
+         ordered && inRange && hasSpeech && topKRespected && !noiseEvents.empty(), buf);
+}
+
 static void testPunctuation() {
   const char* title = "Punctuation zh / en / empty / long";
   // Accept any of the released ct-transformer bundles (fp32 or int8).
@@ -930,12 +976,14 @@ int main() {
   const char* names[] = {"vad-flush", "vad-engine", "vad-engine-flush", "vad-trim-silence",
                          "streaming-asr", "offline-asr", "tts", "speaker", "diarization",
                          "streaming-diarization", "forced-alignment", "punctuation",
-                         "voxlock", "tts-chunks", "offline-asr-batch"};
+                         "voxlock", "tts-chunks", "offline-asr-batch",
+                         "audio-tagging"};
   void (*tests[])() = {testVadFlushTail, testVadEnginePreBuffer, testVadEngineFlush,
                        testVadTrimSilence, testStreamingAsr, testOfflineAsr, testTts, testSpeaker,
                        testDiarization, testStreamingDiarization, testForcedAlignment,
                        testPunctuation, testVoxLockTargetSpeaker,
-                       testTtsStreamingAndOptions, testOfflineAsrBatch};
+                       testTtsStreamingAndOptions, testOfflineAsrBatch,
+                       testAudioTagging};
   for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
     printf(">> %s\n", names[i]);
     try {

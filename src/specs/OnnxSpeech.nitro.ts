@@ -907,6 +907,55 @@ export interface SpeechEnhancement extends HybridObject<SpeechPlatforms> {
 }
 
 // ------------------------------------------------------------------------------
+// Audio tagging (environmental sound classification)
+// ------------------------------------------------------------------------------
+
+/**
+ * Audio tagging configuration. Configure exactly one model family
+ * (`zipformerModel` or `cedModel`); both are AudioSet taggers that map audio
+ * to ~500 everyday sound classes ("Speech", "Music", "Dog bark", ...).
+ */
+export interface AudioTaggingConfig {
+  /** Directory containing the model files. */
+  modelDir: string;
+  /** Zipformer tagger model file (e.g. `model.int8.onnx`). */
+  zipformerModel?: string;
+  /** CED tagger model file, an alternative to `zipformerModel`. */
+  cedModel?: string;
+  /** Class label CSV shipped with the model (`class_labels_indices.csv`). */
+  labelsPath: string;
+  /** Default number of labels per call. `-1` returns every label. Default: 5. */
+  topK?: number;
+  numThreads?: number;
+  debug?: boolean;
+  provider?: string;
+}
+
+/** One predicted sound class. */
+export interface AudioTaggingEvent {
+  /** Human readable AudioSet label, e.g. "Speech". */
+  name: string;
+  /** Label index from `class_labels_indices.csv`. */
+  index: number;
+  /** Probability in [0, 1]. Results are ordered by descending probability. */
+  prob: number;
+}
+
+/** Environmental audio tagging hybrid object. */
+export interface AudioTagging extends HybridObject<SpeechPlatforms> {
+  load(config: AudioTaggingConfig): Promise<void>;
+  isLoaded(): boolean;
+  /**
+   * Tag a complete buffer of 16 kHz mono f32 PCM. `topK` <= 0 (or omitted)
+   * falls back to the configured default.
+   */
+  tag(samples: ArrayBuffer, topK?: number): Promise<AudioTaggingEvent[]>;
+  /** Tag a WAV / raw PCM file. */
+  tagFile(path: string, topK?: number): Promise<AudioTaggingEvent[]>;
+  unload(): Promise<void>;
+}
+
+// ------------------------------------------------------------------------------
 // Keyword spotting (streaming wake word)
 // ------------------------------------------------------------------------------
 
@@ -1070,6 +1119,8 @@ export interface OnnxSpeech extends HybridObject<SpeechPlatforms> {
   createKeywordSpotter(): KeywordSpotter;
   /** Create a punctuation restoration instance. */
   createPunctuation(): Punctuation;
+  /** Create an environmental audio tagging instance. */
+  createAudioTagging(): AudioTagging;
   /** Get the module version. */
   readonly version: string;
   /**

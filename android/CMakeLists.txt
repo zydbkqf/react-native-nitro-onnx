@@ -37,6 +37,7 @@ if(BUILD_ONNX_SPEECH_TESTS)
     ../cpp/ForcedAlignerEngine.cpp
     ../cpp/PunctuationEngine.cpp
     ../cpp/SpeechEnhancementEngine.cpp
+    ../cpp/AudioTaggingEngine.cpp
     ../cpp/AudioUtils.cpp
     ../cpp/AudioFileReader.cpp
     ../cpp/SpeakerRecord.cpp
