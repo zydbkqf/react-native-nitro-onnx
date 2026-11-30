@@ -33,7 +33,9 @@ std::string joinPath(const std::string& dir, const std::string& file) {
 }
 
 void requireFile(const std::string& path, const char* what) {
-  if (path.empty() || !std::filesystem::exists(path)) {
+  // is_regular_file, not exists(): joinPath(dir, "") folds an empty optional
+  // field back to the directory itself, and a directory would pass exists().
+  if (path.empty() || !std::filesystem::is_regular_file(path)) {
     throw std::invalid_argument(std::string(what) + " not found: " + path);
   }
 }
@@ -114,11 +116,27 @@ std::vector<AudioTaggingEngineEvent> AudioTaggingEngine::tag(
   if (stream == nullptr) {
     throw std::runtime_error("Failed to create the audio tagging stream");
   }
+  std::unique_ptr<const SherpaOnnxOfflineStream, decltype(&SherpaOnnxDestroyOfflineStream)>
+      streamGuard(stream, SherpaOnnxDestroyOfflineStream);
   SherpaOnnxAcceptWaveformOffline(stream, 16000, samples.data(),
                                   static_cast<int32_t>(samples.size()));
 
-  const int32_t k = topK > 0 ? topK : -1;
+  // Negative means "all labels": sherpa clamps k to the class count, so INT32_MAX
+  // yields the full list instead of falling back to the config default.
+  const int32_t k = topK < 0 ? INT32_MAX : topK;
   const SherpaOnnxAudioEvent* const* raw = SherpaOnnxAudioTaggingCompute(tagger.get(), stream, k);
+
+  // Free the C array even if copying an event throws (allocation failure).
+  // unique_ptr does not fit here: the handle is `const T* const*`, i.e. the
+  // pointer itself is const-qualified, which unique_ptr cannot store.
+  struct ResultsGuard {
+    const SherpaOnnxAudioEvent* const* p;
+    ~ResultsGuard() {
+      if (p != nullptr) {
+        SherpaOnnxAudioTaggingFreeResults(p);
+      }
+    }
+  } rawGuard{raw};
 
   std::vector<AudioTaggingEngineEvent> events;
   if (raw != nullptr) {
@@ -129,9 +147,7 @@ std::vector<AudioTaggingEngineEvent> AudioTaggingEngine::tag(
       e.prob = raw[i]->prob;
       events.push_back(std::move(e));
     }
-    SherpaOnnxAudioTaggingFreeResults(raw);
   }
-  SherpaOnnxDestroyOfflineStream(stream);
   return events;
 }
 

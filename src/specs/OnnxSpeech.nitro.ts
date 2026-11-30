@@ -87,6 +87,10 @@ export interface VadTrimResult {
   /**
    * Spans of the ORIGINAL buffer that were kept, so callers can map timestamps
    * of downstream results (ASR, alignment) back to the untrimmed timeline.
+   *
+   * These are offsets only: `segments[i].samples` is always empty here, because
+   * the audio lives once in `samples`. Slice it by sample index instead of
+   * using `VadSegment.samples` when you need per-span PCM.
    */
   segments: VadSegment[];
 }
@@ -995,7 +999,12 @@ export interface AudioTaggingConfig {
   cedModel?: string;
   /** Class label CSV shipped with the model (`class_labels_indices.csv`). */
   labelsPath: string;
-  /** Default number of labels per call. `-1` returns every label. Default: 5. */
+  /**
+   * Default number of labels per call. `-1` means "all labels" (it is passed to
+   * sherpa as INT32_MAX, which clamps to the class count). Values in `(0, 1)`
+   * are rejected; sherpa itself requires `top_k >= 1` at load time.
+   * Default: 5.
+   */
   topK?: number;
   numThreads?: number;
   debug?: boolean;

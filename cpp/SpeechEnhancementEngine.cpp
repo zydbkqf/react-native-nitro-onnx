@@ -74,7 +74,9 @@ SpeechEnhancementEngineAudio fromDenoised(const SherpaOnnxDenoisedAudio* audio) 
 }
 
 void requireFile(const std::string& path, const char* what) {
-  if (path.empty() || !std::filesystem::exists(path)) {
+  // is_regular_file, not exists(): joinPath(dir, "") folds an empty optional
+  // field back to the directory itself, and a directory would pass exists().
+  if (path.empty() || !std::filesystem::is_regular_file(path)) {
     throw std::runtime_error(std::string(what) + " not found: " + path);
   }
 }
@@ -145,9 +147,17 @@ void SpeechEnhancementEngine::ensureOfflineLocked() {
   }
 
   if (!voiceSample_.empty()) {
-    SherpaOnnxOfflineSpeechDenoiserSetVoiceSample(
+    // Enrollment is the whole point of VoxLock: a rejected sample means the
+    // denoiser would silently fall back to non-target-speaker mode, so surface
+    // it instead of ignoring the return value.
+    const int32_t rc = SherpaOnnxOfflineSpeechDenoiserSetVoiceSample(
         offline_.get(), voiceSample_.data(), static_cast<int32_t>(voiceSample_.size()),
         voiceSampleRate_);
+    // The C API returns 0 on success and -1 on failure.
+    if (rc != 0) {
+      throw std::runtime_error(
+          "VoxLock rejected the enrollment sample (expected >= 3 s of clean target-speaker audio)");
+    }
   }
 }
 
@@ -184,9 +194,14 @@ void SpeechEnhancementEngine::ensureOnlineLocked() {
   }
 
   if (!voiceSample_.empty()) {
-    SherpaOnnxOnlineSpeechDenoiserSetVoiceSample(
+    const int32_t rc = SherpaOnnxOnlineSpeechDenoiserSetVoiceSample(
         online_.get(), voiceSample_.data(), static_cast<int32_t>(voiceSample_.size()),
         voiceSampleRate_);
+    // The C API returns 0 on success and -1 on failure.
+    if (rc != 0) {
+      throw std::runtime_error(
+          "VoxLock rejected the enrollment sample (expected >= 3 s of clean target-speaker audio)");
+    }
   }
 }
 

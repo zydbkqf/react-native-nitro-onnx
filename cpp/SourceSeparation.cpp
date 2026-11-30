@@ -7,6 +7,7 @@
 
 #include <NitroModules/ArrayBuffer.hpp>
 
+#include <cmath>
 #include <stdexcept>
 #include <utility>
 
@@ -87,7 +88,7 @@ std::shared_ptr<Promise<SourceSeparationResult>> SourceSeparation::separate(
   for (size_t i = 0; i < channels.size(); ++i) {
     pcm.push_back(copyChannel(channels[i], i));
   }
-  const int32_t sr = static_cast<int32_t>(sampleRate);
+  const int32_t sr = static_cast<int32_t>(std::lround(sampleRate));
   return Promise<SourceSeparationResult>::async(
       [self = shared_cast<SourceSeparation>(), pcm = std::move(pcm), sr]() {
         return toResult(self->engine_.separate(pcm, sr));

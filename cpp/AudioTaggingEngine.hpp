@@ -40,7 +40,8 @@ struct AudioTaggingEngineConfig {
 
   std::string cacheSignature() const {
     return modelDir + "|audiotagging|" + zipformerModel + "|" + cedModel + "|" + labelsPath +
-           "|" + std::to_string(topK) + "|" + std::to_string(numThreads) + "|" + provider;
+           "|" + std::to_string(topK) + "|" + std::to_string(numThreads) + "|" +
+           (debug ? "debug=1" : "debug=0") + "|" + provider;
   }
 };
 
@@ -56,8 +57,9 @@ class AudioTaggingEngine final {
   void load(const AudioTaggingEngineConfig& config);
   bool isLoaded() const;
   /**
-   * Tag a complete buffer of 16 kHz mono f32 PCM. `topK` <= 0 falls back to the
-   * configured default. Results are ordered by descending probability.
+   * Tag a complete buffer of 16 kHz mono f32 PCM. `topK < 0` means "all labels"
+   * (sherpa clamps it to the class count); `topK >= 1` caps the list. Results are
+   * ordered by descending probability.
    */
   std::vector<AudioTaggingEngineEvent> tag(const std::vector<float>& samples, int32_t topK);
   std::vector<AudioTaggingEngineEvent> tagFile(const std::string& path, int32_t topK);

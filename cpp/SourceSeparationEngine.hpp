@@ -44,7 +44,7 @@ struct SourceSeparationEngineConfig {
 
   std::string cacheSignature() const {
     return modelDir + "|sourcesep|" + spleeterVocals + "|" + spleeterAccompaniment + "|" + uvrModel +
-           "|" + std::to_string(numThreads) + "|" + provider;
+           "|" + std::to_string(numThreads) + "|" + (debug ? "debug=1" : "debug=0") + "|" + provider;
   }
 };
 

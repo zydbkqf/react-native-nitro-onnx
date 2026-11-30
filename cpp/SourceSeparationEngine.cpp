@@ -32,7 +32,9 @@ std::string joinPath(const std::string& dir, const std::string& file) {
 }
 
 void requireFile(const std::string& path, const char* what) {
-  if (path.empty() || !std::filesystem::exists(path)) {
+  // is_regular_file, not exists(): joinPath(dir, "") folds an empty optional
+  // field back to the directory itself, and a directory would pass exists().
+  if (path.empty() || !std::filesystem::is_regular_file(path)) {
     throw std::invalid_argument(std::string(what) + " not found: " + path);
   }
 }
@@ -159,6 +161,12 @@ SourceSeparationEngineResult SourceSeparationEngine::separate(
     throw std::runtime_error("Source separation failed");
   }
 
+  // Guard the C result: copying the stems below allocates, and a throw there
+  // would otherwise skip the Destroy call.
+  std::unique_ptr<const SherpaOnnxSourceSeparationOutput,
+                  decltype(&SherpaOnnxDestroySourceSeparationOutput)>
+      outGuard(out, SherpaOnnxDestroySourceSeparationOutput);
+
   SourceSeparationEngineResult result;
   result.sampleRate = out->sample_rate;
   result.numChannels = static_cast<int32_t>(channels.size());
@@ -173,7 +181,6 @@ SourceSeparationEngineResult SourceSeparationEngine::separate(
     }
     result.stems.push_back(std::move(nativeStem));
   }
-  SherpaOnnxDestroySourceSeparationOutput(out);
   return result;
 }
 
