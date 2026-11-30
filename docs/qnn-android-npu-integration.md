@@ -164,3 +164,54 @@ Two more hypotheses were disproved and should not be retried:
 - `android/CMakeLists.txt` still carries dead QNN logic (around lines 104–155); what actually takes effect is Gradle's `copyQnnJniLibs` / `copyQnnSkelAssets`.
 - Multi-device packaging is undecided: vendor binaries pulled from one device do not generalise across ROMs or Android versions. Three options are on the table — ship everything in one package / split flavours by arch / declare only the allow-list entry.
 - Skel versions are tightly bound to HTP architecture (SM8750 → v79). With `QNN_HTP_VERSIONS` empty, every Stub/Skel in the SDK is packaged, trading size for compatibility.
+
+---
+
+## G. Sense-voice via QNN model lib (SM8750 / v79, 2026-11-30)
+
+Different shape from section D: this model ships as a **QNN model lib**, not three
+context binaries. `sherpa-onnx-qnn-5-seconds-sense-voice-zh-en-ja-ko-yue-2025-09-09-int8-android-aarch64`
+carries `libmodel.so` (240 MB, an ELF aarch64 QNN graph), `tokens.txt` and
+`test_wavs/`. sherpa compiles the graph on the phone at first load, so one file
+covers every HTP arch — the packaging does not have to know whether the phone is
+v75 or v79.
+
+Verified on `warsaw_y` / SM8750 / v79 / Android 17 (SDK 37, `ro.build.type=user`),
+driven through the C API directly (`provider: 'qnn'`, `sense_voice.model =
+libmodel.so`, no `qnn_context_binary`), QNN SDK 2.40.0:
+
+| Step | Result |
+|---|---|
+| `QnnDevice_create` | succeeds |
+| Skel `libQnnHtpV79Skel.so` | loaded by fastrpc from `ADSP_LIBRARY_PATH` |
+| graph compile (`InitFromModelLib`) | 5.7 s, once per process |
+| decode, 5 s window | ~43 ms |
+| transcript, `yue-0.wav` | `两只小企鹅都有嘢食` (correct) |
+
+**New requirement: `libQnnHtpPrepare.so`.** With context binaries the HTP prepare
+backend is never touched, so it was never missed. A model lib has to compile the
+graph at runtime, and `libQnnHtp.so` `dlopen`s `libQnnHtpPrepare.so` (74 MB) to do
+it. Without it the failure is misleading: `QnnDevice_create` succeeds, then
+`HTP Prepare backend loading failed` / `QnnModel::initialize() ... got
+MODEL_GRAPH_ERROR`, so it reads like a bad graph rather than a missing library.
+`android/build.gradle` already copies it in `copyQnnJniLibs` — old notes that
+list only Htp/System/Stub should be amended.
+
+**Fixed 5 s window.** `info.txt` says `num_frames=83`, i.e. the graph was exported
+for a 5-second utterance. Longer input is not chunked; sherpa truncates and logs
+`Number of input frames 119 is too large. Truncate it to 83 frames` — a 7.15 s
+`en.wav` came back as a half sentence. For anything beyond ~5 s this model is
+useless as-is; the practical option is to slice audio yourself, or use an
+`offline` model on CPU.
+
+**Accuracy.** The build is int8-quantised: on the truncated English clip the text
+was visibly degraded compared with the fp32 CPU path. Fine for keyword-level
+checks, not a drop-in replacement for the CPU recognizer.
+
+Test harness used here was a standalone binary (sherpa c-api + `AudioFileReader`),
+not the RN app: `LD_LIBRARY_PATH` holding `libsherpa-onnx-c-api.so` (the QNN
+variant), `libQnnHtp.so`, `libQnnSystem.so`, `libQnnHtpV79Stub.so`,
+`libQnnHtpPrepare.so`, plus `ADSP_LIBRARY_PATH=<dir with the Skel>`. Running under
+`adb shell` worked without the app-namespace tricks from section A — `adb shell`
+already resolves vendor libraries, so the manifest allow-list only matters for the
+APK.
