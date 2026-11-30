@@ -10,8 +10,10 @@
 #include <cassert>
 #include <cmath>
 #include <cstdio>
+#include <chrono>
 #include <exception>
 #include <string>
+#include <unistd.h>
 #include <vector>
 
 using namespace margelo::nitro::onnx::speech;
@@ -160,6 +162,29 @@ static void test_is_wav_file_sniffs_magic() {
   }
   std::remove(rf64Path.c_str());
   assert(rf64Threw);
+
+  // A 5 GiB sparse RF64 must be rejected from the header alone: allocating the
+  // payload first would either OOM or take seconds.
+  const std::string bigPath = "test_rf64_big.wav";
+  {
+    FILE* f = fopen(bigPath.c_str(), "wb");
+    assert(f != nullptr);
+    fwrite("RF64____WAVE", 1, 12, f);
+    fclose(f);
+    assert(truncate(bigPath.c_str(), static_cast<off_t>(5) << 30) == 0);
+  }
+  const auto t0 = std::chrono::steady_clock::now();
+  bool bigThrew = false;
+  try {
+    readWavFile(bigPath);
+  } catch (const std::exception&) {
+    bigThrew = true;
+  }
+  const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                             std::chrono::steady_clock::now() - t0).count();
+  std::remove(bigPath.c_str());
+  assert(bigThrew);
+  assert(elapsedMs < 200);
 
   std::remove(wavPath.c_str());
   std::remove(rawPath.c_str());

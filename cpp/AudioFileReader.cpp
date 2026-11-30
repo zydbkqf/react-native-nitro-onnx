@@ -135,18 +135,28 @@ WavPayload readWavPayload(const std::string& path) {
     throw std::runtime_error("File too small to be a valid WAV: " + path);
   }
 
-  std::vector<uint8_t> buf(static_cast<size_t>(fileSize));
-  file.read(reinterpret_cast<char*>(buf.data()), fileSize);
-
-  if (std::memcmp(buf.data(), "RF64", 4) == 0 && std::memcmp(buf.data() + 8, "WAVE", 4) == 0) {
-    // RF64 is the >4 GB variant: its data chunk is described by a ds64 chunk
-    // instead of a 32-bit size, so the chunk walk below would misread it.
+  // Validate the 12-byte container header before allocating the payload: RF64
+  // exists precisely for files above 4 GB, so reading it into memory first only
+  // to reject it would defeat the check (and can fail as a bad_alloc instead).
+  char magic[12] = {};
+  file.read(magic, sizeof(magic));
+  if (file.gcount() != static_cast<std::streamsize>(sizeof(magic))) {
+    throw std::runtime_error("Invalid WAV header: " + path);
+  }
+  if (std::memcmp(magic, "RF64", 4) == 0 && std::memcmp(magic + 8, "WAVE", 4) == 0) {
+    // RF64 describes its data chunk through a ds64 chunk instead of a 32-bit
+    // size, so the chunk walk below would misread it.
     throw std::runtime_error(
         "RF64 WAV files are not supported; convert to classic RIFF/WAVE or raw PCM: " + path);
   }
-  if (std::memcmp(buf.data(), "RIFF", 4) != 0 || std::memcmp(buf.data() + 8, "WAVE", 4) != 0) {
+  if (std::memcmp(magic, "RIFF", 4) != 0 || std::memcmp(magic + 8, "WAVE", 4) != 0) {
     throw std::runtime_error("Not a valid WAV file: " + path);
   }
+
+  std::vector<uint8_t> buf(static_cast<size_t>(fileSize));
+  file.clear();
+  file.seekg(0, std::ios::beg);
+  file.read(reinterpret_cast<char*>(buf.data()), fileSize);
 
   const uint8_t* dataChunk = nullptr;
   size_t dataChunkSize = 0;
