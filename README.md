@@ -1602,13 +1602,22 @@ routing files in a batch pipeline, or building sound-event triggers.
 
 Two model families are supported; configure exactly one per instance:
 
-| Model | File | Size | Notes |
+| Model | File | Size | Recommendation |
 |---|---|---|---|
-| Zipformer | `model.onnx` / `model.int8.onnx` | 88 MB / 26 MB | Default. `int8` is ~3x smaller with negligible accuracy loss. |
-| CED | `model.onnx` | 28–390 MB | Transformer tagger (`ced-tiny` 28 MB up to `ced-base` 390 MB). |
+| Zipformer | `model.int8.onnx` | 26 MB | **Default.** AudioSet tagging on any device; top-1 is near-identical to fp32. |
+| Zipformer | `model.onnx` | 88 MB | Only if int8 visibly misranks on your audio and you can afford the memory. |
+| CED | `model.onnx` | 28 MB (`ced-tiny`) – 390 MB (`ced-base`) | Optional, for devices with plenty of RAM. Transformer tagger: better multi-label / long-tail mAP, much slower to load and heavier in activations. |
 
 Both need the `class_labels_indices.csv` that ships with the model — the label
 names come from it, not from the ONNX graph.
+
+Start with the Zipformer `int8` model. CED's advantage is mAP on multi-label and
+long-tail classes, not top-1 on a single 1–10 s clip, where the two usually
+agree; if all you need is "is there speech?", the 26 MB model is enough. Keep in
+mind that the tagger is cached per model path, so loading a Zipformer and a CED
+instance in the same app keeps two ONNX sessions (and two weight sets) resident
+at once — on Android a 390 MB `ced-base` costs seconds to tens of seconds on the
+first load.
 
 ```ts
 import { getOnnxSpeech } from 'react-native-nitro-onnx';
