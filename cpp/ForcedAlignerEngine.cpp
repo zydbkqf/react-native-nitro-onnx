@@ -6,6 +6,8 @@
 #include "AudioFileReader.hpp"
 #include "sherpa-onnx/c-api/c-api.h"
 
+#include <climits>
+#include <cstdint>
 #include <cstring>
 #include <stdexcept>
 
@@ -101,6 +103,10 @@ ForcedAlignmentResultNative ForcedAlignerEngine::align(const std::vector<float>&
   if (samples.empty() || text.empty()) {
     return {};
   }
+  // sherpa takes the sample count as int32_t; anything longer would wrap negative.
+  if (samples.size() > static_cast<size_t>(INT32_MAX)) {
+    throw std::invalid_argument("Audio is too long for forced alignment (over INT32_MAX samples)");
+  }
 
   const SherpaOnnxOfflineStream* stream = SherpaOnnxForcedAlignerCreateStream(aligner.get());
   if (stream == nullptr) {
@@ -149,12 +155,8 @@ ForcedAlignmentResultNative ForcedAlignerEngine::align(const std::vector<float>&
 
 ForcedAlignmentResultNative ForcedAlignerEngine::alignFile(const std::string& path,
                                                            const std::string& text) {
-  std::vector<float> samples;
-  if (path.size() >= 4 && path.substr(path.size() - 4) == ".wav") {
-    samples = readWavFile(path);
-  } else {
-    samples = readRawPcmFile(path);
-  }
+  const std::vector<float> samples =
+      isWavFile(path) ? readWavFile(path) : readRawPcmFile(path);
   return align(samples, text);
 }
 

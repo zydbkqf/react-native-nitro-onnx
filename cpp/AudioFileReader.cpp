@@ -223,4 +223,15 @@ std::vector<float> readRawPcmFile(const std::string& path) {
   return samples;
 }
 
+bool isWavFile(const std::string& path) {
+  std::ifstream file(path, std::ios::binary);
+  if (!file) {
+    return false;
+  }
+  char header[12] = {};
+  file.read(header, sizeof(header));
+  return file.gcount() == static_cast<std::streamsize>(sizeof(header)) &&
+         std::memcmp(header, "RIFF", 4) == 0 && std::memcmp(header + 8, "WAVE", 4) == 0;
+}
+
 }  // namespace margelo::nitro::onnx::speech

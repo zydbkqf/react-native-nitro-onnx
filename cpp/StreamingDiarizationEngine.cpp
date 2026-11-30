@@ -32,8 +32,31 @@ std::string joinPath(const std::string& dir, const std::string& file) {
   return dir + "/" + file;
 }
 
-std::vector<float> normalized(const std::vector<float>& v) {
-  double norm = 0.0;
+/**
+ * The threshold is a cosine similarity, so anything outside (0, 1] either forces
+ * every turn into its own speaker (> 1, where nothing can match) or merges all of
+ * them (< 0). Negative durations and a zero thread count reach sherpa unvalidated
+ * and fail there with a far less obvious message.
+ */
+void validateConfig(const StreamingDiarizationEngineConfig& c) {
+  if (!(c.threshold > 0.0f && c.threshold <= 1.0f)) {
+    throw std::invalid_argument("threshold must be a cosine similarity in (0, 1]");
+  }
+  if (!(c.minSilenceDuration >= 0.0f) || !std::isfinite(c.minSilenceDuration)) {
+    throw std::invalid_argument("minSilenceDuration must be >= 0 seconds");
+  }
+  if (!(c.minSpeechDuration >= 0.0f) || !std::isfinite(c.minSpeechDuration)) {
+    throw std::invalid_argument("minSpeechDuration must be >= 0 seconds");
+  }
+  if (!(c.minSegmentDuration >= 0.0f) || !std::isfinite(c.minSegmentDuration)) {
+    throw std::invalid_argument("minSegmentDuration must be >= 0 seconds");
+  }
+  if (c.numThreads < 1) {
+    throw std::invalid_argument("numThreads must be >= 1");
+  }
+}
+
+std::vector<float> normalized(const std::vector<float>& v) {  double norm = 0.0;
   for (float x : v) {
     norm += static_cast<double>(x) * x;
   }
@@ -69,6 +92,7 @@ void StreamingDiarizationEngine::load(const StreamingDiarizationEngineConfig& co
   std::lock_guard<std::mutex> lock(mutex_);
   unloadLocked();
 
+  validateConfig(config);
   config_ = config;
 
   const std::string resDir = getResourceDir();

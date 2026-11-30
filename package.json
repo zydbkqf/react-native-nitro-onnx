@@ -16,7 +16,8 @@
     "build": "tsc",
     "specs": "nitrogen",
     "test": "jest",
-    "test:cpp": "node scripts/test-cpp.js"
+    "test:cpp": "node scripts/test-cpp.js",
+    "test:functional": "node scripts/test-cpp.js --functional"
   },
   "peerDependencies": {
     "react": "*",

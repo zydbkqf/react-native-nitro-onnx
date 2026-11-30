@@ -90,3 +90,6 @@ yarn.lock
 package.lock
 
 /.*code*/
+
+# SwiftPM scratch dir created by `swift package dump-package`
+.build/

@@ -482,12 +482,7 @@ std::vector<AsrEngineResult> OfflineAsrEngine::recognizeBatch(
 }
 
 AsrEngineResult OfflineAsrEngine::recognizeFile(const std::string& path) {
-  std::vector<float> samples;
-  if (path.size() >= 4 && path.substr(path.size() - 4) == ".wav") {
-    samples = readWavFile(path);
-  } else {
-    samples = readRawPcmFile(path);
-  }
+  const std::vector<float> samples = isWavFile(path) ? readWavFile(path) : readRawPcmFile(path);
   return recognize(samples);
 }
 

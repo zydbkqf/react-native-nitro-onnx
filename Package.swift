@@ -24,7 +24,11 @@ let package = Package(
         .target(name: "SherpaOnnx")
       ],
       path: ".",
-      exclude: ["node_modules"],
+      // cpp/tests holds two translation units with their own main() plus test-only
+      // shims (cpp/tests/shims/TtsModelType.hpp) that would shadow the generated
+      // enum; the podspec already excludes it for the same reason. cpp/build-tests
+      // is the out-of-tree CMake build dir of scripts/test-cpp.js.
+      exclude: ["node_modules", "cpp/tests", "cpp/build-tests"],
       sources: [
         "ios",
         "cpp",

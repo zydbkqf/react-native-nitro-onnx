@@ -93,6 +93,20 @@ Key design decisions:
 - **Zero-copy transport:** audio crosses the JS/native boundary via a shared `ArrayBuffer` (no serialization); samples are expected to be 16 kHz mono little-endian f32 PCM. The native side performs one byte→float decode on the JS thread before offloading inference.
 - **Storage:** Bundled assets (e.g. `silero_vad.onnx`) live in the platform resource dir. Registered speakers are written under the app document dir (`Application Support` on iOS, excluded from iCloud backup; `filesDir` on Android) at `<documentDir>/speakers/`.
 
+### File input (`tagFile`, `recognizeFile`, `alignFile`, …)
+
+The file readers accept **WAV** and treat anything else as **raw 16 kHz mono f32le
+PCM**. The container is detected from the `RIFF`/`WAVE` magic bytes, not the file
+name extension, so `.WAV` and extension-less WAV files are handled correctly.
+
+WAV support is deliberately narrow: PCM16, PCM32 and IEEE float32, any channel
+count (downmixed to mono), and any sample rate. **PCM24 is not supported**, nor
+are A-law/µ-law or ADPCM. Resampling to 16 kHz uses a linear interpolation with
+**no anti-alias low-pass filter**, so 44.1/48 kHz content above 8 kHz folds back
+into the band — fine for speech models trained on ordinary recordings, but it
+does colour the input of audio tagging and any other file-based inference. If you
+need a clean path, resample to 16 kHz yourself before calling the file APIs.
+
 ## Supported Models
 
 ### ASR
@@ -698,6 +712,17 @@ for (const turn of await diarization.flush()) {
   console.log(`speaker ${turn.speaker}: ${turn.startMs}-${turn.endMs} ms`);
 }
 ```
+
+Always `await` one call before feeding the next chunk. `acceptWaveform` runs on
+the native worker pool and is serialised by a mutex, which preserves
+non-overlap but not ordering, so `Promise.all` over several chunks of the same
+stream can feed audio out of order and corrupt the turn boundaries.
+
+Speaker ids come from an incremental centroid clustering, not a global
+optimisation: turns start unassigned and join the closest centroid above
+`threshold`, and the centroid is updated as turns arrive, so an early
+misassignment keeps biasing later comparisons. `-1` means the embedding
+extraction failed for that turn.
 
 ### Forced alignment example
 
@@ -1533,9 +1558,10 @@ or a UVR / MDX-Net model (usually `instrumental` + `vocals`).
 | UVR (MDX-Net) | single `.onnx` (e.g. `UVR-MDX-NET-Inst_HQ_3.onnx`) | 30–67 MB | Higher quality on music, slower per minute of audio. |
 
 ```ts
-import { createSourceSeparation } from 'react-native-nitro-onnx';
+import { getOnnxSpeech } from 'react-native-nitro-onnx';
 
-const separator = createSourceSeparation();
+const speech = getOnnxSpeech();
+const separator = speech.createSourceSeparation();
 await separator.load({
   modelDir: modelsDir,
   spleeterVocals: 'vocals.fp16.onnx',
@@ -1585,9 +1611,10 @@ Both need the `class_labels_indices.csv` that ships with the model — the label
 names come from it, not from the ONNX graph.
 
 ```ts
-import { createAudioTagging } from 'react-native-nitro-onnx';
+import { getOnnxSpeech } from 'react-native-nitro-onnx';
 
-const tagger = createAudioTagging();
+const speech = getOnnxSpeech();
+const tagger = speech.createAudioTagging();
 await tagger.load({
   modelDir: modelsDir,                       // contains the model files
   zipformerModel: 'model.int8.onnx',         // or cedModel: 'model.onnx'
@@ -1605,13 +1632,13 @@ const fromFile = await tagger.tagFile(wavPath, 1);
 
 Behavior notes:
 
-- Use `cedModel` instead of `zipformerModel` to pick the CED family. Setting both
-  is a configuration error — the upstream picks one arbitrarily.
+- Use `cedModel` instead of `zipformerModel` to pick the CED family. Setting
+  both (or neither) is rejected at `load()`.
 - Input must be 16 kHz mono float PCM. `tagFile` accepts WAV; resample to 16 kHz
   yourself for other formats / sample rates.
-- Results are ordered by descending probability. `topK` on the call overrides the
-  configured default; `-1` (or `0`) returns every label, and `topK` above the
-  model's class count is clamped by upstream.
+- Results are ordered by descending probability. Omitting `topK` uses the
+  configured default; `-1` returns every label (`0` and every other value below 1
+  is rejected), and `topK` above the model's class count is clamped by upstream.
 - The tagger is cached by model signature, so several instances that load the
   same model share one ONNX session.
 - `tag` rejects an empty buffer instead of returning an empty array.
@@ -1655,10 +1682,18 @@ TypeScript tests:
 yarn test
 ```
 
-C++ tests (do not require a real model):
+C++ unit tests (no model needed, registered with CTest):
 
 ```bash
 yarn test:cpp
+```
+
+Functional tests drive the real engines and need the model tree under
+`SHERPA_TEST_DATA` (~1.6 GB, and minutes of runtime), so they are a separate
+target that CTest does not register:
+
+```bash
+SHERPA_TEST_DATA=$HOME/models-sherpa yarn test:functional
 ```
 
 The C++ test suite covers:

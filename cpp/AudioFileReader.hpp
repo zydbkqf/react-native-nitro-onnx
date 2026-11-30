@@ -29,4 +29,10 @@ std::vector<std::vector<float>> readWavFileChannels(const std::string& path, int
  */
 std::vector<float> readRawPcmFile(const std::string& path);
 
+/**
+ * Sniff RIFF/WAVE magic bytes, so a container is recognised by content rather
+ * than by a lowercase ".wav" suffix.
+ */
+bool isWavFile(const std::string& path);
+
 }  // namespace margelo::nitro::onnx::speech

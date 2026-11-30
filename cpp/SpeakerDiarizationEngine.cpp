@@ -164,12 +164,7 @@ SpeakerDiarizationEngineResult SpeakerDiarizationEngine::process(
 
 SpeakerDiarizationEngineResult SpeakerDiarizationEngine::processFile(
     const std::string& path, DiarizationProgressListener* listener) {
-  std::vector<float> samples;
-  if (path.size() >= 4 && path.substr(path.size() - 4) == ".wav") {
-    samples = readWavFile(path);
-  } else {
-    samples = readRawPcmFile(path);
-  }
+  const std::vector<float> samples = isWavFile(path) ? readWavFile(path) : readRawPcmFile(path);
   return process(samples, listener);
 }
 

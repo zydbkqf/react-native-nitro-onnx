@@ -50,9 +50,13 @@ AudioTaggingEngine::~AudioTaggingEngine() {
 
 void AudioTaggingEngine::load(const AudioTaggingEngineConfig& config) {
   std::lock_guard<std::mutex> lock(mutex_);
-  if (config.zipformerModel.empty() && config.cedModel.empty()) {
+  const bool hasZipformer = !config.zipformerModel.empty();
+  const bool hasCed = !config.cedModel.empty();
+  // Upstream picks a family from whichever field is non-empty, and when both are
+  // set the choice is an implementation detail; the spec says exactly one.
+  if (hasZipformer == hasCed) {
     throw std::invalid_argument(
-        "Audio tagging needs either zipformerModel (model.onnx) or cedModel");
+        "Configure exactly one audio tagging model: zipformerModel or cedModel");
   }
   if (config.labelsPath.empty()) {
     throw std::invalid_argument("Audio tagging needs labelsPath (class_labels_indices.csv)");

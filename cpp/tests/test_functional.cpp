@@ -580,6 +580,22 @@ static void testAudioTagging() {
   if (!fs::exists(dir + "/" + model)) model = "model.onnx";
   if (!fs::exists(dir + "/" + model)) return skip(title, "no audio tagging model file");
 
+  // Both families at once is a configuration error, not a silent preference.
+  bool bothFamiliesRejected = false;
+  {
+    AudioTaggingEngine bad;
+    AudioTaggingEngineConfig c;
+    c.modelDir = dir;
+    c.zipformerModel = model;
+    c.cedModel = "ced-model.onnx";
+    c.labelsPath = "class_labels_indices.csv";
+    try {
+      bad.load(c);
+    } catch (const std::exception&) {
+      bothFamiliesRejected = true;
+    }
+  }
+
   AudioTaggingEngine eng;
   AudioTaggingEngineConfig cfg;
   cfg.modelDir = dir;
@@ -621,6 +637,7 @@ static void testAudioTagging() {
     if (events[i].name.find("Speech") != std::string::npos) hasSpeech = true;
   }
   const bool topKRespected = single.size() == 1;
+  const bool familiesChecked = bothFamiliesRejected;
   // Class count is 527 for this model; the clamp must give us the whole list.
   const bool defaultIsConfig = byDefault.size() == 5;
   const bool allLabelsWorks = classCount > 0 && allLabels.size() == static_cast<size_t>(classCount);
@@ -630,9 +647,11 @@ static void testAudioTagging() {
            events.empty() ? "" : events[0].name.c_str(), events.empty() ? 0.0 : events[0].prob,
            events.size(), noiseEvents.empty() ? "" : noiseEvents[0].name.c_str(),
            single.size(), byDefault.size(), allLabels.size(), classCount);
+  snprintf(buf + strlen(buf), sizeof(buf) - strlen(buf), " both_families=%d",
+           familiesChecked ? 1 : 0);
   report(title,
          ordered && inRange && hasSpeech && topKRespected && defaultIsConfig && allLabelsWorks &&
-             !noiseEvents.empty(),
+             familiesChecked && !noiseEvents.empty(),
          buf);
 }
 
@@ -986,6 +1005,37 @@ static void testStreamingDiarization() {
   const std::string wav = audio("two_speakers.wav");
   if (!fs::exists(wav)) return skip(title, "two_speakers.wav missing");
 
+  // Out-of-range clustering settings must be rejected before any native object
+  // is created: a cosine threshold above 1 makes every turn its own speaker.
+  bool badThresholdRejected = false;
+  {
+    StreamingDiarizationEngine bad;
+    StreamingDiarizationEngineConfig c;
+    c.modelDir = g_data;
+    c.embeddingModel = "campplus.onnx";
+    c.vadModel = vadModel;
+    c.threshold = 1.5f;
+    try {
+      bad.load(c);
+    } catch (const std::exception&) {
+      badThresholdRejected = true;
+    }
+  }
+  bool badThreadsRejected = false;
+  {
+    StreamingDiarizationEngine bad;
+    StreamingDiarizationEngineConfig c;
+    c.modelDir = g_data;
+    c.embeddingModel = "campplus.onnx";
+    c.vadModel = vadModel;
+    c.numThreads = 0;
+    try {
+      bad.load(c);
+    } catch (const std::exception&) {
+      badThreadsRejected = true;
+    }
+  }
+
   StreamingDiarizationEngine eng;
   StreamingDiarizationEngineConfig cfg;
   cfg.modelDir = g_data;
@@ -1010,10 +1060,14 @@ static void testStreamingDiarization() {
   for (size_t i = 1; i < turns.size(); ++i) {
     if (turns[i].startMs < turns[i - 1].startMs) ordered = false;
   }
-  char buf[220];
-  snprintf(buf, sizeof(buf), "turns=%zu speakers=%d last=%.0fms ordered=%d", turns.size(),
-           speakers, turns.empty() ? 0.0f : turns.back().endMs, ordered ? 1 : 0);
-  report(title, turns.size() >= 2 && speakers >= 2 && ordered, buf);
+  char buf[260];
+  snprintf(buf, sizeof(buf),
+           "turns=%zu speakers=%d last=%.0fms ordered=%d bad_threshold=%d bad_threads=%d",
+           turns.size(), speakers, turns.empty() ? 0.0f : turns.back().endMs, ordered ? 1 : 0,
+           badThresholdRejected ? 1 : 0, badThreadsRejected ? 1 : 0);
+  report(title, turns.size() >= 2 && speakers >= 2 && ordered && badThresholdRejected &&
+                   badThreadsRejected,
+         buf);
 }
 
 static void testVadTrimSilence() {

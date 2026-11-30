@@ -14,6 +14,7 @@ if(BUILD_ONNX_SPEECH_TESTS)
   enable_testing()
   add_executable(NitroOnnxSpeechTests
     ../cpp/tests/test_core.cpp
+    ../cpp/AudioFileReader.cpp
     ../cpp/AudioUtils.cpp
     ../cpp/SpeakerRecord.cpp
   )
@@ -70,7 +71,10 @@ if(BUILD_ONNX_SPEECH_TESTS)
     # onnxruntime's bundled abseil cctz touches CoreFoundation on Apple hosts.
     target_link_libraries(NitroOnnxSpeechFunctionalTests "-framework CoreFoundation" "-framework Foundation")
   endif()
-  add_test(NAME NitroOnnxSpeechFunctionalTests COMMAND NitroOnnxSpeechFunctionalTests)
+  # Functional tests are not registered with CTest: they need the vendored model
+  # tree under $SHERPA_TEST_DATA (about 1.6 GB) and run for minutes, so a plain
+  # `ctest` must not depend on them. Build and run them explicitly with
+  # `npm run test:functional`.
   return()
 endif()
 

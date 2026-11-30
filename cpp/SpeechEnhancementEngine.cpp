@@ -249,12 +249,7 @@ SpeechEnhancementEngineAudio SpeechEnhancementEngine::denoise(const std::vector<
 }
 
 SpeechEnhancementEngineAudio SpeechEnhancementEngine::denoiseFile(const std::string& path) {
-  std::vector<float> samples;
-  if (path.size() >= 4 && path.substr(path.size() - 4) == ".wav") {
-    samples = readWavFile(path);
-  } else {
-    samples = readRawPcmFile(path);
-  }
+  const std::vector<float> samples = isWavFile(path) ? readWavFile(path) : readRawPcmFile(path);
   return denoise(samples);
 }
 

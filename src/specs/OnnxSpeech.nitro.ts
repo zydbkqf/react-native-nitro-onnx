@@ -706,14 +706,16 @@ export interface StreamingDiarizationConfig {
   /**
    * Cosine similarity a turn must reach to join an existing speaker.
    * Lower assigns fewer speakers (more merging); default 0.7.
+   * Must be in (0, 1] — values above 1 force every turn into its own speaker.
    */
   threshold?: number;
-  /** Silence in seconds that ends a turn. Default: 0.5. */
+  /** Silence in seconds that ends a turn; must be >= 0. Default: 0.5. */
   minSilenceDuration?: number;
-  /** Minimum speech in seconds to open a turn. Default: 0.25. */
+  /** Minimum speech in seconds to open a turn; must be >= 0. Default: 0.25. */
   minSpeechDuration?: number;
-  /** Turns shorter than this (seconds) are dropped. Default: 0.3. */
+  /** Turns shorter than this (seconds) are dropped; must be >= 0. Default: 0.3. */
   minSegmentDuration?: number;
+  /** Embedding extraction threads; must be >= 1. Default: 1. */
   numThreads?: number;
   debug?: boolean;
 }
@@ -733,6 +735,10 @@ export interface StreamingDiarizationSegment {
  * Turns are cut by VAD and labelled by incremental embedding clustering, so
  * this runs with bounded latency instead of waiting for the whole recording.
  * Use `SpeakerDiarization` for the more accurate offline pipeline.
+ *
+ * Feed chunks strictly in order (await one `acceptWaveform` before the next):
+ * calls run on the native worker pool and the mutex only keeps them from
+ * overlapping, not from reordering. Avoid `Promise.all` over one stream.
  */
 export interface StreamingDiarization extends HybridObject<SpeechPlatforms> {
   load(config: StreamingDiarizationConfig): Promise<void>;

@@ -3,6 +3,7 @@
 // Unit tests for platform-agnostic helpers used by the native engines.
 // These tests do not require a real sherpa-onnx model.
 // ------------------------------------------------------------------------------
+#include "AudioFileReader.hpp"
 #include "AudioUtils.hpp"
 #include "SpeakerRecord.hpp"
 
@@ -117,6 +118,32 @@ static void test_speaker_record_rejects_bad_magic() {
   assert(threw);
 }
 
+static void test_is_wav_file_sniffs_magic() {
+  // Name is irrelevant: the sniffer looks at RIFF/WAVE, so a PCM16 file called
+  // ".WAV" (or a WAV with no extension) is not mistaken for raw float32 PCM.
+  const std::string wavPath = "test_is_wav.UPPER.WAV";
+  {
+    FILE* f = fopen(wavPath.c_str(), "wb");
+    assert(f != nullptr);
+    fwrite("RIFF____WAVE", 1, 12, f);
+    fclose(f);
+  }
+  assert(isWavFile(wavPath));
+
+  const std::string rawPath = "test_not_wav.pcm";
+  {
+    FILE* f = fopen(rawPath.c_str(), "wb");
+    assert(f != nullptr);
+    fwrite("RIFF____AVI ", 1, 12, f);
+    fclose(f);
+  }
+  assert(!isWavFile(rawPath));
+  assert(!isWavFile("test_does_not_exist.wav"));
+
+  std::remove(wavPath.c_str());
+  std::remove(rawPath.c_str());
+}
+
 int main() {
   test_ms_to_samples();
   test_samples_to_ms();
@@ -125,5 +152,6 @@ int main() {
   test_speaker_record_roundtrip_embedding_only();
   test_speaker_record_roundtrip_with_reference_audio();
   test_speaker_record_rejects_bad_magic();
+  test_is_wav_file_sniffs_magic();
   return 0;
 }
