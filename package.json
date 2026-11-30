@@ -1,6 +1,6 @@
 {
   "name": "react-native-nitro-onnx",
-  "version": "0.2.12",
+  "version": "0.2.13",
   "description": "React Native Nitro module wrapping sherpa-onnx for local ASR, TTS, VAD and voice cloning",
   "license": "MIT",
   "homepage": "https://github.com/zydbkqf/react-native-nitro-onnx",
@@ -51,6 +51,8 @@
     "thirdparty/sherpa-onnx/ios",
     "thirdparty/sherpa-onnx/include",
     "android",
+    "!android/build",
+    "!android/.cxx",
     "ios",
     "assets",
     "scripts",
