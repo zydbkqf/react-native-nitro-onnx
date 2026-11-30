@@ -33,10 +33,14 @@ std::string joinPath(const std::string& dir, const std::string& file) {
 }
 
 /**
- * The threshold is a cosine similarity, so anything outside (0, 1] either forces
- * every turn into its own speaker (> 1, where nothing can match) or merges all of
- * them (< 0). Negative durations and a zero thread count reach sherpa unvalidated
- * and fail there with a far less obvious message.
+ * Cosine similarity lives in [-1, 1]. A threshold above 1 can never be reached,
+ * so every turn becomes its own speaker; a negative or zero threshold accepts
+ * turns that are actually dissimilar (cosine 0 means orthogonal), which in
+ * practice collapses the recording into one or two huge clusters. Restricting the
+ * value to (0, 1] is therefore a product decision that keeps the clustering
+ * meaningful, not a mathematical necessity. Negative durations and a zero thread
+ * count would otherwise reach sherpa unvalidated and fail there with a far less
+ * obvious message.
  */
 void validateConfig(const StreamingDiarizationEngineConfig& c) {
   if (!(c.threshold > 0.0f && c.threshold <= 1.0f)) {
@@ -90,9 +94,11 @@ StreamingDiarizationEngine::~StreamingDiarizationEngine() {
 
 void StreamingDiarizationEngine::load(const StreamingDiarizationEngineConfig& config) {
   std::lock_guard<std::mutex> lock(mutex_);
+  // Validate before tearing anything down: a rejected configuration must leave a
+  // working instance intact instead of unloading the models and then throwing.
+  validateConfig(config);
   unloadLocked();
 
-  validateConfig(config);
   config_ = config;
 
   const std::string resDir = getResourceDir();

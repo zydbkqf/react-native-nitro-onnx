@@ -138,6 +138,12 @@ WavPayload readWavPayload(const std::string& path) {
   std::vector<uint8_t> buf(static_cast<size_t>(fileSize));
   file.read(reinterpret_cast<char*>(buf.data()), fileSize);
 
+  if (std::memcmp(buf.data(), "RF64", 4) == 0 && std::memcmp(buf.data() + 8, "WAVE", 4) == 0) {
+    // RF64 is the >4 GB variant: its data chunk is described by a ds64 chunk
+    // instead of a 32-bit size, so the chunk walk below would misread it.
+    throw std::runtime_error(
+        "RF64 WAV files are not supported; convert to classic RIFF/WAVE or raw PCM: " + path);
+  }
   if (std::memcmp(buf.data(), "RIFF", 4) != 0 || std::memcmp(buf.data() + 8, "WAVE", 4) != 0) {
     throw std::runtime_error("Not a valid WAV file: " + path);
   }
@@ -230,8 +236,13 @@ bool isWavFile(const std::string& path) {
   }
   char header[12] = {};
   file.read(header, sizeof(header));
-  return file.gcount() == static_cast<std::streamsize>(sizeof(header)) &&
-         std::memcmp(header, "RIFF", 4) == 0 && std::memcmp(header + 8, "WAVE", 4) == 0;
+  if (file.gcount() != static_cast<std::streamsize>(sizeof(header)) ||
+      std::memcmp(header + 8, "WAVE", 4) != 0) {
+    return false;
+  }
+  // RF64 counts as a WAV container so it reaches the reader's explicit error
+  // instead of being decoded as raw float32 PCM.
+  return std::memcmp(header, "RIFF", 4) == 0 || std::memcmp(header, "RF64", 4) == 0;
 }
 
 }  // namespace margelo::nitro::onnx::speech

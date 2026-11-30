@@ -1045,6 +1045,23 @@ static void testStreamingDiarization() {
   cfg.minSegmentDuration = 0.3f;
   eng.load(cfg);
 
+  // A rejected reload must not tear the working instance down: validation runs
+  // before the models are unloaded.
+  bool reloadRejected = false;
+  {
+    StreamingDiarizationEngineConfig c;
+    c.modelDir = g_data;
+    c.embeddingModel = "campplus.onnx";
+    c.vadModel = vadModel;
+    c.threshold = 1.5f;
+    try {
+      eng.load(c);
+    } catch (const std::exception&) {
+      reloadRejected = true;
+    }
+  }
+  const bool survivedRejectedReload = eng.isLoaded();
+
   std::vector<float> pcm = readWavFile(wav);
   std::vector<StreamingDiarizationSegmentNative> turns;
   for (size_t i = 0; i < pcm.size(); i += 1600) {  // 100 ms chunks
@@ -1062,11 +1079,13 @@ static void testStreamingDiarization() {
   }
   char buf[260];
   snprintf(buf, sizeof(buf),
-           "turns=%zu speakers=%d last=%.0fms ordered=%d bad_threshold=%d bad_threads=%d",
+           "turns=%zu speakers=%d last=%.0fms ordered=%d bad_threshold=%d bad_threads=%d "
+           "reload_rejected=%d survived=%d",
            turns.size(), speakers, turns.empty() ? 0.0f : turns.back().endMs, ordered ? 1 : 0,
-           badThresholdRejected ? 1 : 0, badThreadsRejected ? 1 : 0);
+           badThresholdRejected ? 1 : 0, badThreadsRejected ? 1 : 0, reloadRejected ? 1 : 0,
+           survivedRejectedReload ? 1 : 0);
   report(title, turns.size() >= 2 && speakers >= 2 && ordered && badThresholdRejected &&
-                   badThreadsRejected,
+                   badThreadsRejected && reloadRejected && survivedRejectedReload,
          buf);
 }
 

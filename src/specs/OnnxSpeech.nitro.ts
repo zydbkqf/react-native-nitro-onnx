@@ -706,7 +706,9 @@ export interface StreamingDiarizationConfig {
   /**
    * Cosine similarity a turn must reach to join an existing speaker.
    * Lower assigns fewer speakers (more merging); default 0.7.
-   * Must be in (0, 1] — values above 1 force every turn into its own speaker.
+   * Must be in (0, 1]: cosine similarity itself spans [-1, 1], so a value above
+   * 1 can never be met (every turn becomes a new speaker) and a negative one
+   * accepts genuinely dissimilar turns (over-merging).
    */
   threshold?: number;
   /** Silence in seconds that ends a turn; must be >= 0. Default: 0.5. */

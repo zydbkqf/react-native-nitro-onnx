@@ -1,6 +1,6 @@
 # react-native-nitro-onnx
 
-A React Native [Nitro Module](https://nitro.margelo.com) that wraps [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) for on-device speech processing:
+A React Native [Nitro Module](https://nitro.margelo.com) that wraps [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) for on-device audio processing, including speech and general sound-event analysis:
 
 - **ASR** (Automatic Speech Recognition) - offline and streaming, with **hotword biasing**
 - **TTS** (Text-to-Speech)
@@ -8,9 +8,13 @@ A React Native [Nitro Module](https://nitro.margelo.com) that wraps [sherpa-onnx
 - **Keyword spotting** - streaming wake-word detection
 - **Voice cloning** via speaker embeddings and reference-audio TTS
 - **Speaker identification** - search / verify / best-matches over enrolled speakers
-- **Speaker diarization** - who spoke when
+- **Speaker diarization** - who spoke when (offline and streaming)
 - **Spoken language identification** - detect the language of an utterance
 - **Speech enhancement** - noise suppression (offline and streaming)
+- **Audio tagging** - AudioSet sound-event classification
+- **Source separation** - music stem separation (Spleeter / UVR)
+- **Forced alignment** - word/phone timestamps for a transcript
+- **Punctuation** - restore punctuation and casing
 
 All audio I/O uses zero-copy `ArrayBuffer` with **16 kHz mono f32 PCM**.
 
@@ -18,8 +22,9 @@ All audio I/O uses zero-copy `ArrayBuffer` with **16 kHz mono f32 PCM**.
 
 > 📢 **Important note about scope & package name**
 >
-> At the present time, this binding is built exclusively for **speech‑related workloads via sherpa‑onnx**:
-> ASR, TTS, VAD, speaker embedding / diarization, language identification and speech enhancement only.
+> At the present time, this binding covers **on‑device audio workloads exposed by sherpa‑onnx**:
+> ASR, TTS, VAD, speaker embedding / diarization, language identification, speech enhancement,
+> audio tagging, source separation, forced alignment and punctuation.
 > It is **NOT a general‑purpose ONNX Runtime binding** for arbitrary ONNX models (YOLO, LLM etc).
 >
 > The package name `react-native-nitro‑onnx` may appear to imply general‑purpose ONNX support,
@@ -1604,20 +1609,33 @@ Two model families are supported; configure exactly one per instance:
 
 | Model | File | Size | Recommendation |
 |---|---|---|---|
-| Zipformer | `model.int8.onnx` | 26 MB | **Default.** AudioSet tagging on any device; top-1 is near-identical to fp32. |
+| Zipformer | `model.int8.onnx` | 26 MB | **Recommended baseline** for mobile and resource-constrained devices; top-1 is near-identical to fp32. |
 | Zipformer | `model.onnx` | 88 MB | Only if int8 visibly misranks on your audio and you can afford the memory. |
 | CED | `model.onnx` | 28 MB (`ced-tiny`) – 390 MB (`ced-base`) | Optional, for devices with plenty of RAM. Transformer tagger: better multi-label / long-tail mAP, much slower to load and heavier in activations. |
 
 Both need the `class_labels_indices.csv` that ships with the model — the label
 names come from it, not from the ONNX graph.
 
-Start with the Zipformer `int8` model. CED's advantage is mAP on multi-label and
-long-tail classes, not top-1 on a single 1–10 s clip, where the two usually
-agree; if all you need is "is there speech?", the 26 MB model is enough. Keep in
-mind that the tagger is cached per model path, so loading a Zipformer and a CED
-instance in the same app keeps two ONNX sessions (and two weight sets) resident
-at once — on Android a 390 MB `ced-base` costs seconds to tens of seconds on the
-first load.
+Start with the Zipformer `int8` model: 26 MB is just the weight file, but it also
+keeps the ONNX Runtime session, activation buffers and thread pool small enough
+to be reasonable on low-end devices — the full fp32 and CED variants are not.
+
+CED's advantage is multi-label / long-tail **mAP**, not top-1 on a single 1–10 s
+clip, where the two families usually agree. That ranking comes from the model
+families' published audio-tagging results in
+[sherpa-onnx `audio-tagging-models`](https://github.com/k2-fsa/sherpa-onnx/releases/tag/audio-tagging-models)
+and the CED paper, not from measurements on a phone in this project.
+
+If the question is only "does this clip contain speech at all?", use the bundled
+**Silero VAD** instead: it is a dedicated, far cheaper voice-activity detector,
+whereas audio tagging is coarse AudioSet event classification (`Speech`, `Music`,
+`Dog bark`, `Vehicle`, …) and answers "what sounds are in here" rather than "is
+anyone talking".
+
+Keep in mind that the tagger is cached per model path, so loading a Zipformer and
+a CED instance in the same app keeps two ONNX sessions (and two weight sets)
+resident at once — on Android a 390 MB `ced-base` costs seconds to tens of
+seconds on the first load.
 
 ```ts
 import { getOnnxSpeech } from 'react-native-nitro-onnx';

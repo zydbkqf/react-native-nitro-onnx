@@ -140,6 +140,27 @@ static void test_is_wav_file_sniffs_magic() {
   assert(!isWavFile(rawPath));
   assert(!isWavFile("test_does_not_exist.wav"));
 
+  // RF64 is >4 GB WAV: routed to the WAV reader (so it errors clearly) rather
+  // than being decoded as raw f32 PCM.
+  const std::string rf64Path = "test_rf64.wav";
+  {
+    FILE* f = fopen(rf64Path.c_str(), "wb");
+    assert(f != nullptr);
+    fwrite("RF64____WAVE", 1, 12, f);
+    // Pad to the 44-byte minimum the reader insists on before parsing chunks.
+    for (int i = 0; i < 32; ++i) fputc(0, f);
+    fclose(f);
+  }
+  assert(isWavFile(rf64Path));
+  bool rf64Threw = false;
+  try {
+    readWavFile(rf64Path);
+  } catch (const std::exception&) {
+    rf64Threw = true;
+  }
+  std::remove(rf64Path.c_str());
+  assert(rf64Threw);
+
   std::remove(wavPath.c_str());
   std::remove(rawPath.c_str());
 }
