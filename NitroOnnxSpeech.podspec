@@ -10,7 +10,7 @@ Pod::Spec.new do |s|
   s.authors      = package["author"]
   s.homepage     = package["homepage"]
   s.platforms    = { :ios => "15.0" }
-  s.source       = { :git => package["homepage"], :tag => "#{s.version}" }
+  s.source       = { :git => package["homepage"], :tag => "v#{s.version}" }
 
   # `cpp/*` is deliberately non-recursive: the engine sources are flat, and a
   # recursive glob pulls in cpp/tests (test harness + shims) and cpp/build-tests.
