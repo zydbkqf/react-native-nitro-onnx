@@ -45,6 +45,38 @@ export interface VadSegment {
     /** Audio samples as 16 kHz mono f32 PCM. */
     samples: ArrayBuffer;
 }
+/** Options for {@link Vad.trimSilence}. */
+export interface VadTrimOptions {
+    /**
+     * Milliseconds of audio kept on each side of a speech turn. VAD detects the
+     * onset one window late, so 0 clips word onsets (/s/, /f/, /θ/). Default: 120.
+     */
+    padMs?: number;
+    /**
+     * Merge turns separated by a gap no larger than this into a single output
+     * segment. 0 keeps every turn separate. Default: 0.
+     */
+    mergeGapMs?: number;
+    /**
+     * Return the untouched input audio when no speech is detected, instead of an
+     * empty buffer. Default: false.
+     */
+    keepAudioWhenSilent?: boolean;
+}
+/** Result of a one-shot silence trim over a whole buffer. */
+export interface VadTrimResult {
+    /** Concatenated speech, 16 kHz mono f32 PCM. */
+    samples: ArrayBuffer;
+    /**
+     * Spans of the ORIGINAL buffer that were kept, so callers can map timestamps
+     * of downstream results (ASR, alignment) back to the untrimmed timeline.
+     *
+     * These are offsets only: `segments[i].samples` is always empty here, because
+     * the audio lives once in `samples`. Slice it by sample index instead of
+     * using `VadSegment.samples` when you need per-span PCM.
+     */
+    segments: VadSegment[];
+}
 /** VAD events delivered asynchronously to JS. */
 export interface VadEvents {
     onSpeechStart?: (segment: VadSegment) => void;
@@ -67,6 +99,22 @@ export interface Vad extends HybridObject<SpeechPlatforms> {
     process(samples: ArrayBuffer): Promise<void>;
     /** Pull any buffered speech segment(s) without waiting for speech end. */
     pullSegments(): Promise<VadSegment[]>;
+    /**
+     * Flush the in-flight speech turn so its tail — including the audio that does
+     * not fill a full VAD window — is emitted instead of being dropped.
+     */
+    flush(): Promise<VadSegment[]>;
+    /**
+     * Trim silence from a complete 16 kHz mono f32 buffer in one call.
+     *
+     * Unlike `process`/`flush`, this does not touch the streaming state: it runs on
+     * a dedicated detector owned internally by this object, so it can be called
+     * while a microphone stream is running.
+     *
+     * Returns the concatenated speech plus the spans of the input it came from.
+     * When nothing is detected the result is empty unless `keepAudioWhenSilent`.
+     */
+    trimSilence(samples: ArrayBuffer, options?: VadTrimOptions): Promise<VadTrimResult>;
     /** Reset internal state and buffers. */
     reset(): Promise<void>;
 }
@@ -190,6 +238,20 @@ export interface OfflineAsr extends HybridObject<SpeechPlatforms> {
      * `hotwords` is a space-separated list of BPE tokens, e.g. "▁HELLO ▁WORLD".
      */
     recognizeWithHotwords(samples: ArrayBuffer, hotwords: string): Promise<AsrResult>;
+    /**
+     * Decode several complete utterances in one batched call
+     * (`SherpaOnnxDecodeMultipleOfflineStreams`). Results come back in input
+     * order, one per buffer. `hotwords` applies to every utterance and is
+     * optional (requires `decodingMethod: "modified_beam_search"`).
+     *
+     * Batched decoding amortises the per-call overhead of the encoder/decoder,
+     * at the cost of higher peak memory (every stream keeps its own features
+     * and encoder state). Measure the win on your own clips before relying on
+     * it; for long audio or memory-constrained devices N sequential calls may
+     * be the better trade. Empty buffers are rejected: a stream without audio
+     * crashes the batched decode inside sherpa.
+     */
+    recognizeBatch(samples: ArrayBuffer[], hotwords?: string): Promise<AsrResult[]>;
     unload(): Promise<void>;
 }
 /** Streaming ASR hybrid object. */
@@ -325,14 +387,46 @@ export interface TtsReference {
     text?: string;
 }
 /** Text-to-speech hybrid object. */
+/**
+ * Per-generation overrides mapped straight onto SherpaOnnxGenerationConfig.
+ * Every field is optional; omitting one (or passing 0 / "") keeps the sherpa
+ * default (silenceScale 0.2, numSteps 5, no extras).
+ */
+export interface TtsGenerationOptions {
+    /** Scale applied to the silence between sentences (default 0.2). */
+    silenceScale?: number;
+    /** Flow-matching steps for ZipVoice / Pocket style models (default 5). */
+    numSteps?: number;
+    /**
+     * Model-specific JSON object as a string, e.g. `{"seed":42}` or
+     * `{"lang":"en"}`. Invalid JSON is logged and ignored by sherpa.
+     */
+    extra?: string;
+}
+/** One incrementally generated audio chunk. */
+export interface TtsAudioChunk {
+    /**
+     * Newly generated f32 PCM (never repeated across chunks) at the model
+     * sample rate — not resampled to `outputSampleRate`.
+     */
+    samples: ArrayBuffer;
+    /** Generation progress in [0, 1]. */
+    progress: number;
+}
 export interface Tts extends HybridObject<SpeechPlatforms> {
+    /**
+     * Optional incremental callback fired while a `synthesize*` call runs. Chunks
+     * arrive on the inference thread, so keep the handler cheap (copy and hand
+     * off). The promise still resolves with the complete audio.
+     */
+    onAudioChunk?: (chunk: TtsAudioChunk) => void;
     load(config: TtsModelConfig): Promise<void>;
     isLoaded(): boolean;
     /**
      * Synthesize text into audio on a background thread. Optional speed override.
      * Pass `reference` for zero-shot voice cloning (Pocket / ZipVoice).
      */
-    synthesize(text: string, speed?: number, reference?: TtsReference): Promise<TtsResult>;
+    synthesize(text: string, speed?: number, reference?: TtsReference, options?: TtsGenerationOptions): Promise<TtsResult>;
     /**
      * Synthesize from pre-phonemized input (external G2P), bypassing the lexicon.
      *
@@ -345,7 +439,7 @@ export interface Tts extends HybridObject<SpeechPlatforms> {
      * ignores phoneme codepoints, so this method rejects it instead of returning
      * silence. Values must be finite integers in `[0, 0x10FFFF]`.
      */
-    synthesizePhonemes(phonemeCodepoints: number[][], speed?: number, reference?: TtsReference): Promise<TtsResult>;
+    synthesizePhonemes(phonemeCodepoints: number[][], speed?: number, reference?: TtsReference, options?: TtsGenerationOptions): Promise<TtsResult>;
     /**
      * Synthesize with a speaker reference.
      * `speakerId` is either a numeric model speaker index ("0", "1", ... for
@@ -356,7 +450,7 @@ export interface Tts extends HybridObject<SpeechPlatforms> {
      * `referenceText` is the transcript of that stored reference audio and is
      * required by ZipVoice.
      */
-    synthesizeWithSpeaker(text: string, speakerId: string, speed?: number, referenceText?: string): Promise<TtsResult>;
+    synthesizeWithSpeaker(text: string, speakerId: string, speed?: number, referenceText?: string, options?: TtsGenerationOptions): Promise<TtsResult>;
     /** Save TTS result as a WAV file at the given path. */
     saveWav(result: TtsResult, path: string): Promise<void>;
     unload(): Promise<void>;
@@ -485,6 +579,17 @@ export interface DiarizationResult {
 }
 /** Offline speaker diarization hybrid object. */
 export interface SpeakerDiarization extends HybridObject<SpeechPlatforms> {
+    /**
+     * Optional progress callback fired once per processed embedding chunk while
+     * `process` / `processFile` runs. Both arguments are chunk counts, so
+     * `processed / total` is the completion ratio; `total` is 0 until known.
+     *
+     * Runs on the inference thread — keep the body cheap and never block.
+     * This is a notification only: sherpa-onnx ignores the native callback's
+     * return value, so progress cannot cancel the run. Throwing from the callback
+     * makes the promise reject once the run finishes (the result is dropped).
+     */
+    onProgress?: (processedChunks: number, totalChunks: number) => void;
     load(config: SpeakerDiarizationConfig): Promise<void>;
     isLoaded(): boolean;
     /** Required input sample rate in Hz. */
@@ -493,6 +598,124 @@ export interface SpeakerDiarization extends HybridObject<SpeechPlatforms> {
     process(samples: ArrayBuffer): Promise<DiarizationResult>;
     /** Run diarization on a WAV / raw PCM file. */
     processFile(path: string): Promise<DiarizationResult>;
+    unload(): Promise<void>;
+}
+export interface StreamingDiarizationConfig {
+    /** Directory containing the embedding model (and the VAD model when given). */
+    modelDir: string;
+    /** Speaker embedding model file name, e.g. "campplus.onnx". */
+    embeddingModel: string;
+    /**
+     * Optional Silero VAD model file name (relative to `modelDir`) or absolute
+     * path. Omitted: the bundled silero_vad.onnx is used.
+     */
+    vadModel?: string;
+    /**
+     * Cosine similarity a turn must reach to join an existing speaker.
+     * Lower assigns fewer speakers (more merging); default 0.7.
+     * Must be in (0, 1]: cosine similarity itself spans [-1, 1], so a value above
+     * 1 can never be met (every turn becomes a new speaker) and a negative one
+     * accepts genuinely dissimilar turns (over-merging).
+     */
+    threshold?: number;
+    /** Silence in seconds that ends a turn; must be >= 0. Default: 0.5. */
+    minSilenceDuration?: number;
+    /** Minimum speech in seconds to open a turn; must be >= 0. Default: 0.25. */
+    minSpeechDuration?: number;
+    /** Turns shorter than this (seconds) are dropped; must be >= 0. Default: 0.3. */
+    minSegmentDuration?: number;
+    /** Embedding extraction threads; must be >= 1. Default: 1. */
+    numThreads?: number;
+    debug?: boolean;
+}
+export interface StreamingDiarizationSegment {
+    /** Turn start offset in milliseconds from the beginning of the stream. */
+    startMs: number;
+    /** Turn end offset in milliseconds. */
+    endMs: number;
+    /** Speaker id (0-based, assigned in order of appearance); -1 if unknown. */
+    speaker: number;
+}
+/**
+ * Streaming speaker diarization hybrid object.
+ *
+ * Turns are cut by VAD and labelled by incremental embedding clustering, so
+ * this runs with bounded latency instead of waiting for the whole recording.
+ * Use `SpeakerDiarization` for the more accurate offline pipeline.
+ *
+ * Feed chunks strictly in order (await one `acceptWaveform` before the next):
+ * calls run on the native worker pool and the mutex only keeps them from
+ * overlapping, not from reordering. Avoid `Promise.all` over one stream.
+ */
+export interface StreamingDiarization extends HybridObject<SpeechPlatforms> {
+    load(config: StreamingDiarizationConfig): Promise<void>;
+    isLoaded(): boolean;
+    /** Required input sample rate in Hz (always 16000). */
+    getSampleRate(): number;
+    /** Feed 16 kHz mono f32 PCM; resolves with the turns completed by this chunk. */
+    acceptWaveform(samples: ArrayBuffer): Promise<StreamingDiarizationSegment[]>;
+    /** Flush the last (possibly sub-window) turn and return it. */
+    flush(): Promise<StreamingDiarizationSegment[]>;
+    /** Number of speakers discovered so far. */
+    getSpeakerCount(): number;
+    /** Drop buffered audio and speakers, keeping the loaded models. */
+    reset(): Promise<void>;
+    unload(): Promise<void>;
+}
+export interface ForcedAlignerConfig {
+    /**
+     * Directory of the alignment model bundle: meta.json, final.alimdl, tree and
+     * (for splice+LDA chains) lda.mat.
+     */
+    modelDir: string;
+    /** Pronunciation lexicon file name (relative to modelDir) or absolute path. */
+    lexicon: string;
+    /** Decoding beam; 0 keeps the sherpa-onnx default (10). */
+    beam?: number;
+    /** Retry beam used when the first pass fails; 0 keeps the default (40). */
+    retryBeam?: number;
+    /** Transition-probability scale; 0 keeps the default (1). */
+    transitionScale?: number;
+    /** Self-loop scale; 0 keeps the default (0.1). */
+    selfLoopScale?: number;
+    /** Acoustic likelihood scale; 0 keeps the default (0.1). */
+    acousticScale?: number;
+    debug?: boolean;
+}
+export interface ForcedAlignmentInterval {
+    /** Start time in seconds. */
+    startSec: number;
+    /** End time in seconds. */
+    endSec: number;
+    /** Word (words tier) or phone symbol (phones tier); empty across silence gaps. */
+    text: string;
+}
+export interface ForcedAlignmentTier {
+    /** "phones" or "words". */
+    name: string;
+    intervals: ForcedAlignmentInterval[];
+}
+export interface ForcedAlignmentResult {
+    /** Duration of the aligned audio in seconds. */
+    durationSec: number;
+    /** The whole alignment as a Praat TextGrid document. */
+    textgrid: string;
+    /** Tiers in order: phones, then words. Empty when nothing could be aligned. */
+    tiers: ForcedAlignmentTier[];
+}
+/**
+ * Word-level forced alignment (audio + transcript -> timestamps).
+ * Backed by sherpa-onnx MFA GMM models.
+ */
+export interface ForcedAligner extends HybridObject<SpeechPlatforms> {
+    load(config: ForcedAlignerConfig): Promise<void>;
+    isLoaded(): boolean;
+    /** Required input sample rate in Hz (always 16000). */
+    getSampleRate(): number;
+    /** Align 16 kHz mono f32 PCM against `text` (space-separated words). */
+    align(samples: ArrayBuffer, text: string): Promise<ForcedAlignmentResult>;
+    /** Align a WAV / raw PCM file against `text`. */
+    alignFile(path: string, text: string): Promise<ForcedAlignmentResult>;
     unload(): Promise<void>;
 }
 export interface LanguageIdConfig {
@@ -520,7 +743,7 @@ export interface LanguageId extends HybridObject<SpeechPlatforms> {
     identifyFile(path: string): Promise<LanguageIdResult>;
     unload(): Promise<void>;
 }
-export type DenoiserType = "gtcrn" | "dpdfnet";
+export type DenoiserType = "gtcrn" | "dpdfnet" | "voxlock";
 export interface SpeechEnhancementConfig {
     /** Directory containing the denoiser model. */
     modelDir: string;
@@ -530,6 +753,18 @@ export interface SpeechEnhancementConfig {
     denoiserType?: DenoiserType;
     /** DPDFNet only: attenuation limit in dB. 0 disables the limit. */
     attenuationLimitDb?: number;
+    /**
+     * VoxLock only: enrollment encoder model file (`enroll.onnx`). Required.
+     * Alternatively a chunked model variant can be given (see `chunkModel`).
+     */
+    enrollModel?: string;
+    /** VoxLock only: chunk stream model file (`chunk.onnx`, int8 variants work). */
+    chunkModel?: string;
+    /**
+     * VoxLock only: enrollment clip of the target speaker (WAV, ≥ 3 s). When
+     * omitted, the speaker is taken from the input audio itself.
+     */
+    voiceSamplePath?: string;
     numThreads?: number;
     debug?: boolean;
     provider?: string;
@@ -561,8 +796,120 @@ export interface SpeechEnhancement extends HybridObject<SpeechPlatforms> {
     processChunk(samples: ArrayBuffer): Promise<EnhancedAudio>;
     /** Streaming: flush buffered samples and reset for a new utterance. */
     flush(): Promise<EnhancedAudio>;
+    /**
+     * VoxLock only: enroll the speaker to keep from a voice sample (≥ 3 s of that
+     * speaker). Overrides the configured `voiceSamplePath`, resets the streaming
+     * denoiser so the clip takes effect immediately, and is remembered for the
+     * other denoiser if it has not been created yet.
+     */
+    setVoiceSample(samples: ArrayBuffer, sampleRate?: number): Promise<void>;
+    /** VoxLock only: `setVoiceSample` from a WAV file. */
+    setVoiceSampleFile(path: string): Promise<void>;
     /** Streaming: reset internal state. */
     reset(): Promise<void>;
+    unload(): Promise<void>;
+}
+/**
+ * Source separation configuration. Configure either the Spleeter pair
+ * (`spleeterVocals` + `spleeterAccompaniment`) or a single `uvrModel`
+ * (MDX-Net), never both.
+ */
+export interface SourceSeparationConfig {
+    /** Directory containing the model files. */
+    modelDir: string;
+    /** Spleeter vocals model (e.g. `vocals.fp16.onnx`). */
+    spleeterVocals?: string;
+    /** Spleeter accompaniment model (e.g. `accompaniment.fp16.onnx`). */
+    spleeterAccompaniment?: string;
+    /** UVR (MDX-Net) model (e.g. `UVR-MDX-NET-Inst_HQ_3.onnx`). */
+    uvrModel?: string;
+    numThreads?: number;
+    debug?: boolean;
+    provider?: string;
+}
+/** One separated track. */
+export interface SourceSeparationStem {
+    /**
+     * One ArrayBuffer per channel, each holding f32 PCM (`numSamples` values).
+     * A mono input yields mono stems; a stereo input yields stereo stems.
+     */
+    channels: ArrayBuffer[];
+    /** Samples per channel. */
+    numSamples: number;
+}
+/** Result of a separation run. */
+export interface SourceSeparationResult {
+    /** Ordered stems: Spleeter 2-stems returns [vocals, accompaniment]. */
+    stems: SourceSeparationStem[];
+    /** Sample rate of the stems (44100 for Spleeter and UVR). */
+    sampleRate: number;
+    /** Number of input channels that were separated. */
+    numChannels: number;
+}
+/** Music source separation hybrid object. */
+export interface SourceSeparation extends HybridObject<SpeechPlatforms> {
+    load(config: SourceSeparationConfig): Promise<void>;
+    isLoaded(): boolean;
+    /** Output sample rate of the loaded model (44100). */
+    readonly outputSampleRate: number;
+    /** Number of stems the loaded model produces (2 for Spleeter 2-stems). */
+    readonly numStems: number;
+    /**
+     * Separate audio. `channels` holds one f32 ArrayBuffer per channel, all of
+     * the same length; any input sample rate is resampled internally.
+     */
+    separate(channels: ArrayBuffer[], sampleRate: number): Promise<SourceSeparationResult>;
+    unload(): Promise<void>;
+}
+/**
+ * Audio tagging configuration. Configure exactly one model family
+ * (`zipformerModel` or `cedModel`); both are AudioSet taggers that map audio
+ * to ~500 everyday sound classes ("Speech", "Music", "Dog bark", ...).
+ */
+export interface AudioTaggingConfig {
+    /** Directory containing the model files. */
+    modelDir: string;
+    /** Zipformer tagger model file (e.g. `model.int8.onnx`). */
+    zipformerModel?: string;
+    /** CED tagger model file, an alternative to `zipformerModel`. */
+    cedModel?: string;
+    /** Class label CSV shipped with the model (`class_labels_indices.csv`). */
+    labelsPath: string;
+    /**
+     * Default number of labels per call. `-1` means "all labels" (it is passed to
+     * sherpa as INT32_MAX, which clamps to the class count). Values in `(0, 1)`
+     * are rejected; sherpa itself requires `top_k >= 1` at load time.
+     * Default: 5.
+     */
+    topK?: number;
+    numThreads?: number;
+    debug?: boolean;
+    provider?: string;
+}
+/** One predicted sound class. */
+export interface AudioTaggingEvent {
+    /** Human readable AudioSet label, e.g. "Speech". */
+    name: string;
+    /** Label index from `class_labels_indices.csv`. */
+    index: number;
+    /** Probability in [0, 1]. Results are ordered by descending probability. */
+    prob: number;
+}
+/** Environmental audio tagging hybrid object. */
+export interface AudioTagging extends HybridObject<SpeechPlatforms> {
+    load(config: AudioTaggingConfig): Promise<void>;
+    isLoaded(): boolean;
+    /**
+     * Tag a complete buffer of 16 kHz mono f32 PCM.
+     *
+     * `topK` omitted falls back to the configured default (`AudioTaggingConfig.topK`,
+     * 5 unless overridden); `topK: -1` returns every label (mapped to INT32_MAX
+     * and clamped by sherpa to the class count); other values `<= 0` are rejected
+     * with an error. The same rules apply to `tagFile`.
+     */
+    tag(samples: ArrayBuffer, topK?: number): Promise<AudioTaggingEvent[]>;
+    /** Tag a WAV / raw PCM file. */
+    tagFile(path: string, topK?: number): Promise<AudioTaggingEvent[]>;
     unload(): Promise<void>;
 }
 export interface KeywordSpotterConfig {
@@ -700,6 +1047,10 @@ export interface OnnxSpeech extends HybridObject<SpeechPlatforms> {
     createSpeakerManager(): SpeakerManager;
     /** Create an offline speaker diarization instance. */
     createSpeakerDiarization(): SpeakerDiarization;
+    /** Create a streaming speaker diarization instance. */
+    createStreamingDiarization(): StreamingDiarization;
+    /** Create a forced aligner (word-level timestamps) instance. */
+    createForcedAligner(): ForcedAligner;
     /** Create a spoken language identification instance. */
     createLanguageId(): LanguageId;
     /** Create a speech enhancement (denoising) instance. */
@@ -708,6 +1059,10 @@ export interface OnnxSpeech extends HybridObject<SpeechPlatforms> {
     createKeywordSpotter(): KeywordSpotter;
     /** Create a punctuation restoration instance. */
     createPunctuation(): Punctuation;
+    /** Create an environmental audio tagging instance. */
+    createAudioTagging(): AudioTagging;
+    /** Create a music source separation instance. */
+    createSourceSeparation(): SourceSeparation;
     /** Get the module version. */
     readonly version: string;
     /**
