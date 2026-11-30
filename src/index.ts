@@ -24,6 +24,8 @@ export type {
   TtsModelConfig,
   TtsResult,
   TtsReference,
+  TtsGenerationOptions,
+  TtsAudioChunk,
   Tts,
   SpeakerEmbeddingConfig,
   RegisteredSpeaker,
@@ -53,6 +55,13 @@ export type {
   KeywordSpotter,
   PunctuationConfig,
   Punctuation,
+  SourceSeparationConfig,
+  SourceSeparationStem,
+  SourceSeparationResult,
+  SourceSeparation,
+  AudioTaggingConfig,
+  AudioTaggingEvent,
+  AudioTagging,
   OnnxSpeech,
 } from "./specs/OnnxSpeech.nitro.js";
 

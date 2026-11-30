@@ -117,6 +117,13 @@ ForcedAlignmentResultNative ForcedAlignerEngine::align(const std::vector<float>&
     throw std::runtime_error("Forced alignment failed");
   }
 
+  // Both handles own memory that the copy loop below can throw out of.
+  std::unique_ptr<const SherpaOnnxForcedAlignmentResult,
+                  decltype(&SherpaOnnxDestroyForcedAlignmentResult)>
+      rawGuard(raw, SherpaOnnxDestroyForcedAlignmentResult);
+  std::unique_ptr<const SherpaOnnxOfflineStream, decltype(&SherpaOnnxDestroyOfflineStream)>
+      streamGuard(stream, SherpaOnnxDestroyOfflineStream);
+
   ForcedAlignmentResultNative result;
   result.duration = raw->duration;
   result.textgrid = raw->textgrid != nullptr ? raw->textgrid : "";
@@ -137,8 +144,6 @@ ForcedAlignmentResultNative ForcedAlignerEngine::align(const std::vector<float>&
     result.tiers.push_back(std::move(out));
   }
 
-  SherpaOnnxDestroyForcedAlignmentResult(raw);
-  SherpaOnnxDestroyOfflineStream(stream);
   return result;
 }
 

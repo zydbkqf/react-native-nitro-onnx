@@ -393,8 +393,10 @@ static void testTts() {
   auto oov = chinese ? eng.synthesize("龘靐齉爩", 0, 1.0f)      // rare CJK, likely OOV
                      : eng.synthesize("Qwxyzzy plbrk fnord.", 0, 1.0f);
   auto uni = eng.synthesize(chinese ? "数字 2026 年 😀" : "Café naïve 世界 😀", 0, 1.0f);
+  // Non-Chinese bundles are piper voices with an English lexicon: Chinese text
+  // would come back empty and trip the non-empty assertion below.
   auto second = chinese ? eng.synthesize("今天天气不错。", 0, 1.0f)
-                        : eng.synthesize("你好，世界。", 0, 1.0f);
+                        : eng.synthesize("The weather is nice today.", 0, 1.0f);
 
   // OOV/emoji runs may legitimately yield silence; require the two real
   // sentences plus at least one of the edge cases to produce audio.
@@ -789,10 +791,18 @@ static void testDiarizationProgress() {
   } catch (const std::exception&) {
     listenerErrorSurfaced = true;
   }
-  report(std::string(title) + " (listener exception)",
-         listenerErrorSurfaced && throwing.calls == throwing.lastProcessed,
+  // Upstream discards the callback's return value, so the run completes even
+  // though the listener threw. Assert the exception did surface and that the
+  // counters stayed coherent; calls == lastProcessed was a tautology (both are
+  // written in the same callback), so it never tested anything.
+  const bool exceptionOk = listenerErrorSurfaced && throwing.calls >= 1 &&
+                           throwing.lastTotal > 0 && throwing.lastProcessed <= throwing.lastTotal &&
+                           throwing.calls <= throwing.lastTotal;
+  report(std::string(title) + " (listener exception)", exceptionOk,
          std::string("error_surfaced=") + (listenerErrorSurfaced ? "1" : "0") +
-             " calls=" + std::to_string(throwing.calls));
+             " calls=" + std::to_string(throwing.calls) +
+             " processed=" + std::to_string(throwing.lastProcessed) +
+             " total=" + std::to_string(throwing.lastTotal));
 }
 
 static void testPunctuation() {
