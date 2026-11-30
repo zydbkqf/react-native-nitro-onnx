@@ -1026,8 +1026,12 @@ export interface AudioTagging extends HybridObject<SpeechPlatforms> {
   load(config: AudioTaggingConfig): Promise<void>;
   isLoaded(): boolean;
   /**
-   * Tag a complete buffer of 16 kHz mono f32 PCM. `topK` <= 0 (or omitted)
-   * falls back to the configured default.
+   * Tag a complete buffer of 16 kHz mono f32 PCM.
+   *
+   * `topK` omitted falls back to the configured default (`AudioTaggingConfig.topK`,
+   * 5 unless overridden); `topK: -1` returns every label (mapped to INT32_MAX
+   * and clamped by sherpa to the class count); other values `<= 0` are rejected
+   * with an error. The same rules apply to `tagFile`.
    */
   tag(samples: ArrayBuffer, topK?: number): Promise<AudioTaggingEvent[]>;
   /** Tag a WAV / raw PCM file. */

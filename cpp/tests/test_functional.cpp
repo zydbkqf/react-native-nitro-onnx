@@ -28,6 +28,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -595,6 +596,21 @@ static void testAudioTagging() {
   const auto events = eng.tag(pcm, 5);
   const auto noiseEvents = eng.tag(readWavFile(audio("noise_2s.wav")), 5);
   const auto single = eng.tagFile(audio("s1.wav"), 1);
+  // -1 with no explicit value = "use the configured default" (5), which is a
+  // different thing from -1 in the TS API (= all labels, INT32_MAX).
+  const auto byDefault = eng.tag(pcm, -1);
+  const auto allLabels = eng.tag(pcm, INT32_MAX);
+
+  int32_t classCount = 0;
+  {
+    std::ifstream csv(dir + "/class_labels_indices.csv");
+    std::string line;
+    while (std::getline(csv, line)) {
+      if (!line.empty() && line.back() == '\r') line.pop_back();
+      if (!line.empty()) ++classCount;
+    }
+    --classCount;  // header row
+  }
 
   bool ordered = !events.empty();
   bool inRange = true;
@@ -605,14 +621,19 @@ static void testAudioTagging() {
     if (events[i].name.find("Speech") != std::string::npos) hasSpeech = true;
   }
   const bool topKRespected = single.size() == 1;
+  // Class count is 527 for this model; the clamp must give us the whole list.
+  const bool defaultIsConfig = byDefault.size() == 5;
+  const bool allLabelsWorks = classCount > 0 && allLabels.size() == static_cast<size_t>(classCount);
 
   char buf[260];
-  snprintf(buf, sizeof(buf), "top1=\"%s\" prob=%.3f n=%zu noise_top1=\"%s\" topK1=%zu",
+  snprintf(buf, sizeof(buf), "top1=\"%s\" prob=%.3f n=%zu noise_top1=\"%s\" topK1=%zu default=%zu all=%zu/%d",
            events.empty() ? "" : events[0].name.c_str(), events.empty() ? 0.0 : events[0].prob,
            events.size(), noiseEvents.empty() ? "" : noiseEvents[0].name.c_str(),
-           single.size());
+           single.size(), byDefault.size(), allLabels.size(), classCount);
   report(title,
-         ordered && inRange && hasSpeech && topKRespected && !noiseEvents.empty(), buf);
+         ordered && inRange && hasSpeech && topKRespected && defaultIsConfig && allLabelsWorks &&
+             !noiseEvents.empty(),
+         buf);
 }
 
 static double rmsDouble(const std::vector<float>& v) {

@@ -57,8 +57,10 @@ class AudioTaggingEngine final {
   void load(const AudioTaggingEngineConfig& config);
   bool isLoaded() const;
   /**
-   * Tag a complete buffer of 16 kHz mono f32 PCM. `topK < 0` means "all labels"
-   * (sherpa clamps it to the class count); `topK >= 1` caps the list. Results are
+   * Tag a complete buffer of 16 kHz mono f32 PCM. `topK < 0` means "use the
+   * configured default"; `topK >= 1` caps the list (sherpa clamps it to the
+   * class count). The wrapper maps an explicit -1 to INT32_MAX, which sherpa
+   * clamps to every label. Results are
    * ordered by descending probability.
    */
   std::vector<AudioTaggingEngineEvent> tag(const std::vector<float>& samples, int32_t topK);

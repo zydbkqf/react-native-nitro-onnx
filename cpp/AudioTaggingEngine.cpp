@@ -121,10 +121,13 @@ std::vector<AudioTaggingEngineEvent> AudioTaggingEngine::tag(
   SherpaOnnxAcceptWaveformOffline(stream, 16000, samples.data(),
                                   static_cast<int32_t>(samples.size()));
 
-  // Negative means "all labels": sherpa clamps k to the class count, so INT32_MAX
-  // yields the full list instead of falling back to the config default.
-  const int32_t k = topK < 0 ? INT32_MAX : topK;
-  const SherpaOnnxAudioEvent* const* raw = SherpaOnnxAudioTaggingCompute(tagger.get(), stream, k);
+  // Pass topK through untouched: sherpa reads a negative k as "use the config
+  // default" and clamps a large k to the class count. The wrapper has already
+  // turned an explicit -1 into INT32_MAX (= all labels), so the only negative
+  // that reaches here is -1-with-no-value, i.e. exactly the documented
+  // "omitted -> configured default" case.
+  const SherpaOnnxAudioEvent* const* raw =
+      SherpaOnnxAudioTaggingCompute(tagger.get(), stream, topK);
 
   // Free the C array even if copying an event throws (allocation failure).
   // unique_ptr does not fit here: the handle is `const T* const*`, i.e. the
