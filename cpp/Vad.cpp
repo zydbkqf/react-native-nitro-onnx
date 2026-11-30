@@ -9,8 +9,7 @@
 #include <NitroModules/ArrayBuffer.hpp>
 #include <NitroModules/Promise.hpp>
 
-#include <chrono>
-#include <thread>
+#include <stdexcept>
 
 namespace margelo::nitro::onnx::speech {
 
@@ -22,6 +21,18 @@ VadSegment toVadSegment(const VadEngineSegment& native) {
       static_cast<double>(native.startMs),
       static_cast<double>(native.endMs),
       ArrayBuffer::move(std::move(bytes)));
+}
+
+/** Range-checked double -> int32 conversion for millisecond options. */
+int32_t toMillis(const std::optional<double>& value, int32_t fallback, const char* name) {
+  if (!value.has_value()) {
+    return fallback;
+  }
+  const double v = value.value();
+  if (!(v == v) || v < 0.0 || v > 3600000.0) {
+    throw std::invalid_argument(std::string(name) + " must be a non-negative number of milliseconds");
+  }
+  return static_cast<int32_t>(v);
 }
 
 std::vector<VadSegment> toVadSegments(const std::vector<VadEngineSegment>& natives) {
@@ -80,21 +91,15 @@ std::shared_ptr<Promise<std::vector<VadSegment>>> Vad::pullSegments() {
 
 std::shared_ptr<Promise<std::vector<VadSegment>>> Vad::flush() {
   return Promise<std::vector<VadSegment>>::async([self = shared_cast<Vad>()]() {
-    self->engine_.flush();
-    // Flush is asynchronous by nature (the processor thread owns the detector);
-    // wait until the tail segment actually arrives so the JS caller gets it in
-    // the resolved value instead of a later pullSegments().
-    std::vector<VadSegment> out;
-    for (int32_t i = 0; i < 50; ++i) {
-      auto segments = self->engine_.pullSegments();
-      if (!segments.empty()) {
-        auto converted = toVadSegments(std::move(segments));
-        out.insert(out.end(), converted.begin(), converted.end());
-        break;
-      }
-      std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    }
-    return out;
+    // Block on the engine's flush-completed signal. Polling for "a segment
+    // appeared" used to resolve with a segment that was already queued before
+    // the call and leave the real tail for the next pullSegments(); waiting for
+    // the signal also stops an idle flush from spinning for 2.5 s.
+    //
+    // The returned list is everything queued so far, so it can contain segments
+    // produced before flush() was called; that is deliberate, they would
+    // otherwise be lost, and no segment is ever returned twice.
+    return toVadSegments(self->engine_.flushAndCollect(2500));
   });
 }
 
@@ -105,8 +110,10 @@ std::shared_ptr<Promise<VadTrimResult>> Vad::trimSilence(
 
   VadTrimParams params;
   if (options.has_value()) {
-    params.padMs = static_cast<int32_t>(options->padMs.value_or(120));
-    params.mergeGapMs = static_cast<int32_t>(options->mergeGapMs.value_or(0));
+    // Each value is range-checked before the double -> int32 cast: a NaN or an
+    // out-of-range number would otherwise be undefined behaviour.
+    params.padMs = toMillis(options->padMs, 120, "padMs");
+    params.mergeGapMs = toMillis(options->mergeGapMs, 0, "mergeGapMs");
     params.keepAudioWhenSilent = options->keepAudioWhenSilent.value_or(false);
   }
 

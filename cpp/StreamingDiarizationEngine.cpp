@@ -67,7 +67,7 @@ StreamingDiarizationEngine::~StreamingDiarizationEngine() {
 
 void StreamingDiarizationEngine::load(const StreamingDiarizationEngineConfig& config) {
   std::lock_guard<std::mutex> lock(mutex_);
-  unload();
+  unloadLocked();
 
   config_ = config;
 
@@ -152,7 +152,11 @@ void StreamingDiarizationEngine::reset() {
 }
 
 void StreamingDiarizationEngine::unload() {
-  // Callers already hold mutex_ (load()/reset() paths) or are the destructor.
+  std::lock_guard<std::mutex> lock(mutex_);
+  unloadLocked();
+}
+
+void StreamingDiarizationEngine::unloadLocked() {
   if (vad_ != nullptr) {
     SherpaOnnxDestroyVoiceActivityDetector(vad_);
     vad_ = nullptr;

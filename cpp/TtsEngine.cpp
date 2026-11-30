@@ -330,10 +330,9 @@ TtsEngineResult TtsEngine::synthesize(
   // Generate call that is the only consumer of the callback.
   struct CallbackBridge {
     TtsProgressListener* listener;
-    bool cancelled;
     std::exception_ptr error;
   };
-  CallbackBridge bridge{listener, false, nullptr};
+  CallbackBridge bridge{listener, nullptr};
   if (listener != nullptr) {
     callbackArg = &bridge;
     callback = [](const float* samples, int32_t n, float p, void* arg) -> int32_t {
@@ -344,7 +343,8 @@ TtsEngineResult TtsEngine::synthesize(
       } catch (...) {
         // A throwing listener must not unwind through the C API; remember the
         // error, stop generation and rethrow once the native call returned.
-        state->cancelled = true;
+        // Returning 0 makes sherpa stop early, but it still hands back a
+        // (partial) audio object, so the caller must free it before rethrowing.
         state->error = std::current_exception();
         return 0;
       }
@@ -354,6 +354,11 @@ TtsEngineResult TtsEngine::synthesize(
   const SherpaOnnxGeneratedAudio* audio = SherpaOnnxOfflineTtsGenerateWithConfig(
       tts_.get(), text.c_str(), &genConfig, callback, callbackArg);
   if (bridge.error != nullptr) {
+    // sherpa returns a partial buffer even when the callback aborted the run;
+    // without this the exception path leaks one audio object per throw.
+    if (audio != nullptr) {
+      SherpaOnnxDestroyOfflineTtsGeneratedAudio(audio);
+    }
     std::rethrow_exception(bridge.error);
   }
   if (audio == nullptr) {

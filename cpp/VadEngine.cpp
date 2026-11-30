@@ -41,14 +41,21 @@ VadEngine::~VadEngine() {
 void VadEngine::initialize(const VadEngineConfig& config, std::shared_ptr<VadListener> listener) {
   dispose();
 
-  config_ = config;
+  // config_ is read by ensureTrimDetector() on the JS/trim thread, so it has to
+  // be written under the same mutex as that read; trimSilence() may already be
+  // running while this object is re-initialized. Everywhere else uses this
+  // local copy, which cannot be touched by another thread.
+  {
+    std::lock_guard<std::mutex> lock(trimMutex_);
+    config_ = config;
+  }
   listener_ = std::move(listener);
-  preBufferCapacity_ = static_cast<size_t>(msToSamples(config_.preBufferMs));
+  preBufferCapacity_ = static_cast<size_t>(msToSamples(config.preBufferMs));
   preBuffer_.clear();
   streamMs_ = 0.0f;
   inSpeech_ = false;
 
-  SherpaOnnxVadModelConfig vadConfig = makeModelConfig(config_);
+  SherpaOnnxVadModelConfig vadConfig = makeModelConfig(config);
 
   // The second argument is buffer_size_in_seconds, i.e. how much audio the
   // detector keeps internally before Front/Pop. Passing milliseconds here used
@@ -90,6 +97,10 @@ void VadEngine::flush() {
   if (!initialized_.load() || stop_.load()) {
     return;
   }
+  {
+    std::lock_guard<std::mutex> lock(flushMutex_);
+    flushDone_ = false;
+  }
   flushRequested_ = true;
   {
     std::lock_guard<std::mutex> lock(inputMutex_);
@@ -97,6 +108,17 @@ void VadEngine::flush() {
     inputQueue_.emplace();
   }
   inputCv_.notify_one();
+}
+
+std::vector<VadEngineSegment> VadEngine::flushAndCollect(int32_t timeoutMs) {
+  flush();
+
+  std::unique_lock<std::mutex> lock(flushMutex_);
+  // An idle detector finishes the flush in one pass, so this normally returns
+  // immediately; the timeout only bounds a wedged processor thread.
+  flushCv_.wait_for(lock, std::chrono::milliseconds(timeoutMs),
+                    [this] { return flushDone_; });
+  return pullSegments();
 }
 
 void VadEngine::reset() {
@@ -394,6 +416,14 @@ void VadEngine::processLoop() {
       }
 
       inSpeech_ = false;
+    }
+
+    if (flushed) {
+      {
+        std::lock_guard<std::mutex> lock(flushMutex_);
+        flushDone_ = true;
+      }
+      flushCv_.notify_all();
     }
   }
 }

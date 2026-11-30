@@ -79,9 +79,16 @@ class StreamingDiarizationEngine final {
   /** Drop all audio state and speakers, keeping the loaded models. */
   void reset();
 
+  /** Thread-safe teardown: takes mutex_ itself. Safe to call while accept/flush run. */
   void unload();
 
  private:
+  /**
+   * Teardown body. Requires mutex_ to be held by the caller (load() already does,
+   * and std::mutex is not recursive, so load() must not call the locked unload()).
+   */
+  void unloadLocked();
+
   std::vector<StreamingDiarizationSegmentNative> drainLocked();
   int32_t assignSpeaker(const std::vector<float>& embedding);
 

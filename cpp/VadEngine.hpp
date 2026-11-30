@@ -102,6 +102,17 @@ class VadEngine final {
    */
   void flush();
 
+  /**
+   * Flush and block until the processor thread has finished that flush, then
+   * return every segment queued so far (including the flushed tail).
+   *
+   * Waiting on the flush-completed signal instead of polling for "some segment
+   * appeared" is what guarantees the tail is in the result: a stale segment
+   * already sitting in the queue would otherwise satisfy a poll immediately and
+   * hide the fact that the flush had not run yet.
+   */
+  std::vector<VadEngineSegment> flushAndCollect(int32_t timeoutMs);
+
   /** Reset VAD state and pre-buffer. */
   void reset();
 
@@ -145,6 +156,13 @@ class VadEngine final {
   // Output segments waiting to be pulled.
   std::mutex outputMutex_;
   std::vector<VadEngineSegment> pendingSegments_;
+
+  // Flush completion handshake. flush() clears the flag, the processor thread
+  // sets it after SherpaOnnxVoiceActivityDetectorFlush and the drain that
+  // follows it, and flushAndCollect() waits for it.
+  std::mutex flushMutex_;
+  std::condition_variable flushCv_;
+  bool flushDone_ = true;
 
   // Processor thread.
   std::thread processorThread_;
