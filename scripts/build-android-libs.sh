@@ -149,15 +149,19 @@ ORT_DEP_DEFINES=()
 collect_ort_dep_defines() {
   ORT_DEP_DEFINES=()
   local donor d name upper
-  for donor in "$ORT_SRC/build/nonqnn/Release/_deps" "$ORT_SRC/build/nonqnn/_deps"; do
+  local seen_list=" "
+  # Any existing build tree can donate its already-fetched deps: github is often
+  # unreachable, and fxdiv/pthreadpool only exist in trees built with XNNPACK.
+  for donor in "$ORT_SRC"/build/*/Release/_deps "$ORT_SRC"/build/*/_deps; do
     [ -d "$donor" ] || continue
     for d in "$donor"/*-src; do
       [ -d "$d" ] || continue
       name="$(basename "$d" -src)"
+      case "$seen_list" in *" $name "*) continue ;; esac
+      seen_list="$seen_list$name "
       upper="$(printf '%s' "$name" | tr '[:lower:]-' '[:upper:]_')"
       ORT_DEP_DEFINES+=("FETCHCONTENT_SOURCE_DIR_${upper}=$d")
     done
-    break
   done
   if [ ${#ORT_DEP_DEFINES[@]} -gt 0 ]; then
     echo "    reusing ${#ORT_DEP_DEFINES[@]} cached ORT dependencies"
