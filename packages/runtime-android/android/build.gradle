@@ -5,7 +5,7 @@ def safeExtGet(prop, fallback) {
 }
 
 android {
-  namespace "com.nitronnx.runtime"
+  namespace "com.margelo.nitro.onnx"
   compileSdkVersion safeExtGet('compileSdkVersion', 35)
 
   defaultConfig {
