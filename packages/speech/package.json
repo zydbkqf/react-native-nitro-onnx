@@ -18,7 +18,7 @@
   },
   "files": [
     "ios",
-    "RNNitroOnnxSherpaIos.podspec",
+    "RNNitroOnnxSpeechIos.podspec",
     "manifest.json",
     "README.md"
   ]

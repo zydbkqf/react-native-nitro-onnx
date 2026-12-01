@@ -11,7 +11,7 @@ The TypeScript API and C++ glue (`cpp/`, `nitrogen/`) still live in the root
 binary is split out.
 
 ```ruby
-pod 'RNNitroOnnxSherpaIos', :path => '../node_modules/@react-native-nitro-onnx/speech'
+pod 'RNNitroOnnxSpeechIos', :path => '../node_modules/@react-native-nitro-onnx/speech'
 ```
 
 Frameworks must also come from the runtime package:

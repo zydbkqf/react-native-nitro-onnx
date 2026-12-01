@@ -1,5 +1,5 @@
 Pod::Spec.new do |s|
-  s.name         = "RNNitroOnnxSherpaIos"
+  s.name         = "RNNitroOnnxSpeechIos"
   s.version      = "0.3.15"
   s.summary      = "sherpa-onnx 2.0.3 static xcframework for react-native-nitro-onnx"
   s.license      = { :type => "MIT" }
