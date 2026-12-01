@@ -1,14 +1,34 @@
 {
   "package": "@react-native-nitro-onnx/runtime-android",
   "onnxruntime": "1.28.2",
-  "executionProviders": ["cpu", "nnapi", "xnnpack"],
   "platforms": {
-    "android": ["arm64-v8a", "armeabi-v7a", "x86", "x86_64"]
+    "android": [
+      "arm64-v8a",
+      "armeabi-v7a",
+      "x86",
+      "x86_64"
+    ]
   },
   "minSdkVersion": 24,
   "build": {
     "source": "thirdparty/sherpa-onnx/android/jniLibs",
     "cxxStandard": "c++17",
     "date": "2026-11-27"
+  },
+  "executionProvidersByAbi": {
+    "arm64-v8a": [
+      "cpu",
+      "nnapi",
+      "xnnpack"
+    ],
+    "armeabi-v7a": [
+      "cpu"
+    ],
+    "x86": [
+      "cpu"
+    ],
+    "x86_64": [
+      "cpu"
+    ]
   }
 }

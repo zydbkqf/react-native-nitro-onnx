@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Build the Android native libraries vendored under thirdparty/.
 #
-# Plain variant (all ABIs, CPU EP; arm64-v8a additionally ships NNAPI):
+# Plain variant (all ABIs, CPU; arm64-v8a adds NNAPI + XNNPACK):
 #   thirdparty/sherpa-onnx/android/jniLibs/<abi>/
-# QNN variant (arm64-v8a only, QNN + CPU):
+# QNN variant (arm64-v8a only, QNN + XNNPACK + CPU; NNAPI cannot be linked in):
 #   thirdparty/sherpa-onnx/android/qnn/arm64-v8a/   (needs QNN_ROOT)
 #
 # arm64-v8a is built at API 27 so that both ONNX Runtime and sherpa-onnx
@@ -14,8 +14,11 @@
 # vendors, or a future Android that drops it) downgrade provider "nnapi" to
 # "cpu" at runtime; see cpp/ProviderSupport.cpp.
 #
-# 32-bit ABIs stay at API 21 with the CPU EP only: no NNAPI driver exists
-# there in practice, and the lower floor keeps old devices loadable.
+# Only arm64-v8a carries the accelerators: NNAPI there covers the MediaTek and
+# older Snapdragon parts that matter in practice, and XNNPACK is only worth the
+# extra ~2 MB where CNN-shaped vision models land. armeabi-v7a / x86 / x86_64
+# stay CPU-only at API 21 - no NNAPI driver exists on those targets in practice
+# and the lower floor keeps old devices loadable.
 #
 # QNN and NNAPI cannot live in the same libonnxruntime.so: the QNN provider
 # compiles providers/shared/utils/utils.cc into ort_api.cc.o while the NNAPI
@@ -278,15 +281,16 @@ main() {
     local abi tag
     for abi in $ABIS; do
       if [ "$abi" = "arm64-v8a" ]; then
-        # arm64-v8a ships NNAPI: provider "nnapi" is downgraded to "cpu" at
-        # runtime when the device has no NNAPI driver.
+        # arm64-v8a is the only ABI with NNAPI + XNNPACK; an unavailable
+        # provider is downgraded to "cpu" at runtime (see cpp/ProviderSupport.cpp).
         tag="nnapi-${abi//-/_}"
-        build_ort "$abi" "$tag" "$ACCEL_API" --use_nnapi
+        build_ort "$abi" "$tag" "$ACCEL_API" --use_nnapi --use_xnnpack
         build_sherpa "$abi" "$tag" "$ORT_SRC/build/$tag/Release" "" "android-${ACCEL_API}"
       else
+        # CPU only, API 21 floor.
         tag="nonqnn-${abi//-/_}"
         build_ort "$abi" "$tag" "$PLAIN_API"
-        build_sherpa "$abi" "$tag" "$ORT_SRC/build/$tag/Release"
+        build_sherpa "$abi" "$tag" "$ORT_SRC/build/$tag/Release" "" "android-${PLAIN_API}"
       fi
       install_variant "$SHERPA_SRC/$(sherpa_builddir_for "$abi")/install/lib" \
         "$ROOT/thirdparty/sherpa-onnx/android/jniLibs/$abi"
@@ -303,7 +307,7 @@ main() {
     # onnxruntime::NodeAttrHelper::NodeAttrHelper". Devices that need NNAPI
     # (MediaTek, older Snapdragon) use the plain arm64-v8a prebuilts instead.
     build_ort arm64-v8a qnn "$PLAIN_API" \
-      --use_qnn static_lib --qnn_home "$QNN_ROOT" --skip_submodule_sync
+      --use_qnn static_lib --qnn_home "$QNN_ROOT" --skip_submodule_sync --use_xnnpack
     build_sherpa arm64-v8a qnn "$ORT_SRC/build/qnn/Release" "$QNN_ROOT"
     install_variant "$SHERPA_SRC/build-android-arm64-v8a/install/lib" \
       "$ROOT/thirdparty/sherpa-onnx/android/qnn/arm64-v8a"

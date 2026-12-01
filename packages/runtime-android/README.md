@@ -1,9 +1,9 @@
 # @react-native-nitro-onnx/runtime-android
 
-ONNX Runtime 1.28.2 prebuilt libraries (CPU + NNAPI) for `react-native-nitro-onnx`.
+ONNX Runtime 1.28.2 prebuilt libraries for `react-native-nitro-onnx`.
 
 - ABIs: `arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`
-- Providers: `cpu`, `nnapi`
+- Providers by ABI: `arm64-v8a` = `cpu` + `nnapi` + `xnnpack`; the other three = `cpu` only
 - Ships `libonnxruntime.so` only. `libsherpa-onnx-*.so` live in the audio packages.
 
 The Gradle module in `android/build.gradle` exposes the prebuilt libraries through
@@ -35,3 +35,14 @@ android {
 ```
 
 Without the QNN package, use `src/main/jniLibs` as a whole (all four ABIs).
+
+NNAPI and XNNPACK exist only in this package's `arm64-v8a` build. `armeabi-v7a` / `x86` /
+`x86_64` are CPU-only at API 21, so asking for provider `nnapi` or `xnnpack` on those ABIs
+falls back to `cpu`.
+
+## Consuming from a host module
+
+The `cpu` and `qnn` variants share the namespace `com.margelo.nitro.onnx`, so both AARs
+generate an (empty) `com.margelo.nitro.onnx.R`. That is harmless while neither package
+carries Java resources; if dexing ever complains about a duplicate class, move the qnn
+package to `com.margelo.nitro.onnx.qnn`.
