@@ -13,7 +13,7 @@
   "build": {
     "source": "thirdparty/sherpa-onnx/android/jniLibs",
     "cxxStandard": "c++17",
-    "date": "2026-11-27"
+    "date": "2026-12-01"
   },
   "executionProvidersByAbi": {
     "arm64-v8a": [
