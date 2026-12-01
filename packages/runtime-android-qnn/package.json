@@ -1,0 +1,25 @@
+{
+  "name": "@react-native-nitro-onnx/runtime-android-qnn",
+  "version": "0.3.14",
+  "description": "ONNX Runtime 1.28.2 prebuilt library with the QNN execution provider, arm64-v8a only",
+  "license": "MIT",
+  "author": {
+    "name": "Denis Cheung",
+    "email": "zydbkqf@gmail.com"
+  },
+  "homepage": "https://github.com/zydbkqf/react-native-nitro-onnx",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zydbkqf/react-native-nitro-onnx.git",
+    "directory": "packages/runtime-android-qnn"
+  },
+  "files": [
+    "android/build.gradle",
+    "android/src/main/jniLibs",
+    "manifest.json",
+    "README.md"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
+}

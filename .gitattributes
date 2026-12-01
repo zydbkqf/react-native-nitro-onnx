@@ -1,3 +1,6 @@
 thirdparty/sherpa-onnx/android/**/*.so filter=lfs diff=lfs merge=lfs -text
 thirdparty/sherpa-onnx/ios/**/SherpaOnnxC filter=lfs diff=lfs merge=lfs -text
 thirdparty/sherpa-onnx/android/qnn/**/*.so filter=lfs diff=lfs merge=lfs -text
+packages/**/*.so filter=lfs diff=lfs merge=lfs -text
+packages/**/onnxruntime.framework/onnxruntime filter=lfs diff=lfs merge=lfs -text
+packages/**/SherpaOnnxC.framework/SherpaOnnxC filter=lfs diff=lfs merge=lfs -text

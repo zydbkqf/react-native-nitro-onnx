@@ -1,0 +1,14 @@
+{
+  "package": "@react-native-nitro-onnx/runtime-ios",
+  "onnxruntime": "1.28.2",
+  "executionProviders": ["cpu", "coreml"],
+  "platforms": {
+    "ios": ["arm64", "ios-arm64_x86_64-simulator"]
+  },
+  "minDeploymentTarget": "15.0",
+  "build": {
+    "source": "build/sherpa-onnx/build-ios/ios-onnxruntime/1.28.2/onnxruntime.xcframework",
+    "cxxStandard": "c++17",
+    "date": "2026-11-27"
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "name": "@react-native-nitro-onnx/runtime-ios",
+  "version": "0.3.14",
+  "description": "ONNX Runtime 1.28.2 static xcframework (CPU + CoreML) for react-native-nitro-onnx",
+  "license": "MIT",
+  "author": {
+    "name": "Denis Cheung",
+    "email": "zydbkqf@gmail.com"
+  },
+  "homepage": "https://github.com/zydbkqf/react-native-nitro-onnx",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zydbkqf/react-native-nitro-onnx.git",
+    "directory": "packages/runtime-ios"
+  },
+  "files": [
+    "ios",
+    "manifest.json",
+    "RNNitroOnnxRuntimeIos.podspec",
+    "README.md"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
+}

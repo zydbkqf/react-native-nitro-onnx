@@ -1,6 +1,6 @@
 {
   "name": "react-native-nitro-onnx",
-  "version": "0.2.13",
+  "version": "0.3.14",
   "description": "React Native Nitro module wrapping sherpa-onnx for local ASR, TTS, VAD and voice cloning",
   "license": "MIT",
   "homepage": "https://github.com/zydbkqf/react-native-nitro-onnx",
@@ -64,5 +64,8 @@
     "NOTICE",
     "README.md"
   ],
-  "packageManager": "yarn@4.17.1"
+  "packageManager": "yarn@4.17.1",
+  "workspaces": [
+    "packages/*"
+  ]
 }
