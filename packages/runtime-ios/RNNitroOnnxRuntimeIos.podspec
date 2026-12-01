@@ -1,6 +1,6 @@
 Pod::Spec.new do |s|
   s.name         = "RNNitroOnnxRuntimeIos"
-  s.version      = "0.3.14"
+  s.version      = "0.3.15"
   s.summary      = "ONNX Runtime 1.28.2 static xcframework (CPU + CoreML) for react-native-nitro-onnx"
   s.license      = { :type => "MIT" }
   s.authors      = { "Denis Cheung" => "zydbkqf@gmail.com" }

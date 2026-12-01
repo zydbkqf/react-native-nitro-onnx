@@ -1,6 +1,6 @@
 {
   "name": "@react-native-nitro-onnx/runtime-ios",
-  "version": "0.3.14",
+  "version": "0.3.15",
   "description": "ONNX Runtime 1.28.2 static xcframework (CPU + CoreML) for react-native-nitro-onnx",
   "license": "MIT",
   "author": {
@@ -15,6 +15,7 @@
   },
   "files": [
     "ios",
+    "Package.swift",
     "manifest.json",
     "RNNitroOnnxRuntimeIos.podspec",
     "README.md"
