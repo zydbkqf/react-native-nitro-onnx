@@ -4,4 +4,4 @@
 // ------------------------------------------------------------------------------
 #pragma once
 
-#define NITRO_ONNX_SPEECH_VERSION "0.3.14"
+#define NITRO_ONNX_SPEECH_VERSION "0.3.15"

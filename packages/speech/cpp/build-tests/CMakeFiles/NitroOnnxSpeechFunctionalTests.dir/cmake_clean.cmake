@@ -1,0 +1,43 @@
+file(REMOVE_RECURSE
+  "CMakeFiles/NitroOnnxSpeechFunctionalTests.dir/Users/denischeung/Projects/react-native-nitro-onnx/packages/speech/cpp/AsrEngine.cpp.o"
+  "CMakeFiles/NitroOnnxSpeechFunctionalTests.dir/Users/denischeung/Projects/react-native-nitro-onnx/packages/speech/cpp/AsrEngine.cpp.o.d"
+  "CMakeFiles/NitroOnnxSpeechFunctionalTests.dir/Users/denischeung/Projects/react-native-nitro-onnx/packages/speech/cpp/AudioFileReader.cpp.o"
+  "CMakeFiles/NitroOnnxSpeechFunctionalTests.dir/Users/denischeung/Projects/react-native-nitro-onnx/packages/speech/cpp/AudioFileReader.cpp.o.d"
+  "CMakeFiles/NitroOnnxSpeechFunctionalTests.dir/Users/denischeung/Projects/react-native-nitro-onnx/packages/speech/cpp/AudioTaggingEngine.cpp.o"
+  "CMakeFiles/NitroOnnxSpeechFunctionalTests.dir/Users/denischeung/Projects/react-native-nitro-onnx/packages/speech/cpp/AudioTaggingEngine.cpp.o.d"
+  "CMakeFiles/NitroOnnxSpeechFunctionalTests.dir/Users/denischeung/Projects/react-native-nitro-onnx/packages/speech/cpp/AudioUtils.cpp.o"
+  "CMakeFiles/NitroOnnxSpeechFunctionalTests.dir/Users/denischeung/Projects/react-native-nitro-onnx/packages/speech/cpp/AudioUtils.cpp.o.d"
+  "CMakeFiles/NitroOnnxSpeechFunctionalTests.dir/Users/denischeung/Projects/react-native-nitro-onnx/packages/speech/cpp/ForcedAlignerEngine.cpp.o"
+  "CMakeFiles/NitroOnnxSpeechFunctionalTests.dir/Users/denischeung/Projects/react-native-nitro-onnx/packages/speech/cpp/ForcedAlignerEngine.cpp.o.d"
+  "CMakeFiles/NitroOnnxSpeechFunctionalTests.dir/Users/denischeung/Projects/react-native-nitro-onnx/packages/speech/cpp/ProviderSupport.cpp.o"
+  "CMakeFiles/NitroOnnxSpeechFunctionalTests.dir/Users/denischeung/Projects/react-native-nitro-onnx/packages/speech/cpp/ProviderSupport.cpp.o.d"
+  "CMakeFiles/NitroOnnxSpeechFunctionalTests.dir/Users/denischeung/Projects/react-native-nitro-onnx/packages/speech/cpp/PunctuationEngine.cpp.o"
+  "CMakeFiles/NitroOnnxSpeechFunctionalTests.dir/Users/denischeung/Projects/react-native-nitro-onnx/packages/speech/cpp/PunctuationEngine.cpp.o.d"
+  "CMakeFiles/NitroOnnxSpeechFunctionalTests.dir/Users/denischeung/Projects/react-native-nitro-onnx/packages/speech/cpp/ResourceDir.cpp.o"
+  "CMakeFiles/NitroOnnxSpeechFunctionalTests.dir/Users/denischeung/Projects/react-native-nitro-onnx/packages/speech/cpp/ResourceDir.cpp.o.d"
+  "CMakeFiles/NitroOnnxSpeechFunctionalTests.dir/Users/denischeung/Projects/react-native-nitro-onnx/packages/speech/cpp/SourceSeparationEngine.cpp.o"
+  "CMakeFiles/NitroOnnxSpeechFunctionalTests.dir/Users/denischeung/Projects/react-native-nitro-onnx/packages/speech/cpp/SourceSeparationEngine.cpp.o.d"
+  "CMakeFiles/NitroOnnxSpeechFunctionalTests.dir/Users/denischeung/Projects/react-native-nitro-onnx/packages/speech/cpp/SpeakerDiarizationEngine.cpp.o"
+  "CMakeFiles/NitroOnnxSpeechFunctionalTests.dir/Users/denischeung/Projects/react-native-nitro-onnx/packages/speech/cpp/SpeakerDiarizationEngine.cpp.o.d"
+  "CMakeFiles/NitroOnnxSpeechFunctionalTests.dir/Users/denischeung/Projects/react-native-nitro-onnx/packages/speech/cpp/SpeakerEngine.cpp.o"
+  "CMakeFiles/NitroOnnxSpeechFunctionalTests.dir/Users/denischeung/Projects/react-native-nitro-onnx/packages/speech/cpp/SpeakerEngine.cpp.o.d"
+  "CMakeFiles/NitroOnnxSpeechFunctionalTests.dir/Users/denischeung/Projects/react-native-nitro-onnx/packages/speech/cpp/SpeakerRecord.cpp.o"
+  "CMakeFiles/NitroOnnxSpeechFunctionalTests.dir/Users/denischeung/Projects/react-native-nitro-onnx/packages/speech/cpp/SpeakerRecord.cpp.o.d"
+  "CMakeFiles/NitroOnnxSpeechFunctionalTests.dir/Users/denischeung/Projects/react-native-nitro-onnx/packages/speech/cpp/SpeechEnhancementEngine.cpp.o"
+  "CMakeFiles/NitroOnnxSpeechFunctionalTests.dir/Users/denischeung/Projects/react-native-nitro-onnx/packages/speech/cpp/SpeechEnhancementEngine.cpp.o.d"
+  "CMakeFiles/NitroOnnxSpeechFunctionalTests.dir/Users/denischeung/Projects/react-native-nitro-onnx/packages/speech/cpp/StreamingDiarizationEngine.cpp.o"
+  "CMakeFiles/NitroOnnxSpeechFunctionalTests.dir/Users/denischeung/Projects/react-native-nitro-onnx/packages/speech/cpp/StreamingDiarizationEngine.cpp.o.d"
+  "CMakeFiles/NitroOnnxSpeechFunctionalTests.dir/Users/denischeung/Projects/react-native-nitro-onnx/packages/speech/cpp/TtsEngine.cpp.o"
+  "CMakeFiles/NitroOnnxSpeechFunctionalTests.dir/Users/denischeung/Projects/react-native-nitro-onnx/packages/speech/cpp/TtsEngine.cpp.o.d"
+  "CMakeFiles/NitroOnnxSpeechFunctionalTests.dir/Users/denischeung/Projects/react-native-nitro-onnx/packages/speech/cpp/VadEngine.cpp.o"
+  "CMakeFiles/NitroOnnxSpeechFunctionalTests.dir/Users/denischeung/Projects/react-native-nitro-onnx/packages/speech/cpp/VadEngine.cpp.o.d"
+  "CMakeFiles/NitroOnnxSpeechFunctionalTests.dir/Users/denischeung/Projects/react-native-nitro-onnx/packages/speech/cpp/tests/test_functional.cpp.o"
+  "CMakeFiles/NitroOnnxSpeechFunctionalTests.dir/Users/denischeung/Projects/react-native-nitro-onnx/packages/speech/cpp/tests/test_functional.cpp.o.d"
+  "NitroOnnxSpeechFunctionalTests"
+  "NitroOnnxSpeechFunctionalTests.pdb"
+)
+
+# Per-language clean rules from dependency scanning.
+foreach(lang CXX)
+  include(CMakeFiles/NitroOnnxSpeechFunctionalTests.dir/cmake_clean_${lang}.cmake OPTIONAL)
+endforeach()

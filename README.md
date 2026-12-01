@@ -1,6 +1,6 @@
 # react-native-nitro-onnx
 
-A React Native [Nitro Module](https://nitro.margelo.com) that wraps [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) for on-device audio processing, including speech and general sound-event analysis:
+A React Native [Nitro Module](https://nitro.margelo.com) binding for on-device ONNX inference. Today it covers the [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) speech engines and the ONNX Runtime primitives behind them; vision and text domains build on the same core:
 
 - **ASR** (Automatic Speech Recognition) - offline and streaming, with **hotword biasing**
 - **TTS** (Text-to-Speech)
@@ -20,21 +20,24 @@ All audio I/O uses zero-copy `ArrayBuffer` with **16 kHz mono f32 PCM**.
 
 > **Note:** Every ASR / TTS model type is wired to the corresponding sherpa-onnx C API config segment. Coverage is complete at the binding layer; per-model quality still depends on the downloaded sherpa-onnx model files.
 
-> 📢 **Important note about scope & package name**
+> 📢 **Scope & layout**
 >
-> At the present time, this binding covers **on‑device audio workloads exposed by sherpa‑onnx**:
-> ASR, TTS, VAD, speaker embedding / diarization, language identification, speech enhancement,
-> audio tagging, source separation, forced alignment and punctuation.
-> It is **NOT a general‑purpose ONNX Runtime binding** for arbitrary ONNX models (YOLO, LLM etc).
+> This repository is the monorepo for `react-native-nitro-onnx`. The npm entry point is a facade
+> that re-exports the domain packages:
 >
-> The package name `react-native-nitro‑onnx` may appear to imply general‑purpose ONNX support,
-> but that is not the current goal of this repository.
+> | Package | Contents | Platforms |
+> | --- | --- | --- |
+> | `react-native-nitro-onnx` | facade, re-exports everything | all |
+> | `@react-native-nitro-onnx/core` | ONNX Runtime `Session` / `OrtValue` / tensor / provider primitives | iOS, Android |
+> | `@react-native-nitro-onnx/speech` | sherpa-onnx engines: ASR, TTS, VAD, diarization, punctuation, enhancement | iOS |
+> | `@react-native-nitro-onnx/speech-android` | sherpa-onnx `.so` (4 ABIs) | Android |
+> | `@react-native-nitro-onnx/speech-android-qnn` | sherpa-onnx `.so` (QNN + XNNPACK, arm64-v8a) | Android |
+> | `@react-native-nitro-onnx/runtime-ios` | ONNX Runtime xcframework (cpu + coreml) | iOS |
+> | `@react-native-nitro-onnx/runtime-android` | ONNX Runtime `.so` (cpu; nnapi + xnnpack on arm64-v8a) | Android |
+> | `@react-native-nitro-onnx/runtime-android-qnn` | ONNX Runtime `.so` (qnn + xnnpack, arm64-v8a) | Android |
 >
-> If you are an open‑source developer and would like to take over this npm package name
-> to build a truly general‑purpose Nitro ONNX binding supporting LLM / CV workloads,
-> feel free to open a GitHub issue to contact me for discussion about npm ownership transfer.
->
-> For now this repo will continue focusing on the speech‑only sherpa‑onnx use‑case.
+> Vision and text domains are planned on top of `core`. Raw ONNX Runtime access is no longer
+> out of scope, which is why the packages are split by domain instead of by model family.
 
 ## Table of Contents
 

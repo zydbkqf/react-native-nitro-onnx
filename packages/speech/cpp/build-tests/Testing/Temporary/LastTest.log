@@ -1,0 +1,18 @@
+Start testing: Dec 01 13:43 CST
+----------------------------------------------------------
+1/1 Testing: NitroOnnxSpeechTests
+1/1 Test: NitroOnnxSpeechTests
+Command: "/Users/denischeung/Projects/react-native-nitro-onnx/packages/speech/cpp/build-tests/NitroOnnxSpeechTests"
+Directory: /Users/denischeung/Projects/react-native-nitro-onnx/packages/speech/cpp/build-tests
+"NitroOnnxSpeechTests" start time: Dec 01 13:43 CST
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   0.93 sec
+----------------------------------------------------------
+Test Passed.
+"NitroOnnxSpeechTests" end time: Dec 01 13:43 CST
+"NitroOnnxSpeechTests" time elapsed: 00:00:00
+----------------------------------------------------------
+
+End testing: Dec 01 13:43 CST

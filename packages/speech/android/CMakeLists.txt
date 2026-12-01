@@ -1,6 +1,22 @@
 cmake_minimum_required(VERSION 3.13)
 project(NitroOnnxSpeech)
 
+# Headers ship inside the package; the binaries live in the monorepo thirdparty
+# tree during development and in the sibling speech-android package at runtime.
+set(_ONNX_VENDORED_DIR "${CMAKE_SOURCE_DIR}/../thirdparty/sherpa-onnx")
+set(_ONNX_INCLUDE_DIR "${_ONNX_VENDORED_DIR}/include")
+set(_ONNX_PREBUILT_DIR "${_ONNX_VENDORED_DIR}")
+if(EXISTS "${CMAKE_SOURCE_DIR}/../../thirdparty/sherpa-onnx/android/jniLibs")
+  set(_ONNX_PREBUILT_DIR "${CMAKE_SOURCE_DIR}/../../thirdparty/sherpa-onnx")
+endif()
+if(NOT EXISTS "${_ONNX_INCLUDE_DIR}")
+  message(FATAL_ERROR
+    "sherpa-onnx headers are missing at thirdparty/sherpa-onnx/include. "
+    "They ship with the package; restore the directory."
+  )
+endif()
+
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_C_STANDARD 11)
@@ -26,6 +42,9 @@ if(BUILD_ONNX_SPEECH_TESTS)
   # Functional tests drive the real engines against vendored libraries and
   # models under $SHERPA_TEST_DATA (see cpp/tests/test_functional.cpp).
   set(_ONNX_TEST_PREBUILT_DIR "${CMAKE_SOURCE_DIR}/../thirdparty/sherpa-onnx")
+  if(EXISTS "${CMAKE_SOURCE_DIR}/../../thirdparty/sherpa-onnx/lib")
+    set(_ONNX_TEST_PREBUILT_DIR "${CMAKE_SOURCE_DIR}/../../thirdparty/sherpa-onnx")
+  endif()
   link_directories(${_ONNX_TEST_PREBUILT_DIR}/lib)
   add_executable(NitroOnnxSpeechFunctionalTests
     ../cpp/tests/test_functional.cpp
@@ -49,7 +68,7 @@ if(BUILD_ONNX_SPEECH_TESTS)
   target_include_directories(NitroOnnxSpeechFunctionalTests PRIVATE
     ../cpp
     ../cpp/tests/shims
-    ${_ONNX_TEST_PREBUILT_DIR}/include
+    ${_ONNX_INCLUDE_DIR}
   )
   target_link_libraries(NitroOnnxSpeechFunctionalTests
     sherpa-onnx-c-api
@@ -85,15 +104,6 @@ find_package(react-native-nitro-modules REQUIRED CONFIG)
 
 # Sherpa ONNX: the prebuilt tree is vendored and committed at
 # thirdparty/sherpa-onnx. No download happens at configure or build time.
-set(_ONNX_PREBUILT_DIR "${CMAKE_SOURCE_DIR}/../thirdparty/sherpa-onnx")
-if(NOT EXISTS "${_ONNX_PREBUILT_DIR}")
-  message(FATAL_ERROR
-    "sherpa-onnx prebuilt tree is missing at thirdparty/sherpa-onnx. "
-    "It is vendored with the repository; restore the directory from git "
-    "or re-vendor the prebuilt libraries manually."
-  )
-endif()
-
 # QNN SDK root. When set, arm64-v8a links against the QNN-enabled prebuilt
 # variant under thirdparty/sherpa-onnx/android/qnn/arm64-v8a. The QNN runtime
 # libraries (libQnnHtp*, Stub/Skel) are not linked here: sherpa-onnx loads
@@ -112,7 +122,7 @@ add_library(${PROJECT_NAME} SHARED
 )
 
 target_include_directories(${PROJECT_NAME} PRIVATE
-    "${_ONNX_PREBUILT_DIR}/include"
+    "${_ONNX_INCLUDE_DIR}"
     "../cpp"
     "../nitrogen/generated/android"
     "../nitrogen/generated/shared/c++"

@@ -1,0 +1,5 @@
+/Users/denischeung/Projects/react-native-nitro-onnx/packages/speech/cpp/build-tests/CMakeFiles/NitroOnnxSpeechTests.dir
+/Users/denischeung/Projects/react-native-nitro-onnx/packages/speech/cpp/build-tests/CMakeFiles/NitroOnnxSpeechFunctionalTests.dir
+/Users/denischeung/Projects/react-native-nitro-onnx/packages/speech/cpp/build-tests/CMakeFiles/test.dir
+/Users/denischeung/Projects/react-native-nitro-onnx/packages/speech/cpp/build-tests/CMakeFiles/edit_cache.dir
+/Users/denischeung/Projects/react-native-nitro-onnx/packages/speech/cpp/build-tests/CMakeFiles/rebuild_cache.dir

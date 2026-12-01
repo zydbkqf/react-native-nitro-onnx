@@ -1,0 +1,34 @@
+{
+  "name": "react-native-nitro-onnx",
+  "version": "0.3.15",
+  "description": "Nitro bindings for ONNX Runtime and sherpa-onnx: speech engines today, vision and text next",
+  "license": "MIT",
+  "homepage": "https://github.com/zydbkqf/react-native-nitro-onnx",
+  "author": {
+    "name": "Denis Cheung",
+    "email": "zydbkqf@gmail.com"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "source": "src/index.ts",
+  "scripts": {
+    "build": "tsc"
+  },
+  "peerDependencies": {
+    "react": "*",
+    "react-native": ">=0.78.0",
+    "react-native-nitro-modules": ">=0.35.8"
+  },
+  "dependencies": {
+    "@react-native-nitro-onnx/speech": "0.3.15"
+  },
+  "files": [
+    "src",
+    "lib",
+    "README.md"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
+}

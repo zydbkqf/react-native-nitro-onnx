@@ -10,16 +10,48 @@
     "access": "public"
   },
   "name": "@react-native-nitro-onnx/speech",
-  "description": "sherpa-onnx 2.0.3 static xcframework (iOS) for react-native-nitro-onnx",
+  "description": "sherpa-onnx backed ASR, TTS, VAD, speaker, punctuation and enhancement engines for react-native-nitro-onnx",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/zydbkqf/react-native-nitro-onnx.git",
     "directory": "packages/speech"
   },
   "files": [
+    "src",
+    "!src/__tests__",
+    "!src/__mocks__",
+    "lib",
+    "!lib/__tests__",
+    "!lib/__mocks__",
+    "cpp",
+    "!cpp/tests",
+    "!cpp/build*",
     "ios",
+    "android",
+    "!android/build",
+    "!android/.cxx",
+    "assets",
+    "nitrogen",
+    "nitro.json",
+    "thirdparty/sherpa-onnx/include",
+    "Package.swift",
     "RNNitroOnnxSpeechIos.podspec",
-    "manifest.json",
-    "README.md"
-  ]
+    "NOTICE",
+    "README.md",
+    "manifest.json"
+  ],
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "source": "src/index.ts",
+  "scripts": {
+    "build": "tsc",
+    "specs": "nitrogen",
+    "test": "jest"
+  },
+  "peerDependencies": {
+    "react": "*",
+    "react-native": ">=0.78.0",
+    "react-native-nitro-modules": ">=0.35.8"
+  }
 }
