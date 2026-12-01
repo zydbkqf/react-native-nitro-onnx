@@ -1,13 +1,17 @@
 cmake_minimum_required(VERSION 3.13)
 project(NitroOnnxSpeech)
 
-# Headers ship inside the package; the binaries live in the monorepo thirdparty
-# tree during development and in the sibling speech-android package at runtime.
+# Headers ship inside this package; the binaries come from the sibling binary
+# packages. The relative layout is the same in the monorepo (packages/x) and
+# after install (node_modules/@react-native-nitro-onnx/x), so one path works in
+# both: ../speech-android/android/src/main/jniLibs/<abi>.
 set(_ONNX_VENDORED_DIR "${CMAKE_SOURCE_DIR}/../thirdparty/sherpa-onnx")
 set(_ONNX_INCLUDE_DIR "${_ONNX_VENDORED_DIR}/include")
-set(_ONNX_PREBUILT_DIR "${_ONNX_VENDORED_DIR}")
-if(EXISTS "${CMAKE_SOURCE_DIR}/../../thirdparty/sherpa-onnx/android/jniLibs")
-  set(_ONNX_PREBUILT_DIR "${CMAKE_SOURCE_DIR}/../../thirdparty/sherpa-onnx")
+set(_ONNX_LIB_DIR "${_ONNX_VENDORED_DIR}/lib")
+if(DEFINED ONNX_SPEECH_JNILIBS_DIR)
+  set(_ONNX_JNILIBS_DIR "${ONNX_SPEECH_JNILIBS_DIR}")
+else()
+  set(_ONNX_JNILIBS_DIR "${CMAKE_SOURCE_DIR}/../speech-android/android/src/main/jniLibs")
 endif()
 if(NOT EXISTS "${_ONNX_INCLUDE_DIR}")
   message(FATAL_ERROR
@@ -41,11 +45,7 @@ if(BUILD_ONNX_SPEECH_TESTS)
 
   # Functional tests drive the real engines against vendored libraries and
   # models under $SHERPA_TEST_DATA (see cpp/tests/test_functional.cpp).
-  set(_ONNX_TEST_PREBUILT_DIR "${CMAKE_SOURCE_DIR}/../thirdparty/sherpa-onnx")
-  if(EXISTS "${CMAKE_SOURCE_DIR}/../../thirdparty/sherpa-onnx/lib")
-    set(_ONNX_TEST_PREBUILT_DIR "${CMAKE_SOURCE_DIR}/../../thirdparty/sherpa-onnx")
-  endif()
-  link_directories(${_ONNX_TEST_PREBUILT_DIR}/lib)
+  link_directories(${_ONNX_LIB_DIR})
   add_executable(NitroOnnxSpeechFunctionalTests
     ../cpp/tests/test_functional.cpp
     ../cpp/AsrEngine.cpp
@@ -102,10 +102,8 @@ endif()
 # ------------------------------------------------------------------------------
 find_package(react-native-nitro-modules REQUIRED CONFIG)
 
-# Sherpa ONNX: the prebuilt tree is vendored and committed at
-# thirdparty/sherpa-onnx. No download happens at configure or build time.
 # QNN SDK root. When set, arm64-v8a links against the QNN-enabled prebuilt
-# variant under thirdparty/sherpa-onnx/android/qnn/arm64-v8a. The QNN runtime
+# variant from the sibling speech-android-qnn package. The QNN runtime
 # libraries (libQnnHtp*, Stub/Skel) are not linked here: sherpa-onnx loads
 # them at runtime via dlopen, so Gradle packages them instead
 # (see android/build.gradle and QNN_HTP_VERSIONS there).
@@ -131,21 +129,22 @@ target_include_directories(${PROJECT_NAME} PRIVATE
 include(${CMAKE_SOURCE_DIR}/../nitrogen/generated/android/NitroOnnxSpeech+autolinking.cmake)
 
 if(ANDROID)
-  # Android prebuilts ship two variants for arm64-v8a:
-  #   android/jniLibs/<abi>/        CPU EP; arm64-v8a also carries NNAPI (API 27)
-  #   android/qnn/arm64-v8a/        CPU + QNN support (API 21; NNAPI cannot be
+  # Two sibling packages carry the .so files:
+  #   speech-android                CPU EP; arm64-v8a also carries NNAPI (API 27)
+  #   speech-android-qnn            CPU + QNN support (API 21; NNAPI cannot be
   #                                 linked in: ORT's QNN and NNAPI static providers
   #                                 both define NodeAttrHelper)
   # QNN wins when QNN_ROOT is set; every other ABI always uses the plain variant.
-  set(_ANDROID_ABI_DIR "${_ONNX_PREBUILT_DIR}/android/jniLibs/${ANDROID_ABI}")
+  set(_ANDROID_ABI_DIR "${_ONNX_JNILIBS_DIR}/${ANDROID_ABI}")
   if(QNN_ROOT AND ANDROID_ABI STREQUAL "arm64-v8a")
-    set(_ANDROID_ABI_DIR "${_ONNX_PREBUILT_DIR}/android/qnn/arm64-v8a")
+    set(_ANDROID_ABI_DIR "${CMAKE_SOURCE_DIR}/../speech-android-qnn/android/src/main/jniLibs/arm64-v8a")
     message(NOTICE "🔧 QNN sherpa-onnx prebuilts enabled for arm64-v8a (QNN_ROOT=${QNN_ROOT})")
   endif()
   if(NOT EXISTS "${_ANDROID_ABI_DIR}")
     message(FATAL_ERROR
       "Missing sherpa-onnx Android libraries for ABI ${ANDROID_ABI} in "
-      "${_ANDROID_ABI_DIR}. Restore the vendored tree from git."
+      "${_ANDROID_ABI_DIR}. @react-native-nitro-onnx/speech-android must be "
+      "installed (it is a dependency of this package)."
     )
   endif()
 
@@ -169,11 +168,11 @@ if(ANDROID)
   )
 else()
   # Host static library layout. Mainly useful for local C++ development.
-  # thirdparty/sherpa-onnx/lib is gitignored and rebuilt locally (see README);
+  # ../thirdparty/sherpa-onnx/lib is gitignored and rebuilt locally (see README);
   # it holds the sherpa-onnx 2.0.3 macOS static archives plus libonnxruntime.a.
   # kaldi-hmm-gmm / kaldi-native-io back the forced aligner that 2.0.3 compiles
   # into the core library unconditionally.
-  link_directories("${_ONNX_PREBUILT_DIR}/lib")
+  link_directories("${_ONNX_LIB_DIR}")
   target_link_libraries(${PROJECT_NAME}
     sherpa-onnx-c-api
     sherpa-onnx-core

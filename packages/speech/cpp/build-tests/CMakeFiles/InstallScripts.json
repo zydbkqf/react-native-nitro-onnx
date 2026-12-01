@@ -1,7 +1,0 @@
-{
-	"InstallScripts" : 
-	[
-		"/Users/denischeung/Projects/react-native-nitro-onnx/packages/speech/cpp/build-tests/cmake_install.cmake"
-	],
-	"Parallel" : false
-}

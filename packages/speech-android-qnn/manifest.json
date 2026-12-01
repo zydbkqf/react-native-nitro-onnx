@@ -10,7 +10,7 @@
   "contents": "libsherpa-onnx-c-api.so + libsherpa-onnx-cxx-api.so only; no ONNX Runtime",
   "note": "Pair with runtime-android-qnn. NNAPI users take speech-android instead, because this build has no NNAPI.",
   "build": {
-    "source": "thirdparty/sherpa-onnx/android/...",
+    "source": "packages/speech-android-qnn/android/src/main/jniLibs/arm64-v8a",
     "cxxStandard": "c++17",
     "date": "2026-12-01"
   }

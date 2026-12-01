@@ -11,7 +11,7 @@
   },
   "minSdkVersion": 24,
   "build": {
-    "source": "thirdparty/sherpa-onnx/android/jniLibs",
+    "source": "packages/runtime-android/android/src/main/jniLibs/<abi>",
     "cxxStandard": "c++17",
     "date": "2026-12-01"
   },

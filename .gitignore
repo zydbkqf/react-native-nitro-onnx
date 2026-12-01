@@ -70,12 +70,17 @@ yarn-error.log
 /coverage
 *.tsbuildinfo
 
-# sherpa-onnx prebuilts are vendored under thirdparty/sherpa-onnx; builds never
-# download them. Android .so, iOS xcframework and headers are committed; the
-# host static libraries under lib/ are only for local host development and are
-# excluded from both git and the npm tarball.
-/thirdparty/sherpa-onnx/lib/
+# Native prebuilts never ship from the repo root any more: binaries live in the
+# packages that publish them (runtime-ios / runtime-android / speech-android ...).
+# Two leftovers stay on disk but out of git:
+#   - thirdparty/sherpa-onnx/ios  merged archive, only a build input for
+#     scripts/build-ios-split.sh; deleted once the split framework is settled.
+#   - packages/speech/thirdparty/sherpa-onnx/lib  macOS static libs used by the
+#     host C++ tests; dev-only, never packed.
+/thirdparty/
+/packages/speech/thirdparty/sherpa-onnx/lib/
 /cpp/build-*/
+/packages/speech/cpp/build-tests/
 
 # Yarn
 .yarn/*

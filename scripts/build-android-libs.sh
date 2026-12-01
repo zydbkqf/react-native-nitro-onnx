@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Build the Android native libraries vendored under thirdparty/.
+# Build the Android native libraries published by speech-android / speech-android-qnn.
 #
 # Plain variant (all ABIs, CPU; arm64-v8a adds NNAPI + XNNPACK):
-#   thirdparty/sherpa-onnx/android/jniLibs/<abi>/
+#   packages/speech-android/android/src/main/jniLibs/<abi>/
 # QNN variant (arm64-v8a only, QNN + XNNPACK + CPU; NNAPI cannot be linked in):
-#   thirdparty/sherpa-onnx/android/qnn/arm64-v8a/   (needs QNN_ROOT)
+#   packages/speech-android-qnn/android/src/main/jniLibs/arm64-v8a/   (needs QNN_ROOT)
 #
 # arm64-v8a is built at API 27 so that both ONNX Runtime and sherpa-onnx
 # compile their NNAPI branches. ONNX Runtime dlopen()s libneuralnetworks.so, so
@@ -297,7 +297,7 @@ main() {
         build_sherpa "$abi" "$tag" "$ORT_SRC/build/$tag/Release" "" "android-${PLAIN_API}"
       fi
       install_variant "$SHERPA_SRC/$(sherpa_builddir_for "$abi")/install/lib" \
-        "$ROOT/thirdparty/sherpa-onnx/android/jniLibs/$abi"
+        "$ROOT/packages/speech-android/android/src/main/jniLibs/$abi"
     done
   fi
 
@@ -314,7 +314,7 @@ main() {
       --use_qnn static_lib --qnn_home "$QNN_ROOT" --skip_submodule_sync --use_xnnpack
     build_sherpa arm64-v8a qnn "$ORT_SRC/build/qnn/Release" "$QNN_ROOT"
     install_variant "$SHERPA_SRC/build-android-arm64-v8a/install/lib" \
-      "$ROOT/thirdparty/sherpa-onnx/android/qnn/arm64-v8a"
+      "$ROOT/packages/speech-android-qnn/android/src/main/jniLibs/arm64-v8a"
   fi
 
   log "done"

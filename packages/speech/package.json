@@ -53,5 +53,9 @@
     "react": "*",
     "react-native": ">=0.78.0",
     "react-native-nitro-modules": ">=0.35.8"
+  },
+  "dependencies": {
+    "@react-native-nitro-onnx/speech-android": "0.3.15",
+    "@react-native-nitro-onnx/runtime-ios": "0.3.15"
   }
 }

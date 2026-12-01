@@ -17,7 +17,7 @@
     "note": "QAIRT runtime libraries are not bundled; provide QNN_ROOT at build time (see README)"
   },
   "build": {
-    "source": "thirdparty/sherpa-onnx/android/qnn/arm64-v8a",
+    "source": "packages/runtime-android-qnn/android/src/main/jniLibs/arm64-v8a",
     "cxxStandard": "c++17",
     "date": "2026-12-01",
     "note": "NNAPI cannot be linked into this variant; NNAPI users take runtime-android arm64-v8a"

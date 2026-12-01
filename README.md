@@ -447,10 +447,21 @@ kws/
 ## Installation
 
 ```bash
-yarn add react-native-nitro-onnx
-# or
-npm install react-native-nitro-onnx
+# everything the speech engines need on iOS and Android
+yarn add react-native-nitro-onnx @react-native-nitro-onnx/speech-android-qnn
 ```
+
+`react-native-nitro-onnx` is a facade that re-exports `@react-native-nitro-onnx/speech`.
+`speech` depends on `@react-native-nitro-onnx/speech-android` (which brings
+`runtime-android`) and `@react-native-nitro-onnx/runtime-ios`, so those install
+automatically. Adding `@react-native-nitro-onnx/speech-android-qnn` (which brings
+`runtime-android-qnn`) switches arm64-v8a to the QNN build. When both plain and QNN
+packages are installed, the plain ones skip their own arm64-v8a `jniLibs`, so Gradle
+never hits "2 files found with path". Use `-PnitroOnnxForcePlainArm64=true` to keep
+the plain arm64 `jniLibs` anyway (that is how the 4-package tests run).
+
+Every package pins its dependencies to the exact same version — binaries and code
+must match, so there is no caret range to drift out of sync.
 
 Build requirements:
 
@@ -458,24 +469,22 @@ Build requirements:
 - react-native-nitro-modules >= 0.35.8
 - Xcode 15 / Android NDK 26
 
-The sherpa-onnx prebuilt tree (host static libraries, Android shared libraries,
-iOS xcframework, and C API headers) is **vendored and committed under
-`thirdparty/sherpa-onnx`** and ships with the package, so no download happens at
-install, configure, or build time. The vendored tree tracks **sherpa-onnx v2.0.3**
-(on Android it is paired with onnxruntime 1.28.2).
+Prebuilt binaries ship inside the packages that publish them, so nothing is
+downloaded at install, configure, or build time:
 
-Android ships two variants of `libsherpa-onnx-c-api.so` + `libonnxruntime.so`:
+| Package | Payload |
+| --- | --- |
+| `@react-native-nitro-onnx/runtime-ios` | `onnxruntime.xcframework`, sherpa-onnx v2.0.3 split archive in `speech` |
+| `@react-native-nitro-onnx/runtime-android` | `libonnxruntime.so`, 4 ABIs (arm64-v8a has NNAPI + XNNPACK) |
+| `@react-native-nitro-onnx/runtime-android-qnn` | `libonnxruntime.so`, arm64-v8a with QNN + XNNPACK, no NNAPI |
+| `@react-native-nitro-onnx/speech-android` | `libsherpa-onnx-{c,cxx}-api.so`, 4 ABIs |
+| `@react-native-nitro-onnx/speech-android-qnn` | the same sherpa `.so` files, arm64-v8a, QNN build |
 
-| Directory | Variant |
-|---|---|
-| `thirdparty/sherpa-onnx/android/jniLibs/<abi>/` | plain onnxruntime (all ABIs) |
-| `thirdparty/sherpa-onnx/android/qnn/arm64-v8a/` | onnxruntime with the Qualcomm QNN execution provider |
-
-To rebuild both from source, run `scripts/build-android-libs.sh`. It clones
-sherpa-onnx v2.0.3 and onnxruntime 1.28.2 into `build/` (gitignored), builds
-them for all four ABIs (`arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`) and installs
-the results back into `thirdparty/`. Set `ABIS` to build a subset, and set
-`QNN_ROOT` for the QNN variant (arm64-v8a only).
+To rebuild them from source, run `scripts/build-android-libs.sh`. It clones sherpa-onnx
+v2.0.3 and onnxruntime 1.28.2 into `build/` (gitignored), builds all four ABIs and
+installs the results straight into `packages/speech-android` and
+`packages/speech-android-qnn`. Set `ABIS` to build a subset, and set `QNN_ROOT` for the
+QNN variant (arm64-v8a only).
 
 ### QNN (Qualcomm NPU) on Android
 
@@ -1130,7 +1139,7 @@ SKIP_QNN=1 ./scripts/build-android-libs.sh
 SKIP_PLAIN=1 QNN_ROOT=/path/to/qairt ./scripts/build-android-libs.sh
 ```
 
-The artifacts land in `thirdparty/sherpa-onnx/android/jniLibs/<abi>/` and `thirdparty/sherpa-onnx/android/qnn/arm64-v8a/` (`libsherpa-onnx-c-api.so`, `libsherpa-onnx-cxx-api.so`, `libonnxruntime.so`).
+The artifacts land in `packages/speech-android/android/src/main/jniLibs/<abi>/` and `packages/speech-android-qnn/android/src/main/jniLibs/arm64-v8a/` (`libsherpa-onnx-c-api.so`, `libsherpa-onnx-cxx-api.so`, `libonnxruntime.so`).
 
 ### Building with QNN Support
 

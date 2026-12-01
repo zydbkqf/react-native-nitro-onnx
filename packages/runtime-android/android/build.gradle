@@ -1,5 +1,21 @@
 apply plugin: 'com.android.library'
 
+// runtime-android-qnn supersedes this package on arm64-v8a: both carry libonnxruntime.so for that ABI,
+// and Gradle fails packaging with "2 files found with path" when both modules are
+// present. The sibling package only wins if it is actually installed - the check
+// is a plain directory probe, so it behaves the same in the monorepo
+// (packages/runtime-android-qnn) and after install (node_modules/@react-native-nitro-onnx/runtime-android-qnn).
+// Pass -PnitroOnnxForcePlainArm64=true to keep arm64-v8a here regardless (4-package test setups).
+def qnnSiblingDir = file("../runtime-android-qnn")
+def arm64ShippedByQnn = qnnSiblingDir.exists() &&
+  qnnSiblingDir.toPath().resolve("android/src/main/jniLibs/arm64-v8a/libonnxruntime.so").toFile().exists() &&
+  !project.hasProperty("nitroOnnxForcePlainArm64")
+def jniLibsDirs = ['src/main/jniLibs/arm64-v8a', 'src/main/jniLibs/armeabi-v7a',
+                   'src/main/jniLibs/x86', 'src/main/jniLibs/x86_64']
+if (arm64ShippedByQnn) {
+  println "[nitro-onnx] runtime-android: arm64-v8a shipped by runtime-android-qnn, skipping the local copy"
+}
+
 def safeExtGet(prop, fallback) {
   rootProject.ext.has(prop) ? rootProject.ext.get(prop) : fallback
 }
@@ -14,7 +30,7 @@ android {
 
   sourceSets {
     main {
-      jniLibs.srcDirs = ['src/main/jniLibs']
+      jniLibs.srcDirs = arm64ShippedByQnn ? jniLibsDirs - ['src/main/jniLibs/arm64-v8a'] : jniLibsDirs
     }
   }
 

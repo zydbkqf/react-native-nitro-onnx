@@ -56,10 +56,10 @@ if [ "${1:-}" = "--verify" ]; then
   clang++ -target arm64-apple-ios15.0-simulator \
     -isysroot "$(xcrun --sdk iphonesimulator --show-sdk-path)" \
     -std=c++20 -O1 \
-    "$ROOT"/cpp/tests/test_functional.cpp "$ROOT"/cpp/*Engine.cpp \
+    "$ROOT"/packages/speech/cpp/tests/test_functional.cpp "$ROOT"/packages/speech/cpp/*Engine.cpp \
     "$ROOT"/cpp/AudioFileReader.cpp "$ROOT"/cpp/AudioUtils.cpp \
     "$ROOT"/cpp/ProviderSupport.cpp "$ROOT"/cpp/ResourceDir.cpp "$ROOT"/cpp/SpeakerRecord.cpp \
-    -I "$ROOT/cpp" -I "$ROOT/cpp/tests/shims" -I "$ROOT/thirdparty/sherpa-onnx/include" \
+    -I "$ROOT/packages/speech/cpp" -I "$ROOT/packages/speech/cpp/tests/shims" -I "$ROOT/packages/speech/thirdparty/sherpa-onnx/include" \
     "$OUT/ios-arm64_x86_64-simulator/SherpaOnnxC.framework/SherpaOnnxC" \
     "$ROOT/packages/runtime-ios/ios/onnxruntime.xcframework/ios-arm64_x86_64-simulator/onnxruntime.framework/onnxruntime" \
     -framework Foundation -framework CoreML -framework Accelerate \
