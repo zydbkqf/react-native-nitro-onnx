@@ -1135,6 +1135,8 @@ QNN is **opt-in**. Without `QNN_ROOT`, Android builds do not define `SHERPA_ONNX
 
 `QNN_ROOT` is required to enable the QNN execution provider and bundle QNN Binary backend libraries from the Qualcomm AI Runtime (QAIRT) SDK.
 
+> ⚠️ **The published QNN prebuilt packages never contain QAIRT binaries.** QAIRT is distributed under Qualcomm's license, which does not grant redistribution rights, so `@react-native-nitro-onnx/runtime-android-qnn` ships `libonnxruntime.so` only and expects the runtime to come from your own SDK. This root package performs that copy at build time (`copyQnnJniLibs` / `copyQnnSkelAssets`); if you consume the split packages directly, place the files yourself — see the QNN package README for the exact list and destinations.
+
 **Download QAIRT SDK:**
 
 Visit [Qualcomm Software Center](https://softwarecenter.qualcomm.com/api/download/software/sdks/Qualcomm_AI_Runtime_Community/All/2.40.0.251030/v2.40.0.251030.zip) to download the SDK (v2.40.0).

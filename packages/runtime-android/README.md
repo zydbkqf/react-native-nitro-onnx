@@ -36,6 +36,12 @@ android {
 
 Without the QNN package, use `src/main/jniLibs` as a whole (all four ABIs).
 
+Neither package bundles the QAIRT runtime (`libQnnHtp.so`, `libQnnHtpPrepare.so`,
+`libQnnSystem.so`, Stub/Skel): Qualcomm's license does not grant redistribution rights. You
+supply it out of your own SDK — automatically through the root package's `QNN_ROOT` copy tasks,
+or by placing the files yourself when consuming these prebuilt packages directly. Details in the
+`@react-native-nitro-onnx/runtime-android-qnn` README.
+
 NNAPI and XNNPACK exist only in this package's `arm64-v8a` build. `armeabi-v7a` / `x86` /
 `x86_64` are CPU-only at API 21, so asking for provider `nnapi` or `xnnpack` on those ABIs
 falls back to `cpu`.
