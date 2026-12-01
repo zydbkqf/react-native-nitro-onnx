@@ -19,3 +19,10 @@ QNN_ROOT=/path/to/qairt ./gradlew assembleRelease
 
 `libQnnHtpPrepare.so` is required for model-library (non-context-binary) models; missing it produces
 a misleading `HTP Prepare backend loading failed` message at graph initialization.
+
+## Installing alongside the CPU package
+
+This package only covers `arm64-v8a`. Install it **together with**
+`@react-native-nitro-onnx/runtime-android`, which supplies `armeabi-v7a` / `x86` / `x86_64`,
+and take `arm64-v8a` from this package so the two `libonnxruntime.so` files do not collide.
+See the "Using this together with the QNN package" section in the CPU package README.
