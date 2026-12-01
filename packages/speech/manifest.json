@@ -1,0 +1,17 @@
+{
+  "package": "@react-native-nitro-onnx/speech",
+  "sherpaOnnx": "2.0.3",
+  "platforms": {
+    "ios": [
+      "arm64",
+      "arm64-simulator",
+      "x86_64-simulator"
+    ]
+  },
+  "minIosVersion": "15.0",
+  "contents": "SherpaOnnxC.xcframework only; the TypeScript + C++ glue still lives in react-native-nitro-onnx and moves here in a later step",
+  "build": {
+    "source": "scripts/build-ios-split.sh (libtool merge of 13 sherpa static libs)",
+    "date": "2026-12-01"
+  }
+}

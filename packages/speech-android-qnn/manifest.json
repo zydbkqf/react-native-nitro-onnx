@@ -1,0 +1,17 @@
+{
+  "package": "@react-native-nitro-onnx/speech-android-qnn",
+  "sherpaOnnx": "2.0.3",
+  "platforms": {
+    "android": [
+      "arm64-v8a"
+    ]
+  },
+  "minSdkVersion": 24,
+  "contents": "libsherpa-onnx-c-api.so + libsherpa-onnx-cxx-api.so only; no ONNX Runtime",
+  "note": "Pair with runtime-android-qnn. NNAPI users take speech-android instead, because this build has no NNAPI.",
+  "build": {
+    "source": "thirdparty/sherpa-onnx/android/...",
+    "cxxStandard": "c++17",
+    "date": "2026-12-01"
+  }
+}

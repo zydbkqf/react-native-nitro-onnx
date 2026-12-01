@@ -1,0 +1,25 @@
+{
+  "version": "0.3.15",
+  "license": "MIT",
+  "author": {
+    "name": "Denis Cheung",
+    "email": "zydbkqf@gmail.com"
+  },
+  "homepage": "https://github.com/zydbkqf/react-native-nitro-onnx",
+  "publishConfig": {
+    "access": "public"
+  },
+  "name": "@react-native-nitro-onnx/speech-android",
+  "description": "sherpa-onnx 2.0.3 prebuilt libraries for react-native-nitro-onnx, 4 ABIs",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zydbkqf/react-native-nitro-onnx.git",
+    "directory": "packages/speech-android"
+  },
+  "files": [
+    "android/build.gradle",
+    "android/src/main/jniLibs",
+    "manifest.json",
+    "README.md"
+  ]
+}
