@@ -1,0 +1,141 @@
+cmake_minimum_required(VERSION 3.16)
+project(NitroOnnxVision LANGUAGES C CXX)
+
+option(NITRO_ONNX_VISION_BUILD_TESTS "Build the standalone vision tests" OFF)
+option(NITRO_ONNX_VISION_BUILD_CODECS "Build the vendored JPEG/PNG/WebP decoders" OFF)
+
+if(NITRO_ONNX_VISION_BUILD_CODECS)
+  add_subdirectory(thirdparty)
+endif()
+
+set(VISION_SOURCES
+  cpp/Error.cpp
+  cpp/ImageBuffer.cpp
+  cpp/ImageGeometry.cpp
+  cpp/PixelFormat.cpp
+  cpp/PreprocessPlan.cpp
+  cpp/TensorBuffer.cpp
+  cpp/internal/resample.cpp
+  cpp/internal/yuv.cpp
+)
+
+if(NITRO_ONNX_VISION_BUILD_CODECS)
+  list(APPEND VISION_SOURCES cpp/Decoder.cpp)
+endif()
+
+# Vision depends on core for DType and parallelFor, but core in turn links ONNX
+# Runtime. A standalone vision build (tests, codec work) must not drag ORT in,
+# so when no core target exists the two ORT-free translation units are compiled
+# into this library instead.
+if(NOT TARGET nitro_onnx_core)
+  list(APPEND VISION_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/../core/cpp/Parallel.cpp)
+endif()
+
+add_library(nitro_onnx_vision STATIC ${VISION_SOURCES})
+
+if(TARGET nitro_onnx_core)
+  target_link_libraries(nitro_onnx_vision PRIVATE nitro_onnx_core)
+else()
+  target_include_directories(nitro_onnx_vision PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../core/include>)
+endif()
+
+if(NITRO_ONNX_VISION_BUILD_CODECS)
+  target_compile_definitions(nitro_onnx_vision PRIVATE NITRO_ONNX_VISION_HAVE_JPEG=1
+                                                         NITRO_ONNX_VISION_HAVE_PNG=1
+                                                         NITRO_ONNX_VISION_HAVE_WEBP=1)
+  target_link_libraries(nitro_onnx_vision PRIVATE jpeg-static png_static webp)
+  # The upstream build systems configure their headers through directory scope
+  # rather than exported target properties, so the include paths are spelled out
+  # here: source tree for the public headers, binary tree for the generated
+  # jconfig.h / pnglibconf.h.
+  set(VISION_CODEC_INCLUDE_DIRS
+    ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/libjpeg-turbo/src
+    ${CMAKE_CURRENT_BINARY_DIR}/thirdparty/libjpeg-turbo
+    ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/libpng
+    ${CMAKE_CURRENT_BINARY_DIR}/thirdparty/libpng
+    ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/libwebp/src
+  )
+  target_include_directories(nitro_onnx_vision PRIVATE ${VISION_CODEC_INCLUDE_DIRS})
+endif()
+
+target_include_directories(nitro_onnx_vision
+  PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>
+  PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/cpp
+)
+
+target_compile_features(nitro_onnx_vision PUBLIC cxx_std_20)
+target_compile_definitions(nitro_onnx_vision PRIVATE NITRO_ONNX_VISION_BUILD=1)
+
+set_target_properties(nitro_onnx_vision PROPERTIES
+  CXX_VISIBILITY_PRESET hidden
+  VISIBILITY_INLINES_HIDDEN YES
+  POSITION_INDEPENDENT_CODE YES
+)
+
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(nitro_onnx_vision PRIVATE -Wall -Wextra)
+endif()
+
+# Dependency guard. Vision owns pixels and geometry only; ONNX Runtime arrives
+# at the integration layer, never here. Fail configure instead of discovering an
+# accidental ORT dependency months later.
+get_target_property(_vision_link_libraries nitro_onnx_vision LINK_LIBRARIES)
+foreach(_library ${_vision_link_libraries})
+  string(TOLOWER "${_library}" _library_lower)
+  if(_library_lower MATCHES "onnxruntime" OR _library_lower MATCHES "nitro_onnx_ort")
+    message(FATAL_ERROR "nitro_onnx_vision must not link ONNX Runtime: ${_library}")
+  endif()
+endforeach()
+
+get_target_property(_vision_include_directories nitro_onnx_vision INTERFACE_INCLUDE_DIRECTORIES)
+foreach(_directory ${_vision_include_directories})
+  string(TOLOWER "${_directory}" _directory_lower)
+  if(_directory_lower MATCHES "onnxruntime")
+    message(FATAL_ERROR "nitro_onnx_vision must not expose ONNX Runtime headers: ${_directory}")
+  endif()
+endforeach()
+
+if(NITRO_ONNX_VISION_BUILD_TESTS)
+  add_executable(nitro_onnx_vision_tests cpp/tests/test_vision.cpp)
+  target_link_libraries(nitro_onnx_vision_tests PRIVATE nitro_onnx_vision)
+  target_include_directories(nitro_onnx_vision_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cpp)
+  if(NITRO_ONNX_VISION_BUILD_CODECS)
+    # The decoder tests encode with the same vendored libraries, so they need
+    # the codec headers and the matching feature macros.
+    target_compile_definitions(nitro_onnx_vision_tests PRIVATE NITRO_ONNX_VISION_HAVE_JPEG=1
+                                                                NITRO_ONNX_VISION_HAVE_PNG=1
+                                                                NITRO_ONNX_VISION_HAVE_WEBP=1)
+    target_include_directories(nitro_onnx_vision_tests PRIVATE ${VISION_CODEC_INCLUDE_DIRS})
+    target_link_libraries(nitro_onnx_vision_tests PRIVATE jpeg-static png_static webp)
+
+    add_executable(nitro_onnx_vision_codec_tests cpp/tests/test_decode.cpp)
+    target_link_libraries(nitro_onnx_vision_codec_tests PRIVATE nitro_onnx_vision jpeg-static
+                                                               png_static webp)
+    target_compile_definitions(nitro_onnx_vision_codec_tests PRIVATE NITRO_ONNX_VISION_HAVE_JPEG=1
+                                                                      NITRO_ONNX_VISION_HAVE_PNG=1
+                                                                      NITRO_ONNX_VISION_HAVE_WEBP=1)
+    target_include_directories(nitro_onnx_vision_codec_tests PRIVATE ${VISION_CODEC_INCLUDE_DIRS})
+    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+      target_compile_options(nitro_onnx_vision_codec_tests PRIVATE -Wall -Wextra)
+    endif()
+    add_test(NAME nitro_onnx_vision_codec_tests COMMAND nitro_onnx_vision_codec_tests)
+  endif()
+
+  add_executable(nitro_onnx_vision_preprocess_tests cpp/tests/test_preprocess.cpp)
+  target_link_libraries(nitro_onnx_vision_preprocess_tests PRIVATE nitro_onnx_vision)
+  target_include_directories(nitro_onnx_vision_preprocess_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cpp)
+  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(nitro_onnx_vision_preprocess_tests PRIVATE -Wall -Wextra)
+  endif()
+  add_test(NAME nitro_onnx_vision_preprocess_tests COMMAND nitro_onnx_vision_preprocess_tests)
+  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(nitro_onnx_vision_tests PRIVATE -Wall -Wextra)
+  endif()
+
+  enable_testing()
+  add_test(NAME nitro_onnx_vision_tests COMMAND nitro_onnx_vision_tests)
+endif()

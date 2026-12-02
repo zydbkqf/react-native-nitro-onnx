@@ -1,0 +1,255 @@
+// ------------------------------------------------------------------------------
+// Nitro TypeScript specifications for @react-native-nitro-onnx/vision.
+//
+// Contract: image pixels stay native. JS only materialises them when it asks
+// for a copy (`Image.toArrayBuffer`) or receives a preprocessed tensor
+// (`ImageTensor.data`). Tensors cross module boundaries as plain structures
+// (`shape` / `dtype` / `data`), never as shared hybrid objects, so vision and
+// core do not have to know about each other.
+// ------------------------------------------------------------------------------
+
+import type { HybridObject } from "react-native-nitro-modules";
+
+/** Both platforms implement vision objects in C++. */
+export type VisionPlatforms = { ios: "c++"; android: "c++" };
+
+// ------------------------------------------------------------------------------
+// Pixel formats and images
+// ------------------------------------------------------------------------------
+
+/** Storage formats `Image` can hold. YUV formats are source-only. */
+export type PixelFormat =
+  | "gray8"
+  | "rgb888"
+  | "bgr888"
+  | "rgba8888"
+  | "bgra8888"
+  | "i420"
+  | "nv12"
+  | "nv21";
+
+export interface ImageSpec {
+  width: number;
+  height: number;
+  format: PixelFormat;
+}
+
+/**
+ * A decoded image. The pixels live in an aligned native buffer owned by this
+ * object; passing the object around costs nothing, copying out costs one pass.
+ */
+export interface Image extends HybridObject<VisionPlatforms> {
+  readonly width: number;
+  readonly height: number;
+  readonly format: PixelFormat;
+  /** 1 for interleaved formats, 2 for NV12/NV21, 3 for I420. */
+  readonly planeCount: number;
+  /**
+   * Tight-packed copy of the pixels in this image's own format, for uploads,
+   * saving or handing off to code that is not vision-aware. Not for the hot
+   * path: `ImagePipeline.process` consumes the `Image` directly.
+   */
+  toArrayBuffer(): ArrayBuffer;
+}
+
+// ------------------------------------------------------------------------------
+// Tensors: the interchange format between vision and core
+// ------------------------------------------------------------------------------
+
+/**
+ * Tensor element type. P1 preprocessing writes "float32"; the rest exist so the
+ * shared structure can carry whatever a session will accept, and are rejected
+ * by vision before any work starts.
+ */
+export type TensorDType =
+  | "float32"
+  | "float16"
+  | "float64"
+  | "int8"
+  | "uint8"
+  | "int16"
+  | "uint16"
+  | "int32"
+  | "uint32"
+  | "int64"
+  | "bool";
+export type TensorLayout = "nchw" | "nhwc";
+
+/**
+ * Affine map from the original source image to the model's input tensor,
+ * row-major 2x3 in the continuous [0, W] domain:
+ * `[sx, 0, tx, 0, sy, ty]`, so `xOut = sx * xSrc + tx`.
+ *
+ * Detector boxes come back in tensor space; map them with `outputToSource` to
+ * draw them on the original frame. The matrix describes what actually ran
+ * (crop, letterbox padding, centre crop included), not what was requested.
+ */
+export interface ImageGeometry {
+  sourceWidth: number;
+  sourceHeight: number;
+  outputWidth: number;
+  outputHeight: number;
+  /** 6 floats, source -> tensor space. */
+  sourceToOutput: number[];
+  /** 6 floats, tensor -> source space. */
+  outputToSource: number[];
+}
+
+/**
+ * Plain tensor payload. Structurally identical to core's `TensorInput`, so it
+ * can be passed to `session.run({ input: tensor })` with no conversion step.
+ * Core reads `shape` / `dtype` / `data` and ignores `geometry`.
+ */
+export interface ImageTensor {
+  shape: number[];
+  dtype: TensorDType;
+  data: ArrayBuffer;
+  /** Present on results; never read by core. */
+  geometry?: ImageGeometry;
+}
+
+export interface TensorSpec {
+  shape: number[];
+  dtype: TensorDType;
+  layout: TensorLayout;
+  byteSize: number;
+}
+
+// ------------------------------------------------------------------------------
+// Preprocessing configuration
+// ------------------------------------------------------------------------------
+
+export type ResizeMode = "stretch" | "fit" | "fill";
+export type Interpolation = "nearest" | "bilinear" | "area";
+export type AlphaAssociation = "straight" | "premultiplied";
+export type AlphaMode = "drop" | "keep" | "premultiply";
+
+/**
+ * YUV has no defensible default: camera metadata is routinely lost, and a
+ * guessed matrix surfaces as a colour shift rather than as an error. Required
+ * whenever the source is I420 / NV12 / NV21.
+ */
+export type ColorSpace = "bt601" | "bt709";
+export type ColorRange = "limited" | "full";
+
+export interface ColorMatrix {
+  space: ColorSpace;
+  range: ColorRange;
+}
+
+/** mean/std live in the post-scale domain, after `x * scale`. */
+export interface NormalizeConfig {
+  /** Default 1 / 255. */
+  scale?: number;
+  meanNormalized?: number[];
+  stdNormalized?: number[];
+}
+
+export interface PipelineOutputSpec {
+  width: number;
+  height: number;
+  /** Interleaved output format, i.e. the channel order stored in the tensor. */
+  format: PixelFormat;
+  layout?: TensorLayout;
+}
+
+export interface CropBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface PipelineConfig {
+  /**
+   * The frames this pipeline will be fed. When given, the plan is compiled once
+   * and a frame of a different format or extent is rejected instead of silently
+   * recompiling. When omitted, the plan compiles on the first frame — matching
+   * the compiled spec — and recompiles whenever that spec changes.
+   */
+  input?: ImageSpec;
+  output: PipelineOutputSpec;
+  resizeMode?: ResizeMode;
+  interpolation?: Interpolation;
+  /** Source-coordinate crop, folded into the geometry; never materialised. */
+  crop?: CropBox;
+  colorMatrix?: ColorMatrix;
+  alphaAssociation?: AlphaAssociation;
+  alphaMode?: AlphaMode;
+  normalize?: NormalizeConfig;
+}
+
+// ------------------------------------------------------------------------------
+// Image pipeline
+// ------------------------------------------------------------------------------
+
+/**
+ * Compile once, process every frame. The plan holds no pixels and no mutable
+ * state, so one pipeline may be used concurrently from several JS tasks.
+ */
+export interface ImagePipeline extends HybridObject<VisionPlatforms> {
+  /** Compile (or recompile) the plan. Same contract as `PreprocessPlan::compile`. */
+  initialize(config: PipelineConfig): Promise<void>;
+  isInitialized(): boolean;
+  /** Output tensor spec, known after `initialize`; throws before it. */
+  readonly output: TensorSpec;
+  /** Allocates a fresh `ArrayBuffer` for the frame. */
+  process(image: Image): Promise<ImageTensor>;
+  /**
+   * Writes into caller-owned storage so a frame loop stops allocating. `dst`
+   * must be at least `output.byteSize` bytes; a short buffer is an error, never
+   * a silent replacement. One native-to-JS copy still happens — this saves
+   * allocation and GC, not the copy.
+   */
+  processInto(image: Image, dst: ArrayBuffer): Promise<void>;
+}
+
+// ------------------------------------------------------------------------------
+// Codec
+// ------------------------------------------------------------------------------
+
+export type ImageContainer = "jpeg" | "png" | "webp" | "heic" | "unknown";
+
+export type OrientationPolicy = "apply" | "ignore";
+
+export interface DecodeOptions {
+  /** Single-plane 8-bit format to decode into. Default: "rgba8888". */
+  targetFormat?: PixelFormat;
+  /**
+   * "apply" honours EXIF orientation and returns the rotated extent; "ignore"
+   * returns the stored orientation. Default: "apply".
+   */
+  orientation?: OrientationPolicy;
+  /** JPEG only: decode at 1/N. 1, 2, 4 or 8. Default: 1. */
+  scaleDenomHint?: 1 | 2 | 4 | 8;
+}
+
+/**
+ * Decodes JPEG / PNG / WebP in-process (vendored, reproducible pixels). HEIC is
+ * identified here but decoded by the platform layer, whose result is wrapped
+ * with `OnnxVision.createImage`.
+ */
+export interface ImageCodec extends HybridObject<VisionPlatforms> {
+  /** Sync; magic-byte sniffing only. */
+  identify(bytes: ArrayBuffer): ImageContainer;
+  decode(bytes: ArrayBuffer, options?: DecodeOptions): Promise<Image>;
+}
+
+// ------------------------------------------------------------------------------
+// Module
+// ------------------------------------------------------------------------------
+
+/** Shared Nitro module, created with `getOnnxVision()`. */
+export interface OnnxVision extends HybridObject<VisionPlatforms> {
+  /** Stateless decoder for JPEG / PNG / WebP. */
+  createImageCodec(): ImageCodec;
+  /** Compile a preprocessing plan and apply it to frames. */
+  createImagePipeline(): ImagePipeline;
+  /**
+   * Wrap already-decoded pixels — the HEIC platform path, or any buffer another
+   * module produced. Copies into aligned native storage.
+   */
+  createImage(spec: ImageSpec, pixels: ArrayBuffer): Image;
+  /** Native library version. */
+  readonly version: string;
+}

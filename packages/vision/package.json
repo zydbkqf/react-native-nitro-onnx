@@ -1,0 +1,50 @@
+{
+  "name": "@react-native-nitro-onnx/vision",
+  "version": "0.3.15",
+  "description": "Image decode and preprocessing for react-native-nitro-onnx: JPEG/PNG/WebP in-process, HEIC via the platform, images to NCHW/NHWC tensors",
+  "license": "MIT",
+  "author": {
+    "name": "Denis Cheung",
+    "email": "zydbkqf@gmail.com"
+  },
+  "homepage": "https://github.com/zydbkqf/react-native-nitro-onnx",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zydbkqf/react-native-nitro-onnx.git",
+    "directory": "packages/vision"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "source": "src/index.ts",
+  "files": [
+    "src",
+    "lib",
+    "include",
+    "cpp",
+    "!cpp/tests",
+    "!cpp/build*",
+    "nitrogen",
+    "nitro.json",
+    "CMakeLists.txt",
+    "thirdparty",
+    "Package.swift",
+    "NOTICE",
+    "README.md",
+    "manifest.json",
+    "THIRD_PARTY_LICENSES"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "specs": "nitrogen",
+    "test": "jest"
+  },
+  "peerDependencies": {
+    "react": "*",
+    "react-native": ">=0.78.0",
+    "react-native-nitro-modules": ">=0.35.8"
+  }
+}

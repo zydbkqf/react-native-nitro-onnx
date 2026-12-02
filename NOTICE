@@ -288,3 +288,42 @@ COMPONENTS INTENTIONALLY NOT BUNDLED
   of these are Qualcomm proprietary components governed by your Qualcomm license
   agreement, not by any open source license listed above. Do not redistribute
   them unless your agreement permits it.
+
+================================================================================
+4. libjpeg-turbo
+Repository: https://github.com/libjpeg-turbo/libjpeg-turbo
+Version: 3.2.1
+License: IJG License and Modified (3-clause) BSD License (SPDX: IJG AND BSD-3-Clause)
+Copyright (C) 1991-2020 Thomas G. Lane, Guido Vollbeding
+Copyright (C) 1999-2006, 2009-2023, D. R. Commander
+Copyright (C) 2015, 2020, Google, Inc.
+Copyright (C) 2015-2023 Viktor Szathmáry
+Copyright (C) 2019-2023 Arm Limited
+
+The full texts are attached at packages/vision/THIRD_PARTY_LICENSES/libjpeg-turbo/
+(LICENSE.md and README.ijg). Static linking into the app bundle requires this
+attribution to ship with the application.
+
+================================================================================
+5. libpng
+Repository: https://github.com/pnggroup/libpng
+Version: 1.6.59
+License: libpng-2.0 (SPDX: libpng-2.0)
+Copyright (c) 1995-2023 Glenn Randers-Pehrson and the PNG Reference Library
+Contributors
+
+The full text is attached at packages/vision/THIRD_PARTY_LICENSES/libpng/LICENSE.
+Static linking into the app bundle requires this attribution to ship with the
+application. libpng uses zlib, which is provided by the platform (libz on
+Apple platforms, libz in the Android NDK) and remains under the zlib license.
+
+================================================================================
+6. libwebp
+Repository: https://github.com/webmproject/libwebp
+Version: 1.6.0
+License: BSD (3-clause) (SPDX: BSD-3-Clause), plus the WebP additional patent grant
+Copyright (c) 2010, Google Inc. All rights reserved.
+
+The full texts are attached at packages/vision/THIRD_PARTY_LICENSES/libwebp/
+(COPYING and PATENTS). Static linking into the app bundle requires this
+attribution, including the PATENTS grant, to ship with the application.

@@ -1,0 +1,19 @@
+{
+  "cxxNamespace": ["onnx", "vision"],
+  "ios": {
+    "iosModuleName": "NitroOnnxVision"
+  },
+  "android": {
+    "androidNamespace": ["onnx", "vision"],
+    "androidCxxLibName": "NitroOnnxVision"
+  },
+  "autolinking": {
+    "NitroOnnxVision": {
+      "all": {
+        "language": "c++",
+        "implementationClassName": "NitroOnnxVision"
+      }
+    }
+  },
+  "ignorePaths": ["node_modules", "lib"]
+}
