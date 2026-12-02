@@ -32,6 +32,25 @@ bool isPermutationOf(const std::vector<std::int64_t>& a, const std::vector<std::
   return left == right && a != b;
 }
 
+void requireCompiled(const vision::PreprocessPlan& plan) {
+  if (!plan.valid()) {
+    throw vision::Error(vision::Error::Code::InvalidArgument,
+                        "PreprocessPlan is not compiled; call PreprocessPlan::compile first");
+  }
+}
+
+// The one check both stageImage overloads and the native path share: a plan
+// whose output the model cannot take is rejected before a buffer is allocated or
+// a pixel is resampled.
+void requireAcceptedByModel(const vision::ImageOutputSpec& output,
+                            const core::TensorInfo& modelInput) {
+  const InputCheck check = checkImageInput(output.shape, output.dtype, modelInput);
+  if (!check.ok()) {
+    throw core::Error(core::Error::Code::InvalidArgument,
+                      describe(check, output.shape, output.dtype, modelInput));
+  }
+}
+
 }  // namespace
 
 const char* toString(InputIssue issue) noexcept {
@@ -120,34 +139,21 @@ std::string describe(const InputCheck& check, const std::vector<std::int64_t>& s
 
 void stageImage(const vision::PreprocessPlan& plan, const vision::ImageView& source,
                 vision::TensorBuffer& dst, const core::TensorInfo& modelInput) {
-  if (!plan.valid()) {
-    throw vision::Error(vision::Error::Code::InvalidArgument,
-                        "PreprocessPlan is not compiled; call PreprocessPlan::compile first");
-  }
-
-  const vision::ImageOutputSpec& output = plan.output();
-
-  // The same order the JS and native runOnImage paths use: a shape the model
-  // cannot accept is worth knowing before a single pixel is resampled.
-  const InputCheck check = checkImageInput(output.shape, output.dtype, modelInput);
-  if (!check.ok()) {
-    throw core::Error(core::Error::Code::InvalidArgument,
-                      describe(check, output.shape, output.dtype, modelInput));
-  }
-
+  requireCompiled(plan);
+  requireAcceptedByModel(plan.output(), modelInput);
   plan.applyToTensor(source, dst);
 }
 
 vision::TensorBuffer stageImage(const vision::PreprocessPlan& plan,
                                 const vision::ImageView& source,
                                 const core::TensorInfo& modelInput) {
-  if (!plan.valid()) {
-    throw vision::Error(vision::Error::Code::InvalidArgument,
-                        "PreprocessPlan is not compiled; call PreprocessPlan::compile first");
-  }
+  requireCompiled(plan);
+  // Check before allocating: a 4K plan against a 224 model used to allocate a
+  // full tensor only for the next call to reject it.
   const vision::ImageOutputSpec& output = plan.output();
+  requireAcceptedByModel(output, modelInput);
   vision::TensorBuffer dst = vision::TensorBuffer::alloc(output.shape, output.dtype);
-  stageImage(plan, source, dst, modelInput);
+  plan.applyToTensor(source, dst);
   return dst;
 }
 

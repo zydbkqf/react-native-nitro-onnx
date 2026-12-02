@@ -223,6 +223,24 @@ void stageImageChecksTheModelBeforePixels() {
   check(untouched, "a rejected model leaves the destination untouched");
 }
 
+void stageImageAllocatingOverloadRejectsAMismatchedModel() {
+  const vision::ImageBuffer image = makeImage(64, 64);
+  const vision::PreprocessPlan plan =
+      vision::PreprocessPlan::compile(image.view(), optionsFor(32));
+  const auto info = modelInput({1, 3, 224, 224}, core::DType::Float32);
+
+  bool threw = false;
+  try {
+    // The overload that allocates its own buffer has to reach the same verdict
+    // as the caller-supplied one: it is checked before the allocation, not after.
+    (void)stageImage(plan, image.view(), info);
+  } catch (const core::Error& error) {
+    threw = error.code() == core::Error::Code::InvalidArgument &&
+            std::string(error.what()).find("axis 2") != std::string::npos;
+  }
+  check(threw, "the allocating overload rejects a mismatched model with the same message");
+}
+
 void stageImageRejectsAnUncompiledPlan() {
   const vision::PreprocessPlan plan;
   const vision::ImageBuffer image = makeImage(8, 8);
@@ -250,6 +268,7 @@ int main() {
   stageImageReusesTheCallerBuffer();
   stageImageRejectsAMismatchedModel();
   stageImageChecksTheModelBeforePixels();
+  stageImageAllocatingOverloadRejectsAMismatchedModel();
   stageImageRejectsAnUncompiledPlan();
 
   if (failures == 0) {
