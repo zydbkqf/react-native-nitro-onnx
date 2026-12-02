@@ -27,8 +27,12 @@ Rules that hold the boundary in place:
 - Models may read Vision geometry and options, and may hold CoreCommon tensors.
 - Inference goes through `integration::runOnImage` / `session::NativeSession`;
   models never names an `Ort::Value` or `Ort::Session` type.
-- A model's output decode is a free function over `(core::Tensor, geometry,
+- Composition goes the other way: `integration` depends on `models`, not
+  `models` on `integration`, so the task layer's own tests stay ORT-free.
+- A model's output decode is a free function over `(core::TensorView, geometry,
   options)`, so it is unit-testable with hand-built float arrays and no model file.
+  `TensorView`, not `Tensor`: Tensor is core's ORT-wrapped handle, TensorView is
+  the borrowed description in core-common.
 
 ## What exists today
 
@@ -37,17 +41,26 @@ pad value and normalisation — plus `preprocessOptionsOf()` and `describe()`.
 That is the whole statement a model makes about pixels; the tensor shape is
 derived from the extent and layout instead of being written down twice.
 
-`preprocessOptionsOf()` refuses a non-zero pad value with
-`UnsupportedOperation` because `PreprocessOptions` cannot express one yet. The
-fused kernel and the 8-bit staging path both pad with 0 today, which is not what
-a YOLO model was trained on; P3-1 threads `padValue` through both, and the
-refusal disappears with it. Until then the failure is loud rather than a silent
-pixel difference.
+`padValue` is carried through to both `PreprocessOptions` and the fused kernel's
+pad pixel, so a letterboxed model sees 114 rather than 0. The value is model
+knowledge, which is why it defaults to 0 here and to 114 in a detection config:
+Vision has no business assuming a training convention.
 
-No decode functions yet. `classify()` arrives with the classification smoke test
-(P3-2), `detectYolo()` with the detection contract (P3-3). Detection is what
-defines this layer's shape; classification only proves the chain (load →
-preprocess → run → read output → labels) works.
+`classify(output, labels)` — softmax (explicit, because exports disagree about
+whether they baked it in), `topK`, stable ties. `detectYolo(output, geometry,
+options)` — Float32 rank-3 `[1, C, A]` raw output or `[1, A, C]` transposed, and
+end-to-end `[1, N, 6]` output. Raw outputs are decoded with max-class scoring
+(no objectness), thresholded, suppressed per class, mapped back through the
+geometry and clipped to the source. End-to-end outputs are not suppressed again:
+the export already ran NMS and a second pass would delete real boxes. Both return
+at most `maxDetections`, best score first.
+
+Decoder outputs take a `core::TensorView` you build from whatever you have — a
+`TensorBuffer`, a `core::Tensor`, a plain array — so the layer needs no runtime.
+
+`models` owns the decode, not the composition. `integration::runOnImageDetect`
+(see that package) is the end-to-end entry: it runs `runOnImage`, borrows the
+output, and decodes with the pipeline's geometry.
 
 ## Coordinate contract
 
@@ -66,7 +79,8 @@ cmake --build /tmp/build-models
 ctest --test-dir /tmp/build-models
 ```
 
-The tests need neither ONNX Runtime nor a model file: they check the translation
-into `PreprocessOptions` and the diagnostics line. End-to-end checks against real
-models are gated on `NITRO_ONNX_TEST_MODEL`, the same env-var pattern
-`packages/integration` uses, and the model files stay outside the repository.
+The tests need neither ONNX Runtime nor a model file: they check the options
+translation and the decoders against hand-built float arrays. End-to-end checks
+need a runtime and a model, so they live in `packages/integration`, gated on
+`NITRO_ONNX_TEST_DETECT_DIR`, with `cpp/tests/gen_detect_test_model.py`
+generating the synthetic graphs.

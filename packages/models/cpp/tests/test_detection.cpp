@@ -1,0 +1,232 @@
+#include <cmath>
+#include <cstdio>
+#include <functional>
+#include <vector>
+
+#include "nitro_onnx/models/detection.hpp"
+#include "nitro_onnx/models/error.hpp"
+
+namespace {
+
+int failures = 0;
+
+void check(bool condition, const char* message) {
+  if (!condition) {
+    ++failures;
+    std::fprintf(stderr, "FAIL: %s\n", message);
+  }
+}
+
+bool near(float a, float b, float tolerance = 1e-4f) { return std::fabs(a - b) <= tolerance; }
+
+bool throwsCode(const std::function<void()>& body, nitro_onnx::models::Error::Code expected) {
+  try {
+    body();
+  } catch (const nitro_onnx::models::Error& error) {
+    return error.code() == expected;
+  }
+  return false;
+}
+
+nitro_onnx::core::TensorView viewOf(const std::vector<float>& values,
+                                    std::vector<std::int64_t> shape) {
+  nitro_onnx::core::TensorView view;
+  view.data = values.data();
+  view.bytes = values.size() * sizeof(float);
+  view.shape = std::move(shape);
+  view.dtype = nitro_onnx::core::DType::Float32;
+  return view;
+}
+
+// An identity plan over `width` x `height`: model input coordinates are source
+// coordinates, which is what a Stretch-to-same-size plan produces.
+nitro_onnx::vision::ImageGeometry identity(int width, int height) {
+  return nitro_onnx::vision::ImageGeometry::fromAffine(width, height, width, height, 1.0f, 1.0f,
+                                                       0.0f, 0.0f);
+}
+
+// One anchor in channel-first form [1, 4 + classes, anchors]:
+// (cx, cy, w, h, class scores...).
+void putChannelFirst(std::vector<float>& data, std::int64_t channels, std::int64_t anchors,
+                     std::int64_t anchor, float cx, float cy, float w, float h,
+                     const std::vector<float>& classes) {
+  data[static_cast<std::size_t>(0) * anchors + anchor] = cx;
+  data[static_cast<std::size_t>(1) * anchors + anchor] = cy;
+  data[static_cast<std::size_t>(2) * anchors + anchor] = w;
+  data[static_cast<std::size_t>(3) * anchors + anchor] = h;
+  for (std::size_t c = 0; c < classes.size(); ++c) {
+    data[(4 + c) * anchors + anchor] = classes[c];
+  }
+  (void)channels;
+}
+
+void putCandidateFirst(std::vector<float>& data, std::int64_t channels, std::int64_t anchors,
+                       std::int64_t anchor, float cx, float cy, float w, float h,
+                       const std::vector<float>& classes) {
+  const std::size_t row = static_cast<std::size_t>(anchor) * channels;
+  data[row + 0] = cx;
+  data[row + 1] = cy;
+  data[row + 2] = w;
+  data[row + 3] = h;
+  for (std::size_t c = 0; c < classes.size(); ++c) {
+    data[row + 4 + c] = classes[c];
+  }
+  (void)anchors;
+}
+
+}  // namespace
+
+int main() {
+  using nitro_onnx::models::detectYolo;
+  using nitro_onnx::models::DetectionOptions;
+
+  // ---- channel-first raw output: threshold, per-class NMS, class separation --
+  {
+    // 2 classes, 10 anchors (the anchor axis is the longer one, as in a real
+    // 84 x 8400 output). Anchors 0 and 1 overlap in the same class (one must
+    // go), anchor 2 overlaps them in the other class (must stay), anchor 3 is
+    // below the threshold, anchor 4 is a separate object, 5..9 are empty.
+    constexpr std::int64_t channels = 6;
+    constexpr std::int64_t anchors = 10;
+    std::vector<float> data(static_cast<std::size_t>(channels) * anchors, 0.0f);
+    putChannelFirst(data, channels, anchors, 0, 100.0f, 100.0f, 40.0f, 40.0f, {0.9f, 0.1f});
+    putChannelFirst(data, channels, anchors, 1, 104.0f, 104.0f, 40.0f, 40.0f, {0.8f, 0.1f});
+    putChannelFirst(data, channels, anchors, 2, 100.0f, 100.0f, 40.0f, 40.0f, {0.1f, 0.85f});
+    putChannelFirst(data, channels, anchors, 3, 300.0f, 300.0f, 20.0f, 20.0f, {0.2f, 0.1f});
+    putChannelFirst(data, channels, anchors, 4, 200.0f, 200.0f, 20.0f, 20.0f, {0.05f, 0.7f});
+
+    const auto view = viewOf(data, {1, channels, anchors});
+    const auto detections = detectYolo(view, identity(400, 400));
+
+    check(detections.size() == 3, "threshold and NMS leave three boxes");
+    check(detections[0].classId == 0 && near(detections[0].score, 0.9f), "the best box comes first");
+    // Both overlapping same-class boxes collapse to the higher score.
+    int classZeroCount = 0;
+    int classOneCount = 0;
+    for (const auto& detection : detections) {
+      if (detection.classId == 0) {
+        ++classZeroCount;
+      } else {
+        ++classOneCount;
+      }
+    }
+    check(classZeroCount == 1, "same-class duplicates are suppressed");
+    check(classOneCount == 2, "a different class on the same spot survives");
+    check(detections[0].box.x0 < detections[0].box.x1, "boxes come back xyxy");
+    check(near(detections[0].box.x0, 80.0f) && near(detections[0].box.y0, 80.0f),
+          "centre-xywh becomes xyxy");
+  }
+
+  // ---- the transposed layout must decode identically -----------------------
+  {
+    constexpr std::int64_t channels = 6;
+    constexpr std::int64_t anchors = 10;
+    std::vector<float> firstLayout(static_cast<std::size_t>(channels) * anchors, 0.0f);
+    std::vector<float> candidateLayout(static_cast<std::size_t>(channels) * anchors, 0.0f);
+    putChannelFirst(firstLayout, channels, anchors, 0, 100.0f, 100.0f, 40.0f, 40.0f, {0.9f, 0.1f});
+    putCandidateFirst(candidateLayout, channels, anchors, 0, 100.0f, 100.0f, 40.0f, 40.0f,
+                      {0.9f, 0.1f});
+    putChannelFirst(firstLayout, channels, anchors, 4, 200.0f, 200.0f, 20.0f, 20.0f, {0.05f, 0.7f});
+    putCandidateFirst(candidateLayout, channels, anchors, 4, 200.0f, 200.0f, 20.0f, 20.0f,
+                      {0.05f, 0.7f});
+
+    const auto a = detectYolo(viewOf(firstLayout, {1, channels, anchors}), identity(400, 400));
+    const auto b = detectYolo(viewOf(candidateLayout, {1, anchors, channels}), identity(400, 400));
+    check(a.size() == 2 && b.size() == 2, "both layouts produce two boxes");
+    check(a.size() == b.size() && near(a[0].box.x0, b[0].box.x0) && near(a[1].classId, b[1].classId),
+          "channel-first and candidate-first agree");
+  }
+
+  // ---- letterbox geometry maps boxes back to the source extent -------------
+  {
+    // 1920x1080 letterboxed into 640x640: realized 640x360, padTop 140.
+    const nitro_onnx::vision::ImageGeometry geometry =
+        nitro_onnx::vision::ImageGeometry::fromAffine(1920, 1080, 640, 640, 640.0f / 1920.0f,
+                                                      640.0f / 1920.0f, 0.0f, 140.0f);
+    std::vector<float> data(6 * 10, 0.0f);
+    putChannelFirst(data, 6, 10, 0, 320.0f, 320.0f, 64.0f, 64.0f, {0.9f, 0.1f});
+
+    const auto detections = detectYolo(viewOf(data, {1, 6, 10}), geometry);
+    check(detections.size() == 1, "the letterboxed box is kept");
+    // x: (320 - 32) / (1/3) = 864, width 64 / (1/3) = 192
+    check(near(detections[0].box.x0, 864.0f, 1.0f), "x maps through the scale");
+    check(near(detections[0].box.x1, 1056.0f, 1.0f), "the width scales too");
+    // y: (320 - 140 - 32) / (1/3) = 444
+    check(near(detections[0].box.y0, 444.0f, 1.0f), "y subtracts the letterbox padding");
+  }
+
+  // ---- boxes are clipped to the source extent ------------------------------
+  {
+    const nitro_onnx::vision::ImageGeometry geometry =
+        nitro_onnx::vision::ImageGeometry::fromAffine(100, 100, 100, 100, 1.0f, 1.0f, 0.0f, 0.0f);
+    std::vector<float> data(6 * 10, 0.0f);
+    putChannelFirst(data, 6, 10, 0, 50.0f, 50.0f, 120.0f, 120.0f, {0.9f, 0.1f});
+    const auto detections = detectYolo(viewOf(data, {1, 6, 10}), geometry);
+    check(detections.size() == 1, "an overhanging box survives");
+    check(near(detections[0].box.x0, 0.0f) && near(detections[0].box.x1, 100.0f),
+          "the box is clipped to the source");
+  }
+
+  // ---- end-to-end [1, N, 6] output: no second NMS -------------------------
+  {
+    std::vector<float> rows = {
+        // x0, y0, x1, y1, score, classId
+        10.0f, 10.0f, 50.0f, 50.0f, 0.9f, 1.0f,
+        12.0f, 12.0f, 52.0f, 52.0f, 0.8f, 1.0f,  // overlapping, kept on purpose
+        10.0f, 10.0f, 50.0f, 50.0f, 0.2f, 2.0f,  // below threshold
+        0.0f, 0.0f, 10.0f, 10.0f, 0.7f, 3.0f,
+    };
+    DetectionOptions options;
+    options.endToEnd = true;
+    const auto detections = detectYolo(viewOf(rows, {1, 4, 6}), identity(100, 100), options);
+    check(detections.size() == 3, "threshold drops one row, suppression drops none");
+    check(detections[0].classId == 1 && near(detections[0].score, 0.9f), "the best row comes first");
+  }
+
+  // ---- rejections ---------------------------------------------------------
+  {
+    const nitro_onnx::vision::ImageGeometry geometry = identity(100, 100);
+    // Equal axes: no defensible channel orientation.
+    std::vector<float> square(6 * 6, 0.0f);
+    check(throwsCode([&] { detectYolo(viewOf(square, {1, 6, 6}), geometry); },
+                     nitro_onnx::models::Error::Code::UnsupportedOutput),
+          "an output with equal axes is rejected");
+  }
+  {
+    // Too few channels for any class score.
+    std::vector<float> data(4 * 10, 0.0f);
+    check(throwsCode([&] { detectYolo(viewOf(data, {1, 4, 10}), identity(100, 100)); },
+                     nitro_onnx::models::Error::Code::UnsupportedOutput),
+          "four channels carry no classes");
+  }
+  {
+    // Rank 2 is not a detector output.
+    std::vector<float> data(6 * 10, 0.0f);
+    check(throwsCode([&] { detectYolo(viewOf(data, {6, 10}), identity(100, 100)); },
+                     nitro_onnx::models::Error::Code::UnsupportedOutput),
+          "a rank-2 output is rejected");
+  }
+  {
+    // Out-of-range IoU threshold is a caller error.
+    std::vector<float> data(6 * 10, 0.0f);
+    DetectionOptions options;
+    options.iouThreshold = 1.5f;
+    check(throwsCode(
+              [&] { detectYolo(viewOf(data, {1, 6, 10}), identity(100, 100), options); },
+              nitro_onnx::models::Error::Code::InvalidArgument),
+          "an out-of-range IoU threshold is rejected");
+  }
+  {
+    // Non-finite class score in a raw output.
+    std::vector<float> data(6 * 10, 0.0f);
+    putChannelFirst(data, 6, 10, 0, 10.0f, 10.0f, 4.0f, 4.0f, {std::nanf(""), 0.0f});
+    check(throwsCode([&] { detectYolo(viewOf(data, {1, 6, 10}), identity(100, 100)); },
+                     nitro_onnx::models::Error::Code::UnsupportedOutput),
+          "a non-finite class score is rejected");
+  }
+
+  if (failures == 0) {
+    std::printf("models detection tests passed\n");
+  }
+  return failures == 0 ? 0 : 1;
+}

@@ -5,10 +5,10 @@ option(NITRO_ONNX_MODELS_BUILD_TESTS "Build the standalone model-layer checks" O
 
 # Soul of this package: it consumes Vision's geometry and options and CoreCommon's
 # tensors, and it never touches ONNX Runtime types. The dependencies below are
-# deliberately the ORT-free half plus vision — inference arrives through
-# integration::runOnImage at P3-5, and the link line gains nitro_onnx_integration
-# and nitro_onnx_session then, not before. Declaring them now would make this
-# package's own unit tests need an ONNX Runtime install for no reason.
+# deliberately the ORT-free half plus vision. Inference is composed by
+# integration::runOnImageDetect, which depends on this package rather than the
+# other way round; declaring integration here would point the dependency back at
+# this package and make its own unit tests need an ONNX Runtime install.
 if(NOT TARGET nitro_onnx_core_common)
   add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../core-common"
                    "${CMAKE_CURRENT_BINARY_DIR}/core-common")
@@ -19,7 +19,10 @@ if(NOT TARGET nitro_onnx_vision)
 endif()
 
 set(MODELS_SOURCES
+  cpp/Error.cpp
   cpp/ModelPreprocess.cpp
+  cpp/Classification.cpp
+  cpp/Detection.cpp
 )
 
 add_library(nitro_onnx_models STATIC ${MODELS_SOURCES})
@@ -45,10 +48,12 @@ endif()
 
 if(NITRO_ONNX_MODELS_BUILD_TESTS)
   enable_testing()
-  add_executable(nitro_onnx_models_tests cpp/tests/test_model_preprocess.cpp)
-  target_link_libraries(nitro_onnx_models_tests PRIVATE nitro_onnx_models)
-  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(nitro_onnx_models_tests PRIVATE -Wall -Wextra)
-  endif()
-  add_test(NAME nitro_onnx_models_tests COMMAND nitro_onnx_models_tests)
+  foreach(_test model_preprocess classification detection)
+    add_executable(nitro_onnx_models_${_test}_tests "cpp/tests/test_${_test}.cpp")
+    target_link_libraries(nitro_onnx_models_${_test}_tests PRIVATE nitro_onnx_models)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+      target_compile_options(nitro_onnx_models_${_test}_tests PRIVATE -Wall -Wextra)
+    endif()
+    add_test(NAME nitro_onnx_models_${_test}_tests COMMAND nitro_onnx_models_${_test}_tests)
+  endforeach()
 endif()
