@@ -25,10 +25,12 @@ without a JS round trip.
 
 ## Contracts
 
-**Dependency boundary.** Vision must not include `thirdparty/onnxruntime/include`,
-`core/tensor.hpp`, `core/session.hpp` or `core/environment.hpp`. The CMake target
-fails the configure step if ONNX Runtime leaks into its link or include
-interface. Errors are `vision::Error`, not `core::Error`.
+**Dependency boundary.** Vision links `nitro_onnx_core_common` only — the ORT-free
+half of core, published as its own pod / SwiftPM product — and must not include
+`thirdparty/onnxruntime/include`, `core/tensor.hpp`, `core/session.hpp` or
+`core/environment.hpp`. The CMake target fails the configure step if ONNX Runtime
+leaks into its link or include interface. Errors are `vision::Error`, not
+`core::Error`.
 
 **Views borrow, buffers own.** `ImageView` never owns memory. Nothing returns a
 view into a temporary. `TensorBuffer` handed to `core::Tensor::fromData` must
@@ -48,18 +50,29 @@ plane is dropped, because unpremultiplying first would drag semi-transparent
 edges towards black. A straight-alpha source keeps its edge leakage: that is a
 documented limitation, not a stride or interpolation bug.
 
-**YUV.** I420 / NV12 / NV21 convert to RGB at full resolution before any resize, because resampling three planes with different extents would fold chroma subsampling into the interpolation weights. The colour matrix must be supplied explicitly (`ColorMatrix` has no default: camera metadata is often missing and a wrong guess shows as a colour shift, not an error). Chroma is upsampled nearest-neighbour in P1; a bilinear chroma filter is a later quality item.
+**YUV.** The colour matrix must be supplied explicitly (`ColorMatrix` has no default: camera metadata is often missing and a wrong guess shows as a colour shift, not an error). On the 8-bit path (`apply()`) I420 / NV12 / NV21 convert to RGB at full resolution before any resize, because resampling three planes with different extents would fold chroma subsampling into the interpolation weights; chroma is upsampled nearest-neighbour. `applyToTensor()` does not: the fused kernel samples luma and chroma at their own coordinates for each output pixel, with chroma left-aligned horizontally and sited half a chroma row lower (§8.3 of the P2 baseline), so no full-resolution RGB intermediate exists and Area interpolation over subsampled data stays on the two-stage path.
 
 **HEIC.** `identify()` recognises the ISO-BMFF brands, and `decode()` throws
 `UnsupportedOperation` pointing at ImageIO / ImageDecoder rather than pretending. The platform decoder's result comes back through `ImageBuffer::adopt`.
 
-**One allocation per frame.** `apply(src, dst)` and `applyToTensor(src, dst)`
-avoid the destination allocation. The remaining allocation is a scratch image
-for the paths that cannot sample into the final layout directly (grey output,
-premultiplied + drop, centre crop in `Fill`), plus the full-resolution RGB buffer
-a subsampled source needs and the 8-bit image `applyToTensor` materialises before
-the float pass. Removing them needs a per-thread scratch pool and a single fused
-kernel; both are optimisations, not contract changes.
+**`apply()` vs `applyToTensor()`.** `apply(src, dst)` writes an 8-bit
+`ImageBuffer`; `applyToTensor(src, dst)` writes Float32 in the model's layout and
+normalisation. They share one plan and one geometry, but not one code path:
+
+- `applyToTensor()` runs a single fused kernel from source pixels to Float32 —
+  sample, channel map, mean/std, layout — for the common cases: up to four
+  channels, no alpha premultiply/unpremultiply, no grey output, and no Area
+  interpolation over a subsampled source. The kernel is the same scalar one the
+  reference tests pin down (`-ffp-contract=off` oracle, `1e-5` tolerance), and it
+  is parallelised with `core::parallelFor`.
+- Everything else falls back to materialising an 8-bit image with `apply()` and
+  converting it in a second pass: grey output, premultiplied + drop, alpha→grey,
+  Area over I420/NV12/NV21.
+
+**Allocations.** Neither entry point allocates its destination; the caller
+reuses it. The fused path allocates nothing per frame. The two-stage path
+allocates one 8-bit scratch image, which is where a per-thread pool would help
+next.
 
 ## JS API
 

@@ -2,8 +2,14 @@
 
 The C++ layer between the Nitro code packages and ONNX Runtime's C API. It owns the
 runtime environment, session lifecycle, tensor creation, model metadata and execution
-provider selection. It has no JavaScript entry point and no Nitro objects: vision and
-text tasks link it from their own C++ code.
+provider selection. It has no JavaScript entry point and no Nitro objects: text and
+integration code link it from their own C++ code.
+
+The part that never touches ONNX Runtime — dtype definitions, `Error`, parallel
+helpers, `TensorView` / `NativeResult` and the native API version — lives in
+`@react-native-nitro-onnx/core-common` (`packages/core-common`) and is re-exported
+here. Vision links the common half only, so an image-only build never resolves the
+runtime pod or binary.
 
 ## P0 scope
 
