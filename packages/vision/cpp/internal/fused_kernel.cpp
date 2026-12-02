@@ -164,6 +164,19 @@ std::int32_t nearestIndex(float coordinate, std::int32_t extent) {
   return std::clamp(static_cast<std::int32_t>(std::floor(coordinate)), 0, extent - 1);
 }
 
+// The output is Float32, so a chunk counted in 8-bit row bytes would silently
+// be four times the size it looks like. The budget here is real output bytes:
+// 32 KB is ~4 rows at 640 wide, which measured best across 96x96 through
+// 1280x720 on an 8-thread host, and shrinks to a handful of rows on narrow
+// outputs so small tensors still get split across workers.
+std::size_t fusedRowChunk(std::int32_t width, std::int32_t channels) {
+  constexpr std::size_t kChunkBytes = 32 * 1024;
+  const std::size_t rowBytes = static_cast<std::size_t>(width) *
+                               static_cast<std::size_t>(channels) * sizeof(float);
+  const std::size_t rows = kChunkBytes / std::max<std::size_t>(1, rowBytes);
+  return std::max<std::size_t>(1, rows);
+}
+
 // Six full-width tables are built before the row loop runs. Allocating them
 // per call would put six allocations on a path whose whole point is avoiding
 // intermediates, so the storage is thread-local and only grows. A nested call
@@ -415,7 +428,7 @@ void applyFused(const ImageView& src, const FusedSpec& spec, TensorBuffer& dst) 
     }
   };
 
-  const std::size_t grain = resampleRowChunk(outputWidth, channels);
+  const std::size_t grain = fusedRowChunk(outputWidth, channels);
   core::parallelFor(0, static_cast<std::size_t>(outputHeight), grain,
                     [&](std::size_t index) { renderRows(static_cast<std::int32_t>(index)); });
 }
