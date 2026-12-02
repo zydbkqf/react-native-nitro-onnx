@@ -67,8 +67,24 @@ RowGeometry geometryOf(const FusedSpec& spec) {
 }
 
 void validate(const ImageView& src, const FusedSpec& spec, const TensorBuffer& dst) {
-  if (src.planeCount != 1) {
+  if (src.planeCount != 1 && !spec.yuv) {
     throw Error(Error::Code::InvalidArgument, "fused: a single-plane source is required");
+  }
+  if (spec.yuv) {
+    if (src.planeCount < 2) {
+      throw Error(Error::Code::InvalidArgument, "fused: a subsampled source needs two or more planes");
+    }
+    if (spec.lumaPlane < 0 || spec.uPlane < 0 || spec.vPlane < 0 ||
+        spec.lumaPlane >= src.planeCount || spec.uPlane >= src.planeCount ||
+        spec.vPlane >= src.planeCount) {
+      throw Error(Error::Code::InvalidArgument, "fused: chroma plane index is out of range");
+    }
+    // Area over a subsampled source has no defined chroma footprint yet, which
+    // is the same line the oracle draws (scalar_reference.cpp).
+    if (spec.interpolation == Interpolation::Area) {
+      throw Error(Error::Code::UnsupportedOperation,
+                  "fused: area over a subsampled source is not supported");
+    }
   }
   if (src.planes[0].data == nullptr) {
     throw Error(Error::Code::InvalidArgument, "fused: null source pointer");
@@ -216,8 +232,32 @@ void applyFused(const ImageView& src, const FusedSpec& spec, TensorBuffer& dst) 
       const float lumaX =
           geometry.originX + (static_cast<float>(realizedColumn) + 0.5f) * geometry.scaleX;
 
-      float samples[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-      if (spec.interpolation == Interpolation::Area) {
+      float samples[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+      if (spec.yuv) {
+        // Chroma sits at its own coordinate: (luma - delta) / 2, where delta is
+        // the siting offset from §8.3. Sampling chroma in place instead of
+        // upsampling the whole plane first is what removes the intermediate.
+        const bool useNearest = spec.interpolation == Interpolation::Nearest;
+        const ImagePlaneT<const std::uint8_t>& lumaPlane = src.planes[spec.lumaPlane];
+        const ImagePlaneT<const std::uint8_t>& uPlane = src.planes[spec.uPlane];
+        const ImagePlaneT<const std::uint8_t>& vPlane = src.planes[spec.vPlane];
+        const float lumaValue = useNearest ? nearest(lumaPlane, 0, lumaX, lumaY)
+                                           : bilinear(lumaPlane, 0, lumaX, lumaY);
+        const float chromaX = (lumaX - spec.chromaDeltaX) * 0.5f;
+        const float chromaY = (lumaY - spec.chromaDeltaY) * 0.5f;
+        const float uValue =
+            useNearest ? nearest(uPlane, spec.uComponent, chromaX, chromaY)
+                       : bilinear(uPlane, spec.uComponent, chromaX, chromaY);
+        const float vValue =
+            useNearest ? nearest(vPlane, spec.vComponent, chromaX, chromaY)
+                       : bilinear(vPlane, spec.vComponent, chromaX, chromaY);
+        float rgb[3];
+        yuvToRgb(lumaValue, uValue, vValue, spec.yuvCoefficients, rgb);
+        samples[0] = rgb[0];
+        samples[1] = rgb[1];
+        samples[2] = rgb[2];
+        samples[3] = 255.0f;
+      } else if (spec.interpolation == Interpolation::Area) {
         const float left = geometry.originX + static_cast<float>(realizedColumn) * geometry.scaleX;
         const float right = left + geometry.scaleX;
         for (std::int32_t c = 0; c < channels; ++c) {
@@ -233,7 +273,11 @@ void applyFused(const ImageView& src, const FusedSpec& spec, TensorBuffer& dst) 
       }
 
       for (std::int32_t c = 0; c < channels; ++c) {
-        float value = samples[c] * scale;
+        // Clamp before normalising, exactly as the oracle does: bilinear chroma
+        // can overshoot past the RGB cube, and letting a -3 saturate through
+        // would put a large error in the tensor where the 8-bit path saw 0.
+        const float clamped = std::clamp(samples[c], 0.0f, 255.0f);
+        float value = clamped * scale;
         if (normalise) {
           value = (value - spec.mean[c]) / spec.stddev[c];
         }

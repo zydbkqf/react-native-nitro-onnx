@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 
+#include "internal/yuv_color.hpp"
 #include "nitro_onnx/vision/image_view.hpp"
 #include "nitro_onnx/vision/preprocess.hpp"
 #include "nitro_onnx/vision/tensor_buffer.hpp"
@@ -13,9 +14,11 @@ namespace nitro_onnx::vision::internal {
 // normalises and writes Float32 in one traversal. There is no intermediate
 // 8-bit image and no second pass, which is the whole point of P2-C1.
 //
-// Only packed single-plane sources are eligible; subsampled sources, alpha
-// conversion and luma derivation stay on the existing path until their fused
-// form is defined (P2-C2).
+// Packed single-plane sources run the plain sample path (P2-C1). Subsampled
+// sources take the same loop with a YUV tail: luma is sampled at the output
+// coordinate and chroma at the sited chroma coordinate, so the full-resolution
+// RGB intermediate of the two-stage path never exists (P2-C2). Alpha
+// conversion and luma derivation still stay on the existing path.
 struct FusedSpec {
   PixelFormat sourceFormat = PixelFormat::Unknown;
   std::int32_t sourceChannels = 3;              // stored components per source pixel
@@ -35,6 +38,19 @@ struct FusedSpec {
 
   Interpolation interpolation = Interpolation::Bilinear;
   TensorLayout layout = TensorLayout::NCHW;
+
+  // Subsampled sources: the three planes and the chroma offsets of §8.3.
+  // 4:2:0 always places chroma mid-way between two luma rows, so deltaY is
+  // 0.5; deltaX is 0 for left/MPEG-2 siting and 0.5 for centred/JPEG.
+  bool yuv = false;
+  std::int32_t lumaPlane = 0;
+  std::int32_t uPlane = 1;
+  std::int32_t vPlane = 2;
+  std::int32_t uComponent = 0;
+  std::int32_t vComponent = 0;
+  float chromaDeltaX = 0.0f;
+  float chromaDeltaY = 0.5f;
+  YuvCoefficients yuvCoefficients{};
 
   bool normalise = false;
   float scale = 1.0f / 255.0f;

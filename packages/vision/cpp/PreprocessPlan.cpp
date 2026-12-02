@@ -9,6 +9,7 @@
 #include "internal/fused_kernel.hpp"
 #include "internal/resample.hpp"
 #include "internal/yuv.hpp"
+#include "internal/yuv_color.hpp"
 #include "nitro_onnx/core/parallel.hpp"
 #include "nitro_onnx/vision/error.hpp"
 #include "nitro_onnx/vision/image_view.hpp"
@@ -656,14 +657,55 @@ void PreprocessPlan::applyToTensor(const ImageView& src, TensorBuffer& dst) cons
   // pure sample + channel map + normalise: subsampled sources, alpha conversion
   // and luma derivation keep the two-stage path until their fused form is
   // defined.
-  if (!impl_->subsampled && impl_->direct && !impl_->needsPremultiply &&
-      !impl_->needsUnpremultiply && !impl_->needsGray && impl_->input.channels <= 4) {
+  // Subsampled sources joined the fused path in P2-C2: chroma is sampled at its
+  // own coordinate instead of being upsampled into a full-resolution RGB plane.
+  // Area over subsampled data has no defined chroma footprint, so it stays on
+  // the two-stage path.
+  const bool areaOverSubsampled =
+      impl_->subsampled && impl_->options.interpolation == Interpolation::Area;
+  if (impl_->direct && !impl_->needsPremultiply && !impl_->needsUnpremultiply &&
+      !impl_->needsGray && impl_->input.channels <= 4 && !areaOverSubsampled) {
     internal::FusedSpec fused;
     fused.sourceFormat = impl_->sourceFormat;
     fused.sourceChannels = impl_->input.channels;
     fused.outputChannels = impl_->target.channels;
     for (std::int32_t c = 0; c < fused.outputChannels; ++c) {
       fused.channelMap[c] = impl_->channelMap[static_cast<std::size_t>(c)];
+    }
+    if (impl_->subsampled) {
+      fused.yuv = true;
+      fused.yuvCoefficients = internal::yuvCoefficientsFor(*impl_->options.colorMatrix);
+      switch (impl_->sourceFormat) {
+        case PixelFormat::I420:
+          fused.lumaPlane = 0;
+          fused.uPlane = 1;
+          fused.uComponent = 0;
+          fused.vPlane = 2;
+          fused.vComponent = 0;
+          break;
+        case PixelFormat::NV12:
+          fused.lumaPlane = 0;
+          fused.uPlane = 1;
+          fused.uComponent = 0;
+          fused.vPlane = 1;
+          fused.vComponent = 1;
+          break;
+        case PixelFormat::NV21:
+          fused.lumaPlane = 0;
+          fused.uPlane = 1;
+          fused.uComponent = 1;
+          fused.vPlane = 1;
+          fused.vComponent = 0;
+          break;
+        default:
+          throw Error(Error::Code::UnsupportedFormat,
+                      "preprocess: fused path reached an unsupported subsampled format");
+      }
+      // Left-aligned horizontally, mid-way vertically (§8.3). Vertical siting
+      // has no platform variance in 4:2:0; the horizontal default is the one
+      // the P1 conversion assumed and will be overridden by attachments (§8.3).
+      fused.chromaDeltaX = 0.0f;
+      fused.chromaDeltaY = 0.5f;
     }
     fused.roi = impl_->roi;
     fused.mode = impl_->options.resizeMode;

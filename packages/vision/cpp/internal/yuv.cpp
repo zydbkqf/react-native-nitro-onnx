@@ -1,6 +1,7 @@
 #include "internal/yuv.hpp"
 
 #include "internal/resample.hpp"
+#include "internal/yuv_color.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -10,30 +11,6 @@
 
 namespace nitro_onnx::vision::internal {
 namespace {
-
-struct Coefficients {
-  float uvR;
-  float vG;
-  float uG;
-  float uB;
-  bool limited;
-};
-
-Coefficients coefficientsFor(const YuvMatrix& matrix) {
-  switch (matrix.space) {
-    case ColorSpace::BT601:
-      if (matrix.range == ColorRange::Limited) {
-        return {1.596f, -0.813f, -0.391f, 2.018f, true};
-      }
-      return {1.402f, -0.714f, -0.344f, 1.772f, false};
-    case ColorSpace::BT709:
-      if (matrix.range == ColorRange::Limited) {
-        return {1.793f, -0.534f, -0.213f, 2.112f, true};
-      }
-      return {1.5708f, -0.4665f, -0.1873f, 1.8556f, false};
-  }
-  return {1.596f, -0.813f, -0.391f, 2.018f, true};
-}
 
 std::uint8_t clampByte(float value) {
   if (value <= 0.0f) {
@@ -79,7 +56,7 @@ void validate(const ImageView& src, const MutableImageView& rgb) {
 void convertYuvToRgb(const ImageView& src, const YuvMatrix& matrix, const MutableImageView& rgb) {
   validate(src, rgb);
 
-  const Coefficients coefficients = coefficientsFor(matrix);
+  const YuvCoefficients coefficients = yuvCoefficientsFor(matrix);
   const auto& luma = src.planes[0];
   const auto& chromaA = src.planes[1];
   const auto& chromaB = src.planes[2];
@@ -111,18 +88,15 @@ void convertYuvToRgb(const ImageView& src, const YuvMatrix& matrix, const Mutabl
                                                       chromaB.pixelStride]);
       }
 
-      float lumaValue = static_cast<float>(
+      const float lumaValue = static_cast<float>(
           lumaRow[static_cast<std::size_t>(x) * luma.pixelStride]);
-      if (coefficients.limited) {
-        lumaValue = std::max(0.0f, lumaValue - 16.0f) * 1.164f;
-      }
-      const float uOffset = u - 128.0f;
-      const float vOffset = v - 128.0f;
+      float rgb[3];
+      yuvToRgb(lumaValue, u, v, coefficients, rgb);
 
       std::uint8_t* pixel = outRow + static_cast<std::size_t>(x) * 3;
-      pixel[0] = clampByte(lumaValue + coefficients.uvR * vOffset);
-      pixel[1] = clampByte(lumaValue + coefficients.vG * vOffset + coefficients.uG * uOffset);
-      pixel[2] = clampByte(lumaValue + coefficients.uB * uOffset);
+      pixel[0] = clampByte(rgb[0]);
+      pixel[1] = clampByte(rgb[1]);
+      pixel[2] = clampByte(rgb[2]);
     }
   };
 

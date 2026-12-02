@@ -34,6 +34,7 @@ set(VISION_SOURCES
   cpp/internal/fused_kernel.cpp
   cpp/internal/resample.cpp
   cpp/internal/yuv.cpp
+  cpp/internal/yuv_color.cpp
 )
 
 if(NITRO_ONNX_VISION_BUILD_CODECS)

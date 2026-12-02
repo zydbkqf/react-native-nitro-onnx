@@ -499,6 +499,118 @@ void fusedPathAllocatesNothing() {
   check(probe.tensors == 0, "fused path allocates no TensorBuffer");
 }
 
+
+// ---- P2-C2: the fused YUV path must sample chroma where the oracle does -----
+void fusedYuvMatchesReference() {
+  struct Case {
+    PixelFormat format;
+    Interpolation interpolation;
+    TensorLayout layout;
+  };
+  const Case cases[] = {
+      {PixelFormat::I420, Interpolation::Bilinear, TensorLayout::NCHW},
+      {PixelFormat::NV12, Interpolation::Bilinear, TensorLayout::NHWC},
+      {PixelFormat::NV21, Interpolation::Nearest, TensorLayout::NCHW},
+      {PixelFormat::I420, Interpolation::Nearest, TensorLayout::NHWC},
+  };
+
+  // Odd extent on purpose: the chroma plane is 17x11 for a 33x21 luma plane, so
+  // a wrong ceil/floor rule shows up as a one-sample skew at the right edge.
+  for (const Case& testCase : cases) {
+    ImageBuffer image = makeYuv(
+        33, 21, testCase.format,
+        [](std::int32_t x, std::int32_t y) { return static_cast<std::uint8_t>((x * 7 + y * 3) & 0xFF); },
+        [](std::int32_t x, std::int32_t y) { return static_cast<std::uint8_t>((x * 5 + y * 11 + 96) & 0xFF); },
+        [](std::int32_t x, std::int32_t y) { return static_cast<std::uint8_t>((x * 13 + y * 2 + 160) & 0xFF); });
+
+    PreprocessOptions planOptions;
+    planOptions.outputWidth = 19;
+    planOptions.outputHeight = 11;
+    planOptions.outputFormat = PixelFormat::RGB888;
+    planOptions.interpolation = testCase.interpolation;
+    planOptions.layout = testCase.layout;
+    planOptions.colorMatrix = YuvMatrix{ColorSpace::BT601, ColorRange::Limited};
+    planOptions.normalize.scale = 1.0f / 255.0f;
+    planOptions.normalize.meanNormalized = {0.485f, 0.456f, 0.406f};
+    planOptions.normalize.stdNormalized = {0.229f, 0.224f, 0.225f};
+
+    ReferenceOptions referenceOptions;
+    referenceOptions.roi = {0.0f, 0.0f, 33.0f, 21.0f};
+    referenceOptions.outputWidth = 19;
+    referenceOptions.outputHeight = 11;
+    referenceOptions.interpolation = testCase.interpolation;
+    referenceOptions.layout = testCase.layout;
+    referenceOptions.normalise = true;
+    referenceOptions.scale = 1.0f / 255.0f;
+    referenceOptions.mean = {0.485f, 0.456f, 0.406f};
+    referenceOptions.stddev = {0.229f, 0.224f, 0.225f};
+    // The plan's fused path is co-sited (P1 assumption); the oracle must be told
+    // the same placement or the test compares two different geometries.
+    referenceOptions.hasYuv = true;
+    referenceOptions.yuv = {ColorSpace::BT601, ColorRange::Limited, ChromaSiting::LeftAligned};
+
+    const PreprocessPlan plan = PreprocessPlan::compile(image.view(), planOptions);
+    const TensorBuffer fused = plan.applyToTensor(image.view());
+    const TensorBuffer reference = referenceToTensor(image.view(), referenceOptions);
+
+    // B grade (§2.3): the two-stage round trip quantises to 8 bits, the fused
+    // path does not, so one LSB in the pixel domain is the bound. In the
+    // normalised domain that is scale/std per channel.
+    const float stddev[3] = {0.229f, 0.224f, 0.225f};
+    float excess = 0.0f;
+    const float* luma = static_cast<const float*>(fused.data());
+    const float* oracle = static_cast<const float*>(reference.data());
+    const std::int32_t height = 11;
+    const std::int32_t width = 19;
+    const std::int32_t channels = 3;
+    const bool nchw = testCase.layout == TensorLayout::NCHW;
+    for (std::int32_t y = 0; y < height; ++y) {
+      for (std::int32_t x = 0; x < width; ++x) {
+        for (std::int32_t c = 0; c < channels; ++c) {
+          const std::size_t index = nchw
+                                        ? (static_cast<std::size_t>(c) * height + y) * width + x
+                                        : (static_cast<std::size_t>(y) * width + x) * channels + c;
+          const float tolerance = 1.0f * planOptions.normalize.scale / stddev[c];
+          const float difference = std::fabs(luma[index] - oracle[index]);
+          excess = std::max(excess, difference - tolerance);
+        }
+      }
+    }
+    check(excess <= 0.0f, "fused yuv matches reference");
+  }
+}
+
+// ---- the YUV fused path allocates nothing either -------------------------
+void fusedYuvAllocatesNothing() {
+  ImageBuffer image = makeYuv(
+      33, 21, PixelFormat::NV12,
+      [](std::int32_t x, std::int32_t y) { return static_cast<std::uint8_t>((x * 7 + y * 3) & 0xFF); },
+      [](std::int32_t x, std::int32_t y) { return static_cast<std::uint8_t>((x * 5 + y * 11 + 96) & 0xFF); },
+      [](std::int32_t x, std::int32_t y) { return static_cast<std::uint8_t>((x * 13 + y * 2 + 160) & 0xFF); });
+
+  PreprocessOptions planOptions;
+  planOptions.outputWidth = 19;
+  planOptions.outputHeight = 11;
+  planOptions.outputFormat = PixelFormat::RGB888;
+  planOptions.interpolation = Interpolation::Bilinear;
+  planOptions.colorMatrix = YuvMatrix{ColorSpace::BT709, ColorRange::Limited};
+  planOptions.normalize.scale = 1.0f / 255.0f;
+  planOptions.normalize.meanNormalized = {0.485f, 0.456f, 0.406f};
+  planOptions.normalize.stdNormalized = {0.229f, 0.224f, 0.225f};
+  const PreprocessPlan plan = PreprocessPlan::compile(image.view(), planOptions);
+
+  TensorBuffer destination = plan.applyToTensor(image.view());
+  plan.applyToTensor(image.view(), destination);
+
+  resetAllocationProbe();
+  for (int i = 0; i < 3; ++i) {
+    plan.applyToTensor(image.view(), destination);
+  }
+  const AllocationProbe probe = allocationProbeSnapshot();
+  check(probe.imageBuffers == 0, "fused yuv allocates no ImageBuffer");
+  check(probe.tensors == 0, "fused yuv allocates no TensorBuffer");
+}
+
 }  // namespace
 
 int main() {
@@ -515,6 +627,8 @@ int main() {
   fusedMatchesReference();
   fusedFitPadding();
   fusedPathAllocatesNothing();
+  fusedYuvMatchesReference();
+  fusedYuvAllocatesNothing();
 
   if (failures == 0) {
     std::printf("test_reference: all checks passed\n");
