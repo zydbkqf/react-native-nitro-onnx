@@ -280,6 +280,14 @@ endif()
 # are always part of it; the generated spec sources are added here only for a
 # standalone build, because in an app the autolinking file supplies them.
 # ------------------------------------------------------------------------------
+if(NOT NITRO_ONNX_VISION_HAS_BINDINGS)
+  # The name still has to exist: consumers add_subdirectory this package to get
+  # the preprocessing layer and must not be forced to supply Nitro headers.
+  add_library(NitroOnnxVision INTERFACE)
+  target_link_libraries(NitroOnnxVision INTERFACE nitro_onnx_vision)
+  return()
+endif()
+
 add_library(NitroOnnxVision STATIC
   cpp/ImageObject.cpp
   cpp/PipelineObject.cpp
