@@ -27,9 +27,9 @@ void parallelFor(std::size_t n, const std::function<void(std::size_t)>& fn);
 NITRO_ONNX_CORE_API void parallelFor(std::size_t begin, std::size_t end, std::size_t grain,
                                      const std::function<void(std::size_t)>& fn);
 
-// Number of worker threads the pool will use for a given work size, 0 when the
-// platform reports no usable concurrency. Exposed for callers that want to size
-// their own chunking consistently with parallelFor.
+// Number of worker threads the pool will use on this host, 0 when the platform
+// reports no usable concurrency. A pure query: it neither starts nor wakes the
+// pool, so it is safe to call from a hot path or a static initialiser.
 NITRO_ONNX_CORE_API std::size_t parallelWorkerCount();
 
 }  // namespace nitro_onnx::core

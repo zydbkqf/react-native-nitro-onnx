@@ -5,7 +5,9 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <deque>
 #include <exception>
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -20,15 +22,29 @@ constexpr auto kIdleTimeout = std::chrono::seconds(5);
 // pool, which deadlocks as soon as every worker is inside a nested call.
 thread_local std::int32_t tlsDepth = 0;
 
-struct Batch {
-  const std::function<void(std::size_t)>* fn = nullptr;
+// One call to parallelFor. Calls are independent: several threads may run()
+// concurrently, and each owns its own Job, so no shared pointer to a batch is
+// overwritten. The function is stored by value, which also makes it safe for a
+// worker to outlive the caller: a worker that pops a finished job has nothing
+// left to read.
+struct Job {
+  std::function<void(std::size_t)> fn;
   std::size_t begin = 0;
   std::size_t end = 0;
   std::size_t grain = 1;
+  std::size_t tasks = 0;
+
   std::atomic<std::size_t> next{0};
+  // Number of participants currently inside drain(). Completion is "nobody is
+  // running this job any more", not "all tasks were run": after the first
+  // exception the remaining tasks are deliberately abandoned, and a counter
+  // based on them would never reach zero.
+  std::atomic<std::size_t> active{0};
   std::atomic<bool> failed{false};
-  std::exception_ptr error;
-  std::mutex errorMutex;
+
+  std::mutex mutex;
+  std::condition_variable done;
+  std::exception_ptr error;  // guarded by mutex
 };
 
 class Pool {
@@ -36,15 +52,9 @@ public:
   static Pool& shared() {
     // Intentionally leaked: workers may still be running while static
     // destructors execute, and a torn-down pool would be worse than a leak of
-    // one mutex and a handful of joined threads.
+    // one queue and a handful of threads.
     static Pool* instance = new Pool();
     return *instance;
-  }
-
-  std::size_t workerCount() {
-    std::unique_lock<std::mutex> lock(mutex_);
-    ensureWorkers();
-    return liveWorkers_;
   }
 
   void run(std::size_t begin, std::size_t end, std::size_t grain,
@@ -53,38 +63,56 @@ public:
       return;
     }
 
-    std::unique_lock<std::mutex> lock(mutex_);
-    ensureWorkers();
-    if (liveWorkers_ == 0 || end - begin <= 1) {
-      lock.unlock();
-      runSerial(fn, begin, end);
-      return;
+    std::shared_ptr<Job> job;
+    {
+      std::unique_lock<std::mutex> lock(mutex_);
+      reapLocked();
+      ensureWorkersLocked();
+      if (liveWorkers_ == 0 || end - begin <= 1) {
+        lock.unlock();
+        runSerial(fn, begin, end);
+        return;
+      }
+
+      job = std::make_shared<Job>();
+      job->fn = fn;
+      job->begin = begin;
+      job->end = end;
+      job->grain = grain == 0 ? 1 : grain;
+      job->tasks = (end - begin + job->grain - 1) / job->grain;
+      // Attach under the pool mutex so that a worker can never attach after the
+      // caller has decided the job is finished.
+      job->active.store(1, std::memory_order_relaxed);
+      jobs_.push_back(job);
     }
-
-    Batch batch;
-    batch.fn = &fn;
-    batch.begin = begin;
-    batch.end = end;
-    batch.grain = grain == 0 ? 1 : grain;
-
-    batch_ = &batch;
-    acknowledged_ = 0;
-    expected_ = liveWorkers_;
-    busy_ = 0;
-    ++generation_;
-    lock.unlock();
-
     wake_.notify_all();
 
     // The calling thread takes a share as well; a single-core host or a very
     // small loop then finishes without waiting for anybody.
-    runBatch(batch);
+    drain(*job);
+    detach(*job);
 
-    lock.lock();
-    finished_.wait(lock, [&] { return acknowledged_ == expected_ && busy_ == 0; });
-    batch_ = nullptr;
+    {
+      // The job may still be queued if no worker ever picked it up. Removing it
+      // under the pool mutex, together with the attach rule above, is what
+      // makes it impossible for a late worker to start work after this call has
+      // finished.
+      std::lock_guard<std::mutex> lock(mutex_);
+      jobs_.erase(std::remove_if(jobs_.begin(), jobs_.end(),
+                                 [&](const std::shared_ptr<Job>& candidate) {
+                                   return candidate == job;
+                                 }),
+                  jobs_.end());
+    }
 
-    std::exception_ptr error = batch.error;
+    {
+      std::unique_lock<std::mutex> lock(job->mutex);
+      job->done.wait(lock, [&] {
+        return job->active.load(std::memory_order_acquire) == 0;
+      });
+    }
+    std::exception_ptr error = job->error;
+
     if (error != nullptr) {
       std::rethrow_exception(error);
     }
@@ -93,84 +121,95 @@ public:
 private:
   Pool() = default;
 
-  void ensureWorkers() {
+  struct Worker {
+    std::thread thread;
+    std::shared_ptr<std::atomic<bool>> finished;
+  };
+
+  static std::size_t desiredWorkers() {
     const std::size_t hardware = std::thread::hardware_concurrency();
-    const std::size_t desired = hardware > 1 ? hardware - 1 : 0;
-    if (desired == 0) {
-      return;
-    }
-    if (liveWorkers_ >= desired) {
-      return;
-    }
-    while (liveWorkers_ < desired) {
-      ++liveWorkers_;
-      workers_.emplace_back([this, generation = generation_] { workerLoop(generation); });
-      workers_.back().detach();
+    return hardware > 1 ? hardware - 1 : 0;
+  }
+
+  void reapLocked() {
+    for (auto it = workers_.begin(); it != workers_.end();) {
+      if (it->finished->load(std::memory_order_acquire)) {
+        it->thread.join();
+        it = workers_.erase(it);
+      } else {
+        ++it;
+      }
     }
   }
 
-  void workerLoop(std::uint64_t seen) {
+  void ensureWorkersLocked() {
+    const std::size_t desired = desiredWorkers();
+    while (liveWorkers_ < desired) {
+      auto finished = std::make_shared<std::atomic<bool>>(false);
+      ++liveWorkers_;
+      workers_.push_back(Worker{std::thread([this, finished] { workerLoop(*finished); }),
+                                std::move(finished)});
+    }
+  }
+
+  void retireLocked(std::atomic<bool>& finished) {
+    finished.store(true, std::memory_order_release);
+    --liveWorkers_;
+  }
+
+  void workerLoop(std::atomic<bool>& finished) {
     for (;;) {
-      Batch* batch = nullptr;
+      std::shared_ptr<Job> job;
       {
         std::unique_lock<std::mutex> lock(mutex_);
-        wake_.wait_for(lock, kIdleTimeout, [&] { return seen != generation_ || shutdown_; });
-        if (shutdown_) {
-          --liveWorkers_;
+        wake_.wait_for(lock, kIdleTimeout, [&] { return !jobs_.empty(); });
+        if (jobs_.empty()) {
+          retireLocked(finished);
           return;
         }
-        if (seen == generation_) {
-          // Timed out while idle. Re-check under the lock: a job may have
-          // arrived between the timeout and this acquisition.
-          --liveWorkers_;
-          return;
-        }
-        seen = generation_;
-        batch = batch_;
-        ++acknowledged_;
-        ++busy_;
+        job = std::move(jobs_.front());
+        jobs_.pop_front();
+        // Attach while still holding the pool mutex; see run() for why.
+        job->active.fetch_add(1, std::memory_order_relaxed);
       }
 
       // Workers must be marked as nested too, otherwise a parallel loop called
       // from inside a task would try to queue onto the pool that is waiting on
       // it and deadlock.
       ++tlsDepth;
-      runBatch(*batch);
+      drain(*job);
       --tlsDepth;
-
-      {
-        std::unique_lock<std::mutex> lock(mutex_);
-        --busy_;
-        if (busy_ == 0) {
-          finished_.notify_all();
-        } else {
-          finished_.notify_one();
-        }
-      }
+      detach(*job);
     }
   }
 
-  static void runBatch(Batch& batch) {
-    const std::size_t tasks = (batch.end - batch.begin + batch.grain - 1) / batch.grain;
-    while (!batch.failed.load(std::memory_order_relaxed)) {
-      const std::size_t task = batch.next.fetch_add(1, std::memory_order_relaxed);
-      if (task >= tasks) {
+  static void detach(Job& job) {
+    if (job.active.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+      std::lock_guard<std::mutex> guard(job.mutex);
+      job.done.notify_all();
+    }
+  }
+
+  static void drain(Job& job) {
+    while (!job.failed.load(std::memory_order_relaxed)) {
+      const std::size_t task = job.next.fetch_add(1, std::memory_order_relaxed);
+      if (task >= job.tasks) {
         return;
       }
-      const std::size_t first = batch.begin + task * batch.grain;
-      const std::size_t last = std::min(batch.end, first + batch.grain);
+      const std::size_t first = job.begin + task * job.grain;
+      const std::size_t last = std::min(job.end, first + job.grain);
       try {
         for (std::size_t i = first; i < last; ++i) {
-          (*batch.fn)(i);
+          job.fn(i);
         }
       } catch (...) {
         {
-          std::lock_guard<std::mutex> guard(batch.errorMutex);
-          if (batch.error == nullptr) {
-            batch.error = std::current_exception();
+          std::lock_guard<std::mutex> guard(job.mutex);
+          if (job.error == nullptr) {
+            job.error = std::current_exception();
           }
         }
-        batch.failed.store(true, std::memory_order_relaxed);
+        job.failed.store(true, std::memory_order_relaxed);
         return;
       }
     }
@@ -185,15 +224,9 @@ private:
 
   std::mutex mutex_;
   std::condition_variable wake_;
-  std::condition_variable finished_;
-  std::vector<std::thread> workers_;
-  Batch* batch_ = nullptr;
-  std::uint64_t generation_ = 0;
+  std::deque<std::shared_ptr<Job>> jobs_;
+  std::vector<Worker> workers_;
   std::size_t liveWorkers_ = 0;
-  std::size_t acknowledged_ = 0;
-  std::size_t expected_ = 0;
-  std::size_t busy_ = 0;
-  bool shutdown_ = false;
 };
 
 class DepthGuard {
@@ -204,15 +237,19 @@ public:
 
 }  // namespace
 
-std::size_t parallelWorkerCount() { return Pool::shared().workerCount(); }
+std::size_t parallelWorkerCount() {
+  const std::size_t hardware = std::thread::hardware_concurrency();
+  return hardware > 1 ? hardware - 1 : 0;
+}
 
 void parallelFor(std::size_t n, const std::function<void(std::size_t)>& fn) {
   if (n == 0) {
     return;
   }
-  const std::size_t workers = parallelWorkerCount();
-  const std::size_t grain =
-      workers == 0 ? n : std::max<std::size_t>(1, (n + workers - 1) / workers);
+  // The calling thread participates, so the useful degree of parallelism is
+  // workers + 1.
+  const std::size_t participants = parallelWorkerCount() + 1;
+  const std::size_t grain = std::max<std::size_t>(1, (n + participants - 1) / participants);
   parallelFor(0, n, grain, fn);
 }
 
