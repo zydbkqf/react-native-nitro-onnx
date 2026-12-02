@@ -27,14 +27,9 @@ vision::PreprocessOptions preprocessOptionsOf(const ModelPreprocess& spec) {
     throw vision::Error(vision::Error::Code::InvalidArgument,
                         "models: the preprocess target extent must be positive");
   }
-  if (spec.padValue != 0) {
-    // Not a stub: Vision pads with 0 today, and quietly returning options that
-    // ignore this field would feed a model pixels its training pipeline never
-    // produced. Loud until P3-1 threads the value through both the 8-bit and the
-    // fused path.
-    throw vision::Error(vision::Error::Code::UnsupportedOperation,
-                        "models: padValue is not supported by PreprocessPlan yet (P3-1); "
-                        "only a pad of 0 is representable");
+  if (spec.padValue < 0 || spec.padValue > 255) {
+    throw vision::Error(vision::Error::Code::InvalidArgument,
+                        "models: padValue must be a grey level within 0..255");
   }
 
   vision::PreprocessOptions options;
@@ -46,6 +41,7 @@ vision::PreprocessOptions preprocessOptionsOf(const ModelPreprocess& spec) {
   // wants BGR would set outputFormat itself once one exists.
   options.outputFormat = vision::PixelFormat::RGB888;
   options.layout = spec.layout;
+  options.padValue = spec.padValue;
   options.normalize = spec.normalize;
   return options;
 }

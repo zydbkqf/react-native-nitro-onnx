@@ -165,6 +165,11 @@ PreprocessPlan PreprocessPlan::compile(const ImageView& src, const PreprocessOpt
   if (options.outputWidth <= 0 || options.outputHeight <= 0) {
     throw Error(Error::Code::InvalidArgument, "preprocess: output extent must be positive");
   }
+  // The value is written bytewise, so anything outside a pixel would wrap and
+  // land on a different colour than the caller asked for.
+  if (options.padValue < 0 || options.padValue > 255) {
+    throw Error(Error::Code::InvalidArgument, "preprocess: padValue must be within 0..255");
+  }
 
   auto impl = std::make_shared<Impl>();
   impl->options = options;
@@ -406,10 +411,14 @@ MutableImageView subView(const MutableImageView& base, std::int32_t x, std::int3
   return view;
 }
 
-void clearBuffer(const MutableImageView& view) {
+// Letterbox bars are padded with the plan's pad value, in pixel space, before
+// normalisation. It used to be a hard 0, which is not what a YOLO model was
+// trained on: 114 shifts the border activations instead of producing the pixels
+// the training pipeline produced.
+void clearBuffer(const MutableImageView& view, std::uint8_t value) {
   auto& plane = view.planes[0];
   for (std::int32_t y = 0; y < plane.height; ++y) {
-    std::memset(plane.data + static_cast<std::size_t>(y) * plane.rowStride, 0, plane.rowStride);
+    std::memset(plane.data + static_cast<std::size_t>(y) * plane.rowStride, value, plane.rowStride);
   }
 }
 
@@ -549,7 +558,7 @@ void PreprocessPlan::apply(const ImageView& src, ImageBuffer& dst) const {
 }
 
 void PreprocessPlan::render(const ImageView& src, const MutableImageView& outView) const {
-  clearBuffer(outView);
+  clearBuffer(outView, static_cast<std::uint8_t>(impl_->options.padValue));
 
   const std::int32_t realizedWidth = impl_->realizedWidth;
   const std::int32_t realizedHeight = impl_->realizedHeight;
@@ -727,6 +736,7 @@ void PreprocessPlan::applyToTensor(const ImageView& src, TensorBuffer& dst) cons
     fused.mode = impl_->options.resizeMode;
     fused.realizedWidth = impl_->realizedWidth;
     fused.realizedHeight = impl_->realizedHeight;
+    fused.padPixel = static_cast<float>(impl_->options.padValue);
     fused.padLeft = impl_->padLeft;
     fused.padTop = impl_->padTop;
     fused.cropX0 = impl_->cropX0;

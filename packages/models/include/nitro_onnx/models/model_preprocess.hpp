@@ -28,11 +28,7 @@ struct ModelPreprocess {
 
   // Grey level written into the letterbox bars, in source pixel space, before
   // normalisation. 114 is what the Ultralytics training pipeline pads with; a
-  // plan that pads 0 shifts every border activation instead of erroring.
-  //
-  // Not yet representable: PreprocessOptions has no pad value until P3-1 lands,
-  // and preprocessOptionsOf() rejects anything but 0 rather than silently
-  // producing different pixels from what this struct says.
+  // plan that padded 0 used to shift every border activation instead of erroring.
   std::int32_t padValue = 114;
 
   // In the post-scale domain, see NormalizeOptions. Empty mean/std means the

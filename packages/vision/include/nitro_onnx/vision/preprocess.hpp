@@ -55,6 +55,16 @@ struct PreprocessOptions {
   Interpolation interpolation = Interpolation::Bilinear;
   PixelFormat outputFormat = PixelFormat::RGB888;
 
+  // Grey level written into the letterbox bars, in source pixel space, before
+  // normalisation. All colour channels get the same value: that covers the one
+  // convention that matters (114, what Ultralytics trains with) without
+  // inventing a three-colour pad nobody has asked for.
+  //
+  // 0 is the old behaviour and the default, so a plan that does not care keeps
+  // its pixels. Detection plans should set 114: padding 0 into a model trained
+  // on 114 shifts every border activation rather than erroring.
+  std::int32_t padValue = 0;
+
   // Required when the source is subsampled (I420 / NV12 / NV21); compile rejects
   // a subsampled source without it.
   std::optional<YuvMatrix> colorMatrix;

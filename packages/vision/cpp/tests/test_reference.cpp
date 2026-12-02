@@ -472,6 +472,71 @@ void fusedFitPadding() {
   check(worst <= 1e-5f, "fit realized band matches reference");
 }
 
+// ---- letterbox pad value: both paths, per-channel normalisation ------------
+// The bars used to be a hard 0 in pixel space, which is not the value a YOLO
+// model was trained on (114). What matters is not that some pixel changed but
+// that each channel carries (pad * scale - mean_c) / stddev_c: with ImageNet
+// mean/std the three channels produce three different numbers from one byte.
+void letterboxPadValue() {
+  ImageBuffer image = makePacked(40, 30, PixelFormat::RGB888,
+                                 [](std::int32_t x, std::int32_t y, int c) {
+                                   return static_cast<std::uint8_t>((x * 7 + y * 5 + c * 23) & 0xFF);
+                                 });
+
+  PreprocessOptions planOptions;
+  planOptions.resizeMode = ResizeMode::Fit;
+  planOptions.outputWidth = 16;
+  planOptions.outputHeight = 16;
+  planOptions.outputFormat = PixelFormat::RGB888;
+  planOptions.padValue = 114;
+  planOptions.normalize.scale = 1.0f / 255.0f;
+  planOptions.normalize.meanNormalized = {0.485f, 0.456f, 0.406f};
+  planOptions.normalize.stdNormalized = {0.229f, 0.224f, 0.225f};
+  const PreprocessPlan plan = PreprocessPlan::compile(image.view(), planOptions);
+  check(plan.output().width == 16 && plan.output().height == 16, "letterbox output extent");
+
+  // Fused path: pad rows are the normalised pad byte, channel by channel.
+  const TensorBuffer fused = plan.applyToTensor(image.view());
+  const float* fusedData = static_cast<const float*>(fused.data());
+  const float expected[3] = {
+      (114.0f * (1.0f / 255.0f) - 0.485f) / 0.229f,
+      (114.0f * (1.0f / 255.0f) - 0.456f) / 0.224f,
+      (114.0f * (1.0f / 255.0f) - 0.406f) / 0.225f,
+  };
+  for (std::int32_t c = 0; c < 3; ++c) {
+    for (std::int32_t x = 0; x < 16; ++x) {
+      const float padding = fusedData[(static_cast<std::size_t>(c) * 16 + 0) * 16 + x];
+      check(nearly(padding, expected[c], 1e-6f), "fused pad row carries the normalised pad byte");
+    }
+  }
+
+  // The three channels must not collapse to one number: that is the regression
+  // a single "is it 114?" check would miss.
+  check(std::fabs(expected[0] - expected[1]) > 0.1f && std::fabs(expected[1] - expected[2]) > 0.1f,
+        "pad normalises differently per channel");
+
+  // Two-stage path: same plan, 8-bit output, normalised here the way the tensor
+  // pass would. Both paths must write the same byte and reach the same floats.
+  ImageBuffer staging = plan.apply(image.view());
+  const ImageView stagingView = staging.view();
+  const auto& plane = stagingView.planes[0];
+  for (std::int32_t c = 0; c < 3; ++c) {
+    const std::uint8_t padByte = plane.data[static_cast<std::size_t>(0) * plane.rowStride + c];
+    check(padByte == 114, "the 8-bit path writes the pad byte");
+  }
+  for (std::int32_t x = 0; x < 16; ++x) {
+    for (std::int32_t c = 0; c < 3; ++c) {
+      const std::uint8_t padByte =
+          plane.data[static_cast<std::size_t>(0) * plane.rowStride + static_cast<std::size_t>(x) *
+                                                                         plane.pixelStride + c];
+      const float value = (static_cast<float>(padByte) * 1.0f / 255.0f - planOptions.normalize.meanNormalized[c]) /
+                          planOptions.normalize.stdNormalized[c];
+      const float fusedValue = fusedData[(static_cast<std::size_t>(c) * 16 + 0) * 16 + x];
+      check(nearly(value, fusedValue, 1e-6f), "both paths produce the same pad value");
+    }
+  }
+}
+
 // ---- the fused path must allocate nothing once the output buffer exists ---
 void fusedPathAllocatesNothing() {
   ImageBuffer image = makePacked(37, 23, PixelFormat::RGBA8888,
@@ -696,6 +761,7 @@ int main() {
   layoutOrder();
   fusedMatchesReference();
   fusedFitPadding();
+  letterboxPadValue();
   fusedPathAllocatesNothing();
   fusedYuvMatchesReference();
   fusedYuvAllocatesNothing();

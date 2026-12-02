@@ -263,9 +263,9 @@ void applyFused(const ImageView& src, const FusedSpec& spec, TensorBuffer& dst) 
   const ImagePlaneT<const std::uint8_t>& lumaPlane = src.planes[spec.yuv ? spec.lumaPlane : 0];
   const ImagePlaneT<const std::uint8_t>& chromaPlane = src.planes[spec.yuv ? spec.uPlane : 0];
 
-  // Letterbox pixels are 0 in pixel space, then normalised like any other
-  // sample: that is what the two-stage path produced, and treating them as
-  // literal zeros would shift every padded detection model's activations.
+  // Letterbox pixels are the plan's pad value in pixel space, then normalised
+  // like any other sample. The two-stage path writes the same byte and normalises
+  // it the same way, so both paths agree pixel for pixel.
   float fillValues[4] = {0.0f, 0.0f, 0.0f, 0.0f};
   // Normalisation divides once per sample; the reciprocal turns the inner loop
   // into a multiply. The resulting 1-ulp difference is three orders of
@@ -273,7 +273,7 @@ void applyFused(const ImageView& src, const FusedSpec& spec, TensorBuffer& dst) 
   float invStddev[4] = {1.0f, 1.0f, 1.0f, 1.0f};
   for (std::int32_t c = 0; c < channels; ++c) {
     invStddev[c] = 1.0f / spec.stddev[c];
-    float value = 0.0f * scale;
+    float value = spec.padPixel * scale;
     if (normalise) {
       value = (value - spec.mean[c]) * invStddev[c];
     }

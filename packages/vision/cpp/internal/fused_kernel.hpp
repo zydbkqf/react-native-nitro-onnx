@@ -29,6 +29,9 @@ struct FusedSpec {
   ResizeMode mode = ResizeMode::Stretch;
   std::int32_t realizedWidth = 0;
   std::int32_t realizedHeight = 0;
+  // Letterbox pad level in source pixel space, normalised inside the kernel so
+  // each channel gets (padPixel * scale - mean_c) / stddev_c.
+  float padPixel = 0.0f;
   std::int32_t padLeft = 0;
   std::int32_t padTop = 0;
   std::int32_t cropX0 = 0;
@@ -59,9 +62,10 @@ struct FusedSpec {
 };
 
 // dst must be Float32 with 1 x C x H x W (NCHW) or 1 x H x W x C (NHWC).
-// Padding pixels carry the plan's letterbox value (0 in pixel space, so
-// normalised they are -mean/std, not 0), which is what the two-stage path
-// produced and what detection post-processing expects.
+// Padding pixels carry the plan's letterbox value in pixel space, then normalised
+// channel by channel: a 114 pad is not the same number in every channel once
+// mean and std differ, and writing a literal 0 is what shifted every padded
+// detection model's activations.
 NITRO_ONNX_VISION_API void applyFused(const ImageView& src, const FusedSpec& spec,
                                       TensorBuffer& dst);
 

@@ -68,23 +68,25 @@ int main() {
     ModelPreprocess spec;
     spec.width = 640;
     spec.height = 640;
-    spec.padValue = 0;
 
     const PreprocessOptions options = preprocessOptionsOf(spec);
     check(options.resizeMode == ResizeMode::Fit, "the detection default is letterbox");
+    check(options.padValue == 114, "the pad value reaches the plan");
     check(options.normalize.meanNormalized.empty(), "no mean means x/255 only");
     check(options.normalize.scale == 1.0f / 255.0f, "the default scale is 1/255");
   }
 
-  // The default pad of 114 is what YOLO wants and is not representable yet: the
-  // translation must refuse rather than hand back options that pad with 0.
+  // The default pad of 114 is what YOLO wants; it must reach the plan unchanged.
   {
     ModelPreprocess spec;
     spec.width = 640;
     spec.height = 640;
     check(spec.padValue == 114, "letterbox pad defaults to 114");
-    check(throwsUnsupported([&] { preprocessOptionsOf(spec); }),
-          "a non-zero pad value is refused until P3-1");
+    check(throwsInvalidArgument([&] {
+      ModelPreprocess bad = spec;
+      bad.padValue = 256;
+      preprocessOptionsOf(bad);
+    }), "a grey level outside 0..255 is rejected");
   }
 
   {
