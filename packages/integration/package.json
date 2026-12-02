@@ -1,0 +1,32 @@
+{
+  "name": "@react-native-nitro-onnx/integration",
+  "version": "0.3.15",
+  "description": "Image in, tensors out: the one layer that may see both the vision preprocessor and a core::Session",
+  "license": "MIT",
+  "author": {
+    "name": "Denis Cheung",
+    "email": "zydbkqf@gmail.com"
+  },
+  "homepage": "https://github.com/zydbkqf/react-native-nitro-onnx",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zydbkqf/react-native-nitro-onnx.git",
+    "directory": "packages/integration"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [
+    "include",
+    "cpp",
+    "!cpp/tests",
+    "!cpp/build*",
+    "CMakeLists.txt",
+    "README.md"
+  ],
+  "dependencies": {
+    "@react-native-nitro-onnx/core": "0.3.15",
+    "@react-native-nitro-onnx/vision": "0.3.15",
+    "@react-native-nitro-onnx/runtime-ios": "0.3.15"
+  }
+}
