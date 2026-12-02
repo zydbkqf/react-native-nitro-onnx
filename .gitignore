@@ -104,3 +104,5 @@ packages/nitro-onnx/lib/
 
 # Local design / scratch notes (vision P1 and later). Never committed.
 dev/
+/packages/integration/lib/
+/packages/integration/lib-test/

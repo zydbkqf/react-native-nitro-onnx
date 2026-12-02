@@ -46,6 +46,31 @@ this layer's.
 from one image; guessing which input the picture belongs to turns a wiring bug
 into a plausible number. Use `Session.run` for those.
 
+## JavaScript face
+
+React Native callers compose the two packages in JS rather than through a native
+call. That costs one extra tensor copy (native -> `ArrayBuffer`, then
+`ArrayBuffer` -> native staging) and avoids a cross-package ABI contract: the
+session object would otherwise have to hand its `core::Session` out to another
+package.
+
+```ts
+import { getOnnxVision } from "@react-native-nitro-onnx/vision";
+import { getOnnxSession } from "@react-native-nitro-onnx/session";
+import { runOnImage } from "@react-native-nitro-onnx/integration";
+
+const pipeline = getOnnxVision().createImagePipeline();
+await pipeline.initialize({ outputWidth: 640, outputHeight: 640, layout: "nchw", /* ... */ });
+const session = await getOnnxSession().createSession("models/yolo11n.onnx");
+
+const [detections] = await runOnImage(pipeline, session, image);
+```
+
+The same contract guards this path, with one addition: `pipeline.output` is
+checked against `session.inputs` **before** `process()` runs. A disagreeing plan
+therefore fails without paying for the tensor copy, and the message is the one
+the native path would have produced.
+
 ## Lifetime
 
 `core::Tensor::fromData` borrows the buffer, and `Session::run` is synchronous,
@@ -65,6 +90,14 @@ cmake --build build-integration -j
 ./build-integration/nitro_onnx_integration_tests
 ```
 
-The tests cover the input contract and the plan-to-buffer staging, which is
-everything up to the session call. They need no model and no runtime binary.
+The C++ tests cover the input contract and the plan-to-buffer staging, which is
+everything up to the session call. The JS contract has its own `node:test` file
+(`test/contract.test.ts`) running the same cases, so the two implementations
+cannot drift silently.
+
+```sh
+cd packages/integration && npm test
+```
+
+ They need no model and no runtime binary.
 The `session.run` step itself is covered on device, where a real model exists.

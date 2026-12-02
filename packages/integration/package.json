@@ -17,6 +17,8 @@
     "access": "public"
   },
   "files": [
+    "src",
+    "lib",
     "include",
     "cpp",
     "!cpp/tests",
@@ -27,6 +29,19 @@
   "dependencies": {
     "@react-native-nitro-onnx/core": "0.3.15",
     "@react-native-nitro-onnx/vision": "0.3.15",
-    "@react-native-nitro-onnx/runtime-ios": "0.3.15"
+    "@react-native-nitro-onnx/runtime-ios": "0.3.15",
+    "@react-native-nitro-onnx/session": "0.3.15"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "source": "src/index.ts",
+  "scripts": {
+    "build": "tsc",
+    "test": "tsc -p tsconfig.test.json && node --test \"lib-test/test/*.test.js\""
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "typescript": "^5.7"
   }
 }
