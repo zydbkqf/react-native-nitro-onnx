@@ -80,8 +80,16 @@ void testTensorValidation() {
   check(throwsWithCode([&] { matrix.copyTo(copy, 32); }, Error::Code::InvalidArgument),
         "copyTo rejects oversized copies");
 
+  float partial = 0.0f;
+  matrix.copyTo(&partial, sizeof(partial));
+  check(partial == 1.0f, "copyTo supports partial copies");
+
   Tensor moved = std::move(matrix);
   check(moved.byteSize() == 16, "moved tensor keeps its data");
+  check(throwsWithCode([&] { (void)matrix.byteSize(); }, Error::Code::InvalidArgument),
+        "moved-from tensor rejects byteSize");
+  check(throwsWithCode([&] { (void)matrix.data(); }, Error::Code::InvalidArgument),
+        "moved-from tensor rejects data");
 
   check(throwsWithCode(
             [&] { Tensor::fromData(data, 16, {3}, DType::Float32); },
@@ -319,6 +327,40 @@ void testRequiredQnn() {
         "required unavailable provider fails with ProviderUnavailable");
 }
 
+void testProviderValidation(const std::string& modelPath) {
+  for (const char* bad : {"notqnn", "qnn_custom", "my_cpu_provider", "xnnpack_extra"}) {
+    SessionOptions options;
+    options.executionProviders = {{bad, false, {}}};
+    check(throwsWithCode([&] { Session session(modelPath, options); },
+                         Error::Code::InvalidArgument),
+          std::string("unknown provider \"") + bad + "\" is rejected");
+  }
+
+  SessionOptions duplicate;
+  duplicate.executionProviders = {{"cpu", false, {}}, {"CPUExecutionProvider", false, {}}};
+  check(throwsWithCode([&] { Session session(modelPath, duplicate); },
+                       Error::Code::InvalidArgument),
+        "the same provider configured twice is rejected");
+
+  SessionOptions invalidLevel;
+  invalidLevel.optimization = static_cast<Optimization>(42);
+  check(throwsWithCode([&] { Session session(modelPath, invalidLevel); },
+                       Error::Code::InvalidArgument),
+        "invalid optimization level is rejected");
+
+  SessionOptions invalidSeverity;
+  invalidSeverity.logSeverity = static_cast<LogSeverity>(42);
+  check(throwsWithCode([&] { Session session(modelPath, invalidSeverity); },
+                       Error::Code::InvalidArgument),
+        "invalid log severity is rejected");
+
+  Session session(modelPath, SessionOptions{});
+  Session moved = std::move(session);
+  check(throwsWithCode([&] { (void)session.metadata(); }, Error::Code::InvalidArgument),
+        "moved-from session rejects metadata");
+  check(!moved.metadata().inputs.empty(), "moved session still works");
+}
+
 void testXnnpack(const std::string& modelPath) {
   bool available = false;
   for (const auto& provider : listProviders()) {
@@ -376,6 +418,7 @@ int main(int argc, char** argv) {
       testModel(modelPath);
       testRequiredQnn();
       testXnnpack(modelPath);
+      testProviderValidation(modelPath);
     }
   } catch (const std::exception& error) {
     std::fprintf(stderr, "FATAL: %s\n", error.what());

@@ -19,6 +19,9 @@ struct SessionImpl;
 // carry no thread affinity, but destruction must not race with a running
 // run() and concurrent run() calls on one session follow ONNX Runtime's own
 // thread-safety contract (callers that need serialization do it themselves).
+//
+// A moved-from Session may only be destroyed or assigned to; every other call
+// throws InvalidArgument.
 class NITRO_ONNX_CORE_API Session {
 public:
   // Model bytes are only needed during construction; ONNX Runtime parses them
@@ -34,14 +37,14 @@ public:
 
   ~Session();
 
-  const ModelMetadata& metadata() const noexcept;
+  const ModelMetadata& metadata() const;
 
   // Execution providers ONNX Runtime attributes to the model's inputs and
   // outputs (SessionGetEpDeviceForInputs/Outputs). This is evidence, not a
   // full node-level partition report: a model split between QNN and CPU may
   // still list both, and an intermediate partition is not attributed. Empty
   // when ONNX Runtime exposes no device for the session.
-  const std::vector<std::string>& activeProviders() const noexcept;
+  const std::vector<std::string>& activeProviders() const;
 
   // Synchronous. Validates names, count, dtype, rank and fixed dimensions
   // against metadata before calling ONNX Runtime. An empty outputNames means

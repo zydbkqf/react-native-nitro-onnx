@@ -50,20 +50,22 @@ std::string canonicalProviderNameImpl(const std::string& name) {
     }
     compact.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(character))));
   }
-  if (compact.find("xnnpack") != std::string::npos) {
+  // Exact names only: "notqnn" or "my_cpu_provider" must not be accepted just
+  // because they contain a known provider name.
+  if (compact == "cpu" || compact == "cpuexecutionprovider") {
+    return kCpu;
+  }
+  if (compact == "xnnpack" || compact == "xnnpackexecutionprovider") {
     return kXnnpack;
   }
-  if (compact.find("qnn") != std::string::npos) {
-    return kQnn;
-  }
-  if (compact.find("nnapi") != std::string::npos) {
-    return kNnapi;
-  }
-  if (compact.find("coreml") != std::string::npos) {
+  if (compact == "coreml" || compact == "coremlexecutionprovider") {
     return kCoreMl;
   }
-  if (compact.find("cpu") != std::string::npos) {
-    return kCpu;
+  if (compact == "nnapi" || compact == "nnapiexecutionprovider") {
+    return kNnapi;
+  }
+  if (compact == "qnn" || compact == "qnnexecutionprovider") {
+    return kQnn;
   }
   return {};
 }
@@ -239,12 +241,27 @@ std::string findSkelDir() {
   return {};
 }
 
+// QNN availability is staged, not a single "two .so files exist" check. The
+// fields mirror the probe states reported to callers: libraries located,
+// fastrpc present, an HTP skel located (vendor image or app-provided
+// ADSP_LIBRARY_PATH), and whether the backend and system libraries came from
+// the same source. Version compatibility itself is not inspected: there is no
+// symbol-level version API in the shipped libraries, so core never claims it.
 struct QnnPaths {
   std::string backend;
   std::string system;
   std::string adsp;
+  bool skelFromSystem = false;
+  bool skelFromEnvironment = false;
+  bool sameSource = false;
+
   bool ok() const { return !backend.empty() && !system.empty(); }
 };
+
+const bool& fastRpcAvailable() {
+  static const bool available = probeLibrary("libcdsprpc.so");
+  return available;
+}
 
 const QnnPaths& qnnPaths() {
   static const QnnPaths paths = [] {
@@ -252,6 +269,7 @@ const QnnPaths& qnnPaths() {
     if (probeLibrary("libQnnHtp.so") && probeLibrary("libQnnSystem.so")) {
       result.backend = "libQnnHtp.so";
       result.system = "libQnnSystem.so";
+      result.sameSource = true;
       result.adsp = findSkelDir();
     } else {
       const std::string vendorDir = findVersionedQnnDir();
@@ -261,12 +279,31 @@ const QnnPaths& qnnPaths() {
         if (fileExists(backend) && fileExists(system)) {
           result.backend = backend;
           result.system = system;
+          // Both resolved inside one vendor version directory.
+          result.sameSource = true;
           result.adsp = findSkelDir();
         }
       }
     }
-    if (!result.adsp.empty() && std::getenv("ADSP_LIBRARY_PATH") == nullptr) {
-      setenv("ADSP_LIBRARY_PATH", result.adsp.c_str(), 0);
+
+    if (result.ok() && !result.adsp.empty()) {
+      result.skelFromSystem = true;
+      if (std::getenv("ADSP_LIBRARY_PATH") == nullptr) {
+        setenv("ADSP_LIBRARY_PATH", result.adsp.c_str(), 0);
+        std::fprintf(stderr, "[nitro-onnx] ADSP_LIBRARY_PATH set to %s\n", result.adsp.c_str());
+      } else {
+        std::fprintf(stderr,
+                     "[nitro-onnx] keeping the app-provided ADSP_LIBRARY_PATH, skel found at %s\n",
+                     result.adsp.c_str());
+      }
+    } else if (result.ok()) {
+      const char* existing = std::getenv("ADSP_LIBRARY_PATH");
+      if (existing != nullptr && *existing != '\0') {
+        result.skelFromEnvironment = true;
+        std::fprintf(stderr,
+                     "[nitro-onnx] no vendor HTP skel found, relying on ADSP_LIBRARY_PATH=%s\n",
+                     existing);
+      }
     }
     return result;
   }();
@@ -348,12 +385,27 @@ Availability availabilityFor(const std::string& canonical) {
     if (!compiled && !hasDevice) {
       return {false, "QNN is not compiled into this ONNX Runtime build"};
     }
-    if (!probeLibrary("libcdsprpc.so")) {
+    if (!fastRpcAvailable()) {
       return {false, "libcdsprpc.so is missing, this is not a Qualcomm device"};
     }
-    if (!qnnPaths().ok()) {
-      return {false, "libQnnHtp.so / libQnnSystem.so were not found; bundle QAIRT or use the vendor image"};
+    const QnnPaths& paths = qnnPaths();
+    if (!paths.ok()) {
+      return {false,
+              "libQnnHtp.so / libQnnSystem.so were not found; bundle QAIRT or use the vendor image"};
     }
+    if (!paths.skelFromSystem && !paths.skelFromEnvironment) {
+      return {false,
+              "no HTP skel found (libQnnHtpV*Skel.so); bundle QAIRT in the APK or set "
+              "ADSP_LIBRARY_PATH"};
+    }
+    if (!paths.sameSource) {
+      return {false,
+              "QNN backend and system libraries came from different sources; version "
+              "compatibility is not verifiable"};
+    }
+    std::fprintf(stderr,
+                 "[nitro-onnx] QNN ready (backend/system/skel located); QNN version compatibility "
+                 "is not verified\n");
     return {true, {}};
 #else
     return {false, "QNN is only available on Android"};
@@ -469,11 +521,25 @@ std::string canonicalProviderName(const std::string& name) {
   return canonical;
 }
 
-void appendExecutionProviders(const SessionOptions& options, OrtSessionOptions* ortOptions) {
+void appendExecutionProviders(const SessionOptions& options, OrtSessionOptions* ortOptions,
+                              bool includeOptional) {
+  std::unordered_set<std::string> seen;
+  for (const auto& preference : options.executionProviders) {
+    const std::string canonical = canonicalProviderName(preference.name);
+    if (!seen.insert(canonical).second) {
+      throw Error(Error::Code::InvalidArgument,
+                  "execution provider " + canonical + " is configured twice");
+    }
+  }
+
   bool cpuAppended = false;
 
   for (const auto& preference : options.executionProviders) {
     const std::string canonical = canonicalProviderName(preference.name);
+
+    if (!includeOptional && !preference.required && canonical != kCpu) {
+      continue;
+    }
 
     if (canonical == kCpu) {
       appendCpu(ortOptions);

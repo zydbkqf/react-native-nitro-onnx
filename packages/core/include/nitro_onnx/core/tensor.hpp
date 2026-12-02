@@ -26,6 +26,9 @@ struct TensorImpl;
 //   run() output owns the buffer through OrtValue. data() stays valid until the
 //               Tensor is destroyed, and only const access is exposed so a
 //               caller cannot modify what ONNX Runtime produced.
+//
+// A moved-from Tensor may only be destroyed or assigned to. Every other call
+// throws InvalidArgument instead of dereferencing a null pimpl.
 class NITRO_ONNX_CORE_API Tensor {
 public:
   Tensor(Tensor&& other) noexcept;
@@ -43,17 +46,17 @@ public:
   static Tensor fromData(const void* data, size_t bytes,
                          const std::vector<int64_t>& shape, DType dtype);
 
-  DType dtype() const noexcept;
-  const std::vector<int64_t>& shape() const noexcept;
-  size_t byteSize() const noexcept;
+  DType dtype() const;
+  const std::vector<int64_t>& shape() const;
+  size_t byteSize() const;
 
   // Borrowed (input) or OrtValue-owned (output) buffer. Null only when
   // byteSize() == 0.
   const void* data() const;
 
-  // Copies the tensor into dst. Throws InvalidArgument when bytes exceeds
-  // byteSize(); this is the only way to read an output without depending on
-  // the native handle lifetime.
+  // Partial copy: copies the first `bytes` bytes of the tensor into dst and
+  // throws InvalidArgument when bytes exceeds byteSize(). This is the only way
+  // to read an output without depending on the native handle lifetime.
   void copyTo(void* dst, size_t bytes) const;
 
 private:
@@ -62,6 +65,8 @@ private:
 
   Tensor();
   static Tensor adopt(void* ortValue);
+
+  const detail::TensorImpl& live() const;
 
   std::unique_ptr<detail::TensorImpl> impl_;
 };

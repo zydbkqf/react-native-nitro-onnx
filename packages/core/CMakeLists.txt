@@ -51,6 +51,10 @@ elseif(DEFINED NITRO_ONNX_ORT_SHARED_DIR)
   set_target_properties(nitro_onnx_ort PROPERTIES
     IMPORTED_LOCATION "${NITRO_ONNX_ORT_SHARED_DIR}/${ANDROID_ABI}/libonnxruntime.so")
   target_link_libraries(nitro_onnx_core PUBLIC nitro_onnx_ort)
+else()
+  message(FATAL_ERROR
+    "ONNX Runtime linkage is required. Set NITRO_ONNX_ORT_TARGET, "
+    "NITRO_ONNX_ORT_LIBRARY or NITRO_ONNX_ORT_SHARED_DIR.")
 endif()
 
 if(NITRO_ONNX_CORE_BUILD_TESTS)

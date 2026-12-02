@@ -1,5 +1,9 @@
 #include "nitro_onnx/core/session.hpp"
 
+#include <cctype>
+#include <cstdio>
+#include <functional>
+#include <string>
 #include <unordered_set>
 #include <utility>
 
@@ -13,7 +17,7 @@
 namespace nitro_onnx::core {
 namespace {
 
-detail::SessionOptionsPtr buildOptions(const SessionOptions& options) {
+detail::SessionOptionsPtr buildOptions(const SessionOptions& options, bool includeOptional) {
   OrtSessionOptions* raw = nullptr;
   detail::throwStatus(detail::api().CreateSessionOptions(&raw), Error::Code::SessionCreationFailed,
                       "create session options");
@@ -45,14 +49,19 @@ detail::SessionOptionsPtr buildOptions(const SessionOptions& options) {
     case Optimization::All:
       level = ORT_ENABLE_ALL;
       break;
+    default:
+      throw Error(Error::Code::InvalidArgument, "invalid graph optimization level");
   }
   detail::throwStatus(detail::api().SetSessionGraphOptimizationLevel(raw, level),
                       Error::Code::SessionCreationFailed, "set graph optimization level");
 
   if (options.logSeverity.has_value()) {
-    detail::throwStatus(
-        detail::api().SetSessionLogSeverityLevel(raw, static_cast<int>(*options.logSeverity)),
-        Error::Code::SessionCreationFailed, "set session log severity");
+    const int severity = static_cast<int>(*options.logSeverity);
+    if (severity < 0 || severity > 4) {
+      throw Error(Error::Code::InvalidArgument, "invalid session log severity");
+    }
+    detail::throwStatus(detail::api().SetSessionLogSeverityLevel(raw, severity),
+                        Error::Code::SessionCreationFailed, "set session log severity");
   }
 
   for (const auto& entry : options.sessionConfigEntries) {
@@ -62,8 +71,93 @@ detail::SessionOptionsPtr buildOptions(const SessionOptions& options) {
                         "set session config entry \"" + entry.key + "\"");
   }
 
-  detail::appendExecutionProviders(options, raw);
+  detail::appendExecutionProviders(options, raw, includeOptional);
   return result;
+}
+
+using CreateSessionCall = std::function<OrtStatus*(OrtSessionOptions*, OrtSession**)>;
+
+struct SessionAttempt {
+  OrtSession* session = nullptr;
+  std::string error;
+};
+
+SessionAttempt attemptSession(const SessionOptions& options, const CreateSessionCall& create,
+                              bool includeOptional) {
+  SessionAttempt attempt;
+  detail::SessionOptionsPtr ortOptions = buildOptions(options, includeOptional);
+  OrtStatus* status = create(ortOptions.get(), &attempt.session);
+  if (status != nullptr) {
+    attempt.error = detail::api().GetErrorMessage(status);
+    detail::api().ReleaseStatus(status);
+    attempt.session = nullptr;
+  }
+  return attempt;
+}
+
+bool hasOptionalProvider(const SessionOptions& options) {
+  for (const auto& preference : options.executionProviders) {
+    if (preference.required) {
+      continue;
+    }
+    if (detail::canonicalProviderName(preference.name) != "CPUExecutionProvider") {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Provider initialization can fail inside CreateSession, not only while
+// appending options. The error text is the only signal ONNX Runtime gives us,
+// so a retry without the optional providers only happens when the failure
+// actually names a provider; a corrupt model or an unsupported operator is
+// reported straight away instead of being retried.
+bool failureMentionsProvider(const std::string& message, const SessionOptions& options) {
+  std::string lower = message;
+  for (char& character : lower) {
+    character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
+  }
+  if (lower.find("provider") != std::string::npos) {
+    return true;
+  }
+  for (const auto& preference : options.executionProviders) {
+    if (preference.required) {
+      continue;
+    }
+    std::string token = detail::canonicalProviderName(preference.name);
+    for (char& character : token) {
+      character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
+    }
+    if (lower.find(token) != std::string::npos) {
+      return true;
+    }
+  }
+  return false;
+}
+
+OrtSession* createWithFallback(const SessionOptions& options, const CreateSessionCall& create,
+                               const std::string& target) {
+  SessionAttempt first = attemptSession(options, create, true);
+  if (first.session != nullptr) {
+    return first.session;
+  }
+
+  if (!hasOptionalProvider(options) || !failureMentionsProvider(first.error, options)) {
+    throw Error(Error::Code::ModelLoadFailed, target + ": " + first.error);
+  }
+
+  std::fprintf(stderr,
+               "[nitro-onnx] %s failed, retrying without optional execution providers: %s\n",
+               target.c_str(), first.error.c_str());
+  SessionAttempt retry = attemptSession(options, create, false);
+  if (retry.session != nullptr) {
+    std::fprintf(stderr, "[nitro-onnx] session created without optional execution providers\n");
+    return retry.session;
+  }
+  throw Error(Error::Code::ModelLoadFailed,
+              target + ": " + first.error +
+                  " (retry without optional execution providers also failed: " + retry.error +
+                  ")");
 }
 
 void validateTensor(const Tensor& tensor, const TensorInfo& info, const std::string& name) {
@@ -76,16 +170,17 @@ void validateTensor(const Tensor& tensor, const TensorInfo& info, const std::str
                 "input \"" + name + "\" dtype is " + toString(tensor.dtype()) + " but the model "
                     "expects " + toString(info.dtype));
   }
-  if (tensor.shape().size() != info.shape.size()) {
+  const std::vector<int64_t>& shape = tensor.shape();
+  if (shape.size() != info.shape.size()) {
     throw Error(Error::Code::InvalidArgument,
-                "input \"" + name + "\" rank is " + std::to_string(tensor.shape().size()) +
+                "input \"" + name + "\" rank is " + std::to_string(shape.size()) +
                     " but the model expects " + std::to_string(info.shape.size()));
   }
   for (size_t i = 0; i < info.shape.size(); ++i) {
-    if (info.shape[i] >= 0 && tensor.shape()[i] != info.shape[i]) {
+    if (info.shape[i] >= 0 && shape[i] != info.shape[i]) {
       throw Error(Error::Code::InvalidArgument,
                   "input \"" + name + "\" dimension " + std::to_string(i) + " is " +
-                      std::to_string(tensor.shape()[i]) + " but the model expects " +
+                      std::to_string(shape[i]) + " but the model expects " +
                       std::to_string(info.shape[i]));
     }
   }
@@ -97,14 +192,15 @@ Session::Session(const std::string& modelPath, const SessionOptions& options)
     : impl_(std::make_unique<detail::SessionImpl>()) {
   static_assert(sizeof(ORTCHAR_T) == sizeof(char), "core passes model paths as UTF-8");
 
-  detail::SessionOptionsPtr ortOptions = buildOptions(options);
-  OrtSession* raw = nullptr;
-  detail::throwStatus(detail::api().CreateSession(
-                          detail::envHandle(),
-                          reinterpret_cast<const ORTCHAR_T*>(modelPath.c_str()), ortOptions.get(),
-                          &raw),
-                      Error::Code::ModelLoadFailed, "load model \"" + modelPath + "\"");
-  impl_->session.reset(raw);
+  impl_->session.reset(createWithFallback(
+      options,
+      [&modelPath](OrtSessionOptions* ortOptions, OrtSession** out) {
+        return detail::api().CreateSession(
+            detail::envHandle(), reinterpret_cast<const ORTCHAR_T*>(modelPath.c_str()), ortOptions,
+            out);
+      },
+      "load model \"" + modelPath + "\""));
+
   initialize();
 }
 
@@ -114,12 +210,14 @@ Session::Session(const void* modelBytes, size_t modelSize, const SessionOptions&
     throw Error(Error::Code::InvalidArgument, "model buffer is empty");
   }
 
-  detail::SessionOptionsPtr ortOptions = buildOptions(options);
-  OrtSession* raw = nullptr;
-  detail::throwStatus(detail::api().CreateSessionFromArray(
-                          detail::envHandle(), modelBytes, modelSize, ortOptions.get(), &raw),
-                      Error::Code::ModelLoadFailed, "load model from memory");
-  impl_->session.reset(raw);
+  impl_->session.reset(createWithFallback(
+      options,
+      [modelBytes, modelSize](OrtSessionOptions* ortOptions, OrtSession** out) {
+        return detail::api().CreateSessionFromArray(detail::envHandle(), modelBytes, modelSize,
+                                                     ortOptions, out);
+      },
+      "load model from memory"));
+
   initialize();
 }
 
@@ -150,15 +248,26 @@ void Session::initialize() {
                                                         impl_->metadata.outputs.size());
 }
 
-const ModelMetadata& Session::metadata() const noexcept { return impl_->metadata; }
+const ModelMetadata& Session::metadata() const {
+  if (impl_ == nullptr) {
+    throw Error(Error::Code::InvalidArgument, "session was moved from");
+  }
+  return impl_->metadata;
+}
 
-const std::vector<std::string>& Session::activeProviders() const noexcept {
+const std::vector<std::string>& Session::activeProviders() const {
+  if (impl_ == nullptr) {
+    throw Error(Error::Code::InvalidArgument, "session was moved from");
+  }
   return impl_->activeProviders;
 }
 
 std::vector<Tensor> Session::run(const std::vector<std::string>& inputNames,
                                  const std::vector<Tensor>& inputs,
                                  const std::vector<std::string>& outputNames) const {
+  if (impl_ == nullptr) {
+    throw Error(Error::Code::InvalidArgument, "session was moved from");
+  }
   const ModelMetadata& metadata = impl_->metadata;
 
   if (inputNames.size() != inputs.size()) {

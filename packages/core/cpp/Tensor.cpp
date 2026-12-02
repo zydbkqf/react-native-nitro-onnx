@@ -29,6 +29,15 @@ const OrtMemoryInfo* cpuMemoryInfo() {
   return info;
 }
 
+// Shared by the input and output paths: a general runtime layer cannot assume
+// that a model never produces a tensor whose byte size overflows size_t.
+size_t checkedByteSize(size_t elements, size_t elementBytes) {
+  if (elements != 0 && elementBytes > std::numeric_limits<size_t>::max() / elements) {
+    throw Error(Error::Code::InvalidArgument, "tensor byte size overflows size_t");
+  }
+  return elements * elementBytes;
+}
+
 size_t checkedElementCount(const std::vector<int64_t>& shape) {
   size_t elements = 1;
   for (int64_t dimension : shape) {
@@ -64,10 +73,7 @@ Tensor Tensor::fromData(const void* data, size_t bytes, const std::vector<int64_
 
   const size_t elements = checkedElementCount(shape);
   size_t expectedBytes = 0;
-  if (elements != 0 && elementBytes > std::numeric_limits<size_t>::max() / elements) {
-    throw Error(Error::Code::InvalidArgument, "input tensor byte size overflows");
-  }
-  expectedBytes = elements * elementBytes;
+  expectedBytes = checkedByteSize(elements, elementBytes);
 
   if (bytes != expectedBytes) {
     throw Error(Error::Code::InvalidArgument,
@@ -82,15 +88,17 @@ Tensor Tensor::fromData(const void* data, size_t bytes, const std::vector<int64_
   static unsigned char emptyBuffer = 0;
   void* buffer = const_cast<void*>(data != nullptr ? data : static_cast<const void*>(&emptyBuffer));
 
-  OrtValue* value = nullptr;
+  OrtValue* raw = nullptr;
   detail::throwStatus(detail::api().CreateTensorWithDataAsOrtValue(
                           cpuMemoryInfo(), buffer, expectedBytes, shape.data(), shape.size(),
-                          detail::dtypeToOrt(dtype), &value),
+                          detail::dtypeToOrt(dtype), &raw),
                       Error::Code::InvalidArgument, "create input tensor");
+  // make_unique below can throw bad_alloc; the guard releases the ORT handle.
+  detail::ValuePtr value(raw);
 
   Tensor tensor;
   tensor.impl_ = std::make_unique<detail::TensorImpl>();
-  tensor.impl_->value = value;
+  tensor.impl_->value = value.release();
   tensor.impl_->dtype = dtype;
   tensor.impl_->shape = shape;
   tensor.impl_->bytes = expectedBytes;
@@ -140,31 +148,40 @@ Tensor Tensor::adopt(void* ortValue) {
   tensor.impl_->value = guard.release();
   tensor.impl_->dtype = *dtype;
   tensor.impl_->shape = std::move(shape);
-  tensor.impl_->bytes = elements * elementSize(*dtype);
+  tensor.impl_->bytes = checkedByteSize(elements, elementSize(*dtype));
   return tensor;
 }
 
-DType Tensor::dtype() const noexcept { return impl_->dtype; }
+const detail::TensorImpl& Tensor::live() const {
+  if (impl_ == nullptr) {
+    throw Error(Error::Code::InvalidArgument, "tensor was moved from");
+  }
+  return *impl_;
+}
 
-const std::vector<int64_t>& Tensor::shape() const noexcept { return impl_->shape; }
+DType Tensor::dtype() const { return live().dtype; }
 
-size_t Tensor::byteSize() const noexcept { return impl_->bytes; }
+const std::vector<int64_t>& Tensor::shape() const { return live().shape; }
+
+size_t Tensor::byteSize() const { return live().bytes; }
 
 const void* Tensor::data() const {
-  if (impl_ == nullptr || impl_->value == nullptr) {
+  const detail::TensorImpl& impl = live();
+  if (impl.value == nullptr) {
     return nullptr;
   }
   void* data = nullptr;
-  detail::throwStatus(detail::api().GetTensorMutableData(impl_->value, &data),
+  detail::throwStatus(detail::api().GetTensorMutableData(impl.value, &data),
                       Error::Code::InternalError, "read tensor data");
   return data;
 }
 
 void Tensor::copyTo(void* destination, size_t bytes) const {
-  if (bytes > impl_->bytes) {
+  const detail::TensorImpl& impl = live();
+  if (bytes > impl.bytes) {
     throw Error(Error::Code::InvalidArgument, "copy size " + std::to_string(bytes) +
                                                    " exceeds tensor size " +
-                                                   std::to_string(impl_->bytes));
+                                                   std::to_string(impl.bytes));
   }
   if (bytes == 0) {
     return;

@@ -58,6 +58,11 @@ devices ONNX Runtime attributes to the model's *inputs and outputs*
 list both, and an intermediate partition is not attributed. An empty list means ONNX
 Runtime exposed no device for the session.
 
+**Moved-from objects throw.** A moved `Tensor` or `Session` may only be destroyed or
+assigned to; `dtype()`, `shape()`, `byteSize()`, `data()`, `metadata()`,
+`activeProviders()` and `run()` throw `InvalidArgument` instead of dereferencing a null
+pimpl.
+
 **The environment is leaked on purpose.** It has to outlive every session, and
 destroying it during static destruction races with other global destructors. Its log
 level is fixed at `Warning` when it is created; ONNX Runtime 1.28 has no API to change
@@ -80,12 +85,20 @@ destruction that are not defined yet. It arrives in P1 together with the thread 
 - `CoreMLExecutionProvider` — Apple only, requires a build that compiled CoreML in.
 - `NnapiExecutionProvider` — Android only, requires the provider compiled in and
   `libneuralnetworks.so` loadable.
-- `QNNExecutionProvider` — Android only, requires `libcdsprpc.so` (Qualcomm),
-  `libQnnHtp.so` / `libQnnSystem.so` locatable (bundled in the APK or a vendor image)
-  and the provider compiled in or exposed as an `OrtEpDevice`.
+- `QNNExecutionProvider` — Android only. The probe is staged rather than a
+  "two libraries exist" test: provider compiled in or exposed as an `OrtEpDevice`,
+  `libcdsprpc.so` loadable, `libQnnHtp.so` / `libQnnSystem.so` locatable (APK or vendor
+  image), and an HTP skel available either from the vendor image or because the app
+  already set `ADSP_LIBRARY_PATH`. QNN version compatibility is **not** verified — the
+  shipped libraries expose no symbol-level version API — and every ready probe logs
+  that once, so no caller reads `available: true` as "versions match".
+  Core sets `ADSP_LIBRARY_PATH` only when it is unset, and logs the change; when the app
+  set it first, core keeps the app value.
 
-Names are accepted in full (`QNNExecutionProvider`) or short (`qnn`) form, case
-insensitively. Registration uses one path:
+Names must match exactly after removing `_`, `-` and spaces: `qnn`,
+`QNNExecutionProvider`, `qnn_execution_provider` are the same provider, while
+`notqnn`, `qnn_custom` or `my_cpu_provider` are rejected with `InvalidArgument`
+instead of being accepted by substring. Registration uses one path:
 
 1. the name-based append (`SessionOptionsAppendExecutionProvider(options, "XNNPACK", ...)`)
    for XNNPACK, which has no dedicated factory symbol and no device in 1.28;
@@ -101,6 +114,14 @@ rejected provider option fails construction. It does **not** promise the provide
 every node; ONNX Runtime may still place unsupported nodes on CPU. With
 `required: false` an unavailable provider logs one line and degrades to the next entry
 or CPU.
+
+Optional providers are also retried at session level. Some providers only fail inside
+`CreateSession()` (QNN device initialization, CoreML specialization), which no
+append-time check can see. When session creation fails **and** the error names a
+provider (or an optional provider name), core rebuilds the options without the optional
+preferences and tries once more; `required` providers are never dropped. Errors that do
+not mention a provider — a corrupt file, an unsupported operator — are reported
+immediately, without a meaningless CPU retry.
 
 ## Wiring
 
@@ -129,7 +150,9 @@ ABI contract for that switch: same NDK/Clang, libc++, C++20, exceptions and RTTI
 
 ## Building and testing
 
-The CMake project builds standalone on a host with an ONNX Runtime archive:
+The CMake project builds standalone on a host with an ONNX Runtime archive. Linkage is
+mandatory: configuring without `NITRO_ONNX_ORT_TARGET`, `NITRO_ONNX_ORT_LIBRARY` or
+`NITRO_ONNX_ORT_SHARED_DIR` fails at configure time instead of at link time.
 
 ```bash
 cmake -S packages/core -B /tmp/core-build \
