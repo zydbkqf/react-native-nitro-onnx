@@ -67,7 +67,7 @@ std::shared_ptr<Promise<std::vector<TensorData>>> SessionObject::run(
   staged.reserve(inputs.size());
   for (const auto& input : inputs) {
     staged.push_back(
-        stage(input.name, input.dtype, input.shape, input.data->data(), input.data->size()));
+        stageBuffer(input.name, input.dtype, input.shape, input.data));
   }
 
   return Promise<std::vector<TensorData>>::async(
@@ -79,8 +79,10 @@ std::shared_ptr<Promise<std::vector<TensorData>>> SessionObject::run(
         tensors.reserve(staged.size());
         for (const auto& input : staged) {
           inputNames.push_back(input.name);
-          tensors.push_back(Tensor::fromData(input.bytes.data(), input.bytes.size(),
-                                             input.shape, input.dtype));
+          // data() resolves to the borrowed native pointer when there is one,
+          // so a vision-produced tensor reaches ONNX Runtime without a copy.
+          tensors.push_back(
+              Tensor::fromData(input.data(), input.dataSize(), input.shape, input.dtype));
         }
 
         const std::vector<Tensor> outputs =

@@ -156,13 +156,24 @@ std::shared_ptr<Promise<void>> PipelineObject::processInto(
                                 " bytes, output needs " + std::to_string(expected));
   }
 
-  // The pointer is taken here, on the JS thread, and the buffer is held alive by
-  // the lambda. Writing into it from the worker is the one copy this call exists
-  // to avoid: the caller must not detach or transfer `dst` while the promise is
-  // pending.
+  // A JS-owned buffer is only writable from the JS thread, which is also why a
+  // plain `ArrayBuffer` cannot be filled by a worker. In that case the frame is
+  // preprocessed right here and the returned promise is already resolved; the
+  // alternative would be silently writing into JS memory from another thread.
+  if (!dst->isOwner()) {
+    nv::TensorBuffer target = nv::TensorBuffer::borrow(dst->data(), expected, shape);
+    plan.applyToTensor(view, target);
+    auto done = Promise<void>::create();
+    done->resolve();
+    return done;
+  }
+
+  // Native buffer: a frame produced by an earlier `process()` call. The pointer
+  // is taken here and the buffer is kept alive by the lambda, so the worker
+  // writes straight into it with no intermediate copy.
   std::uint8_t* memory = dst->data();
-  return Promise<void>::async([view, plan, shape, dst, memory]() {
-    nv::TensorBuffer target = nv::TensorBuffer::borrow(memory, dst->size(), shape);
+  return Promise<void>::async([view, plan, shape, dst, memory, expected]() {
+    nv::TensorBuffer target = nv::TensorBuffer::borrow(memory, expected, shape);
     plan.applyToTensor(view, target);
   });
 }

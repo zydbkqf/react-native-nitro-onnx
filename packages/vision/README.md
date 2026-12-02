@@ -1,9 +1,14 @@
 # @react-native-nitro-onnx/vision
 
 The image layer that feeds ONNX Runtime sessions. It owns pixel formats, buffers,
-views, geometry and preprocessing. It has no JavaScript entry point and no Nitro
-objects, and it does not depend on ONNX Runtime: the integration layer bridges a
-`TensorBuffer` to `core::Tensor::fromData` at the call site.
+views, geometry and preprocessing, and it does not depend on ONNX Runtime: the
+integration layer bridges a `TensorBuffer` to `core::Tensor::fromData` at the
+call site.
+
+Two faces, one implementation: a Nitro binding (`Image`, `ImagePipeline`,
+`ImageCodec`, `NitroOnnxVision`) for JavaScript, and an opaque native API
+(`NativeImage` / `NativePipeline`) for a package that orchestrates preprocessing
+without a JS round trip.
 
 ## P1 scope
 
@@ -85,9 +90,14 @@ JS is JS-thread-only: its `data()` throws on any other thread. So every byte
 that originates in JS is consumed or copied on the JS thread before work is
 dispatched — `decode(bytes)` and `createImage(pixels)` copy there, and
 `session.run` copies only inputs that are not native-backed.
-`processInto(image, dst)` therefore has two costs: a `dst` from JS needs one
-copy at the end (on the JS thread), while a `dst` taken from a previous
-`process()` result is native and stays zero-copy.
+`process()` returns a buffer that wraps the preprocessed tensor memory, not a
+copy of it, so `session.run` borrows those bytes instead of staging them again.
+
+`processInto(image, dst)` splits on ownership: a `dst` from JS is JS-thread-only,
+so the frame is preprocessed on the JS thread and the call returns an
+already-resolved promise — writing into JS memory from a worker would be faster
+and wrong. A `dst` that came from an earlier `process()` is native, so the
+worker writes straight into it with no intermediate copy.
 
 ## Build
 
