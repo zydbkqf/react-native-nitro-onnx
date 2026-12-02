@@ -11,4 +11,13 @@ Pod::Spec.new do |s|
   s.vendored_frameworks = "ios/onnxruntime.xcframework"
   s.static_framework    = true
   s.libraries           = "c++"
+
+  # Required-reason manifests attach to the framework's own bundle, so this
+  # ships beside the xcframework rather than inside it (the upstream binary is
+  # frozen and cannot be rewritten). onnxruntime neither tracks the user nor
+  # collects data, and the required-reason APIs it calls are all C/C++ (stat,
+  # not NSFileModificationDate), so the AccessedAPITypes list stays empty.
+  s.resource_bundles = {
+    "NitroOnnxRuntimeIos_Privacy" => ["ios/PrivacyInfo.xcprivacy"]
+  }
 end

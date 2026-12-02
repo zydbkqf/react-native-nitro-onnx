@@ -73,3 +73,11 @@ Before shipping `provider: "coreml"`, take a CPU baseline:
 5. Keep the verdict in the app — make the provider an explicit constant with the measured
    numbers and the device name in a comment, so nobody re-runs the same experiment later.
 
+## Privacy manifest
+
+`ios/PrivacyInfo.xcprivacy` ships with the CocoaPods pod (`NitroOnnxRuntimeIos_Privacy`
+resource bundle) and is part of the npm tarball. It declares no tracking, no collected
+data and no required-reason APIs: onnxruntime's file access goes through C/C++ `stat`,
+not the Objective-C APIs that trigger `ITMS-91053`. Swift Package Manager binary targets
+cannot carry resources, so a SwiftPM consumer has to supply the manifest in its own
+bundle.
