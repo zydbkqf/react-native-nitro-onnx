@@ -12,6 +12,8 @@
 #include <vector>
 
 #include "TensorMarshalling.hpp"
+#include "nitro_onnx/core/native_api_version.hpp"
+#include "nitro_onnx/session/native_session.hpp"
 
 using namespace margelo::nitro::onnx::session;
 using namespace nitro_onnx;
@@ -122,6 +124,17 @@ void coreDtypeNamesAreInformative() {
 
 }  // namespace
 
+// The native API header is included above on purpose: this translation unit
+// links without the Nitro runtime, so compiling is the check that the contract
+// header stays independent of it. Calling the accessor needs HybridObject's
+// virtual base symbols, which only the app build has.
+void nativeHandleBasics() {
+  const char* version = nitro_onnx::core::nativeApiVersion();
+  check(version != nullptr && std::strlen(version) > 0, "native api version is present");
+  check(version != nullptr && std::strchr(version, '.') != nullptr,
+        "native api version looks like a package version");
+}
+
 int main() {
   dtypeRoundTrips();
   shapesConvert();
@@ -129,6 +142,7 @@ int main() {
   stageRejectsWrongLength();
   stageHandlesEmptyTensors();
   coreDtypeNamesAreInformative();
+  nativeHandleBasics();
 
   if (failures == 0) {
     std::printf("OK: session binding marshalling checks passed\n");

@@ -74,14 +74,19 @@ if(NITRO_ONNX_SESSION_HAS_BINDINGS)
   list(APPEND SESSION_SOURCES
     nitrogen/generated/shared/c++/HybridSessionSpec.cpp
     nitrogen/generated/shared/c++/HybridOnnxSessionSpec.cpp
+    # The native face needs the generated spec header for its accessor, so it
+    # is built only where the binding can be built.
+    cpp/NativeSession.cpp
   )
 endif()
 
 add_library(NitroOnnxSession STATIC ${SESSION_SOURCES})
 
-target_include_directories(NitroOnnxSession PRIVATE
-  "${CMAKE_CURRENT_SOURCE_DIR}/cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/../core/include"
+target_include_directories(NitroOnnxSession
+  PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
+  PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../core/include"
 )
 target_link_libraries(NitroOnnxSession PUBLIC nitro_onnx_core)
 target_compile_features(NitroOnnxSession PUBLIC cxx_std_20)

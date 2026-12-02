@@ -41,18 +41,23 @@ TensorData toJsTensor(const Tensor& tensor, const std::string& name) {
 
 }  // namespace
 
-SessionObject::SessionObject(core::Session session) : session_(std::move(session)) {}
+SessionObject::SessionObject(std::shared_ptr<core::Session> session)
+    : session_(std::move(session)) {}
+
+const std::shared_ptr<core::Session>& SessionObject::coreSession() const noexcept {
+  return session_;
+}
 
 std::vector<TensorInfo> SessionObject::getInputs() {
-  return toJsInfo(session_.metadata().inputs);
+  return toJsInfo(session_->metadata().inputs);
 }
 
 std::vector<TensorInfo> SessionObject::getOutputs() {
-  return toJsInfo(session_.metadata().outputs);
+  return toJsInfo(session_->metadata().outputs);
 }
 
 std::vector<std::string> SessionObject::getActiveProviders() {
-  return session_.activeProviders();
+  return session_->activeProviders();
 }
 
 std::shared_ptr<Promise<std::vector<TensorData>>> SessionObject::run(
@@ -79,13 +84,13 @@ std::shared_ptr<Promise<std::vector<TensorData>>> SessionObject::run(
         }
 
         const std::vector<Tensor> outputs =
-            self->session_.run(inputNames, tensors, outputNames);
+            self->session_->run(inputNames, tensors, outputNames);
 
         // core returns outputs in the order it was asked for them; when the
         // caller names none, that is the model's metadata order.
         std::vector<TensorData> result;
         result.reserve(outputs.size());
-        const auto& metadata = self->session_.metadata().outputs;
+        const auto& metadata = self->session_->metadata().outputs;
         for (size_t i = 0; i < outputs.size(); ++i) {
           result.push_back(toJsTensor(outputs[i], outputNames.empty() ? metadata[i].name
                                                                      : outputNames[i]));

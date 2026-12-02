@@ -22,7 +22,11 @@ class SessionObject final : public HybridSessionSpec {
  public:
   static constexpr auto TAG = "Session";
 
-  explicit SessionObject(nitro_onnx::core::Session session);
+  explicit SessionObject(std::shared_ptr<nitro_onnx::core::Session> session);
+
+  // Shared with the native handle so a task that is already running keeps the
+  // session alive after JavaScript drops the object.
+  const std::shared_ptr<nitro_onnx::core::Session>& coreSession() const noexcept;
 
   std::vector<TensorInfo> getInputs() override;
   std::vector<TensorInfo> getOutputs() override;
@@ -33,7 +37,7 @@ class SessionObject final : public HybridSessionSpec {
       const std::optional<std::vector<std::string>>& outputNames) override;
 
  private:
-  nitro_onnx::core::Session session_;
+  std::shared_ptr<nitro_onnx::core::Session> session_;
 };
 
 }  // namespace margelo::nitro::onnx::session

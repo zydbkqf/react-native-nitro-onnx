@@ -74,7 +74,9 @@ SessionOptions toCoreOptions(const std::optional<SessionConfig>& config) {
 }
 
 std::shared_ptr<HybridSessionSpec> wrapSession(Session session) {
-  auto object = std::make_shared<SessionObject>(std::move(session));
+  // Held behind a shared_ptr so the native handle can outlive the JS object.
+  auto owned = std::make_shared<Session>(std::move(session));
+  auto object = std::make_shared<SessionObject>(std::move(owned));
   return std::shared_ptr<HybridSessionSpec>(object);
 }
 
