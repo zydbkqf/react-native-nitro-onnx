@@ -5,7 +5,6 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
-#include <cstdlib>
 #include <exception>
 #include <memory>
 #include <mutex>
@@ -49,17 +48,14 @@ struct Job {
 class Pool {
 public:
   static Pool& shared() {
-    static Pool* instance = [] {
-      sInstance = new Pool();
-      // Join every worker at exit. The pool lives for the whole process, but
-      // retired workers still hold joinable thread objects, and tearing them
-      // down from atexit is cheaper than leaking them.
-      std::atexit([] {
-        delete sInstance;
-        sInstance = nullptr;
-      });
-      return sInstance;
-    }();
+    // Intentionally leaked: the pool's lifetime is the process's lifetime.
+    // Tearing it down from atexit would race a batch that is still running (no
+    // dispatch lock, members destroyed under the caller) and would also leave
+    // shared() returning a dangling pointer if any later exit-time code ever
+    // calls parallelFor(). Retired joinable thread objects are reclaimed by
+    // reapLocked() on the next batch; whatever is left at exit belongs to the
+    // OS. A real shutdown needs its own state machine and API contract.
+    static Pool* instance = new Pool();
     return *instance;
   }
 
@@ -129,22 +125,6 @@ public:
 private:
   Pool() = default;
 
-  ~Pool() {
-    {
-      std::lock_guard<std::mutex> lock(mutex_);
-      shuttingDown_ = true;
-    }
-    wake_.notify_all();
-    // Join without holding mutex_: a woken worker has to reacquire it to see
-    // the shutdown flag, so holding it here would deadlock the join.
-    for (auto& worker : workers_) {
-      if (worker.thread.joinable()) {
-        worker.thread.join();
-      }
-    }
-    workers_.clear();
-  }
-
   struct Worker {
     std::thread thread;
     std::shared_ptr<std::atomic<bool>> finished;
@@ -187,9 +167,7 @@ private:
       std::shared_ptr<Job> job;
       {
         std::unique_lock<std::mutex> lock(mutex_);
-        const auto ready = [&] {
-          return !shuttingDown_ && current_ != nullptr && generation_ != seen;
-        };
+        const auto ready = [&] { return current_ != nullptr && generation_ != seen; };
         wake_.wait_for(lock, kIdleTimeout, ready);
         if (!ready()) {
           retireLocked(finished);
@@ -254,8 +232,6 @@ private:
 
   // Held for the whole duration of one batch, so a second caller that arrives
   // while a batch is running waits instead of splitting the pool.
-  static inline Pool* sInstance = nullptr;
-
   std::mutex dispatchMutex_;
   std::mutex mutex_;
   std::condition_variable wake_;
@@ -263,7 +239,6 @@ private:
   std::size_t generation_ = 0;
   std::vector<Worker> workers_;
   std::size_t liveWorkers_ = 0;
-  bool shuttingDown_ = false;
 };
 
 class DepthGuard {
