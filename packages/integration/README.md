@@ -101,3 +101,24 @@ cd packages/integration && npm test
 
  They need no model and no runtime binary.
 The `session.run` step itself is covered on device, where a real model exists.
+
+## Native module
+
+`runOnImageNative` is the same chain without JavaScript in the middle:
+
+```ts
+const { outputs } = await runOnImageNative(session, pipeline, image, {
+  inputName: "",
+  outputNames: [],
+});
+```
+
+`pipeline.process()` never runs, no `ImageTensor` exists, and `session.run()` is
+called from the same C++ frame that filled the tensor — which is also how the
+staging copy disappears. Outputs still cross into JS, because that is where the
+caller reads them; they come out as `ArrayBuffer`s copied once from ONNX
+Runtime's memory.
+
+Every call allocates its own scratch tensor, so two frames in flight do not share
+a destination. A `Host`-hosted image (pixels owned by JS) is snapshotted on the
+JS thread before the worker starts, since its memory is only readable there.
