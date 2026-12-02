@@ -68,7 +68,7 @@ if(NOT TARGET nitro_onnx_core)
   add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../core" "${CMAKE_CURRENT_BINARY_DIR}/core")
 endif()
 
-set(SESSION_SOURCES cpp/SessionObject.cpp cpp/NitroOnnxSession.cpp)
+set(SESSION_SOURCES cpp/CoreBackedSession.cpp cpp/SessionObject.cpp cpp/NitroOnnxSession.cpp)
 
 if(NITRO_ONNX_SESSION_HAS_BINDINGS)
   list(APPEND SESSION_SOURCES

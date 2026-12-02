@@ -15,6 +15,7 @@ endif()
 
 set(INTEGRATION_SOURCES
   cpp/ImageInput.cpp
+  cpp/NativeRunOnImage.cpp
   cpp/RunOnImage.cpp
 )
 
@@ -23,6 +24,10 @@ add_library(nitro_onnx_integration STATIC ${INTEGRATION_SOURCES})
 target_include_directories(nitro_onnx_integration
   PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    # The native face takes session::NativeSession by reference, so its header is
+    # part of integration's interface even though the session library itself is
+    # optional here (the Nitro binding pulls it in, a C++-only build need not).
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../session/include>
     $<INSTALL_INTERFACE:include>
 )
 target_link_libraries(nitro_onnx_integration PUBLIC nitro_onnx_vision nitro_onnx_core)
@@ -51,4 +56,16 @@ if(NITRO_ONNX_INTEGRATION_BUILD_TESTS)
     target_compile_options(nitro_onnx_integration_tests PRIVATE -Wall -Wextra)
   endif()
   add_test(NAME nitro_onnx_integration_tests COMMAND nitro_onnx_integration_tests)
+
+  # The end-to-end native chain needs a real ONNX Runtime and a model, so it is a
+  # separate binary: everything else here must run on a machine with neither.
+  add_executable(nitro_onnx_integration_native_tests
+    cpp/tests/test_native_run_on_image.cpp
+    ../session/cpp/CoreBackedSession.cpp)
+  target_include_directories(nitro_onnx_integration_native_tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../session/cpp)
+  target_link_libraries(nitro_onnx_integration_native_tests PRIVATE nitro_onnx_integration)
+  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(nitro_onnx_integration_native_tests PRIVATE -Wall -Wextra)
+  endif()
 endif()
