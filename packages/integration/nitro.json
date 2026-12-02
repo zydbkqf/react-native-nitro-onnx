@@ -1,0 +1,19 @@
+{
+  "cxxNamespace": ["onnx", "integration"],
+  "ios": {
+    "iosModuleName": "NitroOnnxIntegration"
+  },
+  "android": {
+    "androidNamespace": ["onnx", "integration"],
+    "androidCxxLibName": "NitroOnnxIntegration"
+  },
+  "autolinking": {
+    "NitroOnnxIntegration": {
+      "all": {
+        "language": "c++",
+        "implementationClassName": "NitroOnnxIntegration"
+      }
+    }
+  },
+  "ignorePaths": ["node_modules", "lib"]
+}
