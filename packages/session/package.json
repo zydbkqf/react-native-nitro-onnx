@@ -1,0 +1,48 @@
+{
+  "name": "@react-native-nitro-onnx/session",
+  "version": "0.3.15",
+  "description": "The JavaScript face of the ONNX Runtime core layer: named-tensor sessions that accept plain shape/dtype/data structures",
+  "license": "MIT",
+  "author": {
+    "name": "Denis Cheung",
+    "email": "zydbkqf@gmail.com"
+  },
+  "homepage": "https://github.com/zydbkqf/react-native-nitro-onnx",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zydbkqf/react-native-nitro-onnx.git",
+    "directory": "packages/session"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "source": "src/index.ts",
+  "files": [
+    "src",
+    "lib",
+    "cpp",
+    "!cpp/tests",
+    "!cpp/build*",
+    "nitrogen",
+    "nitro.json",
+    "CMakeLists.txt",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "specs": "nitrogen",
+    "test": "jest"
+  },
+  "dependencies": {
+    "@react-native-nitro-onnx/core": "0.3.15",
+    "@react-native-nitro-onnx/runtime-ios": "0.3.15"
+  },
+  "peerDependencies": {
+    "react": "*",
+    "react-native": ">=0.78.0",
+    "react-native-nitro-modules": ">=0.35.8"
+  }
+}

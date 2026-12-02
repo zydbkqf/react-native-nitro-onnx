@@ -1,0 +1,19 @@
+{
+  "cxxNamespace": ["onnx", "session"],
+  "ios": {
+    "iosModuleName": "NitroOnnxSession"
+  },
+  "android": {
+    "androidNamespace": ["onnx", "session"],
+    "androidCxxLibName": "NitroOnnxSession"
+  },
+  "autolinking": {
+    "NitroOnnxSession": {
+      "all": {
+        "language": "c++",
+        "implementationClassName": "NitroOnnxSession"
+      }
+    }
+  },
+  "ignorePaths": ["node_modules", "lib"]
+}
