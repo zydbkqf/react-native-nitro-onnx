@@ -1,0 +1,391 @@
+#include "nitro_onnx/core/core.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <exception>
+#include <string>
+#include <utility>
+#include <vector>
+
+using namespace nitro_onnx::core;
+
+namespace {
+
+int failures = 0;
+
+void check(bool condition, const std::string& label) {
+  if (!condition) {
+    ++failures;
+    std::fprintf(stderr, "FAIL: %s\n", label.c_str());
+  }
+}
+
+template <typename Fn>
+bool throwsWithCode(Fn&& fn, Error::Code code) {
+  try {
+    fn();
+  } catch (const Error& error) {
+    return error.code() == code;
+  } catch (...) {
+    return false;
+  }
+  return false;
+}
+
+void testDtypes() {
+  check(elementSize(DType::Float32) == 4, "float32 is 4 bytes");
+  check(elementSize(DType::Float16) == 2, "float16 is 2 bytes");
+  check(elementSize(DType::Int64) == 8, "int64 is 8 bytes");
+  check(elementSize(DType::Bool) == 1, "bool is 1 byte");
+  check(std::strcmp(toString(DType::UInt8), "uint8") == 0, "uint8 name");
+}
+
+void testTensorValidation() {
+  float data[4] = {1.0f, 2.0f, 3.0f, 4.0f};
+
+  check(throwsWithCode(
+            [&] { Tensor::fromData(nullptr, 4, {1}, DType::Float32); },
+            Error::Code::InvalidArgument),
+        "null data for a non-empty tensor is rejected");
+  check(throwsWithCode(
+            [&] { Tensor::fromData(data, 8, {1}, DType::Float32); },
+            Error::Code::InvalidArgument),
+        "byte size must match shape");
+  check(throwsWithCode(
+            [&] { Tensor::fromData(data, 4, {-1, 1}, DType::Float32); },
+            Error::Code::InvalidArgument),
+        "negative dimensions are rejected");
+  check(throwsWithCode(
+            [&] { Tensor::fromData(data, 8, {INT64_MAX, 2}, DType::Float32); },
+            Error::Code::InvalidArgument),
+        "element count overflow is rejected");
+
+  auto scalar = Tensor::fromData(data, 4, {}, DType::Float32);
+  check(scalar.shape().empty(), "scalar has rank 0");
+  check(scalar.byteSize() == 4, "scalar has one element");
+
+  auto empty = Tensor::fromData(nullptr, 0, {0, 3}, DType::Float32);
+  check(empty.byteSize() == 0, "zero-dimension tensor has no bytes");
+
+  auto matrix = Tensor::fromData(data, 16, {2, 2}, DType::Float32);
+  check(matrix.byteSize() == 16, "2x2 float32 is 16 bytes");
+
+  float copy[4] = {};
+  matrix.copyTo(copy, sizeof(copy));
+  check(std::memcmp(copy, data, sizeof(copy)) == 0, "copyTo copies the data");
+  check(throwsWithCode([&] { matrix.copyTo(copy, 32); }, Error::Code::InvalidArgument),
+        "copyTo rejects oversized copies");
+
+  Tensor moved = std::move(matrix);
+  check(moved.byteSize() == 16, "moved tensor keeps its data");
+
+  check(throwsWithCode(
+            [&] { Tensor::fromData(data, 16, {3}, DType::Float32); },
+            Error::Code::InvalidArgument),
+        "bytes vs shape mismatch with a different rank");
+}
+
+void testBuffersOnly() {
+  // The buffer outlives nothing here, but metadata should stay consistent.
+  std::vector<float> samples(512, 0.0f);
+  auto tensor = Tensor::fromData(samples.data(), samples.size() * sizeof(float), {1, 512},
+                                 DType::Float32);
+  check(tensor.shape() == std::vector<int64_t>({1, 512}), "shape is preserved");
+  check(tensor.data() == samples.data(), "input tensor borrows the buffer");
+}
+
+void testProviderList() {
+  auto providers = listProviders();
+  check(providers.size() == 5, "listProviders reports the five supported providers");
+
+  bool cpuAvailable = false;
+  bool sawXnnpack = false;
+  bool sawNames = true;
+  for (const auto& provider : providers) {
+    if (provider.name == "CPUExecutionProvider") {
+      cpuAvailable = provider.available;
+    }
+    if (provider.name == "XNNPACKExecutionProvider") {
+      sawXnnpack = true;
+      check(provider.device == "CPU", "XNNPACK is reported as a CPU-side provider");
+    }
+    if (provider.name.empty()) {
+      sawNames = false;
+    }
+    if (!provider.available && provider.reason.empty()) {
+      ++failures;
+      std::fprintf(stderr, "FAIL: unavailable provider %s has no reason\n", provider.name.c_str());
+    }
+  }
+  check(cpuAvailable, "CPU is available");
+  check(sawXnnpack, "XNNPACK is listed");
+  check(sawNames, "every provider has a name");
+}
+
+std::vector<uint8_t> makeBuffer(DType dtype, const std::vector<int64_t>& shape, float floatValue,
+                                int64_t intValue) {
+  size_t elements = 1;
+  for (int64_t dimension : shape) {
+    elements *= static_cast<size_t>(dimension);
+  }
+  const size_t bytes = elements * elementSize(dtype);
+  std::vector<uint8_t> buffer(bytes, 0);
+  if (dtype == DType::Int64) {
+    std::vector<int64_t> values(elements, intValue);
+    std::memcpy(buffer.data(), values.data(), bytes);
+  } else if (dtype == DType::Float32) {
+    std::vector<float> values(elements, floatValue);
+    std::memcpy(buffer.data(), values.data(), bytes);
+  }
+  return buffer;
+}
+
+std::vector<uint8_t> readFile(const std::string& path) {
+  FILE* file = std::fopen(path.c_str(), "rb");
+  if (file == nullptr) {
+    return {};
+  }
+  std::fseek(file, 0, SEEK_END);
+  const long size = std::ftell(file);
+  std::fseek(file, 0, SEEK_SET);
+  std::vector<uint8_t> bytes(static_cast<size_t>(size));
+  const size_t read = std::fread(bytes.data(), 1, bytes.size(), file);
+  std::fclose(file);
+  bytes.resize(read);
+  return bytes;
+}
+
+void buildInputs(const ModelMetadata& metadata, std::vector<std::vector<uint8_t>>& storage,
+                 std::vector<std::string>& names, std::vector<Tensor>& tensors,
+                 bool corruptFirstShape) {
+  storage.reserve(metadata.inputs.size());
+  names.reserve(metadata.inputs.size());
+  tensors.reserve(metadata.inputs.size());
+
+  for (size_t index = 0; index < metadata.inputs.size(); ++index) {
+    const auto& info = metadata.inputs[index];
+    std::vector<int64_t> shape = info.shape;
+    for (auto& dimension : shape) {
+      if (dimension < 0) {
+        dimension = 1;
+      }
+    }
+    if (info.name == "input" && shape.size() == 2) {
+      shape[0] = 1;
+      shape[1] = 512;
+    }
+    if (corruptFirstShape && index == 0 && shape.size() >= 2) {
+      shape.back() += 1;
+    }
+
+    const bool isSampleRate = info.dtype == DType::Int64 && shape.empty();
+    storage.push_back(makeBuffer(info.dtype, shape, 0.0f, isSampleRate ? 16000 : 0));
+    names.push_back(info.name);
+    tensors.push_back(
+        Tensor::fromData(storage.back().data(), storage.back().size(), shape, info.dtype));
+  }
+}
+
+void testModel(const std::string& modelPath) {
+  SessionOptions options;
+  options.intraOpThreads = 2;
+  options.optimization = Optimization::Basic;
+
+  Session session(modelPath, options);
+  const auto& metadata = session.metadata();
+
+  std::string active;
+  for (const auto& provider : session.activeProviders()) {
+    active += (active.empty() ? "" : ",") + provider;
+  }
+  std::printf("model: %zu inputs, %zu outputs, active providers: %s\n", metadata.inputs.size(),
+              metadata.outputs.size(), active.empty() ? "(none)" : active.c_str());
+
+  check(!metadata.inputs.empty(), "model has inputs");
+  check(!metadata.outputs.empty(), "model has outputs");
+  check(!session.activeProviders().empty(), "active providers are reported");
+  check(std::find(session.activeProviders().begin(), session.activeProviders().end(),
+                  std::string("CPUExecutionProvider")) != session.activeProviders().end(),
+        "CPU is attributed to the model");
+
+  for (const auto& info : metadata.inputs) {
+    check(info.isTensor, "input " + info.name + " is a tensor");
+    check(info.symbols.size() == info.shape.size(), "input symbols match rank");
+  }
+
+  // Build inputs from metadata only: silero-vad wants float samples, an int64
+  // sample rate and two state tensors.
+  std::vector<std::vector<uint8_t>> buffers;
+  std::vector<std::string> inputNames;
+  std::vector<Tensor> inputs;
+  buildInputs(metadata, buffers, inputNames, inputs, false);
+
+  std::vector<Tensor> outputs = session.run(inputNames, inputs, {});
+  check(outputs.size() == metadata.outputs.size(), "all outputs are returned");
+
+  for (size_t i = 0; i < outputs.size(); ++i) {
+    check(outputs[i].dtype() == metadata.outputs[i].dtype, "output dtype matches metadata");
+    check(outputs[i].byteSize() > 0, "output carries data");
+  }
+
+  for (size_t i = 0; i < metadata.outputs.size(); ++i) {
+    if (metadata.outputs[i].name != "output" || outputs[i].dtype() != DType::Float32) {
+      continue;
+    }
+    const auto* data = static_cast<const float*>(outputs[i].data());
+    const size_t count = outputs[i].byteSize() / sizeof(float);
+    for (size_t j = 0; j < count; ++j) {
+      check(std::isfinite(data[j]), "output probability is finite");
+      check(data[j] >= -0.01f && data[j] <= 1.01f, "output probability is in range");
+    }
+  }
+
+  // Wrong shape must be caught before ONNX Runtime. The tensor itself has to be
+  // internally consistent, so the model-level check is what rejects it.
+  if (metadata.inputs.front().shape.size() >= 2) {
+    std::vector<std::vector<uint8_t>> badStorage;
+    std::vector<std::string> badNames;
+    std::vector<Tensor> badInputs;
+    buildInputs(metadata, badStorage, badNames, badInputs, true);
+    check(throwsWithCode([&] { session.run(badNames, badInputs, {}); },
+                         Error::Code::InvalidArgument),
+          "shape mismatch is rejected before ONNX Runtime");
+  }
+
+  // Duplicate names and unknown names.
+  check(throwsWithCode(
+            [&] {
+              std::vector<std::string> names = inputNames;
+              names[0] = "missing-input";
+              session.run(names, inputs, {});
+            },
+            Error::Code::InvalidArgument),
+        "unknown input name is rejected");
+
+  // The same model loaded from memory.
+  {
+    const auto bytes = readFile(modelPath);
+    check(!bytes.empty(), "model file is readable");
+    Session memorySession(bytes.data(), bytes.size(), options);
+    check(memorySession.metadata().inputs.size() == metadata.inputs.size(),
+          "memory session metadata matches the file session");
+    check(!memorySession.activeProviders().empty(), "memory session reports providers");
+  }
+
+  // An unavailable, non-required provider degrades instead of failing.
+  bool qnnAvailable = false;
+  for (const auto& provider : listProviders()) {
+    if (provider.name == "QNNExecutionProvider") {
+      qnnAvailable = provider.available;
+    }
+  }
+  if (!qnnAvailable) {
+    SessionOptions fallbackOptions;
+    fallbackOptions.executionProviders = {{"qnn", false, {}}};
+    Session fallbackSession(modelPath, fallbackOptions);
+    const auto& providers = fallbackSession.activeProviders();
+    check(std::find(providers.begin(), providers.end(), std::string("CPUExecutionProvider")) !=
+              providers.end(),
+          "non-required QNN falls back to CPU");
+  }
+}
+
+void testRequiredQnn() {
+  std::string modelPath = std::getenv("NITRO_ONNX_TEST_MODEL") != nullptr
+                              ? std::getenv("NITRO_ONNX_TEST_MODEL")
+                              : "";
+  if (modelPath.empty()) {
+    return;
+  }
+
+  bool qnnAvailable = false;
+  for (const auto& provider : listProviders()) {
+    if (provider.name == "QNNExecutionProvider") {
+      qnnAvailable = provider.available;
+    }
+  }
+  if (qnnAvailable) {
+    return;
+  }
+
+  SessionOptions options;
+  options.executionProviders = {{"qnn", true, {}}};
+  check(throwsWithCode([&] { Session session(modelPath, options); },
+                       Error::Code::ProviderUnavailable),
+        "required unavailable provider fails with ProviderUnavailable");
+}
+
+void testXnnpack(const std::string& modelPath) {
+  bool available = false;
+  for (const auto& provider : listProviders()) {
+    if (provider.name == "XNNPACKExecutionProvider") {
+      available = provider.available;
+    }
+  }
+
+  if (!available) {
+    SessionOptions required;
+    required.executionProviders = {{"xnnpack", true, {{"intra_op_num_threads", "2"}}}};
+    check(throwsWithCode([&] { Session session(modelPath, required); },
+                         Error::Code::ProviderUnavailable),
+          "required unavailable XNNPACK fails with ProviderUnavailable");
+
+    SessionOptions optional;
+    optional.executionProviders = {{"xnnpack", false, {{"intra_op_num_threads", "2"}}}};
+    Session fallback(modelPath, optional);
+    const auto& providers = fallback.activeProviders();
+    check(std::find(providers.begin(), providers.end(), std::string("CPUExecutionProvider")) !=
+              providers.end(),
+          "non-required XNNPACK falls back to CPU");
+    return;
+  }
+
+  SessionOptions options;
+  options.executionProviders = {{"xnnpack", true, {{"intra_op_num_threads", "2"}}}};
+  Session session(modelPath, options);
+  const auto& metadata = session.metadata();
+
+  std::vector<std::vector<uint8_t>> buffers;
+  std::vector<std::string> inputNames;
+  std::vector<Tensor> inputs;
+  buildInputs(metadata, buffers, inputNames, inputs, false);
+
+  std::vector<Tensor> outputs = session.run(inputNames, inputs, {});
+  check(outputs.size() == metadata.outputs.size(), "XNNPACK session returns all outputs");
+  check(!session.activeProviders().empty(), "XNNPACK session reports active providers");
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  try {
+    testDtypes();
+    testTensorValidation();
+    testBuffersOnly();
+    testProviderList();
+
+    const char* envModel = std::getenv("NITRO_ONNX_TEST_MODEL");
+    const std::string modelPath = argc > 1 ? argv[1] : (envModel != nullptr ? envModel : "");
+    if (modelPath.empty()) {
+      std::printf("SKIP: model tests (set NITRO_ONNX_TEST_MODEL or pass a model path)\n");
+    } else {
+      testModel(modelPath);
+      testRequiredQnn();
+      testXnnpack(modelPath);
+    }
+  } catch (const std::exception& error) {
+    std::fprintf(stderr, "FATAL: %s\n", error.what());
+    return 2;
+  }
+
+  if (failures == 0) {
+    std::printf("PASS\n");
+    return 0;
+  }
+  std::fprintf(stderr, "%d check(s) failed\n", failures);
+  return 1;
+}

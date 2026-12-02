@@ -1,0 +1,580 @@
+#include "internal/ep_registry.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <cstdio>
+#include <cstring>
+#include <cstdlib>
+#include <string>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+// CoreML's provider factory predates the OrtEpDevice API, so iOS builds have to
+// reference it directly. macOS host builds leave it out: their ONNX Runtime has
+// no CoreML to link against.
+extern "C" OrtStatus* OrtSessionOptionsAppendExecutionProvider_CoreML(
+    OrtSessionOptions* options, uint32_t coremlFlags);
+#endif
+
+#include "cpu_provider_factory.h"
+#include "internal/api.hpp"
+#include "internal/env_internal.hpp"
+
+#if defined(__ANDROID__)
+#include "nnapi_provider_factory.h"
+#include <dirent.h>
+#include <dlfcn.h>
+#endif
+
+namespace nitro_onnx::core::detail {
+namespace {
+
+constexpr const char* kCpu = "CPUExecutionProvider";
+constexpr const char* kXnnpack = "XNNPACKExecutionProvider";
+constexpr const char* kCoreMl = "CoreMLExecutionProvider";
+constexpr const char* kNnapi = "NnapiExecutionProvider";
+constexpr const char* kQnn = "QNNExecutionProvider";
+
+std::string canonicalProviderNameImpl(const std::string& name) {
+  std::string compact;
+  compact.reserve(name.size());
+  for (char character : name) {
+    if (character == '_' || character == '-' || character == ' ') {
+      continue;
+    }
+    compact.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(character))));
+  }
+  if (compact.find("xnnpack") != std::string::npos) {
+    return kXnnpack;
+  }
+  if (compact.find("qnn") != std::string::npos) {
+    return kQnn;
+  }
+  if (compact.find("nnapi") != std::string::npos) {
+    return kNnapi;
+  }
+  if (compact.find("coreml") != std::string::npos) {
+    return kCoreMl;
+  }
+  if (compact.find("cpu") != std::string::npos) {
+    return kCpu;
+  }
+  return {};
+}
+
+const std::vector<std::string>& compiledProviders() {
+  static const std::vector<std::string> providers = [] {
+    char** names = nullptr;
+    int length = 0;
+    throwStatus(api().GetAvailableProviders(&names, &length), Error::Code::InternalError,
+                "list compiled execution providers");
+    std::vector<std::string> result;
+    result.reserve(static_cast<size_t>(length));
+    for (int i = 0; i < length; ++i) {
+      if (names[i] != nullptr) {
+        result.emplace_back(names[i]);
+      }
+    }
+    (void)api().ReleaseAvailableProviders(names, length);
+    return result;
+  }();
+  return providers;
+}
+
+bool isCompiled(const std::string& canonical) {
+  for (const auto& name : compiledProviders()) {
+    if (canonicalProviderNameImpl(name) == canonical) {
+      return true;
+    }
+  }
+  return false;
+}
+
+struct DeviceSnapshot {
+  const OrtEpDevice* device = nullptr;
+  std::string canonicalName;
+  std::string vendor;
+  std::string hardware;
+};
+
+// Pointers inside OrtEpDevice are owned by the environment and live as long as
+// it does, so the snapshot only needs to cache the handles.
+const std::vector<DeviceSnapshot>& epDevices() {
+  static const std::vector<DeviceSnapshot> devices = [] {
+    const OrtEpDevice* const* raw = nullptr;
+    size_t count = 0;
+    OrtStatus* status = api().GetEpDevices(envHandle(), &raw, &count);
+    if (status != nullptr) {
+      // Builds without the modern EP API simply expose nothing here.
+      api().ReleaseStatus(status);
+      return std::vector<DeviceSnapshot>();
+    }
+
+    std::vector<DeviceSnapshot> result;
+    result.reserve(count);
+    for (size_t i = 0; i < count; ++i) {
+      const OrtEpDevice* device = raw[i];
+      if (device == nullptr) {
+        continue;
+      }
+      DeviceSnapshot snapshot;
+      snapshot.device = device;
+      const char* epName = api().EpDevice_EpName(device);
+      snapshot.canonicalName = canonicalProviderNameImpl(epName != nullptr ? epName : "");
+      const char* vendor = api().EpDevice_EpVendor(device);
+      if (vendor != nullptr) {
+        snapshot.vendor = vendor;
+      }
+      const OrtHardwareDevice* hardware = api().EpDevice_Device(device);
+      if (hardware != nullptr) {
+        switch (api().HardwareDevice_Type(hardware)) {
+          case OrtHardwareDeviceType_NPU:
+            snapshot.hardware = "NPU";
+            break;
+          case OrtHardwareDeviceType_GPU:
+            snapshot.hardware = "GPU";
+            break;
+          case OrtHardwareDeviceType_CPU:
+            snapshot.hardware = "CPU";
+            break;
+        }
+        if (snapshot.vendor.empty()) {
+          const char* hardwareVendor = api().HardwareDevice_Vendor(hardware);
+          if (hardwareVendor != nullptr) {
+            snapshot.vendor = hardwareVendor;
+          }
+        }
+      }
+      if (snapshot.canonicalName.empty()) {
+        continue;
+      }
+      result.push_back(std::move(snapshot));
+    }
+    return result;
+  }();
+  return devices;
+}
+
+bool hasDeviceFor(const std::string& canonical) {
+  for (const auto& device : epDevices()) {
+    if (device.canonicalName == canonical) {
+      return true;
+    }
+  }
+  return false;
+}
+
+#if defined(__ANDROID__)
+bool probeLibrary(const char* name) {
+  void* handle = dlopen(name, RTLD_LAZY | RTLD_LOCAL);
+  if (handle == nullptr) {
+    return false;
+  }
+  dlclose(handle);
+  return true;
+}
+
+bool fileExists(const std::string& path) {
+  FILE* file = std::fopen(path.c_str(), "rb");
+  if (file == nullptr) {
+    return false;
+  }
+  std::fclose(file);
+  return true;
+}
+
+std::string findVersionedQnnDir() {
+  static const char* roots[] = {"/vendor/lib64", "/vendor/lib", "/odm/lib64", "/system/lib64"};
+  for (const char* root : roots) {
+    DIR* directory = opendir(root);
+    if (directory == nullptr) {
+      continue;
+    }
+    std::string best;
+    while (dirent* entry = readdir(directory)) {
+      const std::string name = entry->d_name;
+      if (name.compare(0, 4, "qnn_") != 0) {
+        continue;
+      }
+      const std::string candidate = std::string(root) + "/" + name;
+      if (candidate > best) {
+        best = candidate;
+      }
+    }
+    closedir(directory);
+    if (!best.empty()) {
+      return best;
+    }
+  }
+  return {};
+}
+
+std::string findSkelDir() {
+  static const char* candidates[] = {"/vendor/lib/rfsa/adsp", "/vendor/dsp", "/vendor/lib64",
+                                     "/odm/lib/rfsa/adsp"};
+  for (const char* candidate : candidates) {
+    DIR* directory = opendir(candidate);
+    if (directory == nullptr) {
+      continue;
+    }
+    bool found = false;
+    while (dirent* entry = readdir(directory)) {
+      if (std::strncmp(entry->d_name, "libQnnHtpV", 10) == 0 &&
+          std::strstr(entry->d_name, "Skel.so") != nullptr) {
+        found = true;
+        break;
+      }
+    }
+    closedir(directory);
+    if (found) {
+      return candidate;
+    }
+  }
+  return {};
+}
+
+struct QnnPaths {
+  std::string backend;
+  std::string system;
+  std::string adsp;
+  bool ok() const { return !backend.empty() && !system.empty(); }
+};
+
+const QnnPaths& qnnPaths() {
+  static const QnnPaths paths = [] {
+    QnnPaths result;
+    if (probeLibrary("libQnnHtp.so") && probeLibrary("libQnnSystem.so")) {
+      result.backend = "libQnnHtp.so";
+      result.system = "libQnnSystem.so";
+      result.adsp = findSkelDir();
+    } else {
+      const std::string vendorDir = findVersionedQnnDir();
+      if (!vendorDir.empty()) {
+        const std::string backend = vendorDir + "/libQnnHtp.so";
+        const std::string system = vendorDir + "/libQnnSystem.so";
+        if (fileExists(backend) && fileExists(system)) {
+          result.backend = backend;
+          result.system = system;
+          result.adsp = findSkelDir();
+        }
+      }
+    }
+    if (!result.adsp.empty() && std::getenv("ADSP_LIBRARY_PATH") == nullptr) {
+      setenv("ADSP_LIBRARY_PATH", result.adsp.c_str(), 0);
+    }
+    return result;
+  }();
+  return paths;
+}
+#endif
+
+struct Availability {
+  bool available = false;
+  std::string reason;
+};
+
+// XNNPACK has no dedicated factory symbol and 1.28 does not expose an
+// OrtEpDevice for it, so the only runtime evidence is whether the append call
+// succeeds. Appending to a throwaway session options creates no device and no
+// session, which makes it a safe probe. It reports the runtime build, not a
+// per-device capability: XNNPACK runs on the CPU.
+Availability xnnpackAvailability() {
+  static const Availability availability = [] {
+    OrtSessionOptions* options = nullptr;
+    OrtStatus* status = api().CreateSessionOptions(&options);
+    if (status != nullptr) {
+      const std::string reason = api().GetErrorMessage(status);
+      api().ReleaseStatus(status);
+      return Availability{false, "could not create session options: " + reason};
+    }
+
+    status = api().SessionOptionsAppendExecutionProvider(options, "XNNPACK", nullptr, nullptr, 0);
+    api().ReleaseSessionOptions(options);
+    if (status != nullptr) {
+      std::string reason = api().GetErrorMessage(status);
+      api().ReleaseStatus(status);
+      return Availability{false, std::move(reason)};
+    }
+    return Availability{true, {}};
+  }();
+  return availability;
+}
+
+Availability availabilityFor(const std::string& canonical) {
+  if (canonical == kCpu) {
+    return {true, {}};
+  }
+
+  if (canonical == kXnnpack) {
+    return xnnpackAvailability();
+  }
+
+  const bool compiled = isCompiled(canonical);
+  const bool hasDevice = hasDeviceFor(canonical);
+
+  if (canonical == kCoreMl) {
+#if defined(__APPLE__)
+    if (!compiled && !hasDevice) {
+      return {false, "CoreML is not compiled into this ONNX Runtime build"};
+    }
+    return {true, {}};
+#else
+    return {false, "CoreML is only available on Apple platforms"};
+#endif
+  }
+
+  if (canonical == kNnapi) {
+#if defined(__ANDROID__)
+    if (!compiled && !hasDevice) {
+      return {false, "NNAPI is not compiled into this ONNX Runtime build"};
+    }
+    if (!probeLibrary("libneuralnetworks.so")) {
+      return {false, "libneuralnetworks.so is not loadable on this device"};
+    }
+    return {true, {}};
+#else
+    return {false, "NNAPI is only available on Android"};
+#endif
+  }
+
+  if (canonical == kQnn) {
+#if defined(__ANDROID__)
+    if (!compiled && !hasDevice) {
+      return {false, "QNN is not compiled into this ONNX Runtime build"};
+    }
+    if (!probeLibrary("libcdsprpc.so")) {
+      return {false, "libcdsprpc.so is missing, this is not a Qualcomm device"};
+    }
+    if (!qnnPaths().ok()) {
+      return {false, "libQnnHtp.so / libQnnSystem.so were not found; bundle QAIRT or use the vendor image"};
+    }
+    return {true, {}};
+#else
+    return {false, "QNN is only available on Android"};
+#endif
+  }
+
+  return {false, "unsupported execution provider"};
+}
+
+void warnDowngrade(const std::string& requested, const std::string& reason) {
+  std::fprintf(stderr, "[nitro-onnx] execution provider \"%s\" not used: %s\n", requested.c_str(),
+               reason.c_str());
+}
+
+void appendCpu(OrtSessionOptions* options) {
+  throwStatus(OrtSessionOptionsAppendExecutionProvider_CPU(options, 1),
+              Error::Code::ProviderInitializationFailed, "append CPU execution provider");
+}
+
+struct OptionPointers {
+  std::vector<const char*> keys;
+  std::vector<const char*> values;
+};
+
+OptionPointers optionPointers(const EpPreference& preference) {
+  OptionPointers result;
+  result.keys.reserve(preference.options.size());
+  result.values.reserve(preference.options.size());
+  for (const auto& option : preference.options) {
+    result.keys.push_back(option.key.c_str());
+    result.values.push_back(option.value.c_str());
+  }
+  return result;
+}
+
+void appendProvider(const std::string& canonical, const EpPreference& preference,
+                    OrtSessionOptions* options) {
+  const OptionPointers pointers = optionPointers(preference);
+  const char* const* keys = pointers.keys.empty() ? nullptr : pointers.keys.data();
+  const char* const* values = pointers.values.empty() ? nullptr : pointers.values.data();
+
+  // XNNPACK is configured through the name-based append. It is the documented
+  // entry point for it and works whether or not the runtime registers a device.
+  if (canonical == kXnnpack) {
+    throwStatus(api().SessionOptionsAppendExecutionProvider(options, "XNNPACK", keys, values,
+                                                            preference.options.size()),
+                Error::Code::ProviderInitializationFailed, "append XNNPACK", preference.name);
+    return;
+  }
+
+  std::vector<const OrtEpDevice*> devices;
+  for (const auto& snapshot : epDevices()) {
+    if (snapshot.canonicalName == canonical) {
+      devices.push_back(snapshot.device);
+    }
+  }
+
+  if (!devices.empty()) {
+    throwStatus(api().SessionOptionsAppendExecutionProvider_V2(
+                    options, envHandle(), devices.data(), devices.size(), keys, values,
+                    preference.options.size()),
+                Error::Code::ProviderInitializationFailed, "append " + canonical,
+                preference.name);
+    return;
+  }
+
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+  if (canonical == kCoreMl) {
+    throwStatus(OrtSessionOptionsAppendExecutionProvider_CoreML(options, 0),
+                Error::Code::ProviderInitializationFailed, "append CoreML", preference.name);
+    return;
+  }
+#endif
+#if defined(__ANDROID__)
+  if (canonical == kNnapi) {
+    throwStatus(OrtSessionOptionsAppendExecutionProvider_Nnapi(options, 0),
+                Error::Code::ProviderInitializationFailed, "append NNAPI", preference.name);
+    return;
+  }
+#endif
+
+  throw Error(Error::Code::ProviderInitializationFailed,
+              canonical + " exposes no OrtEpDevice in this ONNX Runtime build and has no legacy "
+                           "provider factory",
+              preference.name);
+}
+
+}  // namespace
+
+ProviderProbe probeProvider(const std::string& canonicalName) {
+  ProviderProbe probe;
+  const Availability availability = availabilityFor(canonicalName);
+  probe.available = availability.available;
+  probe.reason = availability.reason;
+  for (const auto& device : epDevices()) {
+    if (device.canonicalName != canonicalName) {
+      continue;
+    }
+    probe.vendor = device.vendor;
+    probe.device = device.hardware;
+  }
+  if (canonicalName == kXnnpack && probe.device.empty()) {
+    probe.device = "CPU";
+  }
+  return probe;
+}
+
+std::string canonicalProviderName(const std::string& name) {
+  const std::string canonical = canonicalProviderNameImpl(name);
+  if (canonical.empty()) {
+    throw Error(Error::Code::InvalidArgument, "unknown execution provider: \"" + name + "\"");
+  }
+  return canonical;
+}
+
+void appendExecutionProviders(const SessionOptions& options, OrtSessionOptions* ortOptions) {
+  bool cpuAppended = false;
+
+  for (const auto& preference : options.executionProviders) {
+    const std::string canonical = canonicalProviderName(preference.name);
+
+    if (canonical == kCpu) {
+      appendCpu(ortOptions);
+      cpuAppended = true;
+      continue;
+    }
+
+    const Availability availability = availabilityFor(canonical);
+    if (!availability.available) {
+      if (preference.required) {
+        throw Error(Error::Code::ProviderUnavailable,
+                    canonical + " is not available: " + availability.reason, preference.name);
+      }
+      warnDowngrade(preference.name, availability.reason);
+      continue;
+    }
+
+    try {
+      appendProvider(canonical, preference, ortOptions);
+    } catch (const Error& error) {
+      if (preference.required) {
+        throw Error(Error::Code::ProviderInitializationFailed,
+                    canonical + " could not be initialized: " + error.what(), preference.name,
+                    error.ortErrorCode());
+      }
+      warnDowngrade(preference.name, error.what());
+    }
+  }
+
+  if (!cpuAppended) {
+    appendCpu(ortOptions);
+  }
+}
+
+std::vector<std::string> queryActiveProviders(const OrtSession* session, size_t inputCount,
+                                              size_t outputCount) {
+  std::vector<std::string> providers;
+
+  auto collect = [&providers](const OrtEpDevice* const* devices, size_t count) {
+    for (size_t i = 0; i < count; ++i) {
+      if (devices[i] == nullptr) {
+        continue;
+      }
+      const char* name = api().EpDevice_EpName(devices[i]);
+      if (name == nullptr || *name == '\0') {
+        continue;
+      }
+      if (std::find(providers.begin(), providers.end(), name) == providers.end()) {
+        providers.emplace_back(name);
+      }
+    }
+  };
+
+  if (inputCount > 0) {
+    std::vector<const OrtEpDevice*> devices(inputCount, nullptr);
+    OrtStatus* status = api().SessionGetEpDeviceForInputs(session, devices.data(), inputCount);
+    if (status == nullptr) {
+      collect(devices.data(), inputCount);
+    } else {
+      api().ReleaseStatus(status);
+    }
+  }
+
+  if (outputCount > 0) {
+    std::vector<const OrtEpDevice*> devices(outputCount, nullptr);
+    OrtStatus* status = api().SessionGetEpDeviceForOutputs(session, devices.data(), outputCount);
+    if (status == nullptr) {
+      collect(devices.data(), outputCount);
+    } else {
+      api().ReleaseStatus(status);
+    }
+  }
+
+  return providers;
+}
+
+}  // namespace nitro_onnx::core::detail
+
+namespace nitro_onnx::core {
+
+std::vector<ProviderInfo> listProviders() {
+  std::vector<ProviderInfo> providers;
+  providers.reserve(5);
+
+  const std::vector<std::string> names = {detail::canonicalProviderName("cpu"),
+                                          detail::canonicalProviderName("xnnpack"),
+                                          detail::canonicalProviderName("coreml"),
+                                          detail::canonicalProviderName("nnapi"),
+                                          detail::canonicalProviderName("qnn")};
+
+  for (const auto& name : names) {
+    ProviderInfo info;
+    info.name = name;
+    const detail::ProviderProbe probe = detail::probeProvider(name);
+    info.available = probe.available;
+    info.reason = probe.reason;
+    info.vendor = probe.vendor;
+    info.device = probe.device;
+    providers.push_back(std::move(info));
+  }
+  return providers;
+}
+
+}  // namespace nitro_onnx::core

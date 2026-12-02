@@ -1,0 +1,146 @@
+# @react-native-nitro-onnx/core
+
+The C++ layer between the Nitro code packages and ONNX Runtime's C API. It owns the
+runtime environment, session lifecycle, tensor creation, model metadata and execution
+provider selection. It has no JavaScript entry point and no Nitro objects: vision and
+text tasks link it from their own C++ code.
+
+## P0 scope
+
+| Area | P0 |
+| --- | --- |
+| `Environment` | Process-wide, created lazily, deliberately never destroyed |
+| `Session` | Load from path or memory, run synchronously, report metadata |
+| `SessionOptions` | Thread counts, graph optimization, per-session log level, config entries, EP preference |
+| `Tensor` | Move-only, zero-copy inputs, owned outputs, strict metadata validation |
+| `ModelMetadata` | Names, element types, shapes, dynamic dimensions, symbolic names |
+| Execution providers | CPU, XNNPACK, CoreML, NNAPI, QNN with device probing and a single registration path |
+| `Allocator` | Internal only: the default OrtAllocator for names and type info |
+| Async execution | Out of scope. The calling Nitro package wraps `run()` in its own thread |
+| Profiling | Out of scope |
+
+## Contracts
+
+**Public headers contain only the standard library.** `OrtSession`, `OrtValue` and
+friends live in `.cpp` files behind `detail` types. Do not add an accessor that returns
+an ORT handle; that would defeat the layer.
+
+**Everything is move-only.** `Tensor` and `Session` can be moved across threads, which
+is what a worker-thread pipeline needs, but not copied. ONNX Runtime objects have no
+thread affinity; destroying one while a `run()` is in flight is still the caller's bug.
+
+**Ownership differs by tensor source:**
+
+| Tensor source | OrtValue handle | Tensor buffer |
+| --- | --- | --- |
+| `Tensor::fromData()` | owned by core | borrowed from the caller, not copied |
+| `Session::run()` output | owned by core | owned through the OrtValue |
+
+The caller must keep the input buffer alive and unchanged until `run()` returns. Core
+never writes it, and `data()` only returns `const void*` so an output cannot be
+modified by accident.
+
+**`fromData()` validation:**
+- null data is rejected unless the tensor has zero bytes;
+- `bytes` must equal `product(shape) * elementSize(dtype)`, with overflow checks;
+- negative dimensions are rejected (`-1` exists only in model metadata);
+- an empty shape is a scalar (rank 0, one element);
+- a dimension of `0` is accepted and yields `byteSize() == 0`;
+- bool uses ONNX Runtime's layout: one byte per element, non-zero means true.
+
+**Not supported in P0:** String, BFloat16, Complex, Float8, Sequence, Map, Optional and
+Sparse tensors. A model input/output using one of them fails with `UnsupportedType`
+instead of being partially parsed.
+
+**`activeProviders()` is evidence, not an audit.** It reports the execution provider
+devices ONNX Runtime attributes to the model's *inputs and outputs*
+(`SessionGetEpDeviceForInputs/Outputs`). A model partitioned between QNN and CPU may
+list both, and an intermediate partition is not attributed. An empty list means ONNX
+Runtime exposed no device for the session.
+
+**The environment is leaked on purpose.** It has to outlive every session, and
+destroying it during static destruction races with other global destructors. Its log
+level is fixed at `Warning` when it is created; ONNX Runtime 1.28 has no API to change
+it. Use `SessionOptions::logSeverity` for per-session verbosity.
+
+**No cancellation in P0.** `RunOptions` is intentionally absent: cancelling a run
+involves races between `RunOptionsSetTerminate`, the running `run()` and session
+destruction that are not defined yet. It arrives in P1 together with the thread pool.
+
+## Execution providers
+
+`listProviders()` returns the five providers this layer can configure, with
+`available` describing the device right now rather than what was compiled in:
+
+- `CPUExecutionProvider` — always available.
+- `XNNPACKExecutionProvider` — available when the runtime was built with XNNPACK. No
+  device or external library is involved; ONNX Runtime itself is the only evidence, so
+  the probe appends the provider to a throwaway session options and checks the status.
+  Option: `intra_op_num_threads` (`0` keeps the session thread count).
+- `CoreMLExecutionProvider` — Apple only, requires a build that compiled CoreML in.
+- `NnapiExecutionProvider` — Android only, requires the provider compiled in and
+  `libneuralnetworks.so` loadable.
+- `QNNExecutionProvider` — Android only, requires `libcdsprpc.so` (Qualcomm),
+  `libQnnHtp.so` / `libQnnSystem.so` locatable (bundled in the APK or a vendor image)
+  and the provider compiled in or exposed as an `OrtEpDevice`.
+
+Names are accepted in full (`QNNExecutionProvider`) or short (`qnn`) form, case
+insensitively. Registration uses one path:
+
+1. the name-based append (`SessionOptionsAppendExecutionProvider(options, "XNNPACK", ...)`)
+   for XNNPACK, which has no dedicated factory symbol and no device in 1.28;
+2. `GetEpDevices()` + `SessionOptionsAppendExecutionProvider_V2()` when the provider
+   exposes a device (QNN, and any other provider that registers this way), with the
+   preference's options forwarded verbatim as provider options;
+3. the legacy factory (`OrtSessionOptionsAppendExecutionProvider_CoreML/Nnapi()`) when
+   the provider has no device (CoreML and NNAPI in 1.28);
+4. CPU is appended last unless the list already names it.
+
+`required` means only that an unavailable provider, a failed initialization or a
+rejected provider option fails construction. It does **not** promise the provider runs
+every node; ONNX Runtime may still place unsupported nodes on CPU. With
+`required: false` an unavailable provider logs one line and degrades to the next entry
+or CPU.
+
+## Wiring
+
+iOS: the core is its own pod / SwiftPM target so it is compiled once and shared by
+every consumer. CocoaPods consumers declare `s.dependency "RNNitroOnnxCore"`.
+
+Android: the core is a static CMake target today. There is deliberately no `android/`
+module here — core has no Java, JNI or shared library of its own, so a Gradle module
+would only produce an empty AAR and make autolinking treat it as a native module.
+Gradle stays in the consuming package; it resolves the core's directory through Node
+(so pnpm layouts work too) and passes it to CMake. A consumer adds the package directory
+and links it:
+
+```cmake
+add_subdirectory(${NITRO_ONNX_CORE_DIR} ${CMAKE_BINARY_DIR}/nitro_onnx_core)
+target_link_libraries(${PROJECT_NAME} PRIVATE nitro_onnx_core)
+```
+
+Once text also consumes the core, it must become a shared library
+(`libnitro_onnx_core.so`) owned by exactly one module. Two RN modules statically
+embedding it would give the process two environments, two provider registries and two
+QNN initializations. The `NITRO_ONNX_CORE_API` export macro and hidden visibility are
+already in place for that switch.
+
+ABI contract for that switch: same NDK/Clang, libc++, C++20, exceptions and RTTI on.
+
+## Building and testing
+
+The CMake project builds standalone on a host with an ONNX Runtime archive:
+
+```bash
+cmake -S packages/core -B /tmp/core-build \
+  -DNITRO_ONNX_CORE_BUILD_TESTS=ON \
+  -DNITRO_ONNX_ORT_LIBRARY="$PWD/packages/speech/thirdparty/sherpa-onnx/lib/libonnxruntime.a" \
+  -DCMAKE_BUILD_TYPE=Release
+cmake --build /tmp/core-build
+NITRO_ONNX_TEST_MODEL="$PWD/packages/speech/android/src/main/assets/silero_vad.onnx" \
+  /tmp/core-build/nitro_onnx_core_tests
+```
+
+Without `NITRO_ONNX_TEST_MODEL` the model tests are skipped and only the tensor,
+metadata-independent and provider-list checks run. The silero fixture covers dynamic
+dimensions, an int64 input, several outputs and a real CPU inference.

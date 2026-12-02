@@ -1,0 +1,46 @@
+#pragma once
+
+#include <string>
+#include <vector>
+
+#include "nitro_onnx/core/export.hpp"
+
+namespace nitro_onnx::core {
+
+// Provider options are forwarded verbatim to ONNX Runtime, e.g. QNN's
+// "backend_path" or "htp_performance_mode". Keys are not interpreted by core.
+struct ProviderOption {
+  std::string key;
+  std::string value;
+};
+
+// Name accepts either the ONNX Runtime name ("QNNExecutionProvider") or the
+// short form ("qnn", "xnnpack", "coreml", "nnapi", "cpu"), case-insensitive.
+//
+// required only covers provider availability, provider initialization and
+// rejection of provider options. It does not promise that the provider executes
+// every node: ONNX Runtime may still place unsupported nodes on CPU.
+struct EpPreference {
+  std::string name;
+  bool required = false;
+  std::vector<ProviderOption> options;
+};
+
+struct ProviderInfo {
+  // Canonical ONNX Runtime provider name, e.g. "CPUExecutionProvider".
+  std::string name;
+  std::string vendor;
+  std::string device;
+  // Available on this device right now, not merely compiled into the runtime.
+  bool available = false;
+  // Human-readable cause when available is false.
+  std::string reason;
+};
+
+// Probes the runtime and the device. XNNPACK needs the provider compiled into
+// the runtime and nothing else; QNN needs the runtime compiled in, the host
+// libraries locatable and fastrpc present; NNAPI needs the provider compiled in
+// and libneuralnetworks.so loadable.
+NITRO_ONNX_CORE_API std::vector<ProviderInfo> listProviders();
+
+}  // namespace nitro_onnx::core

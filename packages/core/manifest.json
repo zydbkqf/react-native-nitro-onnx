@@ -1,0 +1,23 @@
+{
+  "package": "@react-native-nitro-onnx/core",
+  "onnxruntime": "1.28.2",
+  "contents": "C++ core layer (environment, session, tensor, metadata, execution provider registry). No JavaScript and no Nitro objects; consumed by the vision and text code packages.",
+  "platforms": {
+    "ios": [
+      "arm64",
+      "ios-arm64_x86_64-simulator"
+    ],
+    "android": [
+      "arm64-v8a",
+      "armeabi-v7a",
+      "x86",
+      "x86_64"
+    ]
+  },
+  "minIosVersion": "15.0",
+  "minSdkVersion": 24,
+  "build": {
+    "source": "packages/core/CMakeLists.txt (iOS pod target / Android static target)",
+    "cxxStandard": "c++20"
+  }
+}

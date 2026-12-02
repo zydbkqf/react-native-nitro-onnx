@@ -15,6 +15,7 @@ because the JS, the C++ and the `.so` files have to match.
 
 | Package | Contents | Platforms |
 | --- | --- | --- |
+| [`@react-native-nitro-onnx/core`](packages/core/README.md) | C++ runtime layer — environment, session, tensor, metadata, EP selection; no JS, linked by vision/text | iOS, Android |
 | [`@react-native-nitro-onnx/speech`](packages/speech/README.md) | sherpa-onnx engines — TypeScript specs, C++ glue, Kotlin/Swift wiring, iOS sherpa binary | iOS, Android |
 | [`@react-native-nitro-onnx/speech-android`](packages/speech-android/README.md) | prebuilt `libsherpa-onnx-{c,cxx}-api.so`, 4 ABIs (CPU, NNAPI on arm64-v8a) | Android |
 | [`@react-native-nitro-onnx/speech-android-qnn`](packages/speech-android-qnn/README.md) | the same sherpa `.so` files, arm64-v8a, QNN build | Android |

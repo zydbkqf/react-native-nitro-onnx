@@ -1,0 +1,41 @@
+#pragma once
+
+#include <optional>
+#include <stdexcept>
+#include <string>
+
+#include "nitro_onnx/core/export.hpp"
+
+namespace nitro_onnx::core {
+
+// Every failure leaves the core as this type. Callers never see OrtStatus.
+class NITRO_ONNX_CORE_API Error : public std::runtime_error {
+public:
+  enum class Code {
+    InvalidArgument,
+    UnsupportedType,
+    ProviderUnavailable,
+    ProviderInitializationFailed,
+    ModelLoadFailed,
+    SessionCreationFailed,
+    InferenceFailed,
+    InternalError,
+  };
+
+  Error(Code code, const std::string& message,
+        std::optional<std::string> provider = std::nullopt,
+        int ortErrorCode = 0);
+
+  Code code() const noexcept;
+  const std::optional<std::string>& provider() const noexcept;
+  int ortErrorCode() const noexcept;
+
+private:
+  Code code_;
+  std::optional<std::string> provider_;
+  int ortErrorCode_;
+};
+
+const char* toString(Error::Code code) noexcept;
+
+}  // namespace nitro_onnx::core

@@ -1,0 +1,42 @@
+require "json"
+
+package = JSON.parse(File.read(File.join(__dir__, "package.json")))
+
+Pod::Spec.new do |s|
+  s.name         = "RNNitroOnnxCore"
+  s.version      = package["version"]
+  s.summary      = package["description"]
+  s.license      = package["license"]
+  s.authors      = package["author"] || { "Denis Cheung" => "zydbkqf@gmail.com" }
+  s.homepage     = package["homepage"]
+  s.source       = { :git => package["homepage"], :tag => "v#{s.version}" }
+  s.platforms    = { :ios => "15.0" }
+  s.static_framework = true
+
+  # This pod is its own target on purpose. If every consumer compiled the
+  # sources into its own static library, the app would link two copies of
+  # core::Session and the ONNX Runtime environment singleton would be duplicated.
+  s.source_files = [
+    "include/nitro_onnx/core/*.hpp",
+    "cpp/*.{hpp,cpp}",
+    "cpp/internal/*.hpp"
+  ]
+  s.public_header_files = "include/nitro_onnx/core/*.hpp"
+  s.header_mappings_dir = "include"
+
+  s.requires_arc = true
+
+  # ONNX Runtime is linked through its binary pod; CoreML and Accelerate are the
+  # frameworks its Apple slices resolve against.
+  s.frameworks = "Accelerate", "CoreML"
+  s.libraries = "c++"
+
+  s.dependency "RNNitroOnnxRuntimeIos"
+
+  s.pod_target_xcconfig = {
+    "HEADER_SEARCH_PATHS" => '"$(inherited) $(PODS_TARGET_SRCROOT)/include" "$(PODS_TARGET_SRCROOT)/cpp" "$(PODS_TARGET_SRCROOT)/thirdparty/onnxruntime/include"',
+    "CLANG_CXX_LANGUAGE_STANDARD" => "c++20",
+    "CLANG_CXX_LIBRARY" => "libc++",
+    "GCC_PREPROCESSOR_DEFINITIONS" => "$(inherited) NITRO_ONNX_CORE_BUILD=1"
+  }
+end
