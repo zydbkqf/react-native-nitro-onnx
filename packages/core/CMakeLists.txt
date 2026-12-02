@@ -13,6 +13,7 @@ add_library(nitro_onnx_core STATIC
   cpp/EpRegistry.cpp
   cpp/Error.cpp
   cpp/Metadata.cpp
+  cpp/Parallel.cpp
   cpp/Session.cpp
   cpp/Tensor.cpp
 )
