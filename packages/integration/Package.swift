@@ -18,7 +18,10 @@ let package = Package(
     // The two halves this package exists to compose. Path dependencies because
     // the packages are published side by side under node_modules/@react-native-nitro-onnx/.
     .package(path: "../session"),
-    .package(path: "../vision")
+    .package(path: "../vision"),
+    // integration itself includes core/tensor_view.hpp and the native result
+    // types, which live in the ORT-free half.
+    .package(path: "../core-common")
   ],
   targets: [
     // Swift Package Manager cannot mix Swift and C++ in one target, so the C++/ObjC++
@@ -29,7 +32,8 @@ let package = Package(
       dependencies: [
         .product(name: "NitroModules", package: "react-native-nitro-modules"),
         .product(name: "NitroOnnxSession", package: "session"),
-        .product(name: "NitroOnnxVision", package: "vision")
+        .product(name: "NitroOnnxVision", package: "vision"),
+        .product(name: "NitroOnnxCoreCommon", package: "core-common")
       ],
       path: ".",
       // `cpp/tests` carries its own main(), `node_modules` and `lib-test` are

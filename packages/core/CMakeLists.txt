@@ -6,46 +6,14 @@ option(NITRO_ONNX_CORE_BUILD_TESTS "Build the standalone core tests" OFF)
 set(NITRO_ONNX_ORT_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/onnxruntime/include"
     CACHE PATH "ONNX Runtime C API headers")
 
-# Common is the ORT-free half of core: dtype definitions, parallel utilities and
-# the package-to-package tensor description. Vision links this instead of the
-# full core, so an image build never drags ONNX Runtime headers or libraries
-# along, and Vision can be compiled and tested as a standalone tree.
-#
-# elementSize() moved to DtypeNames.cpp so TensorView::validate can compute byte
-# counts without ONNX Runtime; Dtype.cpp keeps only the ORT type mapping.
-add_library(nitro_onnx_core_common STATIC
-  cpp/DtypeNames.cpp
-  cpp/NativeVersion.cpp
-  cpp/Parallel.cpp
-  cpp/TensorView.cpp
-)
-
-target_include_directories(nitro_onnx_core_common
-  PUBLIC
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    $<INSTALL_INTERFACE:include>
-)
-
-target_compile_features(nitro_onnx_core_common PUBLIC cxx_std_20)
-
-# The native API version is the npm version, read here instead of typed into a
-# header so a release cannot ship one without the other.
-include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/native_version.cmake")
-
-target_compile_definitions(nitro_onnx_core_common
-  PRIVATE
-    NITRO_ONNX_CORE_BUILD=1
-    NITRO_ONNX_NATIVE_API_VERSION="${NITRO_ONNX_NATIVE_API_VERSION}"
-)
-
-set_target_properties(nitro_onnx_core_common PROPERTIES
-  CXX_VISIBILITY_PRESET hidden
-  VISIBILITY_INLINES_HIDDEN YES
-  POSITION_INDEPENDENT_CODE YES
-)
-
-if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-  target_compile_options(nitro_onnx_core_common PRIVATE -Wall -Wextra)
+# The ORT-free half lives in its own package (packages/core-common): dtype
+# definitions, the error type, parallel utilities and the package-to-package
+# tensor description. Vision links that instead of the full core, so an image
+# build never sees ONNX Runtime. This project needs it either way, and builds it
+# from the sibling directory when the parent has not already added it.
+if(NOT TARGET nitro_onnx_core_common)
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../core-common"
+                   "${CMAKE_CURRENT_BINARY_DIR}/core-common")
 endif()
 
 add_library(nitro_onnx_core STATIC
@@ -53,7 +21,6 @@ add_library(nitro_onnx_core STATIC
   cpp/Dtype.cpp
   cpp/Environment.cpp
   cpp/EpRegistry.cpp
-  cpp/Error.cpp
   cpp/Metadata.cpp
   cpp/Session.cpp
   cpp/Tensor.cpp
@@ -136,19 +103,4 @@ if(NITRO_ONNX_CORE_BUILD_TESTS)
 
   enable_testing()
   add_test(NAME nitro_onnx_core_tests COMMAND nitro_onnx_core_tests)
-endif()
-
-# ORT-free tests for the package-to-package contract (TensorView, NativeResult,
-# version). They link core_common only, so they run on a machine that has no
-# ONNX Runtime, which is exactly where most contract work happens.
-option(NITRO_ONNX_CORE_BUILD_CONTRACT_TESTS
-       "Build the ORT-free native contract tests" OFF)
-if(NITRO_ONNX_CORE_BUILD_CONTRACT_TESTS)
-  add_executable(nitro_onnx_contract_tests cpp/tests/test_native_contract.cpp)
-  target_link_libraries(nitro_onnx_contract_tests PRIVATE nitro_onnx_core_common)
-  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(nitro_onnx_contract_tests PRIVATE -Wall -Wextra)
-  endif()
-  enable_testing()
-  add_test(NAME nitro_onnx_contract_tests COMMAND nitro_onnx_contract_tests)
 endif()

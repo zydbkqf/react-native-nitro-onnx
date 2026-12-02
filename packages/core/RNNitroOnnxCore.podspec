@@ -16,6 +16,9 @@ Pod::Spec.new do |s|
   # This pod is its own target on purpose. If every consumer compiled the
   # sources into its own static library, the app would link two copies of
   # core::Session and the ONNX Runtime environment singleton would be duplicated.
+  # Only the part that touches ONNX Runtime: the ORT-free half (dtype, errors,
+  # parallel helpers, tensor views) is the RNNitroOnnxCoreCommon pod, so vision
+  # can depend on it without pulling the runtime along.
   s.source_files = [
     "include/nitro_onnx/core/*.hpp",
     "cpp/*.{hpp,cpp}",
@@ -31,6 +34,7 @@ Pod::Spec.new do |s|
   s.frameworks = "Accelerate", "CoreML"
   s.libraries = "c++"
 
+  s.dependency "RNNitroOnnxCoreCommon"
   s.dependency "RNNitroOnnxRuntimeIos"
 
   s.pod_target_xcconfig = {

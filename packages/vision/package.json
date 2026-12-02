@@ -13,6 +13,9 @@
     "url": "git+https://github.com/zydbkqf/react-native-nitro-onnx.git",
     "directory": "packages/vision"
   },
+  "dependencies": {
+    "@react-native-nitro-onnx/core-common": "0.3.15"
+  },
   "publishConfig": {
     "access": "public"
   },

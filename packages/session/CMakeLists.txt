@@ -86,7 +86,7 @@ target_include_directories(NitroOnnxSession
   PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
   PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../core/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../core-common/include"
 )
 target_link_libraries(NitroOnnxSession PUBLIC nitro_onnx_core)
 target_compile_features(NitroOnnxSession PUBLIC cxx_std_20)

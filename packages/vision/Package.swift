@@ -15,10 +15,11 @@ let package = Package(
   ],
   dependencies: [
     .package(url: "https://github.com/mrousavy/react-native-nitro-modules.git", from: "0.35.8"),
-    // core::Session and the ORT environment singleton. Resolved as a path
-    // dependency because both packages are published side by side under
-    // node_modules/@react-native-nitro-onnx/, the same layout CocoaPods uses.
-    .package(path: "../core")
+    // Only the ORT-free half of core: dtype, parallelFor and the tensor view
+    // type. Resolved as a path dependency because both packages are published
+    // side by side under node_modules/@react-native-nitro-onnx/, the same layout
+    // CocoaPods uses.
+    .package(path: "../core-common")
   ],
   targets: [
     // Swift Package Manager cannot mix Swift and C++ in one target, so the C++/ObjC++
@@ -28,7 +29,7 @@ let package = Package(
       name: "NitroOnnxVisionCxx",
       dependencies: [
         .product(name: "NitroModules", package: "react-native-nitro-modules"),
-        .product(name: "NitroOnnxCore", package: "core")
+        .product(name: "NitroOnnxCoreCommon", package: "core-common")
       ],
       path: ".",
       // `cpp/tests` and `cpp/bench` carry their own main() and test-only shims,

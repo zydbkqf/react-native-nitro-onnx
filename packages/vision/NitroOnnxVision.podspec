@@ -59,7 +59,10 @@ Pod::Spec.new do |s|
   s.requires_arc = true
   s.libraries = "c++"
 
-  s.dependency "RNNitroOnnxCore"
+  # Only the ORT-free half: vision does not link ONNX Runtime, and depending on
+  # the full core would drag the runtime, CoreML and Accelerate into an app that
+  # only preprocesses images.
+  s.dependency "RNNitroOnnxCoreCommon"
 
   s.pod_target_xcconfig = {
     "CLANG_CXX_LANGUAGE_STANDARD" => "c++20",

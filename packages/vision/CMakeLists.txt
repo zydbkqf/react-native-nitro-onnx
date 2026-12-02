@@ -87,43 +87,21 @@ if(NITRO_ONNX_VISION_BUILD_CODECS)
   list(APPEND VISION_SOURCES cpp/Decoder.cpp)
 endif()
 
-# Vision uses only core's ORT-free half (dtype + parallelFor). Linking
-# nitro_onnx_core_common keeps ONNX Runtime out of an image-only build; if the
-# host project has not exposed that target yet, fall back to the previous
-# arrangements rather than failing to configure.
-# When no core target is visible (a standalone image build), vision compiles
-# core's ORT-free sources itself. Keep the list in sync with core's common
-# target: these are exactly the translation units that never touch ONNX Runtime.
-set(NITRO_ONNX_CORE_COMMON_SOURCES
-  ../core/cpp/DtypeNames.cpp
-  ../core/cpp/NativeVersion.cpp
-  ../core/cpp/Parallel.cpp
-  ../core/cpp/TensorView.cpp)
-list(APPEND VISION_SOURCES ${NITRO_ONNX_CORE_COMMON_SOURCES})
-if(TARGET nitro_onnx_core_common OR TARGET nitro_onnx_core)
-  list(REMOVE_ITEM VISION_SOURCES ${NITRO_ONNX_CORE_COMMON_SOURCES})
+# Vision owns pixels; it needs core's ORT-free half only — dtype, parallelFor and
+# the package-to-package tensor description. That half is its own package now, so
+# a standalone image build simply builds it, and nothing here can reach ONNX
+# Runtime through a target or an include path.
+if(NOT TARGET nitro_onnx_core_common)
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../core-common"
+                   "${CMAKE_CURRENT_BINARY_DIR}/core-common")
 endif()
 
 add_library(nitro_onnx_vision STATIC ${VISION_SOURCES})
 
-if(TARGET nitro_onnx_core_common)
-  # PUBLIC: preprocess.hpp and tensor_buffer.hpp include core/dtype.hpp, so the
-  # core include directory is part of vision's interface, not an implementation
-  # detail. nitro_onnx_core_common is ORT-free, which is the whole point.
-  target_link_libraries(nitro_onnx_vision PUBLIC nitro_onnx_core_common)
-elseif(TARGET nitro_onnx_core)
-  target_link_libraries(nitro_onnx_vision PUBLIC nitro_onnx_core)
-else()
-  target_include_directories(nitro_onnx_vision PUBLIC
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../core/include>)
-  # Core's version symbol has no CMake target here, so its macro comes from the
-  # same package.json read that core's own build uses.
-  include("${CMAKE_CURRENT_SOURCE_DIR}/../core/cmake/native_version.cmake")
-  target_compile_definitions(nitro_onnx_vision PRIVATE
-    NITRO_ONNX_CORE_BUILD=1
-    NITRO_ONNX_NATIVE_API_VERSION="${NITRO_ONNX_NATIVE_API_VERSION}"
-  )
-endif()
+# PUBLIC: preprocess.hpp and tensor_buffer.hpp include core/dtype.hpp, so the
+# core include directory is part of vision's interface, not an implementation
+# detail. nitro_onnx_core_common is ORT-free, which is the whole point.
+target_link_libraries(nitro_onnx_vision PUBLIC nitro_onnx_core_common)
 
 if(NITRO_ONNX_VISION_BUILD_CODECS)
   target_compile_definitions(nitro_onnx_vision PRIVATE NITRO_ONNX_VISION_HAVE_JPEG=1
@@ -206,7 +184,7 @@ if(NITRO_ONNX_VISION_BUILD_TESTS)
   target_include_directories(nitro_onnx_vision_reference PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${CMAKE_CURRENT_SOURCE_DIR}/cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/../core/include)
+    ${CMAKE_CURRENT_SOURCE_DIR}/../core-common/include)
   if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(nitro_onnx_vision_reference PRIVATE
       -ffp-contract=off -fno-fast-math -Wall -Wextra)
@@ -299,7 +277,7 @@ target_include_directories(NitroOnnxVision
   PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
   PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../core/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../core-common/include"
 )
 target_link_libraries(NitroOnnxVision PUBLIC nitro_onnx_vision)
 target_compile_features(NitroOnnxVision PUBLIC cxx_std_20)
