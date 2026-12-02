@@ -29,8 +29,11 @@
 # NNAPI is deprecated from Android 15 on, but the vendor HAL is still
 # supported and it remains the only accelerator path on MediaTek phones.
 #
-# Each variant gets libsherpa-onnx-c-api.so, libsherpa-onnx-cxx-api.so and
-# libonnxruntime.so, all compiled from the same sources.
+# Each audio variant gets only libsherpa-onnx-c-api.so and
+# libsherpa-onnx-cxx-api.so. libonnxruntime.so belongs to the runtime-android*
+# packages: sherpa's own install tree also contains a copy (cmake copies the
+# imported library), and shipping it here would duplicate ~22 MB per ABI and
+# collide with runtime-android* under a host-module build.
 #
 # Sources are cloned into build/ (gitignored). The sherpa-onnx build tree is
 # recreated for every ABI/variant, so each run re-fetches its dependencies.
@@ -335,19 +338,30 @@ build_sherpa() {
   patch_kaldi_deps "$tree"
 }
 
+# Only the sherpa pair is staged into the audio packages. `$src` is sherpa's
+# install/lib, which also holds libonnxruntime.so because cmake copies the
+# imported library there - that copy is deliberately dropped, ONNX Runtime is
+# published by runtime-android / runtime-android-qnn. An already polluted dest
+# still ships, so make sure this build states "2 files".
 install_variant() {
   local src="$1" dest="$2"
   log "installing -> ${dest#"$ROOT"/}"
   mkdir -p "$dest"
-  if [ -f "$src/libonnxruntime.so" ]; then
-    cp "$src/libsherpa-onnx-c-api.so" "$src/libsherpa-onnx-cxx-api.so" \
-       "$src/libonnxruntime.so" "$dest/"
-  else
-    cp "$src/libsherpa-onnx-c-api.so" "$src/libsherpa-onnx-cxx-api.so" "$dest/"
-    echo "    note: no libonnxruntime.so in $src; leaving the packaged copy alone"
-  fi
+  cp "$src/libsherpa-onnx-c-api.so" "$src/libsherpa-onnx-cxx-api.so" "$dest/"
+  rm -f "$dest/libonnxruntime.so"
   # 1.13.x shipped a JNI shim that is no longer needed.
   rm -f "$dest/libsherpa-onnx-jni.so"
+  log "  staged $(ls "$dest" | wc -l | tr -d ' ') file(s)"
+}
+
+# Only used when REUSE_ORT=0 (ORT rebuilt from source): the freshly built
+# libonnxruntime.so is what runtime-android* publishes, so it is staged there.
+install_ort() {
+  local src="$1" dest="$2"
+  [ -f "$src" ] || { echo "missing built ONNX Runtime at $src" >&2; exit 1; }
+  log "installing $src -> ${dest#"$ROOT"/}"
+  mkdir -p "$dest"
+  cp "$src" "$dest/libonnxruntime.so"
 }
 
 main() {
@@ -380,6 +394,8 @@ main() {
       else
         build_ort "$abi" "$tag" "$api"
         ort_lib_dir="$ORT_SRC/build/$tag/Release"
+        install_ort "$ort_lib_dir/libonnxruntime.so" \
+          "$ROOT/packages/runtime-android/android/src/main/jniLibs/$abi"
       fi
       build_sherpa "$abi" "$tag" "$ort_lib_dir" "" "android-$api"
       install_variant "$SHERPA_SRC/$(sherpa_builddir_for "$abi")/install/lib" \
@@ -402,6 +418,8 @@ main() {
       build_ort arm64-v8a qnn "$PLAIN_API" \
         --use_qnn static_lib --qnn_home "$QNN_ROOT" --skip_submodule_sync --use_xnnpack
       ort_lib_dir="$ORT_SRC/build/qnn/Release"
+      install_ort "$ort_lib_dir/libonnxruntime.so" \
+        "$ROOT/packages/runtime-android-qnn/android/src/main/jniLibs/arm64-v8a"
     fi
     build_sherpa arm64-v8a qnn "$ort_lib_dir" "$QNN_ROOT"
     install_variant "$SHERPA_SRC/build-android-arm64-v8a/install/lib" \
