@@ -403,12 +403,38 @@ void applyFused(const ImageView& src, const FusedSpec& spec, TensorBuffer& dst) 
         samples[1] = rgb[1];
         samples[2] = rgb[2];
         samples[3] = 255.0f;
+      } else if (nearestSampling) {
+        // One address per pixel, then one byte per channel: the per-sample
+        // stride arithmetic was four multiplies per channel before.
+        const std::uint8_t* sample =
+            packedPlane.data + static_cast<std::size_t>(lumaNearestY) * packedPlane.rowStride +
+            static_cast<std::size_t>(lumaNearestX[column]) * packedPlane.pixelStride;
+        for (std::int32_t c = 0; c < channels; ++c) {
+          samples[c] = static_cast<float>(sample[spec.channelMap[c]]);
+        }
       } else {
+        // Same as gathering through readSample(), but the four tap addresses
+        // are resolved once instead of once per channel. Expression order is
+        // unchanged, so the result stays bit-identical to the oracle path.
+        const std::size_t row0 = static_cast<std::size_t>(lumaTapsY.i0) * packedPlane.rowStride;
+        const std::size_t row1 = static_cast<std::size_t>(lumaTapsY.i1) * packedPlane.rowStride;
+        const std::size_t column0 =
+            static_cast<std::size_t>(lumaTapsX[column].i0) * packedPlane.pixelStride;
+        const std::size_t column1 =
+            static_cast<std::size_t>(lumaTapsX[column].i1) * packedPlane.pixelStride;
+        const std::uint8_t* const p00 = packedPlane.data + row0 + column0;
+        const std::uint8_t* const p10 = packedPlane.data + row0 + column1;
+        const std::uint8_t* const p01 = packedPlane.data + row1 + column0;
+        const std::uint8_t* const p11 = packedPlane.data + row1 + column1;
+        const float fractionX = lumaTapsX[column].fraction;
+        const float fractionY = lumaTapsY.fraction;
         for (std::int32_t c = 0; c < channels; ++c) {
           const std::int32_t component = spec.channelMap[c];
-          samples[c] = nearestSampling
-                           ? readSample(packedPlane, lumaNearestX[column], lumaNearestY, component)
-                           : gather(packedPlane, component, lumaTapsX[column], lumaTapsY);
+          const float top = static_cast<float>(p00[component]) * (1.0f - fractionX) +
+                            static_cast<float>(p10[component]) * fractionX;
+          const float bottom = static_cast<float>(p01[component]) * (1.0f - fractionX) +
+                               static_cast<float>(p11[component]) * fractionX;
+          samples[c] = top * (1.0f - fractionY) + bottom * fractionY;
         }
       }
 
