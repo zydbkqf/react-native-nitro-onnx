@@ -274,44 +274,52 @@ endif()
 
 # ------------------------------------------------------------------------------
 # Nitro binding
+#
+# Named after nitro.json's androidCxxLibName so nitrogen's autolinking file can
+# add its generated sources to this same target inside an app. The four objects
+# are always part of it; the generated spec sources are added here only for a
+# standalone build, because in an app the autolinking file supplies them.
 # ------------------------------------------------------------------------------
-if(NITRO_ONNX_VISION_HAS_BINDINGS)
-  include_directories(
-    "${NITRO_MODULES_STAGING}"
-    "${NITRO_NITRO_MODULES_CPP_DIR}"
-    "${NITRO_JSI_INCLUDE_DIR}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/nitrogen/generated/shared/c++"
-  )
+add_library(NitroOnnxVision STATIC
+  cpp/ImageObject.cpp
+  cpp/PipelineObject.cpp
+  cpp/CodecObject.cpp
+  cpp/NitroOnnxVision.cpp
+)
+target_include_directories(NitroOnnxVision
+  PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
+  PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../core/include"
+)
+target_link_libraries(NitroOnnxVision PUBLIC nitro_onnx_vision)
+target_compile_features(NitroOnnxVision PUBLIC cxx_std_20)
+target_compile_definitions(NitroOnnxVision PRIVATE NITRO_ONNX_VISION_VERSION="0.3.15")
+set_target_properties(NitroOnnxVision PROPERTIES
+  CXX_VISIBILITY_PRESET hidden
+  VISIBILITY_INLINES_HIDDEN YES
+  POSITION_INDEPENDENT_CODE YES
+)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(NitroOnnxVision PRIVATE -Wall -Wextra)
+endif()
 
-  set(VISION_BINDING_SOURCES
+if(NITRO_ONNX_VISION_HAS_BINDINGS)
+  target_sources(NitroOnnxVision PRIVATE
     nitrogen/generated/shared/c++/HybridImageSpec.cpp
     nitrogen/generated/shared/c++/HybridImagePipelineSpec.cpp
     nitrogen/generated/shared/c++/HybridImageCodecSpec.cpp
     nitrogen/generated/shared/c++/HybridOnnxVisionSpec.cpp
-    cpp/ImageObject.cpp
-    cpp/PipelineObject.cpp
-    cpp/CodecObject.cpp
-    cpp/NitroOnnxVision.cpp
   )
-
-  add_library(NitroOnnxVision STATIC ${VISION_BINDING_SOURCES})
-  target_include_directories(NitroOnnxVision
-    PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    PRIVATE
-      "${CMAKE_CURRENT_SOURCE_DIR}/cpp"
-      "${CMAKE_CURRENT_SOURCE_DIR}/../core/include"
+  # Headers are included as <NitroModules/...>, which is how pods and Gradle
+  # present them; the staging directory above supplies that one level for a
+  # checkout.
+  target_include_directories(NitroOnnxVision PRIVATE
+    "${NITRO_MODULES_STAGING}"
+    "${NITRO_NITRO_MODULES_CPP_DIR}"
+    "${NITRO_JSI_INCLUDE_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/nitrogen/generated/shared/c++"
   )
-  target_link_libraries(NitroOnnxVision PUBLIC nitro_onnx_vision)
-  target_compile_features(NitroOnnxVision PUBLIC cxx_std_20)
-  target_compile_definitions(NitroOnnxVision PRIVATE NITRO_ONNX_VISION_VERSION="0.3.15")
-  set_target_properties(NitroOnnxVision PROPERTIES
-    CXX_VISIBILITY_PRESET hidden
-    VISIBILITY_INLINES_HIDDEN YES
-    POSITION_INDEPENDENT_CODE YES
-  )
-  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(NitroOnnxVision PRIVATE -Wall -Wextra)
-  endif()
 
   if(NITRO_ONNX_VISION_BUILD_TESTS)
     # Conversions and the synthetic view need no HybridObject, so this one runs
