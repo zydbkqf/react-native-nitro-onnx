@@ -1,5 +1,7 @@
 #include "nitro_onnx/vision/tensor_buffer.hpp"
 
+#include "internal/allocation_probe.hpp"
+
 #include <new>
 
 #include "nitro_onnx/vision/error.hpp"
@@ -39,6 +41,7 @@ struct AlignedDeleter {
 }  // namespace
 
 TensorBuffer TensorBuffer::alloc(const std::vector<std::int64_t>& shape, core::DType dtype) {
+  internal::noteTensorAllocation();
   const std::size_t elementSize = elementBytes(dtype);
   if (elementSize == 0) {
     throw Error(Error::Code::UnsupportedOperation, "tensor: unsupported element type");

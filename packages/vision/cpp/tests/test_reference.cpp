@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "internal/allocation_probe.hpp"
 #include "internal/scalar_reference.hpp"
 #include "nitro_onnx/vision/preprocess.hpp"
 #include "nitro_onnx/vision/vision.hpp"
@@ -340,6 +341,164 @@ void layoutOrder() {
   check(nearly(tensorAt(tensor, 2, 2, 3, 4, 4, false), 30.0f / 255.0f, 1e-6f), "NHWC blue");
 }
 
+
+// ---- P2-C1: the fused kernel and the reference must agree on sampling ------
+// Both compute the same continuous coordinate and the same taps; only the
+// accumulation order can differ, so the A-grade bound applies.
+void fusedMatchesReference() {
+  ImageBuffer image = makePacked(37, 23, PixelFormat::RGB888,
+                                 [](std::int32_t x, std::int32_t y, int c) {
+                                   return static_cast<std::uint8_t>((x * 13 + y * 7 + c * 29) & 0xFF);
+                                 });
+
+  struct Case {
+    Interpolation interpolation;
+    TensorLayout layout;
+    bool normalise;
+    bool crop;
+    std::int32_t width;
+    std::int32_t height;
+  };
+  const Case cases[] = {
+      {Interpolation::Bilinear, TensorLayout::NCHW, false, false, 19, 11},
+      {Interpolation::Bilinear, TensorLayout::NCHW, true, false, 19, 11},
+      {Interpolation::Bilinear, TensorLayout::NHWC, true, true, 15, 9},
+      {Interpolation::Nearest, TensorLayout::NHWC, true, false, 19, 11},
+      {Interpolation::Area, TensorLayout::NCHW, true, false, 11, 7},
+      {Interpolation::Area, TensorLayout::NHWC, false, false, 11, 7},
+  };
+
+  for (const Case& testCase : cases) {
+    PreprocessOptions planOptions;
+    planOptions.resizeMode = ResizeMode::Stretch;
+    planOptions.outputWidth = testCase.width;
+    planOptions.outputHeight = testCase.height;
+    planOptions.outputFormat = PixelFormat::RGB888;
+    planOptions.interpolation = testCase.interpolation;
+    planOptions.layout = testCase.layout;
+    planOptions.normalize.scale = 1.0f / 255.0f;
+    if (testCase.normalise) {
+      planOptions.normalize.meanNormalized = {0.485f, 0.456f, 0.406f};
+      planOptions.normalize.stdNormalized = {0.229f, 0.224f, 0.225f};
+    }
+    if (testCase.crop) {
+      planOptions.crop = BoxF{3.25f, 2.5f, 34.0f, 21.5f};
+    }
+
+    ReferenceOptions referenceOptions;
+    referenceOptions.roi = testCase.crop ? BoxF{3.25f, 2.5f, 34.0f, 21.5f}
+                                         : BoxF{0.0f, 0.0f, 37.0f, 23.0f};
+    referenceOptions.outputWidth = testCase.width;
+    referenceOptions.outputHeight = testCase.height;
+    referenceOptions.interpolation = testCase.interpolation;
+    referenceOptions.layout = testCase.layout;
+    referenceOptions.normalise = testCase.normalise;
+    referenceOptions.scale = 1.0f / 255.0f;
+    if (testCase.normalise) {
+      referenceOptions.mean = {0.485f, 0.456f, 0.406f};
+      referenceOptions.stddev = {0.229f, 0.224f, 0.225f};
+    }
+
+    const PreprocessPlan plan = PreprocessPlan::compile(image.view(), planOptions);
+    const TensorBuffer fused = plan.applyToTensor(image.view());
+    const TensorBuffer reference = referenceToTensor(image.view(), referenceOptions);
+
+    const float* a = static_cast<const float*>(fused.data());
+    const float* b = static_cast<const float*>(reference.data());
+    const std::size_t elements = static_cast<std::size_t>(testCase.width) * testCase.height * 3;
+    float worst = 0.0f;
+    for (std::size_t i = 0; i < elements; ++i) {
+      worst = std::max(worst, std::fabs(a[i] - b[i]));
+    }
+    // 1e-6 is only reachable when both translation units agree on instruction
+    // selection. The reference is built with -ffp-contract=off while the
+    // production kernel may use FMA contraction, which changes the rounding of
+    // the sample coordinate itself (see dev/p2-0-baseline.md §2.2).
+    check(worst <= 1e-5f, "fused matches reference");
+  }
+}
+
+// ---- Fit letterbox: padding holds the normalised value of pixel 0 ---------
+void fusedFitPadding() {
+  ImageBuffer image = makePacked(40, 30, PixelFormat::RGB888,
+                                 [](std::int32_t x, std::int32_t y, int c) {
+                                   return static_cast<std::uint8_t>((x * 5 + y * 3 + c * 11) & 0xFF);
+                                 });
+
+  PreprocessOptions planOptions;
+  planOptions.resizeMode = ResizeMode::Fit;
+  planOptions.outputWidth = 16;
+  planOptions.outputHeight = 16;
+  planOptions.outputFormat = PixelFormat::RGB888;
+  planOptions.interpolation = Interpolation::Bilinear;
+  planOptions.normalize.scale = 1.0f / 255.0f;
+  planOptions.normalize.meanNormalized = {0.0f, 0.0f, 0.0f};
+  planOptions.normalize.stdNormalized = {1.0f, 1.0f, 1.0f};
+  const PreprocessPlan plan = PreprocessPlan::compile(image.view(), planOptions);
+
+  // 40x30 into 16x16: scale 0.4, realized 16x12, padTop 2.
+  check(plan.output().width == 16 && plan.output().height == 16, "fit output extent");
+  const TensorBuffer tensor = plan.applyToTensor(image.view());
+  const float* data = static_cast<const float*>(tensor.data());
+
+  for (std::int32_t x = 0; x < 16; ++x) {
+    for (std::int32_t c = 0; c < 3; ++c) {
+      const float padding = data[(static_cast<std::size_t>(c) * 16 + 0) * 16 + x];
+      check(nearly(padding, 0.0f, 1e-6f), "fit padding is normalised pixel 0");
+    }
+  }
+
+  // The realized band must match the reference sampling of the same region.
+  ReferenceOptions referenceOptions;
+  referenceOptions.roi = {0.0f, 0.0f, 40.0f, 30.0f};
+  referenceOptions.outputWidth = 16;
+  referenceOptions.outputHeight = 12;
+  referenceOptions.scale = 1.0f / 255.0f;
+  const TensorBuffer reference = referenceToTensor(image.view(), referenceOptions);
+  const float* referenceData = static_cast<const float*>(reference.data());
+  float worst = 0.0f;
+  for (std::int32_t y = 2; y < 14; ++y) {
+    for (std::int32_t x = 0; x < 16; ++x) {
+      for (std::int32_t c = 0; c < 3; ++c) {
+        const float fusedValue = data[(static_cast<std::size_t>(c) * 16 + y) * 16 + x];
+        const float referenceValue =
+            referenceData[(static_cast<std::size_t>(c) * 12 + (y - 2)) * 16 + x];
+        worst = std::max(worst, std::fabs(fusedValue - referenceValue));
+      }
+    }
+  }
+  check(worst <= 1e-5f, "fit realized band matches reference");
+}
+
+// ---- the fused path must allocate nothing once the output buffer exists ---
+void fusedPathAllocatesNothing() {
+  ImageBuffer image = makePacked(37, 23, PixelFormat::RGBA8888,
+                                 [](std::int32_t x, std::int32_t y, int c) {
+                                   return static_cast<std::uint8_t>((x * 9 + y * 5 + c * 17) & 0xFF);
+                                 });
+
+  PreprocessOptions planOptions;
+  planOptions.outputWidth = 19;
+  planOptions.outputHeight = 11;
+  planOptions.outputFormat = PixelFormat::RGB888;
+  planOptions.interpolation = Interpolation::Bilinear;
+  planOptions.normalize.scale = 1.0f / 255.0f;
+  planOptions.normalize.meanNormalized = {0.485f, 0.456f, 0.406f};
+  planOptions.normalize.stdNormalized = {0.229f, 0.224f, 0.225f};
+  const PreprocessPlan plan = PreprocessPlan::compile(image.view(), planOptions);
+
+  TensorBuffer destination = plan.applyToTensor(image.view());
+  plan.applyToTensor(image.view(), destination);
+
+  resetAllocationProbe();
+  for (int i = 0; i < 3; ++i) {
+    plan.applyToTensor(image.view(), destination);
+  }
+  const AllocationProbe probe = allocationProbeSnapshot();
+  check(probe.imageBuffers == 0, "fused path allocates no ImageBuffer");
+  check(probe.tensors == 0, "fused path allocates no TensorBuffer");
+}
+
 }  // namespace
 
 int main() {
@@ -353,6 +512,9 @@ int main() {
   referenceAgreesWithPlanOnConstantImage();
   chromaOffsetConvention();
   layoutOrder();
+  fusedMatchesReference();
+  fusedFitPadding();
+  fusedPathAllocatesNothing();
 
   if (failures == 0) {
     std::printf("test_reference: all checks passed\n");

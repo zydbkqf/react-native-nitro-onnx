@@ -6,6 +6,7 @@
 #include <cstring>
 #include <limits>
 
+#include "internal/fused_kernel.hpp"
 #include "internal/resample.hpp"
 #include "internal/yuv.hpp"
 #include "nitro_onnx/core/parallel.hpp"
@@ -648,6 +649,46 @@ void PreprocessPlan::applyToTensor(const ImageView& src, TensorBuffer& dst) cons
   if (dst.empty() || dst.shape() != spec.shape || dst.dtype() != core::DType::Float32) {
     throw Error(Error::Code::InvalidArgument,
                 "preprocess: destination tensor shape or dtype disagrees with output()");
+  }
+
+  // Fused path (P2-C1): one traversal from source pixels to Float32, no 8-bit
+  // intermediate and no second pass. Eligible only when the pixel pipeline is a
+  // pure sample + channel map + normalise: subsampled sources, alpha conversion
+  // and luma derivation keep the two-stage path until their fused form is
+  // defined.
+  if (!impl_->subsampled && impl_->direct && !impl_->needsPremultiply &&
+      !impl_->needsUnpremultiply && !impl_->needsGray && impl_->input.channels <= 4) {
+    internal::FusedSpec fused;
+    fused.sourceFormat = impl_->sourceFormat;
+    fused.sourceChannels = impl_->input.channels;
+    fused.outputChannels = impl_->target.channels;
+    for (std::int32_t c = 0; c < fused.outputChannels; ++c) {
+      fused.channelMap[c] = impl_->channelMap[static_cast<std::size_t>(c)];
+    }
+    fused.roi = impl_->roi;
+    fused.mode = impl_->options.resizeMode;
+    fused.realizedWidth = impl_->realizedWidth;
+    fused.realizedHeight = impl_->realizedHeight;
+    fused.padLeft = impl_->padLeft;
+    fused.padTop = impl_->padTop;
+    fused.cropX0 = impl_->cropX0;
+    fused.cropY0 = impl_->cropY0;
+    fused.outputWidth = spec.width;
+    fused.outputHeight = spec.height;
+    fused.interpolation = impl_->options.interpolation;
+    fused.layout = impl_->options.layout;
+    fused.normalise = !impl_->options.normalize.meanNormalized.empty();
+    fused.scale = impl_->options.normalize.scale;
+    for (std::int32_t c = 0; c < fused.outputChannels; ++c) {
+      fused.mean[static_cast<std::size_t>(c)] =
+          fused.normalise ? impl_->options.normalize.meanNormalized[static_cast<std::size_t>(c)]
+                          : 0.0f;
+      fused.stddev[static_cast<std::size_t>(c)] =
+          fused.normalise ? impl_->options.normalize.stdNormalized[static_cast<std::size_t>(c)]
+                          : 1.0f;
+    }
+    internal::applyFused(src, fused, dst);
+    return;
   }
 
   // The 8-bit stage is materialised first: the conversion below is the only

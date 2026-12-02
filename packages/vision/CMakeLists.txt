@@ -30,6 +30,8 @@ set(VISION_SOURCES
   cpp/PixelFormat.cpp
   cpp/PreprocessPlan.cpp
   cpp/TensorBuffer.cpp
+  cpp/internal/allocation_probe.cpp
+  cpp/internal/fused_kernel.cpp
   cpp/internal/resample.cpp
   cpp/internal/yuv.cpp
 )

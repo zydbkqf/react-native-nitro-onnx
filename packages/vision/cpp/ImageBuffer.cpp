@@ -1,5 +1,7 @@
 #include "nitro_onnx/vision/image_buffer.hpp"
 
+#include "internal/allocation_probe.hpp"
+
 #include <array>
 #include <limits>
 #include <new>
@@ -48,6 +50,7 @@ ImageBuffer::ImageBuffer(std::shared_ptr<void> owner, MutableImageView view) noe
 
 ImageBuffer ImageBuffer::alloc(std::int32_t width, std::int32_t height, PixelFormat format,
                                std::size_t alignment) {
+  internal::noteImageBufferAllocation();
   const PixelFormatInfo info = describe(format);
   if (info.planeCount == 0) {
     throw Error(Error::Code::UnsupportedFormat, "ImageBuffer::alloc: unsupported pixel format");
