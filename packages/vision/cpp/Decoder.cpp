@@ -2,6 +2,7 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <string>
 
 #include "nitro_onnx/vision/error.hpp"
@@ -77,13 +78,43 @@ std::int32_t channelsOf(PixelFormat format) noexcept {
   }
 }
 
-std::uint8_t* allocPixels(std::int32_t width, std::int32_t height, PixelFormat format) {
+// Every pixel allocation goes through here: caps and overflow are checked on
+// the unsigned widths, before the product can wrap.
+std::size_t checkedPixelBytes(std::int32_t width, std::int32_t height, std::int32_t channels,
+                              const DecodeOptions& options) {
+  if (width <= 0 || height <= 0) {
+    throw Error(Error::Code::DecodeFailed, "decode: empty image");
+  }
+  if (width > options.maxWidth || height > options.maxHeight) {
+    throw Error(Error::Code::UnsupportedFormat,
+                "decode: image extent exceeds the configured maxWidth/maxHeight");
+  }
+  if (channels <= 0) {
+    throw Error(Error::Code::UnsupportedFormat, "decode: unsupported target pixel format");
+  }
+  const std::size_t rows = static_cast<std::size_t>(width);
+  if (rows > std::numeric_limits<std::size_t>::max() / static_cast<std::size_t>(height)) {
+    throw Error(Error::Code::UnsupportedFormat, "decode: pixel count overflows size_t");
+  }
+  const std::size_t pixels = rows * static_cast<std::size_t>(height);
+  if (pixels > std::numeric_limits<std::size_t>::max() / static_cast<std::size_t>(channels)) {
+    throw Error(Error::Code::UnsupportedFormat, "decode: byte size overflows size_t");
+  }
+  const std::size_t bytes = pixels * static_cast<std::size_t>(channels);
+  if (bytes > options.maxDecodedBytes) {
+    throw Error(Error::Code::UnsupportedFormat,
+                "decode: decoded image exceeds the configured maxDecodedBytes");
+  }
+  return bytes;
+}
+
+std::uint8_t* allocPixels(std::int32_t width, std::int32_t height, PixelFormat format,
+                          const DecodeOptions& options) {
   const std::int32_t channels = channelsOf(format);
   if (channels == 0) {
     throw Error(Error::Code::UnsupportedFormat, "decode: unsupported target pixel format");
   }
-  const std::size_t bytes = static_cast<std::size_t>(width) * height *
-                            static_cast<std::size_t>(channels);
+  const std::size_t bytes = checkedPixelBytes(width, height, channels, options);
   std::uint8_t* pixels = static_cast<std::uint8_t*>(std::malloc(bytes));
   if (pixels == nullptr) {
     throw Error(Error::Code::OutOfMemory, "decode: pixel allocation failed");
@@ -277,7 +308,7 @@ void convertChannels(RawImage& image, PixelFormat target) {
 
 // EXIF cases 2..8. All of them are lossless re-indexing of a tightly packed
 // buffer, so they run before the padded ImageBuffer exists.
-void applyOrientation(RawImage& image) {
+void applyOrientation(RawImage& image, const DecodeOptions& options) {
   const int orientation = image.orientation;
   if (orientation <= 1 || orientation > 8) {
     return;
@@ -290,7 +321,7 @@ void applyOrientation(RawImage& image) {
 
   const std::int32_t outWidth = transposed ? height : width;
   const std::int32_t outHeight = transposed ? width : height;
-  std::uint8_t* out = allocPixels(outWidth, outHeight, image.format);
+  std::uint8_t* out = allocPixels(outWidth, outHeight, image.format, options);
 
   for (std::int32_t y = 0; y < outHeight; ++y) {
     for (std::int32_t x = 0; x < outWidth; ++x) {
@@ -375,7 +406,7 @@ extern "C" void jpegErrorExit(j_common_ptr cinfo) {
 extern "C" void jpegEmitMessage(j_common_ptr, int) {}
 
 RawImage decodeJpeg(const std::uint8_t* bytes, std::size_t size, PixelFormat target,
-                    std::uint8_t scaleDenom) {
+                    std::uint8_t scaleDenom, const DecodeOptions& options) {
   RawImage image;
   image.orientation = jpegOrientation(bytes, size);
 
@@ -420,7 +451,7 @@ RawImage decodeJpeg(const std::uint8_t* bytes, std::size_t size, PixelFormat tar
   }
 
   const std::size_t rowBytes = static_cast<std::size_t>(width) * channels;
-  handler.pending = std::malloc(rowBytes * static_cast<std::size_t>(height));
+  handler.pending = std::malloc(checkedPixelBytes(width, height, channels, options));
   if (handler.pending == nullptr) {
     jpeg_destroy_decompress(&cinfo);
     throw Error(Error::Code::OutOfMemory, "JPEG: pixel allocation failed");
@@ -476,7 +507,8 @@ extern "C" void pngRead(png_structp png, png_bytep data, png_size_t length) {
   state->offset += length;
 }
 
-RawImage decodePng(const std::uint8_t* bytes, std::size_t size, PixelFormat target) {
+RawImage decodePng(const std::uint8_t* bytes, std::size_t size, PixelFormat target,
+                   const DecodeOptions& options) {
   RawImage image;
   PngState state{bytes, size, 0, nullptr, nullptr, ""};
 
@@ -513,6 +545,15 @@ RawImage decodePng(const std::uint8_t* bytes, std::size_t size, PixelFormat targ
   if (width == 0 || height == 0) {
     png_destroy_read_struct(&png, &info, nullptr);
     throw Error(Error::Code::DecodeFailed, "PNG: empty image");
+  }
+  // Check the unsigned IHDR extents against the caps before narrowing to int32.
+  if (width > static_cast<png_uint_32>(options.maxWidth) ||
+      height > static_cast<png_uint_32>(options.maxHeight) ||
+      width > static_cast<png_uint_32>(std::numeric_limits<std::int32_t>::max()) ||
+      height > static_cast<png_uint_32>(std::numeric_limits<std::int32_t>::max())) {
+    png_destroy_read_struct(&png, &info, nullptr);
+    throw Error(Error::Code::UnsupportedFormat,
+                "PNG: image extent exceeds the configured maxWidth/maxHeight");
   }
 
   if (colorType == PNG_COLOR_TYPE_PALETTE) {
@@ -556,7 +597,17 @@ RawImage decodePng(const std::uint8_t* bytes, std::size_t size, PixelFormat targ
                                                             : PixelFormat::RGBA8888);
   const std::size_t rowBytes = png_get_rowbytes(png, info);
 
-  state.pending = std::malloc(rowBytes * height);
+  if (rowBytes > std::numeric_limits<std::size_t>::max() / static_cast<std::size_t>(height)) {
+    png_destroy_read_struct(&png, &info, nullptr);
+    throw Error(Error::Code::UnsupportedFormat, "PNG: row bytes overflow size_t");
+  }
+  const std::size_t pixelBytes = rowBytes * static_cast<std::size_t>(height);
+  if (pixelBytes > options.maxDecodedBytes) {
+    png_destroy_read_struct(&png, &info, nullptr);
+    throw Error(Error::Code::UnsupportedFormat,
+                "PNG: decoded image exceeds the configured maxDecodedBytes");
+  }
+  state.pending = std::malloc(pixelBytes);
   if (state.pending == nullptr) {
     png_destroy_read_struct(&png, &info, nullptr);
     throw Error(Error::Code::OutOfMemory, "PNG: pixel allocation failed");
@@ -591,7 +642,8 @@ RawImage decodePng(const std::uint8_t* bytes, std::size_t size, PixelFormat targ
 #if defined(NITRO_ONNX_VISION_HAVE_WEBP)
 namespace {
 
-RawImage decodeWebp(const std::uint8_t* bytes, std::size_t size, PixelFormat /*target*/) {
+RawImage decodeWebp(const std::uint8_t* bytes, std::size_t size, PixelFormat /*target*/,
+                    const DecodeOptions& options) {
   RawImage image;
   image.orientation = webpOrientation(bytes, size);
 
@@ -603,7 +655,7 @@ RawImage decodeWebp(const std::uint8_t* bytes, std::size_t size, PixelFormat /*t
 
   // Always decode RGBA: it is the only WebP entry point that accepts a
   // destination stride, and convertChannels() reduces it to the target.
-  std::uint8_t* pixels = allocPixels(width, height, PixelFormat::RGBA8888);
+  std::uint8_t* pixels = allocPixels(width, height, PixelFormat::RGBA8888, options);
   const std::size_t bufferBytes =
       static_cast<std::size_t>(width) * height * channelsOf(PixelFormat::RGBA8888);
   std::uint8_t* decoded = WebPDecodeRGBAInto(bytes, size, pixels, bufferBytes, width * 4);
@@ -660,6 +712,10 @@ ImageBuffer decode(const std::uint8_t* bytes, std::size_t size, const DecodeOpti
     throw Error(Error::Code::InvalidArgument,
                 "decode: scaleDenomHint must be 1, 2, 4 or 8");
   }
+  if (options.maxWidth <= 0 || options.maxHeight <= 0 || options.maxDecodedBytes == 0) {
+    throw Error(Error::Code::InvalidArgument,
+                "decode: maxWidth, maxHeight and maxDecodedBytes must be positive");
+  }
   if (channelsOf(options.targetFormat) == 0) {
     throw Error(Error::Code::UnsupportedFormat,
                 "decode: targetFormat must be a single-plane 8-bit format");
@@ -670,7 +726,7 @@ ImageBuffer decode(const std::uint8_t* bytes, std::size_t size, const DecodeOpti
   switch (container) {
     case ImageContainer::Jpeg:
 #if defined(NITRO_ONNX_VISION_HAVE_JPEG)
-      image = decodeJpeg(bytes, size, options.targetFormat, options.scaleDenomHint);
+      image = decodeJpeg(bytes, size, options.targetFormat, options.scaleDenomHint, options);
 #else
       throw Error(Error::Code::UnsupportedFormat,
                   "decode: this build has no JPEG decoder (NITRO_ONNX_VISION_BUILD_CODECS)");
@@ -681,7 +737,7 @@ ImageBuffer decode(const std::uint8_t* bytes, std::size_t size, const DecodeOpti
       if (options.scaleDenomHint != 1) {
         throw Error(Error::Code::InvalidArgument, "decode: scaleDenomHint only applies to JPEG");
       }
-      image = decodePng(bytes, size, options.targetFormat);
+      image = decodePng(bytes, size, options.targetFormat, options);
 #else
       throw Error(Error::Code::UnsupportedFormat,
                   "decode: this build has no PNG decoder (NITRO_ONNX_VISION_BUILD_CODECS)");
@@ -692,7 +748,7 @@ ImageBuffer decode(const std::uint8_t* bytes, std::size_t size, const DecodeOpti
       if (options.scaleDenomHint != 1) {
         throw Error(Error::Code::InvalidArgument, "decode: scaleDenomHint only applies to JPEG");
       }
-      image = decodeWebp(bytes, size, options.targetFormat);
+      image = decodeWebp(bytes, size, options.targetFormat, options);
 #else
       throw Error(Error::Code::UnsupportedFormat,
                   "decode: this build has no WebP decoder (NITRO_ONNX_VISION_BUILD_CODECS)");
@@ -708,7 +764,7 @@ ImageBuffer decode(const std::uint8_t* bytes, std::size_t size, const DecodeOpti
 
   convertChannels(image, options.targetFormat);
   if (options.orientation == Orientation::Apply) {
-    applyOrientation(image);
+    applyOrientation(image, options);
   }
   return wrap(std::move(image));
 }

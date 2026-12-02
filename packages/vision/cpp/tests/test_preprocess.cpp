@@ -543,6 +543,29 @@ void testYuvConversion() {
   check(small.width() == 1 && small.height() == 1, "a YUV source resizes through the RGB stage");
 }
 
+void testTensorByteSize() {
+  ImageBuffer source = ImageBuffer::alloc(320, 200, PixelFormat::RGB888);
+  PreprocessOptions options;
+  options.outputWidth = 640;
+  options.outputHeight = 640;
+  options.outputFormat = PixelFormat::RGB888;
+  options.interpolation = Interpolation::Nearest;
+
+  PreprocessPlan nchw = PreprocessPlan::compile(source.view(), options);
+  const std::size_t elements = 640ULL * 640ULL * 3ULL;
+  check(nchw.output().byteSize == elements * sizeof(float),
+        "byteSize describes the Float32 tensor, not the 8-bit image");
+  check(nchw.output().dtype == nitro_onnx::core::DType::Float32, "tensor dtype is Float32");
+
+  TensorBuffer tensor = TensorBuffer::alloc(nchw.output().shape, nchw.output().dtype);
+  check(tensor.byteSize() == nchw.output().byteSize,
+        "alloc(shape, dtype) agrees with output().byteSize");
+
+  options.layout = TensorLayout::NHWC;
+  PreprocessPlan nhwc = PreprocessPlan::compile(source.view(), options);
+  check(nhwc.output().byteSize == nchw.output().byteSize, "layout does not change the byte count");
+}
+
 void testTensorZeroShape() {
   TensorBuffer scalar = TensorBuffer::alloc({});
   check(!scalar.empty() && scalar.byteSize() == sizeof(float),
@@ -568,6 +591,7 @@ int main() {
   testDescribe();
   testTensorLayoutAndNormalize();
   testTensorZeroShape();
+  testTensorByteSize();
   testYuvConversion();
 
   if (failures == 0) {

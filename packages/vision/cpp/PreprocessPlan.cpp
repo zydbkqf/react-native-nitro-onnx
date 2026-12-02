@@ -21,6 +21,13 @@ std::size_t alignUp(std::size_t value, std::size_t alignment) {
   return (value + alignment - 1) / alignment * alignment;
 }
 
+std::size_t checkedMultiply(std::size_t lhs, std::size_t rhs, const char* what) {
+  if (lhs != 0 && rhs > std::numeric_limits<std::size_t>::max() / lhs) {
+    throw Error(Error::Code::InvalidArgument, std::string("preprocess: ") + what + " overflows");
+  }
+  return lhs * rhs;
+}
+
 std::int32_t roundSize(std::int32_t extent, float scale) {
   const float scaled = static_cast<float>(extent) * scale;
   const std::int32_t rounded = static_cast<std::int32_t>(std::floor(scaled + 0.5f));
@@ -313,7 +320,13 @@ PreprocessPlan PreprocessPlan::compile(const ImageView& src, const PreprocessOpt
                                           static_cast<std::size_t>(targetChannels),
                                       kPlanAlignment);
   impl->output.dtype = core::DType::Float32;
-  impl->output.byteSize = impl->output.rowStrides[0] * static_cast<std::size_t>(options.outputHeight);
+  // The tensor is plain contiguous Float32, independent of the image stride
+  // above: computing it from rowStrides[0] reported a quarter of the real size.
+  const std::size_t elements = checkedMultiply(
+      checkedMultiply(static_cast<std::size_t>(targetChannels),
+                      static_cast<std::size_t>(options.outputWidth), "tensor width"),
+      static_cast<std::size_t>(options.outputHeight), "tensor extent");
+  impl->output.byteSize = checkedMultiply(elements, sizeof(float), "tensor byte size");
   if (options.layout == TensorLayout::NCHW) {
     impl->output.shape = {1, targetChannels, options.outputHeight, options.outputWidth};
   } else {

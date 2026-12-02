@@ -68,6 +68,16 @@ struct PreprocessOptions {
   TensorLayout layout = TensorLayout::NCHW;
 };
 
+// Describes two different artefacts, which is why the fields are grouped:
+//
+//  * the 8-bit image apply() writes - width/height/format/plane*/rowStrides,
+//    where rowStrides are byte strides of that interleaved image;
+//  * the Float32 tensor applyToTensor() writes - dtype/shape/byteSize, always
+//    contiguous with no row padding, so byteSize is exactly
+//    shape_product * sizeof(float).
+//
+// byteSize used to be derived from the image stride, which under-reported by
+// 4x for Float32. Keep the two groups apart.
 struct ImageOutputSpec {
   std::int32_t width = 0;
   std::int32_t height = 0;

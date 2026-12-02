@@ -12,6 +12,7 @@
 #include <jpeglib.h>
 #include <png.h>
 #include <webp/encode.h>
+#include <zlib.h>
 
 using namespace nitro_onnx::vision;
 
@@ -365,6 +366,86 @@ void testWebpDecode() {
   check(sample(greyImage, 0, 0, 0) == 0, "a black pixel stays black in luma");
 }
 
+// Assembles a PNG chunk with a valid CRC, so libpng's critical-chunk check
+// passes and our own extent check is what rejects the file.
+std::vector<std::uint8_t> pngChunk(const char* type, const std::vector<std::uint8_t>& data) {
+  std::vector<std::uint8_t> chunk;
+  const std::uint32_t length = static_cast<std::uint32_t>(data.size());
+  for (int shift = 24; shift >= 0; shift -= 8) {
+    chunk.push_back(static_cast<std::uint8_t>((length >> shift) & 0xFF));
+  }
+  chunk.insert(chunk.end(), type, type + 4);
+  chunk.insert(chunk.end(), data.begin(), data.end());
+  std::uint32_t crc = crc32(0, Z_NULL, 0);
+  crc = crc32(crc, reinterpret_cast<const unsigned char*>(type), 4);
+  if (!data.empty()) {
+    crc = crc32(crc, data.data(), static_cast<unsigned int>(data.size()));
+  }
+  for (int shift = 24; shift >= 0; shift -= 8) {
+    chunk.push_back(static_cast<std::uint8_t>((crc >> shift) & 0xFF));
+  }
+  return chunk;
+}
+
+// A PNG whose IHDR claims 20000x10 while carrying no pixel data.
+std::vector<std::uint8_t> pngWithHugeHeader() {
+  std::vector<std::uint8_t> png = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+  std::vector<std::uint8_t> ihdr;
+  auto push32 = [&](std::uint32_t value) {
+    for (int shift = 24; shift >= 0; shift -= 8) {
+      ihdr.push_back(static_cast<std::uint8_t>((value >> shift) & 0xFF));
+    }
+  };
+  push32(20000);  // width
+  push32(10);     // height
+  ihdr.push_back(8);  // bit depth
+  ihdr.push_back(2);  // colour type: truecolour
+  ihdr.push_back(0);
+  ihdr.push_back(0);
+  ihdr.push_back(0);
+  const std::vector<std::uint8_t> chunk = pngChunk("IHDR", ihdr);
+  png.insert(png.end(), chunk.begin(), chunk.end());
+  // png_read_info() runs to the first IDAT; give it one so the extent check is
+  // what fires rather than a "missing IDAT" failure.
+  const std::vector<std::uint8_t> idat = pngChunk("IDAT", {});
+  png.insert(png.end(), idat.begin(), idat.end());
+  return png;
+}
+
+void testSizeCaps() {
+  const std::vector<std::uint8_t> rgb = makeGradient(64, 48);
+  const std::vector<std::uint8_t> png = encodePng(rgb, 64, 48, 3);
+
+  DecodeOptions narrow;
+  narrow.maxWidth = 32;
+  check(throwsCode([&] { decode(png.data(), png.size(), narrow); },
+                   Error::Code::UnsupportedFormat),
+        "an extent above maxWidth is rejected before allocation");
+
+  DecodeOptions tight;
+  tight.maxDecodedBytes = 4096;  // the image needs 64 * 48 * 4 = 12288 bytes
+  check(throwsCode([&] { decode(png.data(), png.size(), tight); },
+                   Error::Code::UnsupportedFormat),
+        "a decoded size above maxDecodedBytes is rejected");
+
+  DecodeOptions zero;
+  zero.maxWidth = 0;
+  check(throwsCode([&] { decode(png.data(), png.size(), zero); }, Error::Code::InvalidArgument),
+        "a non-positive cap is an argument error");
+
+  const std::vector<std::uint8_t> huge = pngWithHugeHeader();
+  check(throwsCode([&] { decode(huge.data(), huge.size(), DecodeOptions{}); },
+                   Error::Code::UnsupportedFormat),
+        "an IHDR claiming 20000 pixels wide is rejected, not decoded");
+
+  const std::vector<std::uint8_t> jpeg = encodeJpeg(rgb, 64, 48, 95);
+  DecodeOptions tiny;
+  tiny.maxDecodedBytes = 4096;
+  check(throwsCode([&] { decode(jpeg.data(), jpeg.size(), tiny); },
+                   Error::Code::UnsupportedFormat),
+        "JPEG honours maxDecodedBytes too");
+}
+
 void testRejections() {
   const std::vector<std::uint8_t> rgb = makeGradient(8, 6);
   const std::vector<std::uint8_t> png = encodePng(rgb, 8, 6, 3);
@@ -397,6 +478,7 @@ int main() {
   testPngDecode();
   testWebpDecode();
   testRejections();
+  testSizeCaps();
 
   if (failures == 0) {
     std::printf("vision codec tests passed\n");

@@ -35,6 +35,17 @@ struct DecodeOptions {
   // rather than silently ignored, because a smaller-than-requested image would
   // invalidate a compiled plan.
   std::uint8_t scaleDenomHint = 1;
+
+  // Hard caps checked before any pixel allocation, so a decoded image's memory
+  // cost is never entirely dictated by the input file. Defaults comfortably fit
+  // a 16 MP photo at four channels (16.7 MP would still pass 16384x16384).
+  //
+  // EXIF orientation needs a rotated copy, so peak transient use is up to twice
+  // maxDecodedBytes. Rejecting is deliberate: a 1 GB "JPEG" is a decompression
+  // bomb far more often than it is a photograph.
+  std::int32_t maxWidth = 16384;
+  std::int32_t maxHeight = 16384;
+  std::size_t maxDecodedBytes = 256u * 1024u * 1024u;
 };
 
 NITRO_ONNX_VISION_API ImageContainer identify(const std::uint8_t* bytes,
