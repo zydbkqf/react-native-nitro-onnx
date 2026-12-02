@@ -1,0 +1,117 @@
+Expose QNN settings through the C API.
+
+The fork's react-native bindings pass libQnnHtp.so / libQnnSystem.so paths and a
+QNN context binary list on the recognizer model config. sherpa-onnx 2.0.3 has the
+internal QnnConfig but never surfaced it in c-api.h, so those three fields are
+appended to SherpaOnnxOnlineModelConfig and SherpaOnnxOfflineModelConfig (the
+same layout as packages/speech/thirdparty/sherpa-onnx/include/.../c-api.h) and
+mapped into the sub-model configs that can run on QNN.
+
+--- a/sherpa-onnx/c-api/c-api.h
++++ b/sherpa-onnx/c-api/c-api.h
+@@ -280,6 +280,23 @@
+   SherpaOnnxOnlineNemoCtcModelConfig nemo_ctc;
+   /** Streaming T-One CTC model files. */
+   SherpaOnnxOnlineToneCtcModelConfig t_one_ctc;
++  /**
++   * Path to libQnnHtp.so. Required when @c provider is "qnn".
++   *
++   * Leave NULL or empty when not using QNN. A soname such as "libQnnHtp.so"
++   * is enough when the library is bundled in the app.
++   */
++  const char *qnn_backend_lib;
++  /**
++   * Optional comma-separated QNN context binaries (*.bin).
++   * Used only when @c provider is "qnn".
++   */
++  const char *qnn_context_binary;
++  /**
++   * Optional path to libQnnSystem.so. Required when context binaries are
++   * provided. Leave NULL or empty otherwise.
++   */
++  const char *qnn_system_lib;
+ } SherpaOnnxOnlineModelConfig;
+ 
+ /**
+@@ -1129,6 +1146,23 @@
+   SherpaOnnxOfflineQwen3ASRModelConfig qwen3_asr;
+   /** Cohere Transcribe configuration. */
+   SherpaOnnxOfflineCohereTranscribeModelConfig cohere_transcribe;
++  /**
++   * Path to libQnnHtp.so. Required when @c provider is "qnn".
++   *
++   * Leave NULL or empty when not using QNN. A soname such as "libQnnHtp.so"
++   * is enough when the library is bundled in the app.
++   */
++  const char *qnn_backend_lib;
++  /**
++   * Optional comma-separated QNN context binaries (*.bin).
++   * Used only when @c provider is "qnn".
++   */
++  const char *qnn_context_binary;
++  /**
++   * Optional path to libQnnSystem.so. Required when context binaries are
++   * provided. Leave NULL or empty otherwise.
++   */
++  const char *qnn_system_lib;
+ } SherpaOnnxOfflineModelConfig;
+ 
+ /**
+--- a/sherpa-onnx/c-api/c-api.cc
++++ b/sherpa-onnx/c-api/c-api.cc
+@@ -144,6 +144,23 @@
+     recognizer_config.model_config.provider_config.provider = "cpu";
+   }
+ 
++  {
++    const std::string qnn_backend =
++        SHERPA_ONNX_OR(config->model_config.qnn_backend_lib, "");
++    const std::string qnn_context_binary =
++        SHERPA_ONNX_OR(config->model_config.qnn_context_binary, "");
++    const std::string qnn_system =
++        SHERPA_ONNX_OR(config->model_config.qnn_system_lib, "");
++    if (!qnn_backend.empty() || !qnn_context_binary.empty() ||
++        !qnn_system.empty()) {
++      // Only the transducer runs on QNN in the streaming config.
++      auto &qnn = recognizer_config.model_config.transducer.qnn_config;
++      qnn.backend_lib = qnn_backend;
++      qnn.context_binary = qnn_context_binary;
++      qnn.system_lib = qnn_system;
++    }
++  }
++
+   recognizer_config.model_config.model_type =
+       SHERPA_ONNX_OR(config->model_config.model_type, "");
+   recognizer_config.model_config.debug = config->model_config.debug;
+@@ -509,6 +526,31 @@
+       SHERPA_ONNX_OR(config->model_config.provider, "cpu");
+   if (recognizer_config.model_config.provider.empty()) {
+     recognizer_config.model_config.provider = "cpu";
++  }
++
++  {
++    const std::string qnn_backend =
++        SHERPA_ONNX_OR(config->model_config.qnn_backend_lib, "");
++    const std::string qnn_context_binary =
++        SHERPA_ONNX_OR(config->model_config.qnn_context_binary, "");
++    const std::string qnn_system =
++        SHERPA_ONNX_OR(config->model_config.qnn_system_lib, "");
++    if (!qnn_backend.empty() || !qnn_context_binary.empty() ||
++        !qnn_system.empty()) {
++      // Every offline sub-model that can run on QNN gets the same settings; only
++      // the one selected by --model-type is instantiated.
++      auto set_qnn = [&](auto &sub) {
++        sub.qnn_config.backend_lib = qnn_backend;
++        sub.qnn_config.context_binary = qnn_context_binary;
++        sub.qnn_config.system_lib = qnn_system;
++      };
++      set_qnn(recognizer_config.model_config.transducer);
++      set_qnn(recognizer_config.model_config.paraformer);
++      set_qnn(recognizer_config.model_config.whisper);
++      set_qnn(recognizer_config.model_config.sense_voice);
++      set_qnn(recognizer_config.model_config.moonshine);
++      set_qnn(recognizer_config.model_config.zipformer_ctc);
++    }
+   }
+ 
+   recognizer_config.model_config.model_type =

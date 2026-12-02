@@ -1,11 +1,57 @@
 apply plugin: 'com.android.library'
 
+// This package owns the QNN side of the Android matrix: it ships the
+// QNN-enabled prebuilt libonnxruntime.so and owns the QNN packaging logic
+// (android/qnn-libs.gradle), which copies the QAIRT runtime libraries out of
+// the caller's QNN_ROOT into jniLibs / assets.
+//
+// QNN_ROOT / QNN_HTP_VERSIONS / QNN_MIN_API_MINOR are documented in
+// android/qnn-libs.gradle and in the README.
+
 def safeExtGet(prop, fallback) {
   rootProject.ext.has(prop) ? rootProject.ext.get(prop) : fallback
 }
 
+// libsherpa-onnx-c-api.so links its own copy of libonnxruntime.so through CMake
+// IMPORTED linking inside the speech package, so declaring the same file here
+// would make AGP fail with "2 files found with path lib/arm64-v8a/libonnxruntime.so".
+// Withdraw the local copy whenever the speech sibling is installed; a
+// runtime-only install keeps it.
+// Sibling packages are resolved through Node instead of a hard-coded "../.." path:
+// that keeps the build working under pnpm (real dir is .pnpm/<pkg>@<ver>/node_modules/…)
+// and with nested node_modules, where the flat sibling layout does not exist. "from"
+// is the directory the lookup starts at - pass the package whose dependency the
+// sibling is (speech -> speech-android) so pnpm's virtual store is searched too.
+// The fallback covers the monorepo, where nothing is installed and packages/ is flat.
+def resolveSibling = { String pkg, String monorepoPath, File from ->
+  try {
+    def start = from != null ? from : projectDir
+    def out = providers.exec {
+      workingDir projectDir
+      commandLine "node", "-e",
+        "const p=require('path'),f=require('fs');" +
+        "const dirs=['${start}',process.cwd()].map(d=>{try{return f.realpathSync(d)}catch(e){return d}});" +
+        "process.stdout.write(p.dirname(require.resolve('${pkg}/package.json',{paths:dirs})))"
+      ignoreExitValue = true
+    }
+    def text = out.standardOutput.asText.get().trim()
+    if (out.result.get().exitValue == 0 && text) {
+      return new File(text)
+    }
+  } catch (Exception ignored) {
+  }
+  return file(monorepoPath)
+}
+
+def speechSiblingDir = resolveSibling("@react-native-nitro-onnx/speech", "../../speech", projectDir)
+def prebuiltShippedBySpeech = speechSiblingDir.exists() &&
+  speechSiblingDir.toPath().resolve("android/CMakeLists.txt").toFile().exists()
+if (prebuiltShippedBySpeech) {
+  println "[nitro-onnx] runtime-android-qnn: libonnxruntime.so is packaged by @react-native-nitro-onnx/speech, skipping the local copy"
+}
+
 android {
-  namespace "com.margelo.nitro.onnx"
+  namespace "com.margelo.nitro.onnx.runtime.android.qnn"
   compileSdkVersion safeExtGet('compileSdkVersion', 35)
 
   defaultConfig {
@@ -14,13 +60,15 @@ android {
 
   sourceSets {
     main {
-      jniLibs.srcDirs = ['src/main/jniLibs']
+      jniLibs.srcDirs = prebuiltShippedBySpeech ? [] : ['src/main/jniLibs']
     }
   }
 
   packagingOptions {
-    // Keep the prebuilt ONNX Runtime symbols intact for crash symbolication.
+    // Prebuilt ONNX Runtime symbols stay intact for crash symbolication, and
+    // QNN ships prebuilt libraries that must not be touched either.
     doNotStrip "**/libonnxruntime*.so"
+    doNotStrip "**/libQnn*.so"
   }
 }
 
@@ -31,3 +79,5 @@ repositories {
 
 dependencies {
 }
+
+apply from: "qnn-libs.gradle"

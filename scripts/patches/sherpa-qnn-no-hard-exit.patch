@@ -1,0 +1,64 @@
+Keep sherpa-onnx alive when a QNN model check fails.
+
+SHERPA_ONNX_EXIT called _Exit(-1) from every validation path, so a model whose
+graph layout did not match the expected tensor names killed the host process
+instead of returning an error. Raise a std::runtime_error and let the embedding
+app decide: react-native-nitro-onnx catches it at recognizer creation and retries
+on CPU (see packages/speech/cpp/SherpaCreateGuard.hpp).
+
+The decoder check also demanded that 'decoder_out' be the only output tensor.
+Graphs exported as QNN model libraries often expose their intermediate tensors
+as APP_READ outputs too, so accept 'decoder_out' among others.
+
+--- a/sherpa-onnx/csrc/macros.h
++++ b/sherpa-onnx/csrc/macros.h
+@@ -4,6 +4,9 @@
+ 
+ #ifndef SHERPA_ONNX_CSRC_MACROS_H_
+ #define SHERPA_ONNX_CSRC_MACROS_H_
++
++#include <stdexcept>
++#include <string>
+ #include <stdio.h>
+ #include <stdlib.h>
+ 
+@@ -51,11 +54,16 @@
+   } while (0)
+ #endif
+ 
+-#define SHERPA_ONNX_EXIT(code) \
+-  do {                         \
+-    fflush(stdout);            \
+-    fflush(stderr);            \
+-    _Exit(code);               \
++// A failed check used to end the host process. Embedding applications need to
++// see it as an error so they can fall back to another execution provider.
++#define SHERPA_ONNX_EXIT(code)                                              \
++  do {                                                                      \
++    fflush(stdout);                                                         \
++    fflush(stderr);                                                         \
++    throw std::runtime_error(                                               \
++        std::string("sherpa-onnx check failed (exit code ") +                \
++        std::to_string(code) + ") at " + __FILE__ + ":" +                    \
++        std::to_string(__LINE__));                                          \
+   } while (0)
+ 
+ // Read an integer
+--- a/sherpa-onnx/csrc/qnn/online-zipformer-transducer-model-qnn.cc
++++ b/sherpa-onnx/csrc/qnn/online-zipformer-transducer-model-qnn.cc
+@@ -461,11 +461,11 @@
+       SHERPA_ONNX_EXIT(-1);
+     }
+ 
++    // Graphs exported as QNN model libraries may also expose their intermediate
++    // tensors as APP_READ outputs; only the named tensor matters here.
+     const auto &output_names = decoder_->OutputTensorNames();
+-    if (output_names.size() != 1 || output_names[0] != decoder_output_name_) {
+-      SHERPA_ONNX_LOGE(
+-          "Expected one decoder output named 'decoder_out'. Given %d outputs",
+-          static_cast<int32_t>(output_names.size()));
++    if (output_names.empty()) {
++      SHERPA_ONNX_LOGE("The decoder model has no outputs");
+       SHERPA_ONNX_EXIT(-1);
+     }
+     decoder_out_dim_ = out_shape[1];

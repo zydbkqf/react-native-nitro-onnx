@@ -1,0 +1,201 @@
+// Shared QNN packaging logic, owned by @react-native-nitro-onnx/runtime-android-qnn.
+//
+// This file is applied by runtime-android-qnn's own build.gradle and, because
+// React Native autolinking only accepts packages that expose a Java/Kotlin
+// package class, also by @react-native-nitro-onnx/speech's build.gradle. Tasks
+// and destination folders therefore belong to whichever Gradle module applies it.
+//
+// QNN_ROOT          QAIRT SDK root. When set, libQnnHtp*.so / libQnnSystem.so,
+//                   the HTP Stub and the Hexagon Skel are packaged into the app.
+// QNN_HTP_VERSIONS  Optional comma-separated HTP versions, e.g. "73" or "73,79".
+//                   Empty packages every Stub/Skel found in the SDK.
+// QNN_MIN_API_MINOR QNN API minor the prebuilts were compiled against (default
+//                   30); an older SDK fails the build instead of shipping.
+//
+// Stub / core libraries are ARM ELF, so they go to jniLibs and land in
+// lib/arm64-v8a/. Skel is a Hexagon DSP binary the ARM linker cannot load, so it
+// ships in assets and the native layer extracts it and points ADSP_LIBRARY_PATH
+// at the extracted copy before the first QNN dlopen.
+
+def qnnRoot = project.findProperty("QNN_ROOT") ?: System.getenv("QNN_ROOT")
+def qnnHtpVersions = ((project.findProperty("QNN_HTP_VERSIONS") ?: System.getenv("QNN_HTP_VERSIONS")) ?: "")
+    .split(",")
+    .collect { it.trim() }
+    .findAll { it }
+
+// The bundled QNN prebuilts (libonnxruntime.so with the QNN EP, and the QNN
+// variant of libsherpa-onnx-c-api.so) are compiled against QNN API 2.30.0.
+// The SDK version (e.g. 2.40.0) and this interface API version are different
+// numbering schemes; only QnnCommon.h matters here.
+//   * onnxruntime negotiates the version and rejects an older interface with
+//     "Unable to find a valid interface for ...".
+//   * sherpa-onnx takes the first provider's function table without any version
+//     check, so an older SDK (shorter table) turns into out-of-bounds calls.
+def qnnApiMinorBaseline = (project.findProperty("QNN_MIN_API_MINOR") ?: "30") as int
+
+def qnnApiMinorVersion = { root ->
+  def header = [
+    project.file("${root}/include/QNN/QnnCommon.h"),
+    project.file("${root}/QNN/include/QNN/QnnCommon.h"),
+  ].find { it.isFile() }
+  if (!header) {
+    return null
+  }
+  def matcher = (header.text =~ /(?m)^#define\s+QNN_API_VERSION_MINOR\s+(\d+)/)
+  return matcher.find() ? matcher.group(1) as int : null
+}
+
+if (!qnnRoot) {
+  return
+}
+
+tasks.register("copyQnnJniLibs", Copy) {
+  group = "qnn"
+  description = "Copies ARM-side QNN runtime libraries from QNN_ROOT into the APK jniLibs."
+
+  into project.file("${project.buildDir}/qnnJniLibs/arm64-v8a")
+
+  // Always needed: HTP backend, its prepare stage, the system library and the
+  // CPU backend used for unsupported ops.
+  from("${qnnRoot}/lib/aarch64-android") {
+    include "libQnnHtp.so", "libQnnHtpPrepare.so", "libQnnSystem.so", "libQnnCpu.so"
+  }
+
+  if (!qnnHtpVersions.isEmpty()) {
+    qnnHtpVersions.each { v ->
+      from("${qnnRoot}/lib/aarch64-android") {
+        include "libQnnHtpV${v}Stub.so"
+      }
+    }
+  } else {
+    // Every version present in the SDK. Exclude the *CalculatorStub* helpers,
+    // which are model-conversion tools, not runtime libraries.
+    from("${qnnRoot}/lib/aarch64-android") {
+      include "libQnnHtpV*Stub.so"
+      exclude "**/*CalculatorStub.so"
+    }
+  }
+
+  doLast {
+    def files = destinationDir.listFiles()?.findAll { it.isFile() }
+    if (files) {
+      def total = files.sum { it.length() }
+      project.logger.lifecycle(
+        "[nitro-onnx] QNN jniLibs: ${files.size()} files, " +
+        "${String.format('%.1f', total / 1048576.0)} MB -> lib/arm64-v8a")
+    }
+  }
+}
+
+tasks.register("copyQnnSkelAssets", Copy) {
+  group = "qnn"
+  description = "Copies Hexagon QNN Skel binaries into the APK assets for runtime extraction."
+
+  into project.file("${project.buildDir}/qnnAssets/qnn")
+
+  if (!qnnHtpVersions.isEmpty()) {
+    qnnHtpVersions.each { v ->
+      from("${qnnRoot}/lib/hexagon-v${v}/unsigned") {
+        include "libQnnHtpV${v}Skel.so"
+      }
+    }
+  } else {
+    // Each hexagon dir is its own source root so the file lands flattened as
+    // qnn/libQnnHtpV73Skel.so (AGP assets keep the relative path).
+    project.file("${qnnRoot}/lib").listFiles()?.findAll {
+      it.isDirectory() && it.name ==~ /hexagon-v\d+/
+    }?.each { hexagonDir ->
+      from("${hexagonDir}/unsigned") {
+        include "libQnnHtpV*Skel.so"
+      }
+    }
+  }
+
+  doLast {
+    def files = destinationDir.listFiles()?.findAll { it.isFile() }
+    if (files) {
+      def total = files.sum { it.length() }
+      project.logger.lifecycle(
+        "[nitro-onnx] QNN Skel assets: ${files.size()} files, " +
+        "${String.format('%.1f', total / 1048576.0)} MB -> assets/qnn")
+    }
+  }
+}
+
+// Validate the SDK once, before anything is copied. A DO-SOURCE-less copy task
+// is skipped as NO-SOURCE, so the check cannot live in copyQnn*Assets doFirst:
+// a mistyped QNN_HTP_VERSIONS would otherwise produce an APK that silently lacks
+// the Stub/Skel pair it needs at runtime.
+tasks.register("validateQnnSdk") {
+  group = "qnn"
+  description = "Validates QNN_ROOT's API version and the requested Stub/Skel files."
+
+  doLast {
+    def apiMinor = qnnApiMinorVersion(qnnRoot)
+    if (apiMinor == null) {
+      project.logger.warn(
+        "validateQnnSdk: could not read QNN_API_VERSION_MINOR from ${qnnRoot}; " +
+        "skipping the QNN API version check.")
+    } else if (apiMinor < qnnApiMinorBaseline) {
+      throw new GradleException(
+        "validateQnnSdk: QNN_ROOT uses QNN API 2.${apiMinor}.0, but the bundled QNN prebuilts " +
+        "(libonnxruntime.so and the QNN variant of libsherpa-onnx-c-api.so) target " +
+        "2.${qnnApiMinorBaseline}.0. onnxruntime would reject that interface " +
+        "(\"Unable to find a valid interface\") and sherpa-onnx calls the interface table " +
+        "without any version check, which reads past its end.\n" +
+        "  Use a matching qairt SDK, or rebuild the QNN variants against this SDK.\n" +
+        "  QNN_ROOT=${qnnRoot}")
+    }
+
+    def missing = []
+    if (qnnHtpVersions.isEmpty()) {
+      def stubs = project.fileTree("${qnnRoot}/lib/aarch64-android") {
+        include "libQnnHtpV*Stub.so"
+        exclude "**/*CalculatorStub.so"
+      }.files
+      if (stubs.isEmpty()) {
+        throw new GradleException(
+          "validateQnnSdk: no libQnnHtpV*Stub.so under ${qnnRoot}/lib/aarch64-android. " +
+          "Set QNN_ROOT to a valid QNN SDK or pin QNN_HTP_VERSIONS.")
+      }
+      def skels = project.fileTree("${qnnRoot}/lib") {
+        include "hexagon-v*/unsigned/libQnnHtpV*Skel.so"
+      }.files
+      if (skels.isEmpty()) {
+        throw new GradleException(
+          "validateQnnSdk: no libQnnHtpV*Skel.so under ${qnnRoot}/lib/hexagon-v*/unsigned. " +
+          "Set QNN_ROOT to a valid QNN SDK or pin QNN_HTP_VERSIONS.")
+      }
+    } else {
+      qnnHtpVersions.each { v ->
+        def stub = project.file("${qnnRoot}/lib/aarch64-android/libQnnHtpV${v}Stub.so")
+        def skel = project.file("${qnnRoot}/lib/hexagon-v${v}/unsigned/libQnnHtpV${v}Skel.so")
+        if (!stub.exists()) missing << stub.path
+        if (!skel.exists()) missing << skel.path
+      }
+      if (missing) {
+        throw new GradleException(
+          "validateQnnSdk: QNN_HTP_VERSIONS=${qnnHtpVersions.join(',')} resolved to missing files:\n  " +
+          missing.join("\n  "))
+      }
+    }
+  }
+}
+
+tasks.named("copyQnnJniLibs").configure { dependsOn("validateQnnSdk") }
+tasks.named("copyQnnSkelAssets").configure { dependsOn("validateQnnSdk") }
+
+// Wire the copied folders into the applying module and run the copies before
+// preBuild. Everything is configured after evaluation: `android` is not
+// available yet when this script is applied at the top of a build.gradle, and
+// preBuild is only registered by AGP during evaluation.
+project.afterEvaluate {
+  def androidExt = project.extensions.findByName("android")
+  if (androidExt != null) {
+    androidExt.sourceSets.getByName("main").jniLibs.srcDirs += project.file("${project.buildDir}/qnnJniLibs")
+    androidExt.sourceSets.getByName("main").assets.srcDirs += project.file("${project.buildDir}/qnnAssets")
+  }
+  project.tasks.matching { it.name == "preBuild" }.configureEach {
+    dependsOn("validateQnnSdk", "copyQnnJniLibs", "copyQnnSkelAssets")
+  }
+}

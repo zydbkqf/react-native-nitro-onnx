@@ -2,16 +2,28 @@ cmake_minimum_required(VERSION 3.13)
 project(NitroOnnxSpeech)
 
 # Headers ship inside this package; the binaries come from the sibling binary
-# packages. The relative layout is the same in the monorepo (packages/x) and
-# after install (node_modules/@react-native-nitro-onnx/x), so one path works in
-# both: ../speech-android/android/src/main/jniLibs/<abi>.
+# packages. They are located by Gradle (which resolves them through Node, see
+# build.gradle) and handed over as ONNX_*_DIR - the paths below are only used when
+# CMake is driven directly from a checkout.
 set(_ONNX_VENDORED_DIR "${CMAKE_SOURCE_DIR}/../thirdparty/sherpa-onnx")
 set(_ONNX_INCLUDE_DIR "${_ONNX_VENDORED_DIR}/include")
 set(_ONNX_LIB_DIR "${_ONNX_VENDORED_DIR}/lib")
-if(DEFINED ONNX_SPEECH_JNILIBS_DIR)
-  set(_ONNX_JNILIBS_DIR "${ONNX_SPEECH_JNILIBS_DIR}")
-else()
-  set(_ONNX_JNILIBS_DIR "${CMAKE_SOURCE_DIR}/../speech-android/android/src/main/jniLibs")
+# Gradle resolves the sibling packages through Node and passes their real
+# directories in, which is what makes pnpm's .pnpm/... layout work. The literal
+# paths below are only the monorepo fallback for a bare CMake invocation.
+if(NOT DEFINED ONNX_SPEECH_JNILIBS_DIR)
+  set(ONNX_SPEECH_JNILIBS_DIR "${CMAKE_SOURCE_DIR}/../../speech-android/android/src/main/jniLibs")
+endif()
+set(_ONNX_JNILIBS_DIR "${ONNX_SPEECH_JNILIBS_DIR}")
+
+if(NOT DEFINED ONNX_ORT_JNILIBS_DIR)
+  set(ONNX_ORT_JNILIBS_DIR "${CMAKE_SOURCE_DIR}/../../runtime-android/android/src/main/jniLibs")
+endif()
+if(NOT DEFINED ONNX_QNN_SHERPA_DIR)
+  set(ONNX_QNN_SHERPA_DIR "${CMAKE_SOURCE_DIR}/../../speech-android-qnn/android/src/main/jniLibs/arm64-v8a")
+endif()
+if(NOT DEFINED ONNX_QNN_ORT_DIR)
+  set(ONNX_QNN_ORT_DIR "${CMAKE_SOURCE_DIR}/../../runtime-android-qnn/android/src/main/jniLibs/arm64-v8a")
 endif()
 if(NOT EXISTS "${_ONNX_INCLUDE_DIR}")
   message(FATAL_ERROR
@@ -105,10 +117,14 @@ find_package(react-native-nitro-modules REQUIRED CONFIG)
 # QNN SDK root. When set, arm64-v8a links against the QNN-enabled prebuilt
 # variant from the sibling speech-android-qnn package. The QNN runtime
 # libraries (libQnnHtp*, Stub/Skel) are not linked here: sherpa-onnx loads
-# them at runtime via dlopen, so Gradle packages them instead
-# (see android/build.gradle and QNN_HTP_VERSIONS there).
+# them at runtime via dlopen, and @react-native-nitro-onnx/runtime-android-qnn
+# packages them (see its android/build.gradle for QNN_HTP_VERSIONS).
 set(QNN_ROOT "" CACHE PATH "Path to Qualcomm QNN SDK root directory")
-set(QNN_HTP_VERSIONS "" CACHE STRING "QNN HTP version(s) to package, e.g. '73' or '73,75'; empty means all")
+
+# 1 = link the CPU+QNN arm64-v8a prebuilts, 0 = link the CPU+NNAPI ones. The
+# Gradle module computes it from QNN_ROOT, the installed binary packages and
+# -PnitroOnnxForcePlainArm64; an empty value keeps the legacy autodetect.
+set(ONNX_SPEECH_USE_QNN "" CACHE STRING "Link the QNN arm64-v8a prebuilts (1/0)")
 
 file(GLOB_RECURSE ONNX_SPEECH_SOURCES "../cpp/*.cpp")
 list(FILTER ONNX_SPEECH_SOURCES EXCLUDE REGEX "cpp/tests/.*")
@@ -136,10 +152,36 @@ if(ANDROID)
   #                                 both define NodeAttrHelper)
   # QNN wins when QNN_ROOT is set; every other ABI always uses the plain variant.
   set(_ANDROID_ABI_DIR "${_ONNX_JNILIBS_DIR}/${ANDROID_ABI}")
-  if(QNN_ROOT AND ANDROID_ABI STREQUAL "arm64-v8a")
-    set(_ANDROID_ABI_DIR "${CMAKE_SOURCE_DIR}/../speech-android-qnn/android/src/main/jniLibs/arm64-v8a")
-    message(NOTICE "🔧 QNN sherpa-onnx prebuilts enabled for arm64-v8a (QNN_ROOT=${QNN_ROOT})")
+  set(_ANDROID_ORT_DIR "${ONNX_ORT_JNILIBS_DIR}/${ANDROID_ABI}")
+  # QNN_ROOT selects the QNN prebuilts: without a QAIRT SDK the QNN build has
+  # nothing to load, so arm64 falls back to the NNAPI build. The Gradle module
+  # passes ONNX_SPEECH_USE_QNN accordingly; ONNX_SPEECH_FORCE_PLAIN=1 keeps the
+  # CPU/NNAPI build for A/B testing.
+  set(_QNN_SHERPA_DIR "${ONNX_QNN_SHERPA_DIR}")
+  set(_NITRO_QNN_PREBUILTS FALSE)
+  if(ANDROID_ABI STREQUAL "arm64-v8a"
+     AND EXISTS "${_QNN_SHERPA_DIR}/libsherpa-onnx-c-api.so"
+     AND NOT ONNX_SPEECH_FORCE_PLAIN
+     AND (ONNX_SPEECH_USE_QNN STREQUAL "1"
+          OR (ONNX_SPEECH_USE_QNN STREQUAL "" AND DEFINED ENV{QNN_ROOT})))
+    set(_ANDROID_ABI_DIR "${_QNN_SHERPA_DIR}")
+    set(_ANDROID_ORT_DIR "${ONNX_QNN_ORT_DIR}")
+    set(_NITRO_QNN_PREBUILTS TRUE)
+    message(NOTICE "🔧 QNN prebuilts selected for arm64-v8a (speech-android-qnn installed)")
   endif()
+
+  # Which execution providers the linked libonnxruntime.so registers. Verified
+  # on device (OrtApi::GetAvailableProviders):
+  #   plain arm64-v8a  -> NNAPI, XNNPACK, CPU
+  #   QNN arm64-v8a    -> QNN, XNNPACK, CPU   (NNAPI omitted: duplicate NodeAttrHelper)
+  #   armeabi-v7a/x86  -> XNNPACK, CPU
+  # ProviderSupport must not ask for an EP that is absent: ORT rejects the
+  # session with "Unknown Provider Type" instead of falling back.
+  set(_NITRO_HAS_NNAPI 0)
+  if(ANDROID_ABI STREQUAL "arm64-v8a" AND NOT _NITRO_QNN_PREBUILTS)
+    set(_NITRO_HAS_NNAPI 1)
+  endif()
+  target_compile_definitions(${PROJECT_NAME} PRIVATE NITRO_ONNX_HAS_NNAPI=${_NITRO_HAS_NNAPI})
   if(NOT EXISTS "${_ANDROID_ABI_DIR}")
     message(FATAL_ERROR
       "Missing sherpa-onnx Android libraries for ABI ${ANDROID_ABI} in "
@@ -155,7 +197,7 @@ if(ANDROID)
 
   add_library(onnxruntime SHARED IMPORTED)
   set_target_properties(onnxruntime PROPERTIES
-    IMPORTED_LOCATION "${_ANDROID_ABI_DIR}/libonnxruntime.so"
+    IMPORTED_LOCATION "${_ANDROID_ORT_DIR}/libonnxruntime.so"
   )
 
   target_link_libraries(${PROJECT_NAME}
@@ -191,17 +233,11 @@ endif()
 find_package(Threads REQUIRED)
 target_link_libraries(${PROJECT_NAME} Threads::Threads)
 
-# QNN runtime libraries are packaged by Gradle, not linked here. sherpa-onnx
-# dlopen()s the QNN backend from the app's native library directory at runtime,
-# so the SDK .so files must be present in jniLibs. Gradle copies them from
-# QNN_ROOT and filters Stub/Skel by QNN_HTP_VERSIONS (see android/build.gradle).
+# QNN runtime libraries are packaged by @react-native-nitro-onnx/runtime-android-qnn,
+# not linked here. sherpa-onnx dlopen()s the QNN backend from the app's native
+# library directory at runtime, so the SDK .so files only have to reach jniLibs.
 if(QNN_ROOT)
   message(NOTICE "🔧 QNN execution provider enabled (QNN_ROOT=${QNN_ROOT})")
-  if(QNN_HTP_VERSIONS)
-    message(NOTICE "🔧 Packaging QNN HTP versions: ${QNN_HTP_VERSIONS}")
-  else()
-    message(NOTICE "🔧 Packaging all QNN HTP versions found in the SDK")
-  endif()
 else()
   message(NOTICE "🔧 QNN execution provider disabled (set -DQNN_ROOT=... to enable)")
 endif()

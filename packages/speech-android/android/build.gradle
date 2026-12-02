@@ -1,19 +1,55 @@
 apply plugin: 'com.android.library'
 
-// speech-android-qnn supersedes this package on arm64-v8a: both carry libsherpa-onnx-c-api.so for that ABI,
-// and Gradle fails packaging with "2 files found with path" when both modules are
-// present. The sibling package only wins if it is actually installed - the check
-// is a plain directory probe, so it behaves the same in the monorepo
-// (packages/speech-android-qnn) and after install (node_modules/@react-native-nitro-onnx/speech-android-qnn).
-// Pass -PnitroOnnxForcePlainArm64=true to keep arm64-v8a here regardless (4-package test setups).
-def qnnSiblingDir = file("../speech-android-qnn")
-def arm64ShippedByQnn = qnnSiblingDir.exists() &&
-  qnnSiblingDir.toPath().resolve("android/src/main/jniLibs/arm64-v8a/libsherpa-onnx-c-api.so").toFile().exists() &&
-  !project.hasProperty("nitroOnnxForcePlainArm64")
-def jniLibsDirs = ['src/main/jniLibs/arm64-v8a', 'src/main/jniLibs/armeabi-v7a',
-                   'src/main/jniLibs/x86', 'src/main/jniLibs/x86_64']
+// arm64-v8a is the one ABI that both packages carry, and Gradle refuses an APK
+// with two files at the same lib path. They are not alternatives, though: the
+// plain build is the NNAPI-capable one every arm64 device can use, and the QNN
+// build is the same code compiled against Qualcomm's API for devices where the
+// app actually has QAIRT libraries to feed it. So arm64 is selected per build:
+//
+//   QNN_ROOT set + speech-android-qnn installed  -> QNN prebuilts (CPU + QNN,
+//                                                   no NNAPI: the two ORT
+//                                                   providers collide)
+//   otherwise                                    -> plain prebuilts (CPU +
+//                                                   NNAPI on arm64-v8a)
+//   -PnitroOnnxForcePlainArm64=true              -> plain, even with QNN_ROOT
+//
+// The probe is a plain directory check, so it behaves the same in the monorepo
+// (packages/x) and after install (node_modules/@react-native-nitro-onnx/x).
+def nitroQnnRoot = findProperty("QNN_ROOT") ?: System.getenv("QNN_ROOT")
+// Sibling packages are resolved through Node instead of a hard-coded "../.." path:
+// that keeps the build working under pnpm (real dir is .pnpm/<pkg>@<ver>/node_modules/…)
+// and with nested node_modules, where the flat sibling layout does not exist. "from"
+// is the directory the lookup starts at - pass the package whose dependency the
+// sibling is (speech -> speech-android) so pnpm's virtual store is searched too.
+// The fallback covers the monorepo, where nothing is installed and packages/ is flat.
+def resolveSibling = { String pkg, String monorepoPath, File from ->
+  try {
+    def start = from != null ? from : projectDir
+    def out = providers.exec {
+      workingDir projectDir
+      commandLine "node", "-e",
+        "const p=require('path'),f=require('fs');" +
+        "const dirs=['${start}',process.cwd()].map(d=>{try{return f.realpathSync(d)}catch(e){return d}});" +
+        "process.stdout.write(p.dirname(require.resolve('${pkg}/package.json',{paths:dirs})))"
+      ignoreExitValue = true
+    }
+    def text = out.standardOutput.asText.get().trim()
+    if (out.result.get().exitValue == 0 && text) {
+      return new File(text)
+    }
+  } catch (Exception ignored) {
+  }
+  return file(monorepoPath)
+}
+
+def qnnSiblingDir = resolveSibling("@react-native-nitro-onnx/speech-android-qnn", "../../speech-android-qnn", projectDir)
+def qnnSiblingShipped = qnnSiblingDir.exists() &&
+  qnnSiblingDir.toPath().resolve("android/src/main/jniLibs/arm64-v8a/libsherpa-onnx-c-api.so").toFile().exists()
+def arm64ShippedByQnn = qnnSiblingShipped && nitroQnnRoot && !project.hasProperty("nitroOnnxForcePlainArm64")
 if (arm64ShippedByQnn) {
-  println "[nitro-onnx] speech-android: arm64-v8a shipped by speech-android-qnn, skipping the local copy"
+  println "[nitro-onnx] speech-android: arm64-v8a comes from speech-android-qnn (QNN_ROOT set)"
+} else if (qnnSiblingShipped) {
+  println "[nitro-onnx] speech-android: arm64-v8a stays here (no QNN_ROOT or force-plain)"
 }
 
 def safeExtGet(prop, fallback) {
@@ -21,7 +57,7 @@ def safeExtGet(prop, fallback) {
 }
 
 android {
-  namespace "com.margelo.nitro.onnx"
+  namespace "com.margelo.nitro.onnx.speech.android"
   compileSdkVersion safeExtGet('compileSdkVersion', 35)
 
   defaultConfig {
@@ -30,13 +66,23 @@ android {
 
   sourceSets {
     main {
-      jniLibs.srcDirs = arm64ShippedByQnn ? jniLibsDirs - ['src/main/jniLibs/arm64-v8a'] : jniLibsDirs
+      // One root, not one entry per ABI: listing the ABI subdirectories makes
+      // AGP pull in the parent src/main/jniLibs as well, and a host module that
+      // includes this package then fails mergeDebugJniLibFolders with
+      // "Duplicate resources" (every .so counted twice). The arm64 drop below
+      // is done with a packaging exclude instead.
+      jniLibs.srcDirs = ['src/main/jniLibs']
     }
   }
 
   packagingOptions {
     // Keep the prebuilt sherpa-onnx symbols intact for crash symbolication.
     doNotStrip "**/libsherpa*.so"
+    if (arm64ShippedByQnn) {
+      jniLibs {
+        excludes += ["lib/arm64-v8a/libsherpa-onnx-c-api.so", "lib/arm64-v8a/libsherpa-onnx-cxx-api.so"]
+      }
+    }
   }
 }
 

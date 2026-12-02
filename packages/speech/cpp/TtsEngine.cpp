@@ -4,6 +4,7 @@
 #include "TtsEngine.hpp"
 
 #include "ProviderSupport.hpp"
+#include "SherpaCreateGuard.hpp"
 #include "sherpa-onnx/c-api/c-api.h"
 
 #include <cstring>
@@ -207,14 +208,16 @@ void TtsEngine::load(const TtsEngineConfig& config) {
     c.rule_fars = ruleFars.c_str();
     c.max_num_sentences = 1;
 
-    const SherpaOnnxOfflineTts* tts = SherpaOnnxCreateOfflineTts(&c);
+    const SherpaOnnxOfflineTts* tts = nitro_onnx::createOrNull(
+        config_.provider, [&] { return SherpaOnnxCreateOfflineTts(&c); });
     if (tts == nullptr && config_.provider != "cpu") {
       // An accelerator that fails inside ORT surfaces as nullptr here, so
       // retry once on CPU instead of failing the load.
       nitro_onnx::logProviderDowngrade(config_.provider, "cpu", "session creation failed on it");
       config_.provider = "cpu";
       c.model.provider = config_.provider.c_str();
-      tts = SherpaOnnxCreateOfflineTts(&c);
+      tts = nitro_onnx::createOrNull(
+          config_.provider, [&] { return SherpaOnnxCreateOfflineTts(&c); });
     }
     if (tts == nullptr) {
       TTS_LOG("SherpaOnnxCreateOfflineTts returned nullptr (type=%d, modelDir=%s)",

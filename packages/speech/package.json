@@ -38,7 +38,9 @@
     "RNNitroOnnxSpeechIos.podspec",
     "NOTICE",
     "README.md",
-    "manifest.json"
+    "manifest.json",
+    "scripts",
+    "THIRD_PARTY_LICENSES"
   ],
   "type": "module",
   "main": "lib/index.js",
@@ -47,7 +49,8 @@
   "scripts": {
     "build": "tsc",
     "specs": "nitrogen",
-    "test": "jest"
+    "test": "jest",
+    "postinstall": "node scripts/sim-x86_64.cjs"
   },
   "peerDependencies": {
     "react": "*",

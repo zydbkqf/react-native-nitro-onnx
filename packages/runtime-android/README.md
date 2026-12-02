@@ -15,26 +15,17 @@ Both packages are meant to be installed when QNN is wanted: `runtime-android` su
 `armeabi-v7a` / `x86` / `x86_64`, and `runtime-android-qnn` supplies the `arm64-v8a` build
 (which also contains the CPU provider, so unsupported SoCs fall back instead of failing).
 
-The only overlap is `arm64-v8a/libonnxruntime.so`, which both packages provide. Resolve it by
-pointing the host module at the ABI folders individually instead of the whole `jniLibs` tree:
+The only overlap is `arm64-v8a/libonnxruntime.so`, and this module resolves it on its own:
 
-```gradle
-android {
-  sourceSets {
-    main {
-      // QNN build present: take arm64-v8a from runtime-android-qnn, the rest from here
-      jniLibs.srcDirs = [
-        rootProject.file('node_modules/@react-native-nitro-onnx/runtime-android-qnn/android/src/main/jniLibs/arm64-v8a'),
-        rootProject.file('node_modules/@react-native-nitro-onnx/runtime-android/android/src/main/jniLibs/armeabi-v7a'),
-        rootProject.file('node_modules/@react-native-nitro-onnx/runtime-android/android/src/main/jniLibs/x86'),
-        rootProject.file('node_modules/@react-native-nitro-onnx/runtime-android/android/src/main/jniLibs/x86_64'),
-      ]
-    }
-  }
-}
-```
+- `QNN_ROOT` set **and** `runtime-android-qnn` installed → this AAR is built without
+  `arm64-v8a/libonnxruntime.so` (a packaging exclude, logged as
+  `[nitro-onnx] runtime-android: arm64-v8a comes from runtime-android-qnn`), so the APK gets
+  exactly one copy
+- otherwise → all four ABIs ship from here, including the NNAPI/XNNPACK-capable `arm64-v8a`
+- `-PnitroOnnxForcePlainArm64=true` → plain `arm64-v8a` even when the QNN package is present
 
-Without the QNN package, use `src/main/jniLibs` as a whole (all four ABIs).
+Nothing has to be wired in the app module: do not point `sourceSets.main.jniLibs` at individual
+ABI folders, and do not apply `qnn-libs.gradle` a second time (see below).
 
 Neither package bundles the QAIRT runtime (`libQnnHtp.so`, `libQnnHtpPrepare.so`,
 `libQnnSystem.so`, Stub/Skel): Qualcomm's license does not grant redistribution rights. You
@@ -48,7 +39,22 @@ falls back to `cpu`.
 
 ## Consuming from a host module
 
-The `cpu` and `qnn` variants share the namespace `com.margelo.nitro.onnx`, so both AARs
-generate an (empty) `com.margelo.nitro.onnx.R`. That is harmless while neither package
-carries Java resources; if dexing ever complains about a duplicate class, move the qnn
-package to `com.margelo.nitro.onnx.qnn`.
+Every package declares its own namespace, so no two AARs can ever generate the same `R`
+or `BuildConfig` class: `com.margelo.nitro.onnx.runtime.android` here,
+`com.margelo.nitro.onnx.runtime.android.qnn` for the QNN runtime,
+`com.margelo.nitro.onnx.speech.android` and `...speech.android.qnn` for the sherpa
+binaries, and `com.margelo.nitro.onnx.speech` for the module that carries the code.
+
+Including the package as a Gradle module is enough — `include ":nitro-runtime"` plus a
+`projectDir` pointing at `.../runtime-android/android` builds a normal AAR in a host build
+(no `AndroidManifest.xml` is needed: AGP only requires one for an application module).
+
+Two things to avoid in that setup:
+
+- **Do not re-declare the `.so` files in the app's `sourceSets.main.jniLibs`.** The AAR already
+  carries them; adding the same folder on top makes `mergeDebugJniLibFolders` fail with
+  `Duplicate resources`.
+- **Do not apply `runtime-android-qnn/android/qnn-libs.gradle` in the app module as well.** The
+  root package's `speech` module already applies it, and the two copy tasks would each drop a
+  set of QAIRT libraries into `jniLibs`, which AGP rejects. Apply it exactly once, in the
+  module that owns it, or rely on `QNN_ROOT` being visible to the root package.

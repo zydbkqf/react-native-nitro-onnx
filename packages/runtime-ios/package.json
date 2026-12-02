@@ -18,9 +18,15 @@
     "Package.swift",
     "manifest.json",
     "RNNitroOnnxRuntimeIos.podspec",
-    "README.md"
+    "README.md",
+    "scripts",
+    "NOTICE",
+    "THIRD_PARTY_LICENSES"
   ],
   "publishConfig": {
     "access": "public"
+  },
+  "scripts": {
+    "postinstall": "node scripts/sim-x86_64.cjs"
   }
 }

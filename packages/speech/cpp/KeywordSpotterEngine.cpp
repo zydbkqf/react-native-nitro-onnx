@@ -6,6 +6,7 @@
 #include "ModelPaths.hpp"
 
 #include "ProviderSupport.hpp"
+#include "SherpaCreateGuard.hpp"
 #include "sherpa-onnx/c-api/c-api.h"
 
 #include <cstring>
@@ -78,14 +79,16 @@ void KeywordSpotterEngine::load(const KeywordSpotterEngineConfig& config) {
       c.keywords_file = cPathOrNull(keywordsFile);
     }
 
-    const SherpaOnnxKeywordSpotter* kws = SherpaOnnxCreateKeywordSpotter(&c);
+    const SherpaOnnxKeywordSpotter* kws = nitro_onnx::createOrNull(
+        config_.provider, [&] { return SherpaOnnxCreateKeywordSpotter(&c); });
     if (kws == nullptr && config_.provider != "cpu") {
       // An accelerator that fails inside ORT surfaces as nullptr here, so
       // retry once on CPU instead of failing the load.
       nitro_onnx::logProviderDowngrade(config_.provider, "cpu", "session creation failed on it");
       config_.provider = "cpu";
       c.model_config.provider = config_.provider.c_str();
-      kws = SherpaOnnxCreateKeywordSpotter(&c);
+      kws = nitro_onnx::createOrNull(
+          config_.provider, [&] { return SherpaOnnxCreateKeywordSpotter(&c); });
     }
     if (kws == nullptr) {
       throw std::runtime_error("Failed to create keyword spotter");

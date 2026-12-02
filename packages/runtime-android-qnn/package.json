@@ -15,9 +15,12 @@
   },
   "files": [
     "android/build.gradle",
+    "android/qnn-libs.gradle",
     "android/src/main/jniLibs",
     "manifest.json",
-    "README.md"
+    "README.md",
+    "NOTICE",
+    "THIRD_PARTY_LICENSES"
   ],
   "publishConfig": {
     "access": "public"

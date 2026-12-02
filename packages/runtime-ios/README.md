@@ -2,7 +2,7 @@
 
 ONNX Runtime 1.28.2 static xcframework (CPU + CoreML) used by `react-native-nitro-onnx`.
 
-- Target: iOS 15.0+, arm64 device and arm64/x86_64 simulator
+- Target: iOS 15.0+, arm64 device and arm64/x86_64 simulator (npm ships the arm64 simulator slice; see below for Intel Macs)
 - Providers: `cpu`, `coreml`
 - No JavaScript code, no autolinking entry. Ships both a podspec and a `Package.swift`.
 
@@ -27,3 +27,49 @@ registry-hosted SPM package means moving the binary target to a `.zip` URL with 
 
 The binary is identical to `build/sherpa-onnx/build-ios/ios-onnxruntime/1.28.2/onnxruntime.xcframework`;
 see `manifest.json` for the exact build inputs.
+
+## Intel Macs and the x86_64 simulator slice
+
+npm ships an **arm64-only** simulator slice: the `ios-arm64_x86_64-simulator` folder keeps
+its name (that is what Xcode's `Info.plist` expects) but the archive inside is thinned to
+arm64, which saves about 52 MB per install. The x86_64 half lives in a GitHub Release
+asset listed in `manifest.json` under `simulatorX86_64`.
+
+On an Intel Mac the package's `postinstall` (`scripts/sim-x86_64.cjs`) runs only when
+`process.arch === 'x64'` (or `NITRO_ONNX_ARCH=intel` is set): it downloads that asset,
+checks the sha256, and merges it back with `lipo -create`. It is idempotent, and on
+failure it prints the URL plus the manual `lipo` command instead of breaking the install.
+
+Installs made with `--ignore-scripts` (or `NITRO_ONNX_SKIP_POSTINSTALL=1`) never get the
+Intel slice; run `node node_modules/@react-native-nitro-onnx/<package>/scripts/sim-x86_64.cjs`
+once after installing, or merge by hand from the release asset.
+
+## coreml is not automatically faster — measure first
+
+This package builds `coreml` in, but it is opt-in and it is not a default win. CoreML is
+partition-based: unsupported operators stay on CPU, and every partition boundary costs a
+tensor copy plus an `ANESharedEvents` round trip on the main session. A streaming model
+crosses those boundaries many times per second, so the fixed cost per call can dwarf the
+compute it offloads — the same failure mode as QNN on Android.
+
+Apple recommends MLProgram / float16 for ANE work, and ANE is happiest with large batches,
+which a streaming decoder never has. Treat every CoreML number as unverified until you measure
+it on the target device — the simulator does not run the Neural Engine at all.
+
+Before shipping `provider: "coreml"`, take a CPU baseline:
+
+1. Pass `provider: "cpu"` explicitly (it is also the default, but be explicit so the result is
+   unambiguous).
+2. Same audio, same models, same decoding options; record wall-clock time **and** the
+   transcript — quantized or float16 CoreML graphs are often faster but less accurate, and
+   both effects ship together.
+3. Break the time down per component (encoder / decoder / joiner call count and per-call
+   latency). If the per-call overhead dominates the total, whole-model offload is the wrong
+   choice; consider encoder-only offload, and only if the encoder's CoreML per-call latency
+   really beats CPU.
+4. Warm up before timing: the first session creation compiles the CoreML graph (and the ANE
+   caches per-process), which adds noticeable start-up time that must not be averaged into
+   steady-state latency.
+5. Keep the verdict in the app — make the provider an explicit constant with the measured
+   numbers and the device name in a comment, so nobody re-runs the same experiment later.
+

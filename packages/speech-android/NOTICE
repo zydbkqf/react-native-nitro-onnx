@@ -1,0 +1,9 @@
+sherpa-onnx - third-party notices
+===================================
+
+This package is distributed under the MIT license (see package.json and the
+repository LICENSE). It additionally contains or is built from the following
+third-party components, whose licenses are reproduced under
+THIRD_PARTY_LICENSES/ in this package:
+
+  * sherpa-onnx-Apache-2.0.txt - sherpa-onnx (Apache License 2.0) - the static framework / shared libraries vendored here

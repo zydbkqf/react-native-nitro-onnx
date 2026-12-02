@@ -20,7 +20,9 @@
     "android/build.gradle",
     "android/src/main/jniLibs",
     "manifest.json",
-    "README.md"
+    "README.md",
+    "NOTICE",
+    "THIRD_PARTY_LICENSES"
   ],
   "dependencies": {
     "@react-native-nitro-onnx/runtime-android": "0.3.15"

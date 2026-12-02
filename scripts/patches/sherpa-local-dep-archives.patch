@@ -1,0 +1,32 @@
+Build sherpa-onnx against locally supplied third-party archives.
+
+eigen is fetched from gitlab, which is unreachable here, so a mirror tarball
+(github.com/eigen-mirror/eigen, tag 5.0.1) is dropped at /tmp/eigen-5.0.1.tar.gz.
+Its bytes differ from the gitlab archive, so the pinned URL_HASH has to be
+skipped for local files; remote downloads are still verified.
+
+--- a/cmake/eigen.cmake
++++ b/cmake/eigen.cmake
+@@ -28,10 +28,18 @@
+   set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
+   set(EIGEN_BUILD_DOC OFF CACHE BOOL "" FORCE)
+ 
+-  FetchContent_Declare(eigen
+-    URL               ${eigen_URL}
+-    URL_HASH          ${eigen_HASH}
+-  )
++  # A locally supplied archive (a github mirror, for example) cannot reproduce
++  # the gitlab tarball hash, so only verify archives we download ourselves.
++  if(eigen_URL MATCHES "^https?://")
++    FetchContent_Declare(eigen
++      URL               ${eigen_URL}
++      URL_HASH          ${eigen_HASH}
++    )
++  else()
++    FetchContent_Declare(eigen
++      URL               ${eigen_URL}
++    )
++  endif()
+ 
+   FetchContent_GetProperties(eigen)
+   if(NOT eigen_POPULATED)

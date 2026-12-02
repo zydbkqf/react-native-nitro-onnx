@@ -7,6 +7,7 @@
 
 #include "AudioFileReader.hpp"
 #include "ProviderSupport.hpp"
+#include "SherpaCreateGuard.hpp"
 #include "sherpa-onnx/c-api/c-api.h"
 
 #include <cmath>
@@ -169,10 +170,16 @@ QnnFields makeQnnFields(const AsrEngineConfig& config) {
   if (config.provider != "qnn") {
     return out;
   }
-  out.backend = config.qnnBackendLib.empty() ? "libQnnHtp.so"
-                                             : resolveQnnPath(config.modelDir, config.qnnBackendLib);
-  out.system = config.qnnSystemLib.empty() ? "libQnnSystem.so"
-                                           : resolveQnnPath(config.modelDir, config.qnnSystemLib);
+  // Devices that carry QAIRT in their vendor image keep it outside the dynamic
+  // loader search path (/vendor/lib64/qnn_<ver>), so the absolute paths found
+  // by qnnLibraryPaths() are the default; callers can still override per model.
+  const nitro_onnx::QnnLibraryPaths& discovered = nitro_onnx::qnnLibraryPaths();
+  out.backend = !config.qnnBackendLib.empty()
+                    ? resolveQnnPath(config.modelDir, config.qnnBackendLib)
+                    : (discovered.backend.empty() ? "libQnnHtp.so" : discovered.backend);
+  out.system = !config.qnnSystemLib.empty()
+                   ? resolveQnnPath(config.modelDir, config.qnnSystemLib)
+                   : (discovered.system.empty() ? "libQnnSystem.so" : discovered.system);
 
   // sherpa takes the context binary list as exactly three comma-separated
   // entries mapped positionally to encoder, decoder and joiner, so derive it
@@ -229,7 +236,7 @@ void OfflineAsrEngine::load(const AsrEngineConfig& config) {
   unload();
   std::lock_guard<std::mutex> lock(mutex_);
   config_ = config;
-  config_.provider = nitro_onnx::resolveProvider(config_.provider);
+  config_.provider = nitro_onnx::resolveProvider(config_.provider, !config_.qnnBackendLib.empty());
 
   auto cached = gOfflineRecognizerCache.getOrCreate(config_.cacheSignature(), [this](const std::string&) {
     SherpaOnnxOfflineRecognizerConfig c;
@@ -333,7 +340,8 @@ void OfflineAsrEngine::load(const AsrEngineConfig& config) {
       c.rule_fars = ruleFars.c_str();
     }
 
-    const SherpaOnnxOfflineRecognizer* rec = SherpaOnnxCreateOfflineRecognizer(&c);
+    const SherpaOnnxOfflineRecognizer* rec = nitro_onnx::createOrNull(
+        config_.provider, [&] { return SherpaOnnxCreateOfflineRecognizer(&c); });
     if (rec == nullptr && config_.provider != "cpu") {
       // ONNX Runtime throws when the EP cannot initialise (a vendor NNAPI driver
       // that refuses this graph, a QNN HTP binary the device rejects); sherpa
@@ -342,7 +350,8 @@ void OfflineAsrEngine::load(const AsrEngineConfig& config) {
       nitro_onnx::logProviderDowngrade(config_.provider, "cpu", "session creation failed on it");
       config_.provider = "cpu";
       c.model_config.provider = config_.provider.c_str();
-      rec = SherpaOnnxCreateOfflineRecognizer(&c);
+      rec = nitro_onnx::createOrNull(
+          config_.provider, [&] { return SherpaOnnxCreateOfflineRecognizer(&c); });
     }
     if (rec == nullptr) {
       throw std::runtime_error("Failed to create offline ASR recognizer");
@@ -506,7 +515,7 @@ void StreamingAsrEngine::load(
   unload();
   std::lock_guard<std::mutex> lock(mutex_);
   config_ = config;
-  config_.provider = nitro_onnx::resolveProvider(config_.provider);
+  config_.provider = nitro_onnx::resolveProvider(config_.provider, !config_.qnnBackendLib.empty());
   listener_ = std::move(listener);
 
   const std::string key = config_.cacheSignature() + "|streaming";
@@ -563,14 +572,16 @@ void StreamingAsrEngine::load(
       c.rule_fars = ruleFars.c_str();
     }
 
-    const SherpaOnnxOnlineRecognizer* rec = SherpaOnnxCreateOnlineRecognizer(&c);
+    const SherpaOnnxOnlineRecognizer* rec = nitro_onnx::createOrNull(
+        config_.provider, [&] { return SherpaOnnxCreateOnlineRecognizer(&c); });
     if (rec == nullptr && config_.provider != "cpu") {
       // Same reasoning as OfflineAsrEngine::load: an accelerator that fails
       // inside ORT comes back as nullptr, so retry once on CPU.
       nitro_onnx::logProviderDowngrade(config_.provider, "cpu", "session creation failed on it");
       config_.provider = "cpu";
       c.model_config.provider = config_.provider.c_str();
-      rec = SherpaOnnxCreateOnlineRecognizer(&c);
+      rec = nitro_onnx::createOrNull(
+          config_.provider, [&] { return SherpaOnnxCreateOnlineRecognizer(&c); });
     }
     if (rec == nullptr) {
       throw std::runtime_error("Failed to create streaming ASR recognizer");

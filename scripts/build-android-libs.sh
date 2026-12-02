@@ -43,6 +43,10 @@
 #   ABIS               space separated plain ABIs
 #                      (default: "arm64-v8a armeabi-v7a x86 x86_64")
 #   SKIP_QNN=1         skip the qnn variant
+#   REUSE_ORT=1        (default) build sherpa against the prebuilt onnxruntime
+#                      in packages/runtime-android*; 0 rebuilds ORT from source,
+#                      which only works where a source tree exists
+#   ORT_HEADERS_DIR    flat ORT header dir (default build/onnxruntime/headers)
 #   SKIP_PLAIN=1       skip the plain variants
 #   SHERPA_TAG / ORT_TAG  optional git refs (default v2.0.3 / v1.28.2)
 set -euo pipefail
@@ -63,6 +67,14 @@ ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}"
 ANDROID_NDK="${ANDROID_NDK:-$ANDROID_SDK_ROOT/ndk/28.2.13676358}"
 QNN_ROOT="${QNN_ROOT:-}"
 GH_PROXY="${GH_PROXY:-}"
+# microsoft/onnxruntime no longer exists on GitHub (release assets included), so
+# 1.28.2 cannot be rebuilt from source any more. The packages hold the binaries
+# that were built before that happened; sherpa only needs the .so plus headers,
+# so reuse them by default. Set REUSE_ORT=0 only when a source tree is available.
+REUSE_ORT="${REUSE_ORT:-1}"
+PREBUILT_ORT_LIBS="$ROOT/packages/runtime-android/android/src/main/jniLibs"
+PREBUILT_ORT_QNN_LIBS="$ROOT/packages/runtime-android-qnn/android/src/main/jniLibs/arm64-v8a"
+ORT_HEADERS_DIR="${ORT_HEADERS_DIR:-$BUILD/onnxruntime/headers}"
 
 log() { printf '\n==> %s\n' "$*"; }
 
@@ -99,15 +111,33 @@ rewrite_github_urls() {
       done
 }
 
+apply_sherpa_patches() {
+  local patchfile
+  for patchfile in "$ROOT"/scripts/patches/*.patch; do
+    [ -f "$patchfile" ] || continue
+    if patch -p1 --forward --dry-run --silent -d "$SHERPA_SRC" < "$patchfile" >/dev/null 2>&1; then
+      log "applying $(basename "$patchfile")"
+      patch -p1 --forward --silent -d "$SHERPA_SRC" < "$patchfile"
+    elif patch -p1 --reverse --dry-run --silent -d "$SHERPA_SRC" < "$patchfile" >/dev/null 2>&1; then
+      echo "    $(basename "$patchfile") already applied"
+    else
+      echo "error: $(basename "$patchfile") does not apply to $SHERPA_SRC" >&2
+      exit 1
+    fi
+  done
+}
+
 clone_sources() {
-  if [ ! -d "$SHERPA_SRC/.git" ]; then
+  # build/sherpa-onnx may be an extracted tarball rather than a git clone, so
+  # look for the source tree itself instead of .git.
+  if [ ! -f "$SHERPA_SRC/sherpa-onnx/c-api/c-api.h" ] && [ ! -d "$SHERPA_SRC/.git" ]; then
     log "cloning sherpa-onnx $SHERPA_TAG"
     git clone --depth 1 --branch "$SHERPA_TAG" \
       https://github.com/k2-fsa/sherpa-onnx "$SHERPA_SRC"
     rewrite_github_urls "$SHERPA_SRC/cmake"
     rewrite_github_urls "$SHERPA_SRC"
   fi
-  if [ ! -d "$ORT_SRC/.git" ]; then
+  if [ "$REUSE_ORT" != "1" ] && [ ! -d "$ORT_SRC/.git" ]; then
     log "cloning onnxruntime $ORT_TAG"
     git clone --recursive --depth 1 --branch "$ORT_TAG" \
       https://github.com/microsoft/onnxruntime "$ORT_SRC"
@@ -200,9 +230,45 @@ patch_kaldi_deps() {
   echo "    patched kaldi-native-fbank deps in ${dir#"$ROOT"/}"
 }
 
+# sherpa-onnx's cmake helpers all accept a pre-downloaded archive from the build
+# directory. Keep one copy of every dependency in build/sherpa-deps so each
+# ABI/variant configures without touching the network.
+SHERPA_DEP_CACHE="$BUILD/sherpa-deps"
+
+seed_sherpa_deps() {
+  local tree="$1" f n=0
+  [ -d "$SHERPA_DEP_CACHE" ] || return 0
+  for f in "$SHERPA_DEP_CACHE"/*; do
+    [ -f "$f" ] || continue
+    cp "$f" "$tree/"
+    n=$((n + 1))
+  done
+  [ "$n" -gt 0 ] && echo "    seeded $n dependency archives into ${tree#"$ROOT"/}"
+}
+
+# Reuse the ONNX Runtime binaries that the runtime-* packages already publish.
+reuse_ort_setup() {
+  local abi lib missing=0
+  log "reusing prebuilt onnxruntime (REUSE_ORT=1)"
+  [ -f "$ORT_HEADERS_DIR/onnxruntime_c_api.h" ] || {
+    echo "ORT headers not found in $ORT_HEADERS_DIR" >&2; exit 1; }
+  for abi in $ABIS; do
+    lib="$PREBUILT_ORT_LIBS/$abi/libonnxruntime.so"
+    if [ -f "$lib" ]; then
+      echo "    $abi: $(du -h "$lib" | cut -f1)"
+    else
+      echo "    missing $lib" >&2; missing=1
+    fi
+  done
+  if [ "${SKIP_QNN:-0}" != "1" ] && [ ! -f "$PREBUILT_ORT_QNN_LIBS/libonnxruntime.so" ]; then
+    echo "    missing $PREBUILT_ORT_QNN_LIBS/libonnxruntime.so" >&2; missing=1
+  fi
+  [ "$missing" = "0" ] || exit 1
+}
+
 # eigen is fetched from gitlab, which the github proxy does not cover. Keep one
 # copy in build/sherpa-deps and seed every build tree from it.
-EIGEN_CACHE="$BUILD/sherpa-deps/eigen-5.0.1.tar.gz"
+EIGEN_CACHE="$SHERPA_DEP_CACHE/eigen-5.0.1.tar.gz"
 
 seed_eigen() {
   local tree="$1" src
@@ -232,7 +298,11 @@ run_sherpa() {
     export SHERPA_ONNX_ENABLE_C_API=ON
     export SHERPA_ONNX_ENABLE_JNI=OFF
     export SHERPA_ONNXRUNTIME_LIB_DIR="$ort_lib_dir"
-    export SHERPA_ONNXRUNTIME_INCLUDE_DIR="$ORT_SRC/headers"
+    if [ "$REUSE_ORT" = "1" ]; then
+      export SHERPA_ONNXRUNTIME_INCLUDE_DIR="$ORT_HEADERS_DIR"
+    else
+      export SHERPA_ONNXRUNTIME_INCLUDE_DIR="$ORT_SRC/headers"
+    fi
     if [ -n "$platform" ]; then
       export SHERPA_ONNX_ANDROID_PLATFORM="$platform"
     fi
@@ -253,6 +323,7 @@ build_sherpa() {
   rm -rf "$tree"
   mkdir -p "$tree"
   seed_eigen "$tree"
+  seed_sherpa_deps "$tree"
   if ! run_sherpa "$abi" "$ort_lib_dir" "$qnn_root" "$platform"; then
     # First configure can still hit github down in kaldi-native-fbank's own
     # cmake files. Rewrite them and drop the half-fetched kissfft tree.
@@ -268,8 +339,13 @@ install_variant() {
   local src="$1" dest="$2"
   log "installing -> ${dest#"$ROOT"/}"
   mkdir -p "$dest"
-  cp "$src/libsherpa-onnx-c-api.so" "$src/libsherpa-onnx-cxx-api.so" \
-     "$src/libonnxruntime.so" "$dest/"
+  if [ -f "$src/libonnxruntime.so" ]; then
+    cp "$src/libsherpa-onnx-c-api.so" "$src/libsherpa-onnx-cxx-api.so" \
+       "$src/libonnxruntime.so" "$dest/"
+  else
+    cp "$src/libsherpa-onnx-c-api.so" "$src/libsherpa-onnx-cxx-api.so" "$dest/"
+    echo "    note: no libonnxruntime.so in $src; leaving the packaged copy alone"
+  fi
   # 1.13.x shipped a JNI shim that is no longer needed.
   rm -f "$dest/libsherpa-onnx-jni.so"
 }
@@ -277,9 +353,14 @@ install_variant() {
 main() {
   [ -d "$ANDROID_NDK" ] || { echo "ANDROID_NDK not found: $ANDROID_NDK" >&2; exit 1; }
   clone_sources
-  patch_ort_qnn_bf16
-  stage_ort_headers
-  collect_ort_dep_defines
+  apply_sherpa_patches
+  if [ "$REUSE_ORT" = "1" ]; then
+    reuse_ort_setup
+  else
+    patch_ort_qnn_bf16
+    stage_ort_headers
+    collect_ort_dep_defines
+  fi
 
   if [ "${SKIP_PLAIN:-0}" != "1" ]; then
     local abi tag
@@ -288,14 +369,19 @@ main() {
         # arm64-v8a is the only ABI with NNAPI + XNNPACK; an unavailable
         # provider is downgraded to "cpu" at runtime (see cpp/ProviderSupport.cpp).
         tag="nnapi-${abi//-/_}"
-        build_ort "$abi" "$tag" "$ACCEL_API" --use_nnapi --use_xnnpack
-        build_sherpa "$abi" "$tag" "$ORT_SRC/build/$tag/Release" "" "android-${ACCEL_API}"
+        api="$ACCEL_API"
       else
         # CPU only, API 21 floor.
         tag="nonqnn-${abi//-/_}"
-        build_ort "$abi" "$tag" "$PLAIN_API"
-        build_sherpa "$abi" "$tag" "$ORT_SRC/build/$tag/Release" "" "android-${PLAIN_API}"
+        api="$PLAIN_API"
       fi
+      if [ "$REUSE_ORT" = "1" ]; then
+        ort_lib_dir="$PREBUILT_ORT_LIBS/$abi"
+      else
+        build_ort "$abi" "$tag" "$api"
+        ort_lib_dir="$ORT_SRC/build/$tag/Release"
+      fi
+      build_sherpa "$abi" "$tag" "$ort_lib_dir" "" "android-$api"
       install_variant "$SHERPA_SRC/$(sherpa_builddir_for "$abi")/install/lib" \
         "$ROOT/packages/speech-android/android/src/main/jniLibs/$abi"
     done
@@ -310,9 +396,14 @@ main() {
     # libonnxruntime.so fails with "duplicate symbol
     # onnxruntime::NodeAttrHelper::NodeAttrHelper". Devices that need NNAPI
     # (MediaTek, older Snapdragon) use the plain arm64-v8a prebuilts instead.
-    build_ort arm64-v8a qnn "$PLAIN_API" \
-      --use_qnn static_lib --qnn_home "$QNN_ROOT" --skip_submodule_sync --use_xnnpack
-    build_sherpa arm64-v8a qnn "$ORT_SRC/build/qnn/Release" "$QNN_ROOT"
+    if [ "$REUSE_ORT" = "1" ]; then
+      ort_lib_dir="$PREBUILT_ORT_QNN_LIBS"
+    else
+      build_ort arm64-v8a qnn "$PLAIN_API" \
+        --use_qnn static_lib --qnn_home "$QNN_ROOT" --skip_submodule_sync --use_xnnpack
+      ort_lib_dir="$ORT_SRC/build/qnn/Release"
+    fi
+    build_sherpa arm64-v8a qnn "$ort_lib_dir" "$QNN_ROOT"
     install_variant "$SHERPA_SRC/build-android-arm64-v8a/install/lib" \
       "$ROOT/packages/speech-android-qnn/android/src/main/jniLibs/arm64-v8a"
   fi

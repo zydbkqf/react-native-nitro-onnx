@@ -1,0 +1,32 @@
+ONNX Runtime - third-party notices
+====================================
+
+This package is distributed under the MIT license (see package.json and the
+repository LICENSE). It additionally contains or is built from the following
+third-party components, whose licenses are reproduced under
+THIRD_PARTY_LICENSES/ in this package:
+
+  * ONNX-Runtime.txt - ONNX Runtime (MIT, Copyright (c) Microsoft Corporation) - the static framework vendored here
+
+Qualcomm AI Engine Direct (QAIRT / QNN) runtime libraries
+============================================================
+
+This package ships code that was COMPILED against the Qualcomm AI Engine
+Direct SDK, but it does not include, redistribute or bundle any Qualcomm
+runtime binary. The QNN runtime is resolved on-device at run time:
+
+  * app-bundled copies (`jniLibs/arm64-v8a/libQnnHtp.so`, `libQnnSystem.so`),
+  * or the vendor image (`/vendor/lib64/qnn_<ver>/libQnnHtp.so` plus the
+    Hexagon skeleton in `/vendor/lib/rfsa/adsp`).
+
+If you choose to redistribute the QAIRT runtime libraries with your own
+application, you are the one bound by the Qualcomm AI Engine Direct SDK
+license that ships as LICENSE.pdf inside the SDK. Its redistributable form
+allows shipping the runtime as part of your product for use on Qualcomm
+chips only; it does not allow distributing the SDK itself as a standalone
+product, and it keeps any notice contained in the binaries. Read that
+document rather than this summary - it is the authoritative text.
+
+Qualcomm, Snapdragon, Hexagon and QNN are trademarks of Qualcomm
+Incorporated. Use of these names here is descriptive only and does not imply
+endorsement.

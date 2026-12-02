@@ -18,8 +18,12 @@ Pod::Spec.new do |s|
   # Excluded files still get project file references, which end up in the target
   # header maps — cpp/tests/shims/TtsModelType.hpp then shadows the generated
   # enum and every TU including Tts.hpp fails with "redefinition".
+  # `ios/*` is deliberately non-recursive too: the vendored SherpaOnnxC.xcframework
+  # carries its own copy of sherpa-onnx/c-api/c-api.h under
+  # SherpaOnnxC.framework/Headers, which would land in the pod target's header map
+  # a second time and could shadow thirdparty/sherpa-onnx/include.
   s.source_files = [
-    "ios/**/*.{swift,m,mm,h,hpp,c,cpp}",
+    "ios/*.{swift,m,mm,h,hpp,c,cpp}",
     "cpp/*.{h,hpp,c,cpp}",
     "nitrogen/generated/ios/**/*.{swift,m,mm,h,hpp,c,cpp}"
   ]
