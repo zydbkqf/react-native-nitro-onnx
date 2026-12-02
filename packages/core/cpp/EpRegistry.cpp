@@ -226,24 +226,53 @@ std::string findVersionedQnnDir() {
   return {};
 }
 
+bool directoryHasHtpSkel(const std::string& path) {
+  DIR* directory = opendir(path.c_str());
+  if (directory == nullptr) {
+    return false;
+  }
+  bool found = false;
+  while (dirent* entry = readdir(directory)) {
+    if (std::strncmp(entry->d_name, "libQnnHtpV", 10) == 0 &&
+        std::strstr(entry->d_name, "Skel.so") != nullptr) {
+      found = true;
+      break;
+    }
+  }
+  closedir(directory);
+  return found;
+}
+
+// ADSP_LIBRARY_PATH lists several search directories separated by ';' on
+// Android. A non-empty value only proves the variable was set, so every entry
+// is checked for an actual HTP skel instead of trusting the string.
+bool environmentHasHtpSkel() {
+  const char* adsp = std::getenv("ADSP_LIBRARY_PATH");
+  if (adsp == nullptr) {
+    return false;
+  }
+  const std::string value(adsp);
+  size_t start = 0;
+  while (start <= value.size()) {
+    const size_t separator = value.find(';', start);
+    const size_t end = separator == std::string::npos ? value.size() : separator;
+    const std::string dir = value.substr(start, end - start);
+    if (!dir.empty() && directoryHasHtpSkel(dir)) {
+      return true;
+    }
+    if (separator == std::string::npos) {
+      break;
+    }
+    start = separator + 1;
+  }
+  return false;
+}
+
 std::string findSkelDir() {
   static const char* candidates[] = {"/vendor/lib/rfsa/adsp", "/vendor/dsp", "/vendor/lib64",
                                      "/odm/lib/rfsa/adsp"};
   for (const char* candidate : candidates) {
-    DIR* directory = opendir(candidate);
-    if (directory == nullptr) {
-      continue;
-    }
-    bool found = false;
-    while (dirent* entry = readdir(directory)) {
-      if (std::strncmp(entry->d_name, "libQnnHtpV", 10) == 0 &&
-          std::strstr(entry->d_name, "Skel.so") != nullptr) {
-        found = true;
-        break;
-      }
-    }
-    closedir(directory);
-    if (found) {
+    if (directoryHasHtpSkel(candidate)) {
       return candidate;
     }
   }
@@ -323,10 +352,18 @@ const QnnPaths& qnnPaths() {
     } else if (result.ok()) {
       const char* existing = std::getenv("ADSP_LIBRARY_PATH");
       if (existing != nullptr && *existing != '\0') {
-        result.skelFromEnvironment = true;
-        std::fprintf(stderr,
-                     "[nitro-onnx] no vendor HTP skel found, relying on ADSP_LIBRARY_PATH=%s\n",
-                     existing);
+        // A set variable is not a usable skel path: at least one entry must
+        // actually contain a libQnnHtpV*Skel.so.
+        if (environmentHasHtpSkel()) {
+          result.skelFromEnvironment = true;
+          std::fprintf(stderr,
+                       "[nitro-onnx] no vendor HTP skel found, relying on ADSP_LIBRARY_PATH=%s\n",
+                       existing);
+        } else {
+          std::fprintf(stderr,
+                       "[nitro-onnx] ADSP_LIBRARY_PATH=%s contains no libQnnHtpV*Skel.so\n",
+                       existing);
+        }
       }
     }
     return result;
@@ -461,12 +498,11 @@ Availability availabilityFor(const std::string& canonical,
                 "libQnnSystem.so cannot be resolved by soname; pass an absolute backend_path "
                 "next to a bundled libQnnSystem.so"};
       }
-      const char* adsp = std::getenv("ADSP_LIBRARY_PATH");
-      const bool skelFound = (adsp != nullptr && *adsp != '\0') || !findSkelDir().empty();
+      const bool skelFound = environmentHasHtpSkel() || !findSkelDir().empty();
       if (!skelFound) {
         return {false,
-                "no HTP skel found next to the provided backend_path; set ADSP_LIBRARY_PATH to "
-                "the directory holding libQnnHtpV*Skel.so"};
+                "no HTP skel found; set ADSP_LIBRARY_PATH to a directory holding "
+                "libQnnHtpV*Skel.so"};
       }
       std::fprintf(stderr,
                    "[nitro-onnx] QNN ready (caller-provided backend_path %s); QNN version "

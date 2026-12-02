@@ -97,6 +97,9 @@ destruction that are not defined yet. It arrives in P1 together with the thread 
   stays unknown instead of being assumed.
   Core sets `ADSP_LIBRARY_PATH` only when it is unset (an empty value counts as unset),
   and logs the change; when the app set a real value first, core keeps it.
+  A non-empty `ADSP_LIBRARY_PATH` is not accepted as proof of a skel: every `;`-separated
+  entry is opened and must contain a `libQnnHtpV*Skel.so`, otherwise the provider is
+  reported unavailable.
   Vendor libraries found by path must also pass a real `dlopen` in this process — file
   existence alone reports unavailable (vendor namespace / SELinux). When QNN is used
   through such an absolute path, core injects `backend_path=<absolute>` so the provider
