@@ -99,6 +99,26 @@ already-resolved promise — writing into JS memory from a worker would be faste
 and wrong. A `dst` that came from an earlier `process()` is native, so the
 worker writes straight into it with no intermediate copy.
 
+## iOS packaging
+
+CocoaPods: `NitroOnnxVision.podspec`. Swift Package Manager: `Package.swift`.
+Both compile the same C++ sources; the autolinking file nitrogen generated adds
+the spec sources and the pod dependency on `NitroModules`.
+
+The pod is named after `nitro.json`'s `iosModuleName`, not after the repo's
+`RNNitroOnnx*` family: generated headers are included as
+`<NitroOnnxVision/HybridImageSpec.hpp>` by the packages that compose this one,
+and CocoaPods exposes public headers under the pod's own name. SwiftPM gets the
+same two prefixes from `nitrogen/spm/include`, a directory of committed links to
+`include/` and `nitrogen/generated/shared/c++/`.
+
+**In-process decoding is not part of the iOS targets.** The vendored JPEG/PNG/WebP
+codecs in `thirdparty/` are built by CMake because their headers (`jconfig.h`,
+`pnglibconf.h`) are generated at configure time; a podspec cannot express that
+without a prebuild step, so those platforms get pixels straight from ImageIO /
+`CVPixelBuffer` through `createImage`, which is the path the P2 plan targets
+anyway. Desktop and the test suite keep the codecs.
+
 ## Build
 
 ```

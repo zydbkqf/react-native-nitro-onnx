@@ -23,7 +23,11 @@
     "cpp",
     "!cpp/tests",
     "!cpp/build*",
+    "nitrogen",
+    "nitro.json",
     "CMakeLists.txt",
+    "Package.swift",
+    "NitroOnnxIntegration.podspec",
     "README.md"
   ],
   "dependencies": {

@@ -1,0 +1,1 @@
+../../generated/ios/NitroOnnxVision-Swift-Cxx-Umbrella.hpp

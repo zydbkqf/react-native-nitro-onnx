@@ -122,3 +122,11 @@ Runtime's memory.
 Every call allocates its own scratch tensor, so two frames in flight do not share
 a destination. A `Host`-hosted image (pixels owned by JS) is snapshotted on the
 JS thread before the worker starts, since its memory is only readable there.
+
+## iOS packaging
+
+`NitroOnnxIntegration.podspec` depends on `NitroOnnxVision` and
+`NitroOnnxSession`, so the compose-both-halves target exists as one pod instead
+of the app linking each half twice. `Package.swift` expresses the same graph as
+path dependencies on `../vision` and `../session` — the layout
+`node_modules/@react-native-nitro-onnx/` already has.

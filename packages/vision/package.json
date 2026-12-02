@@ -31,10 +31,10 @@
     "nitro.json",
     "CMakeLists.txt",
     "thirdparty",
+    "NitroOnnxVision.podspec",
     "Package.swift",
     "NOTICE",
     "README.md",
-    "manifest.json",
     "THIRD_PARTY_LICENSES"
   ],
   "scripts": {

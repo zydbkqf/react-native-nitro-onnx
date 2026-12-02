@@ -23,12 +23,15 @@
   "files": [
     "src",
     "lib",
+    "include",
     "cpp",
     "!cpp/tests",
     "!cpp/build*",
     "nitrogen",
     "nitro.json",
     "CMakeLists.txt",
+    "Package.swift",
+    "NitroOnnxSession.podspec",
     "README.md"
   ],
   "scripts": {
