@@ -164,6 +164,60 @@ std::int32_t nearestIndex(float coordinate, std::int32_t extent) {
   return std::clamp(static_cast<std::int32_t>(std::floor(coordinate)), 0, extent - 1);
 }
 
+// Six full-width tables are built before the row loop runs. Allocating them
+// per call would put six allocations on a path whose whole point is avoiding
+// intermediates, so the storage is thread-local and only grows. A nested call
+// on the same thread would corrupt the outer tables, so it takes a private
+// copy instead.
+struct AxisTables {
+  std::vector<std::int32_t> realizedColumns;
+  std::vector<AxisTaps> lumaTapsX;
+  std::vector<AxisTaps> chromaTapsX;
+  std::vector<std::int32_t> lumaNearestX;
+  std::vector<std::int32_t> chromaNearestX;
+
+  void resize(std::size_t width) {
+    realizedColumns.resize(width, 0);
+    lumaTapsX.resize(width);
+    chromaTapsX.resize(width);
+    lumaNearestX.resize(width, 0);
+    chromaNearestX.resize(width, 0);
+  }
+};
+
+thread_local AxisTables sharedTables;
+thread_local bool sharedTablesInUse = false;
+
+// Marks the shared tables busy for as long as the call runs, and hands out a
+// private copy when the flag is already set.
+class TablesLease {
+ public:
+  explicit TablesLease(std::size_t width) : width_(width) {
+    if (sharedTablesInUse) {
+      local_.resize(width_);
+      tables_ = &local_;
+    } else {
+      sharedTables.resize(width_);
+      sharedTablesInUse = true;
+      tables_ = &sharedTables;
+    }
+  }
+  ~TablesLease() {
+    if (tables_ == &sharedTables) {
+      sharedTablesInUse = false;
+    }
+  }
+  TablesLease(const TablesLease&) = delete;
+  TablesLease& operator=(const TablesLease&) = delete;
+
+  AxisTables& operator*() { return *tables_; }
+
+ private:
+  std::size_t width_;
+  AxisTables local_;
+  AxisTables* tables_ = nullptr;
+};
+
 // Same expression order as bilinear(), so results stay bit-identical: the
 // precomputed taps only move the floor/clamp work out of the pixel loop.
 float gather(const ImagePlaneT<const std::uint8_t>& plane, std::int32_t component,
@@ -217,11 +271,12 @@ void applyFused(const ImageView& src, const FusedSpec& spec, TensorBuffer& dst) 
   // one is identical on every output column. Both used to be recomputed per
   // pixel; the pixel loop now only reads and multiplies. This is the row-block
   // reuse: one pass of geometry for the whole block of rows each task takes.
-  std::vector<std::int32_t> realizedColumns(outputWidth, 0);
-  std::vector<AxisTaps> lumaTapsX(outputWidth);
-  std::vector<AxisTaps> chromaTapsX(outputWidth);
-  std::vector<std::int32_t> lumaNearestX(outputWidth, 0);
-  std::vector<std::int32_t> chromaNearestX(outputWidth, 0);
+  TablesLease tablesLease(static_cast<std::size_t>(outputWidth));
+  auto& realizedColumns = (*tablesLease).realizedColumns;
+  auto& lumaTapsX = (*tablesLease).lumaTapsX;
+  auto& chromaTapsX = (*tablesLease).chromaTapsX;
+  auto& lumaNearestX = (*tablesLease).lumaNearestX;
+  auto& chromaNearestX = (*tablesLease).chromaNearestX;
 
   for (std::int32_t column = 0; column < outputWidth; ++column) {
     std::int32_t realizedColumn = column;
