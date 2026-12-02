@@ -33,6 +33,8 @@ const char* toString(Error::Code code) noexcept {
       return "SessionCreationFailed";
     case Error::Code::InferenceFailed:
       return "InferenceFailed";
+    case Error::Code::OutOfMemory:
+      return "OutOfMemory";
     case Error::Code::InternalError:
       return "InternalError";
   }

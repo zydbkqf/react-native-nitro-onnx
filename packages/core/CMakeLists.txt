@@ -15,6 +15,7 @@ set(NITRO_ONNX_ORT_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/onnxrunti
 # counts without ONNX Runtime; Dtype.cpp keeps only the ORT type mapping.
 add_library(nitro_onnx_core_common STATIC
   cpp/DtypeNames.cpp
+  cpp/NativeVersion.cpp
   cpp/Parallel.cpp
   cpp/TensorView.cpp
 )
@@ -29,16 +30,12 @@ target_compile_features(nitro_onnx_core_common PUBLIC cxx_std_20)
 
 # The native API version is the npm version, read here instead of typed into a
 # header so a release cannot ship one without the other.
-file(READ "${CMAKE_CURRENT_SOURCE_DIR}/package.json" _nitro_core_package_json)
-string(REGEX MATCH "\"version\": \"([0-9]+[.][0-9]+[.][0-9]+)\"" _nitro_core_version_match "${_nitro_core_package_json}")
-set(NITRO_ONNX_NATIVE_API_VERSION "${CMAKE_MATCH_1}")
-if(NOT NITRO_ONNX_NATIVE_API_VERSION MATCHES "^[0-9]+[.][0-9]+[.][0-9]+$")
-  message(FATAL_ERROR "could not read version from packages/core/package.json")
-endif()
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/native_version.cmake")
 
 target_compile_definitions(nitro_onnx_core_common
-  PRIVATE NITRO_ONNX_CORE_BUILD=1
-  PUBLIC NITRO_ONNX_NATIVE_API_VERSION="${NITRO_ONNX_NATIVE_API_VERSION}"
+  PRIVATE
+    NITRO_ONNX_CORE_BUILD=1
+    NITRO_ONNX_NATIVE_API_VERSION="${NITRO_ONNX_NATIVE_API_VERSION}"
 )
 
 set_target_properties(nitro_onnx_core_common PROPERTIES

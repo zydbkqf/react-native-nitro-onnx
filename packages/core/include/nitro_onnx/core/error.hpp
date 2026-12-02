@@ -19,6 +19,10 @@ public:
     ModelLoadFailed,
     SessionCreationFailed,
     InferenceFailed,
+    // Allocation failures get their own code because a caller can act on it
+    // (drop a scratch buffer, retry at a smaller extent) while InternalError
+    // means "file a bug".
+    OutOfMemory,
     InternalError,
   };
 

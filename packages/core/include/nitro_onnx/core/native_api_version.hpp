@@ -1,23 +1,16 @@
 #pragma once
 
-// The native API version travels with the npm package version: every release of
-// @react-native-nitro-onnx/core is a native API release, so a package pair that
-// disagrees on this string is a package pair that was not installed together.
-//
-// CMake reads packages/core/package.json and exports the macro, so there is one
-// source of truth. A build that forgets it fails to compile instead of shipping
-// a version-less binary.
-#if !defined(NITRO_ONNX_NATIVE_API_VERSION)
-#error "NITRO_ONNX_NATIVE_API_VERSION is not defined; it comes from core's CMake (package.json version)"
-#endif
+#include "nitro_onnx/core/export.hpp"
 
 namespace nitro_onnx::core {
 
-// Compare against the value the other package was built with. Callers should
-// fail fast with all three strings in the message rather than crash later on a
-// struct layout that drifted.
-inline constexpr const char* nativeApiVersion() noexcept {
-  return NITRO_ONNX_NATIVE_API_VERSION;
-}
+// The native API version travels with the npm package version: every release of
+// @react-native-nitro-onnx/core is a native API release, so a package pair that
+// disagrees here was not installed together.
+//
+// Defined in core's ORT-free half and resolved at link time rather than baked into
+// every consumer's translation unit. A macro would have to be forwarded through
+// CMake, podspec and Gradle before it reached a caller; a symbol just links.
+NITRO_ONNX_CORE_API const char* nativeApiVersion() noexcept;
 
 }  // namespace nitro_onnx::core
