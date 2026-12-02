@@ -58,8 +58,12 @@ else()
 endif()
 
 if(NITRO_ONNX_CORE_BUILD_TESTS)
-  if(NOT DEFINED NITRO_ONNX_ORT_TARGET AND NOT DEFINED NITRO_ONNX_ORT_LIBRARY)
-    message(FATAL_ERROR "NITRO_ONNX_CORE_BUILD_TESTS needs NITRO_ONNX_ORT_LIBRARY")
+  if(NOT DEFINED NITRO_ONNX_ORT_TARGET
+     AND NOT DEFINED NITRO_ONNX_ORT_LIBRARY
+     AND NOT DEFINED NITRO_ONNX_ORT_SHARED_DIR)
+    message(FATAL_ERROR
+      "NITRO_ONNX_CORE_BUILD_TESTS needs NITRO_ONNX_ORT_TARGET, "
+      "NITRO_ONNX_ORT_LIBRARY or NITRO_ONNX_ORT_SHARED_DIR")
   endif()
 
   add_executable(nitro_onnx_core_tests cpp/tests/test_core.cpp)
@@ -69,6 +73,16 @@ if(NITRO_ONNX_CORE_BUILD_TESTS)
     # ONNX Runtime's bundled abseil time zone code touches CoreFoundation.
     target_link_libraries(nitro_onnx_core_tests PRIVATE "-framework CoreFoundation"
                         "-framework Foundation")
+  endif()
+  if(DEFINED NITRO_ONNX_ORT_SHARED_DIR AND NOT DEFINED NITRO_ONNX_ORT_TARGET
+     AND NOT DEFINED NITRO_ONNX_ORT_LIBRARY)
+    # Tests link the imported shared runtime; keep it findable at run time.
+    set(_nitro_ort_rpath "${NITRO_ONNX_ORT_SHARED_DIR}")
+    if(DEFINED ANDROID_ABI)
+      set(_nitro_ort_rpath "${NITRO_ONNX_ORT_SHARED_DIR}/${ANDROID_ABI}")
+    endif()
+    set_target_properties(nitro_onnx_core_tests PROPERTIES
+      BUILD_RPATH "${_nitro_ort_rpath}")
   endif()
   if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(nitro_onnx_core_tests PRIVATE -Wall -Wextra)

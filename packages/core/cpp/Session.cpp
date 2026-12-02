@@ -2,6 +2,7 @@
 
 #include <cctype>
 #include <cstdio>
+#include <cstring>
 #include <functional>
 #include <string>
 #include <unordered_set>
@@ -107,16 +108,33 @@ bool hasOptionalProvider(const SessionOptions& options) {
   return false;
 }
 
-// Provider initialization can fail inside CreateSession, not only while
-// appending options. The error text is the only signal ONNX Runtime gives us,
-// so a retry without the optional providers only happens when the failure
-// actually names a provider; a corrupt model or an unsupported operator is
-// reported straight away instead of being retried.
-bool failureMentionsProvider(const std::string& message, const SessionOptions& options) {
-  std::string lower = message;
-  for (char& character : lower) {
+std::string toLowerCopy(std::string text) {
+  for (char& character : text) {
     character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
   }
+  return text;
+}
+
+// ORT reports provider failures in free-form text such as
+// "Failed to initialize QNN backend", so match the name the caller wrote, the
+// canonical name and the short alias ("qnn", "coreml", ...). This stays
+// best-effort: ONNX Runtime offers no structured error classification.
+std::vector<std::string> providerNameTokens(const std::string& rawName,
+                                            const std::string& canonical) {
+  std::vector<std::string> tokens = {toLowerCopy(rawName), toLowerCopy(canonical)};
+
+  constexpr const char* kSuffix = "executionprovider";
+  const std::string lowerCanonical = toLowerCopy(canonical);
+  if (lowerCanonical.size() > std::strlen(kSuffix) &&
+      lowerCanonical.compare(lowerCanonical.size() - std::strlen(kSuffix), std::strlen(kSuffix),
+                             kSuffix) == 0) {
+    tokens.push_back(lowerCanonical.substr(0, lowerCanonical.size() - std::strlen(kSuffix)));
+  }
+  return tokens;
+}
+
+bool failureMentionsProvider(const std::string& message, const SessionOptions& options) {
+  const std::string lower = toLowerCopy(message);
   if (lower.find("provider") != std::string::npos) {
     return true;
   }
@@ -124,12 +142,11 @@ bool failureMentionsProvider(const std::string& message, const SessionOptions& o
     if (preference.required) {
       continue;
     }
-    std::string token = detail::canonicalProviderName(preference.name);
-    for (char& character : token) {
-      character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
-    }
-    if (lower.find(token) != std::string::npos) {
-      return true;
+    for (const auto& token : providerNameTokens(preference.name,
+                                               detail::canonicalProviderName(preference.name))) {
+      if (!token.empty() && lower.find(token) != std::string::npos) {
+        return true;
+      }
     }
   }
   return false;

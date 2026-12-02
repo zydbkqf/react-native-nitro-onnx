@@ -244,16 +244,20 @@ std::string findSkelDir() {
 // QNN availability is staged, not a single "two .so files exist" check. The
 // fields mirror the probe states reported to callers: libraries located,
 // fastrpc present, an HTP skel located (vendor image or app-provided
-// ADSP_LIBRARY_PATH), and whether the backend and system libraries came from
-// the same source. Version compatibility itself is not inspected: there is no
-// symbol-level version API in the shipped libraries, so core never claims it.
+// ADSP_LIBRARY_PATH), and whether the backend and system libraries provably
+// came from one vendor directory. A soname-only load leaves that relation
+// unknown rather than assumed. Version compatibility itself is not inspected:
+// there is no symbol-level version API in the shipped libraries, so core never
+// claims it.
 struct QnnPaths {
   std::string backend;
   std::string system;
   std::string adsp;
   bool skelFromSystem = false;
   bool skelFromEnvironment = false;
-  bool sameSource = false;
+  // True only when both libraries were resolved from the same vendor version
+  // directory. Loading them by soname does not prove a shared origin.
+  bool sameSourceVerified = false;
 
   bool ok() const { return !backend.empty() && !system.empty(); }
 };
@@ -269,7 +273,6 @@ const QnnPaths& qnnPaths() {
     if (probeLibrary("libQnnHtp.so") && probeLibrary("libQnnSystem.so")) {
       result.backend = "libQnnHtp.so";
       result.system = "libQnnSystem.so";
-      result.sameSource = true;
       result.adsp = findSkelDir();
     } else {
       const std::string vendorDir = findVersionedQnnDir();
@@ -280,7 +283,7 @@ const QnnPaths& qnnPaths() {
           result.backend = backend;
           result.system = system;
           // Both resolved inside one vendor version directory.
-          result.sameSource = true;
+          result.sameSourceVerified = true;
           result.adsp = findSkelDir();
         }
       }
@@ -288,8 +291,11 @@ const QnnPaths& qnnPaths() {
 
     if (result.ok() && !result.adsp.empty()) {
       result.skelFromSystem = true;
-      if (std::getenv("ADSP_LIBRARY_PATH") == nullptr) {
-        setenv("ADSP_LIBRARY_PATH", result.adsp.c_str(), 0);
+      const char* existing = std::getenv("ADSP_LIBRARY_PATH");
+      // An empty value is as good as unset: leaving it would advertise a skel
+      // directory that the DSP never searches.
+      if (existing == nullptr || *existing == '\0') {
+        setenv("ADSP_LIBRARY_PATH", result.adsp.c_str(), 1);
         std::fprintf(stderr, "[nitro-onnx] ADSP_LIBRARY_PATH set to %s\n", result.adsp.c_str());
       } else {
         std::fprintf(stderr,
@@ -398,14 +404,11 @@ Availability availabilityFor(const std::string& canonical) {
               "no HTP skel found (libQnnHtpV*Skel.so); bundle QAIRT in the APK or set "
               "ADSP_LIBRARY_PATH"};
     }
-    if (!paths.sameSource) {
-      return {false,
-              "QNN backend and system libraries came from different sources; version "
-              "compatibility is not verifiable"};
-    }
     std::fprintf(stderr,
-                 "[nitro-onnx] QNN ready (backend/system/skel located); QNN version compatibility "
-                 "is not verified\n");
+                 "[nitro-onnx] QNN ready (%s); QNN version compatibility is not verified\n",
+                 paths.sameSourceVerified
+                     ? "backend/system from one vendor directory"
+                     : "backend/system resolved by soname, common origin unknown");
     return {true, {}};
 #else
     return {false, "QNN is only available on Android"};

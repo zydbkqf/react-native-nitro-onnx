@@ -91,7 +91,10 @@ destruction that are not defined yet. It arrives in P1 together with the thread 
   image), and an HTP skel available either from the vendor image or because the app
   already set `ADSP_LIBRARY_PATH`. QNN version compatibility is **not** verified — the
   shipped libraries expose no symbol-level version API — and every ready probe logs
-  that once, so no caller reads `available: true` as "versions match".
+  that once, so no caller reads `available: true` as "versions match". A backend and
+  system pair loaded by soname is reported as one vendor directory only when it
+  actually resolved to a single vendor version directory; otherwise the common origin
+  stays unknown instead of being assumed.
   Core sets `ADSP_LIBRARY_PATH` only when it is unset, and logs the change; when the app
   set it first, core keeps the app value.
 
@@ -118,7 +121,8 @@ or CPU.
 Optional providers are also retried at session level. Some providers only fail inside
 `CreateSession()` (QNN device initialization, CoreML specialization), which no
 append-time check can see. When session creation fails **and** the error names a
-provider (or an optional provider name), core rebuilds the options without the optional
+provider (generic "provider", the raw preference name, the canonical name or the short
+alias such as `qnn`), core rebuilds the options without the optional
 preferences and tries once more; `required` providers are never dropped. Errors that do
 not mention a provider — a corrupt file, an unsupported operator — are reported
 immediately, without a meaningless CPU retry.
