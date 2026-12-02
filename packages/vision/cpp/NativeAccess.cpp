@@ -73,6 +73,7 @@ class PlanPipeline final : public NativePipeline {
 
   bool usable() const override { return plan_.valid(); }
   const ImageOutputSpec& output() const override { return plan_.output(); }
+  const ImageGeometry& geometry() const override { return plan_.geometry(); }
 
   NativeStatus process(const NativeImage& src, TensorBuffer& dst) const override {
     if (!plan_.valid()) {

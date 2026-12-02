@@ -1,6 +1,6 @@
 {
   "name": "@react-native-nitro-onnx/core-common",
-  "version": "0.3.15",
+  "version": "0.3.16",
   "description": "ONNX Runtime-free half of the core layer: dtype, errors, tensor views, parallel helpers",
   "license": "MIT",
   "author": {

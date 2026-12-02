@@ -76,7 +76,7 @@ let package = Package(
         .headerSearchPath("cpp"),
         .headerSearchPath("nitrogen/generated/ios"),
         .headerSearchPath("nitrogen/generated/shared/c++"),
-        .define("NITRO_ONNX_VISION_VERSION", to: "\"0.3.15\""),
+        .define("NITRO_ONNX_VISION_VERSION", to: "\"0.3.16\""),
         .unsafeFlags(["-std=c++20"])
       ],
       linkerSettings: [

@@ -281,7 +281,7 @@ target_include_directories(NitroOnnxVision
 )
 target_link_libraries(NitroOnnxVision PUBLIC nitro_onnx_vision)
 target_compile_features(NitroOnnxVision PUBLIC cxx_std_20)
-target_compile_definitions(NitroOnnxVision PRIVATE NITRO_ONNX_VISION_VERSION="0.3.15")
+target_compile_definitions(NitroOnnxVision PRIVATE NITRO_ONNX_VISION_VERSION="0.3.16")
 set_target_properties(NitroOnnxVision PROPERTIES
   CXX_VISIBILITY_PRESET hidden
   VISIBILITY_INLINES_HIDDEN YES

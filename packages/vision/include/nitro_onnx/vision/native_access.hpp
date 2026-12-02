@@ -55,6 +55,12 @@ class NativePipeline {
 
   virtual const ImageOutputSpec& output() const = 0;
 
+  // The plan's source-to-model mapping, which a caller needs to put model-space
+  // results back into source pixels. Exposed here rather than left inside the
+  // plan because a caller that only holds a handle would otherwise have to keep
+  // a second, separately-compiled copy of the plan just to ask its geometry.
+  virtual const ImageGeometry& geometry() const = 0;
+
   // Synchronous, on the calling thread, one pass, into caller-owned `dst`.
   // `dst` must match `output()`; a mismatch is InvalidArgument, never a partial
   // write. Reads `src` where it lies, no intermediate copy.

@@ -1,6 +1,6 @@
 {
   "name": "@react-native-nitro-onnx/integration",
-  "version": "0.3.15",
+  "version": "0.3.16",
   "description": "Image in, tensors out: the one layer that may see both the vision preprocessor and a core::Session",
   "license": "MIT",
   "author": {
@@ -31,10 +31,11 @@
     "README.md"
   ],
   "dependencies": {
-    "@react-native-nitro-onnx/core": "0.3.15",
-    "@react-native-nitro-onnx/vision": "0.3.15",
-    "@react-native-nitro-onnx/runtime-ios": "0.3.15",
-    "@react-native-nitro-onnx/session": "0.3.15"
+    "@react-native-nitro-onnx/core": "0.3.16",
+    "@react-native-nitro-onnx/vision": "0.3.16",
+    "@react-native-nitro-onnx/runtime-ios": "0.3.16",
+    "@react-native-nitro-onnx/session": "0.3.16",
+    "@react-native-nitro-onnx/models": "0.3.16"
   },
   "type": "module",
   "main": "lib/index.js",

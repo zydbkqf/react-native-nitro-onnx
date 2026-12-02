@@ -92,7 +92,7 @@ target_link_libraries(NitroOnnxSession PUBLIC nitro_onnx_core)
 target_compile_features(NitroOnnxSession PUBLIC cxx_std_20)
 target_compile_definitions(NitroOnnxSession PRIVATE
   NITRO_ONNX_SESSION_BUILD=1
-  NITRO_ONNX_SESSION_VERSION="0.3.15"
+  NITRO_ONNX_SESSION_VERSION="0.3.16"
 )
 
 set_target_properties(NitroOnnxSession PROPERTIES
