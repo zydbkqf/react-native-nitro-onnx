@@ -55,7 +55,7 @@ const char* toString(InputIssue issue) noexcept {
 }
 
 InputCheck checkImageInput(const std::vector<std::int64_t>& shape, core::DType dtype,
-                           const core::TensorInfo& modelInput) noexcept {
+                           const core::TensorInfo& modelInput) {
   if (!modelInput.isTensor) {
     return {InputIssue::NotATensor, 0, 0, 0};
   }
@@ -126,13 +126,16 @@ void stageImage(const vision::PreprocessPlan& plan, const vision::ImageView& sou
   }
 
   const vision::ImageOutputSpec& output = plan.output();
-  plan.applyToTensor(source, dst);
 
+  // The same order the JS and native runOnImage paths use: a shape the model
+  // cannot accept is worth knowing before a single pixel is resampled.
   const InputCheck check = checkImageInput(output.shape, output.dtype, modelInput);
   if (!check.ok()) {
     throw core::Error(core::Error::Code::InvalidArgument,
                       describe(check, output.shape, output.dtype, modelInput));
   }
+
+  plan.applyToTensor(source, dst);
 }
 
 vision::TensorBuffer stageImage(const vision::PreprocessPlan& plan,

@@ -17,7 +17,8 @@
 // already accepted the tensors: naming the axis, the declared size and the
 // produced size here turns a "got 384, expected 640" scavenger hunt into a
 // message the caller can act on. Everything in this header is pure: no session,
-// no ONNX Runtime, no allocation beyond the message string.
+// no ONNX Runtime, no state. checkImageInput copies the two shapes, so it is not
+// noexcept: a failed allocation there is an exception, not a process abort.
 namespace nitro_onnx::integration {
 
 enum class InputIssue : std::uint8_t {
@@ -47,7 +48,7 @@ NITRO_ONNX_INTEGRATION_API const char* toString(InputIssue issue) noexcept;
 // broadcast, pad or infer a batch: the plan's shape is what the model gets.
 NITRO_ONNX_INTEGRATION_API InputCheck checkImageInput(
     const std::vector<std::int64_t>& shape, core::DType dtype,
-    const core::TensorInfo& modelInput) noexcept;
+    const core::TensorInfo& modelInput);
 
 // One readable line, e.g.
 //   input 'images' declares [1,3,640,640] float32; the plan produces
@@ -57,10 +58,11 @@ NITRO_ONNX_INTEGRATION_API std::string describe(const InputCheck& check,
                                                 core::DType dtype,
                                                 const core::TensorInfo& modelInput);
 
-// Runs the plan into caller-owned dst and validates the result against the
-// model input, throwing core::Error(InvalidArgument) with describe()'s message
-// when they disagree. dst is meant to be reused across frames: its extent and
-// format must match the plan, exactly like PreprocessPlan::applyToTensor.
+// Validates the plan's output against the model input first and only then runs
+// it into caller-owned dst, throwing core::Error(InvalidArgument) with
+// describe()'s message when they disagree. dst is meant to be reused across
+// frames: its extent and format must match the plan, exactly like
+// PreprocessPlan::applyToTensor.
 NITRO_ONNX_INTEGRATION_API void stageImage(const vision::PreprocessPlan& plan,
                                            const vision::ImageView& source,
                                            vision::TensorBuffer& dst,

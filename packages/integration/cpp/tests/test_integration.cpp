@@ -197,6 +197,32 @@ void stageImageRejectsAMismatchedModel() {
   check(threw, "a plan that does not match the model throws InvalidArgument naming the axis");
 }
 
+void stageImageChecksTheModelBeforePixels() {
+  const vision::ImageBuffer image = makeImage(64, 64);
+  const vision::PreprocessPlan plan =
+      vision::PreprocessPlan::compile(image.view(), optionsFor(32));
+  const auto info = modelInput({1, 3, 224, 224}, core::DType::Float32);
+
+  vision::TensorBuffer dst = vision::TensorBuffer::alloc(plan.output().shape, plan.output().dtype);
+  std::memset(dst.mutableData(), 0x7f, dst.byteSize());
+  bool threw = false;
+  try {
+    stageImage(plan, image.view(), dst, info);
+  } catch (const core::Error&) {
+    threw = true;
+  }
+  check(threw, "a mismatched model still throws");
+
+  // The same order the JS and native runOnImage paths use: a shape the model
+  // cannot accept must not buy a full preprocess pass first.
+  const unsigned char* bytes = static_cast<const unsigned char*>(dst.data());
+  bool untouched = true;
+  for (std::size_t i = 0; i < dst.byteSize(); ++i) {
+    untouched = untouched && bytes[i] == 0x7f;
+  }
+  check(untouched, "a rejected model leaves the destination untouched");
+}
+
 void stageImageRejectsAnUncompiledPlan() {
   const vision::PreprocessPlan plan;
   const vision::ImageBuffer image = makeImage(8, 8);
@@ -223,6 +249,7 @@ int main() {
   stageImageProducesThePlanLayout();
   stageImageReusesTheCallerBuffer();
   stageImageRejectsAMismatchedModel();
+  stageImageChecksTheModelBeforePixels();
   stageImageRejectsAnUncompiledPlan();
 
   if (failures == 0) {
