@@ -6,6 +6,33 @@ option(NITRO_ONNX_CORE_BUILD_TESTS "Build the standalone core tests" OFF)
 set(NITRO_ONNX_ORT_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/onnxruntime/include"
     CACHE PATH "ONNX Runtime C API headers")
 
+# Common is the ORT-free half of core: dtype definitions and parallel utilities.
+# Vision links this instead of the full core, so an image build never drags
+# ONNX Runtime headers or libraries along, and Vision can be compiled and
+# tested as a standalone tree.
+add_library(nitro_onnx_core_common STATIC
+  cpp/Parallel.cpp
+)
+
+target_include_directories(nitro_onnx_core_common
+  PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>
+)
+
+target_compile_features(nitro_onnx_core_common PUBLIC cxx_std_20)
+target_compile_definitions(nitro_onnx_core_common PRIVATE NITRO_ONNX_CORE_BUILD=1)
+
+set_target_properties(nitro_onnx_core_common PROPERTIES
+  CXX_VISIBILITY_PRESET hidden
+  VISIBILITY_INLINES_HIDDEN YES
+  POSITION_INDEPENDENT_CODE YES
+)
+
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(nitro_onnx_core_common PRIVATE -Wall -Wextra)
+endif()
+
 add_library(nitro_onnx_core STATIC
   cpp/Api.cpp
   cpp/Dtype.cpp
@@ -13,10 +40,11 @@ add_library(nitro_onnx_core STATIC
   cpp/EpRegistry.cpp
   cpp/Error.cpp
   cpp/Metadata.cpp
-  cpp/Parallel.cpp
   cpp/Session.cpp
   cpp/Tensor.cpp
 )
+
+target_link_libraries(nitro_onnx_core PUBLIC nitro_onnx_core_common)
 
 target_include_directories(nitro_onnx_core
   PUBLIC
