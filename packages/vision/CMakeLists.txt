@@ -35,6 +35,7 @@ set(VISION_SOURCES
   cpp/internal/resample.cpp
   cpp/internal/yuv.cpp
   cpp/internal/yuv_color.cpp
+  cpp/NativeAccess.cpp
 )
 
 if(NITRO_ONNX_VISION_BUILD_CODECS)
@@ -45,11 +46,17 @@ endif()
 # nitro_onnx_core_common keeps ONNX Runtime out of an image-only build; if the
 # host project has not exposed that target yet, fall back to the previous
 # arrangements rather than failing to configure.
-list(APPEND VISION_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/../core/cpp/Parallel.cpp)
-if(TARGET nitro_onnx_core_common)
-  list(REMOVE_ITEM VISION_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/../core/cpp/Parallel.cpp)
-elseif(TARGET nitro_onnx_core)
-  list(REMOVE_ITEM VISION_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/../core/cpp/Parallel.cpp)
+# When no core target is visible (a standalone image build), vision compiles
+# core's ORT-free sources itself. Keep the list in sync with core's common
+# target: these are exactly the translation units that never touch ONNX Runtime.
+set(NITRO_ONNX_CORE_COMMON_SOURCES
+  ../core/cpp/DtypeNames.cpp
+  ../core/cpp/NativeVersion.cpp
+  ../core/cpp/Parallel.cpp
+  ../core/cpp/TensorView.cpp)
+list(APPEND VISION_SOURCES ${NITRO_ONNX_CORE_COMMON_SOURCES})
+if(TARGET nitro_onnx_core_common OR TARGET nitro_onnx_core)
+  list(REMOVE_ITEM VISION_SOURCES ${NITRO_ONNX_CORE_COMMON_SOURCES})
 endif()
 
 add_library(nitro_onnx_vision STATIC ${VISION_SOURCES})
@@ -64,6 +71,13 @@ elseif(TARGET nitro_onnx_core)
 else()
   target_include_directories(nitro_onnx_vision PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../core/include>)
+  # Core's version symbol has no CMake target here, so its macro comes from the
+  # same package.json read that core's own build uses.
+  include("${CMAKE_CURRENT_SOURCE_DIR}/../core/cmake/native_version.cmake")
+  target_compile_definitions(nitro_onnx_vision PRIVATE
+    NITRO_ONNX_CORE_BUILD=1
+    NITRO_ONNX_NATIVE_API_VERSION="${NITRO_ONNX_NATIVE_API_VERSION}"
+  )
 endif()
 
 if(NITRO_ONNX_VISION_BUILD_CODECS)
@@ -165,6 +179,13 @@ if(NITRO_ONNX_VISION_BUILD_TESTS)
     target_compile_options(nitro_onnx_vision_reference_tests PRIVATE -Wall -Wextra)
   endif()
   add_test(NAME nitro_onnx_vision_reference_tests COMMAND nitro_onnx_vision_reference_tests)
+
+  add_executable(nitro_onnx_vision_native_tests cpp/tests/test_native_access.cpp)
+  target_link_libraries(nitro_onnx_vision_native_tests PRIVATE nitro_onnx_vision)
+  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(nitro_onnx_vision_native_tests PRIVATE -Wall -Wextra)
+  endif()
+  add_test(NAME nitro_onnx_vision_native_tests COMMAND nitro_onnx_vision_native_tests)
 
   add_executable(nitro_onnx_vision_tests cpp/tests/test_vision.cpp)
   target_link_libraries(nitro_onnx_vision_tests PRIVATE nitro_onnx_vision)

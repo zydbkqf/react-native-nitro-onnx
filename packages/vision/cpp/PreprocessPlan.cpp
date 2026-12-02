@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 #include <limits>
+#include <string>
 
 #include "internal/fused_kernel.hpp"
 #include "internal/resample.hpp"
@@ -648,8 +649,23 @@ void PreprocessPlan::applyToTensor(const ImageView& src, TensorBuffer& dst) cons
   }
   const ImageOutputSpec& spec = output();
   if (dst.empty() || dst.shape() != spec.shape || dst.dtype() != core::DType::Float32) {
+    // Both sides in the message: "does not match output()" makes the caller
+    // read output() themselves, and the mismatch is usually a stale spec.
+    auto describe = [](const std::vector<std::int64_t>& shape) {
+      std::string out = "[";
+      for (std::size_t i = 0; i < shape.size(); ++i) {
+        if (i != 0) {
+          out += ",";
+        }
+        out += std::to_string(shape[i]);
+      }
+      out += "]";
+      return out;
+    };
     throw Error(Error::Code::InvalidArgument,
-                "preprocess: destination tensor shape or dtype disagrees with output()");
+                "preprocess: dst " + describe(dst.shape()) + " " + core::toString(dst.dtype()) +
+                    " disagrees with output() " + describe(spec.shape) + " " +
+                    core::toString(core::DType::Float32));
   }
 
   // Fused path (P2-C1): one traversal from source pixels to Float32, no 8-bit
