@@ -5,7 +5,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
-#include <deque>
+#include <cstdlib>
 #include <exception>
 #include <memory>
 #include <mutex>
@@ -22,11 +22,10 @@ constexpr auto kIdleTimeout = std::chrono::seconds(5);
 // pool, which deadlocks as soon as every worker is inside a nested call.
 thread_local std::int32_t tlsDepth = 0;
 
-// One call to parallelFor. Calls are independent: several threads may run()
-// concurrently, and each owns its own Job, so no shared pointer to a batch is
-// overwritten. The function is stored by value, which also makes it safe for a
-// worker to outlive the caller: a worker that pops a finished job has nothing
-// left to read.
+// One batch of work. Only one batch is in flight at a time (see the dispatch
+// mutex in Pool::run), so a single current_ pointer in the pool is enough; the
+// function is still stored by value so a worker that finishes its share after
+// the caller has returned has nothing left to read from the caller's stack.
 struct Job {
   std::function<void(std::size_t)> fn;
   std::size_t begin = 0;
@@ -36,7 +35,7 @@ struct Job {
 
   std::atomic<std::size_t> next{0};
   // Number of participants currently inside drain(). Completion is "nobody is
-  // running this job any more", not "all tasks were run": after the first
+  // running this batch any more", not "all tasks were run": after the first
   // exception the remaining tasks are deliberately abandoned, and a counter
   // based on them would never reach zero.
   std::atomic<std::size_t> active{0};
@@ -50,10 +49,17 @@ struct Job {
 class Pool {
 public:
   static Pool& shared() {
-    // Intentionally leaked: workers may still be running while static
-    // destructors execute, and a torn-down pool would be worse than a leak of
-    // one queue and a handful of threads.
-    static Pool* instance = new Pool();
+    static Pool* instance = [] {
+      sInstance = new Pool();
+      // Join every worker at exit. The pool lives for the whole process, but
+      // retired workers still hold joinable thread objects, and tearing them
+      // down from atexit is cheaper than leaking them.
+      std::atexit([] {
+        delete sInstance;
+        sInstance = nullptr;
+      });
+      return sInstance;
+    }();
     return *instance;
   }
 
@@ -63,47 +69,49 @@ public:
       return;
     }
 
+    // One external batch owns the pool at a time. Vision and Text both submit
+    // here, so serialising batches keeps the process-wide thread and CPU budget
+    // under control; the batch itself still runs in parallel on every worker.
+    // Nested calls never reach this lock, see parallelFor().
+    std::unique_lock<std::mutex> dispatch(dispatchMutex_);
+
     std::shared_ptr<Job> job;
+    bool serial;
     {
-      std::unique_lock<std::mutex> lock(mutex_);
+      std::lock_guard<std::mutex> lock(mutex_);
       reapLocked();
       ensureWorkersLocked();
-      if (liveWorkers_ == 0 || end - begin <= 1) {
-        lock.unlock();
-        runSerial(fn, begin, end);
-        return;
+      serial = liveWorkers_ == 0 || end - begin <= 1;
+      if (!serial) {
+        job = std::make_shared<Job>();
+        job->fn = fn;
+        job->begin = begin;
+        job->end = end;
+        job->grain = grain == 0 ? 1 : grain;
+        job->tasks = (end - begin + job->grain - 1) / job->grain;
+        job->active.store(1, std::memory_order_relaxed);
+        // Bumping the generation under the pool mutex is what tells idle
+        // workers to take exactly one share of this batch and then stop.
+        current_ = job;
+        ++generation_;
       }
-
-      job = std::make_shared<Job>();
-      job->fn = fn;
-      job->begin = begin;
-      job->end = end;
-      job->grain = grain == 0 ? 1 : grain;
-      job->tasks = (end - begin + job->grain - 1) / job->grain;
-      // Attach under the pool mutex so that a worker can never attach after the
-      // caller has decided the job is finished.
-      job->active.store(1, std::memory_order_relaxed);
-      jobs_.push_back(job);
     }
+
+    if (serial) {
+      runSerial(fn, begin, end);
+      return;
+    }
+
     wake_.notify_all();
 
     // The calling thread takes a share as well; a single-core host or a very
     // small loop then finishes without waiting for anybody.
     drain(*job);
-    detach(*job);
-
     {
-      // The job may still be queued if no worker ever picked it up. Removing it
-      // under the pool mutex, together with the attach rule above, is what
-      // makes it impossible for a late worker to start work after this call has
-      // finished.
       std::lock_guard<std::mutex> lock(mutex_);
-      jobs_.erase(std::remove_if(jobs_.begin(), jobs_.end(),
-                                 [&](const std::shared_ptr<Job>& candidate) {
-                                   return candidate == job;
-                                 }),
-                  jobs_.end());
+      current_.reset();
     }
+    detach(*job);
 
     {
       std::unique_lock<std::mutex> lock(job->mutex);
@@ -120,6 +128,22 @@ public:
 
 private:
   Pool() = default;
+
+  ~Pool() {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      shuttingDown_ = true;
+    }
+    wake_.notify_all();
+    // Join without holding mutex_: a woken worker has to reacquire it to see
+    // the shutdown flag, so holding it here would deadlock the join.
+    for (auto& worker : workers_) {
+      if (worker.thread.joinable()) {
+        worker.thread.join();
+      }
+    }
+    workers_.clear();
+  }
 
   struct Worker {
     std::thread thread;
@@ -158,18 +182,24 @@ private:
   }
 
   void workerLoop(std::atomic<bool>& finished) {
+    std::size_t seen = 0;
     for (;;) {
       std::shared_ptr<Job> job;
       {
         std::unique_lock<std::mutex> lock(mutex_);
-        wake_.wait_for(lock, kIdleTimeout, [&] { return !jobs_.empty(); });
-        if (jobs_.empty()) {
+        const auto ready = [&] {
+          return !shuttingDown_ && current_ != nullptr && generation_ != seen;
+        };
+        wake_.wait_for(lock, kIdleTimeout, ready);
+        if (!ready()) {
           retireLocked(finished);
           return;
         }
-        job = std::move(jobs_.front());
-        jobs_.pop_front();
-        // Attach while still holding the pool mutex; see run() for why.
+        // Attach while still holding the pool mutex; the caller clears
+        // current_ under the same mutex before it starts waiting, so a worker
+        // can never attach to a batch the caller already called finished.
+        job = current_;
+        seen = generation_;
         job->active.fetch_add(1, std::memory_order_relaxed);
       }
 
@@ -222,11 +252,18 @@ private:
     }
   }
 
+  // Held for the whole duration of one batch, so a second caller that arrives
+  // while a batch is running waits instead of splitting the pool.
+  static inline Pool* sInstance = nullptr;
+
+  std::mutex dispatchMutex_;
   std::mutex mutex_;
   std::condition_variable wake_;
-  std::deque<std::shared_ptr<Job>> jobs_;
+  std::shared_ptr<Job> current_;
+  std::size_t generation_ = 0;
   std::vector<Worker> workers_;
   std::size_t liveWorkers_ = 0;
+  bool shuttingDown_ = false;
 };
 
 class DepthGuard {

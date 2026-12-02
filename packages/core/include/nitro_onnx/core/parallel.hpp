@@ -7,11 +7,14 @@
 
 namespace nitro_onnx::core {
 
-// Runs fn(0)..fn(n-1) on a process-wide thread pool.
+// Runs fn(0)..fn(n-1) on the process-wide thread pool.
 //
 // Contract:
 //  * fn is called concurrently for different indices; it must not assume any
 //    ordering between indices and must be safe to run on several threads.
+//  * Only one batch runs at a time across the whole process: a caller that
+//    arrives while another module's loop is running waits for it to finish
+//    instead of competing for workers. Every batch still uses every worker.
 //  * Nested calls from inside fn run serially on the calling thread, so a
 //    parallel loop can safely call another parallel loop without deadlocking.
 //  * The first exception thrown by any worker is captured and rethrown on the
