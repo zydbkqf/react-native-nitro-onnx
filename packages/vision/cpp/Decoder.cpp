@@ -152,13 +152,18 @@ int readTiffOrientation(const std::uint8_t* tiff, std::size_t size) noexcept {
     return 1;
   }
 
+  // Offsets in the block are attacker controlled, so every bound is checked as
+  // a subtraction from the remaining size: `ifdOffset + 2 > size` wraps for
+  // the top two uint32 values and would let the read below run off the block.
   const std::uint32_t ifdOffset = read32(tiff + 4, little);
-  if (ifdOffset + 2 > size) {
+  const std::size_t ifd = static_cast<std::size_t>(ifdOffset);
+  if (ifd > size || size - ifd < 2) {
     return 1;
   }
-  const std::uint16_t count = read16(tiff + ifdOffset, little);
-  const std::size_t entries = ifdOffset + 2;
-  if (entries + static_cast<std::size_t>(count) * 12 > size) {
+  const std::uint16_t count = read16(tiff + ifd, little);
+  const std::size_t entries = ifd + 2;
+  const std::size_t entryBytes = static_cast<std::size_t>(count) * 12;
+  if (entries > size || entryBytes > size - entries) {
     return 1;
   }
 
@@ -191,7 +196,7 @@ int jpegOrientation(const std::uint8_t* bytes, std::size_t size) noexcept {
     }
     const std::size_t length = (static_cast<std::size_t>(bytes[offset + 2]) << 8) |
                                bytes[offset + 3];
-    if (length < 2 || offset + 2 + length > size) {
+    if (length < 2 || size - offset < 2 + length) {
       return 1;
     }
     if (marker == 0xE1 && length >= 8 && std::memcmp(bytes + offset + 4, "Exif\0\0", 6) == 0) {
@@ -221,7 +226,7 @@ int webpOrientation(const std::uint8_t* bytes, std::size_t size) noexcept {
                                   (static_cast<std::size_t>(bytes[offset + 6]) << 8) |
                                   bytes[offset + 7];
     const std::uint8_t* payload = bytes + offset + 8;
-    if (offset + 8 + chunkSize > size) {
+    if (chunkSize > size - offset - 8) {
       return 1;
     }
     if (std::memcmp(bytes + offset, "EXIF", 4) == 0) {

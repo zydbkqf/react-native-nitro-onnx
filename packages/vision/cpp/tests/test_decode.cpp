@@ -190,6 +190,35 @@ std::vector<std::uint8_t> withOrientation(std::vector<std::uint8_t> jpeg,
   return result;
 }
 
+// A TIFF block whose first-IFD pointer sits past the end of the block. The
+// bounds check used to add 2 to the uint32 offset before comparing with the
+// size, so 0xFFFFFFFE wrapped to 0 and passed; the block was then read out of
+// range. The splice keeps the rest of the file valid, so the only thing that
+// can go wrong here is the offset.
+std::vector<std::uint8_t> withBadIfdOffset(std::vector<std::uint8_t> jpeg,
+                                           std::uint32_t ifdOffset) {
+  std::vector<std::uint8_t> tiff = {'I', 'I', 42, 0};
+  auto put32 = [&tiff](std::uint32_t v) {
+    tiff.push_back(static_cast<std::uint8_t>(v & 0xFF));
+    tiff.push_back(static_cast<std::uint8_t>((v >> 8) & 0xFF));
+    tiff.push_back(static_cast<std::uint8_t>((v >> 16) & 0xFF));
+    tiff.push_back(static_cast<std::uint8_t>((v >> 24) & 0xFF));
+  };
+  put32(ifdOffset);
+
+  std::vector<std::uint8_t> segment = {0xFF, 0xE1};
+  const std::uint16_t length = static_cast<std::uint16_t>(2 + 6 + tiff.size());
+  segment.push_back(static_cast<std::uint8_t>((length >> 8) & 0xFF));
+  segment.push_back(static_cast<std::uint8_t>(length & 0xFF));
+  segment.insert(segment.end(), {'E', 'x', 'i', 'f', 0, 0});
+  segment.insert(segment.end(), tiff.begin(), tiff.end());
+
+  std::vector<std::uint8_t> result(jpeg.begin(), jpeg.begin() + 2);  // SOI
+  result.insert(result.end(), segment.begin(), segment.end());
+  result.insert(result.end(), jpeg.begin() + 2, jpeg.end());
+  return result;
+}
+
 // ---- tests -------------------------------------------------------------------
 
 void testIdentify() {
@@ -282,6 +311,23 @@ void testJpegOrientation() {
   ImageBuffer raw = decode(jpeg.data(), jpeg.size(), options);
   check(raw.width() == width && raw.height() == height,
         "Ignore keeps the raw layout even when EXIF says otherwise");
+}
+
+void testJpegExifOffsetWrap() {
+  const std::int32_t width = 32;
+  const std::int32_t height = 24;
+  const std::vector<std::uint8_t> rgb = makeGradient(width, height);
+  const std::vector<std::uint8_t> jpeg = encodeJpeg(rgb, width, height, 95);
+
+  for (std::uint32_t ifdOffset : {0xFFFFFFFEu, 0xFFFFFFFFu}) {
+    std::vector<std::uint8_t> spliced = withBadIfdOffset(jpeg, ifdOffset);
+    DecodeOptions options;
+    options.targetFormat = PixelFormat::RGB888;
+    options.orientation = Orientation::Apply;
+    ImageBuffer image = decode(spliced.data(), spliced.size(), options);
+    check(image.width() == width && image.height() == height,
+          "an IFD offset that wraps past the block is rejected, not followed");
+  }
 }
 
 void testPngDecode() {
@@ -475,6 +521,7 @@ int main() {
   testIdentify();
   testJpegDecode();
   testJpegOrientation();
+  testJpegExifOffsetWrap();
   testPngDecode();
   testWebpDecode();
   testRejections();
