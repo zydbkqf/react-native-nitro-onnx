@@ -27,6 +27,8 @@ DerivedData
 build/
 # Out-of-tree native build trees (build-macos, build-android-<abi>, ...)
 /build-*/
+# Same rule inside a package, where a binding build tree is the common one.
+packages/*/build-*/
 .idea
 .gradle
 .kotlin
@@ -80,6 +82,8 @@ yarn-error.log
 /thirdparty/
 /packages/speech/thirdparty/sherpa-onnx/lib/
 /cpp/build-*/
+# Same rule inside a package, where a binding build tree is the common one.
+packages/*/build-*/
 /packages/speech/cpp/build-tests/
 
 # Yarn

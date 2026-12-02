@@ -28,7 +28,15 @@ public:
   static TensorBuffer alloc(const std::vector<std::int64_t>& shape,
                             core::DType dtype = core::DType::Float32);
 
-  bool empty() const noexcept { return owner_ == nullptr; }
+  // Non-owning view over somebody else's memory: the JavaScript ArrayBuffer a
+  // `processInto` call writes into, a surface another module allocated. The
+  // caller keeps it alive and unmodified for the duration of the call; nothing
+  // is copied and nothing is freed.
+  static TensorBuffer borrow(void* data, std::size_t bytes,
+                             const std::vector<std::int64_t>& shape,
+                             core::DType dtype = core::DType::Float32);
+
+  bool empty() const noexcept { return byteSize_ == 0; }
   const void* data() const noexcept;
   void* mutableData() noexcept;
   std::size_t byteSize() const noexcept { return byteSize_; }
@@ -37,6 +45,8 @@ public:
 
 private:
   std::shared_ptr<void> owner_;
+  // Separate from owner_ because a borrowed buffer has memory but no owner.
+  void* borrowed_ = nullptr;
   std::vector<std::int64_t> shape_;
   core::DType dtype_ = core::DType::Float32;
   std::size_t byteSize_ = 0;

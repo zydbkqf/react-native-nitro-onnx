@@ -70,12 +70,25 @@ TensorBuffer TensorBuffer::alloc(const std::vector<std::int64_t>& shape, core::D
   return buffer;
 }
 
+TensorBuffer TensorBuffer::borrow(void* data, std::size_t bytes,
+                                 const std::vector<std::int64_t>& shape, core::DType dtype) {
+  if (data == nullptr || bytes == 0) {
+    throw Error(Error::Code::InvalidArgument, "tensor: cannot borrow a null or empty buffer");
+  }
+  TensorBuffer buffer;
+  buffer.borrowed_ = data;
+  buffer.shape_ = shape;
+  buffer.dtype_ = dtype;
+  buffer.byteSize_ = bytes;
+  return buffer;
+}
+
 const void* TensorBuffer::data() const noexcept {
-  return owner_ != nullptr ? owner_.get() : nullptr;
+  return owner_ != nullptr ? owner_.get() : borrowed_;
 }
 
 void* TensorBuffer::mutableData() noexcept {
-  return owner_ != nullptr ? owner_.get() : nullptr;
+  return owner_ != nullptr ? owner_.get() : borrowed_;
 }
 
 }  // namespace nitro_onnx::vision

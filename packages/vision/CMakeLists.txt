@@ -5,6 +5,51 @@ option(NITRO_ONNX_VISION_BUILD_TESTS "Build the standalone vision tests" OFF)
 option(NITRO_ONNX_VISION_BUILD_CODECS "Build the vendored JPEG/PNG/WebP decoders" OFF)
 option(NITRO_ONNX_VISION_BUILD_BENCH "Build the preprocessing benchmark harness" OFF)
 
+# ------------------------------------------------------------------------------
+# Bindings
+#
+# The Nitro-generated specs and the four objects in cpp/ form one library named
+# after nitro.json's androidCxxLibName, so nitrogen's autolinking file can hand
+# its sources to the same target inside an app.
+#
+# NitroModules and JSI live outside this repository (node_modules or pods), so a
+# standalone build has to be told where they are; without them the binding is not
+# built at all rather than failing deep inside a generated header.
+# ------------------------------------------------------------------------------
+set(NITRO_NITRO_MODULES_CPP_DIR "" CACHE PATH
+    "Path to react-native-nitro-modules/cpp (contains core/, views/, threading/)")
+set(NITRO_JSI_INCLUDE_DIR "" CACHE PATH
+    "Path to ReactCommon/jsi (contains jsi/jsi.h)")
+
+set(NITRO_ONNX_VISION_HAS_BINDINGS OFF)
+if(NITRO_NITRO_MODULES_CPP_DIR AND NITRO_JSI_INCLUDE_DIR)
+  foreach(_required
+      "${NITRO_NITRO_MODULES_CPP_DIR}/core/core/ArrayBuffer.hpp"
+      "${NITRO_JSI_INCLUDE_DIR}/jsi/jsi.h")
+    if(NOT EXISTS "${_required}")
+      message(FATAL_ERROR "Missing ${_required}; check the two cache paths above.")
+    endif()
+  endforeach()
+  set(NITRO_ONNX_VISION_HAS_BINDINGS ON)
+endif()
+
+# Headers are included as <NitroModules/...>, which is how pods and Gradle present
+# them; a checkout is not laid out that way, so the missing directory level is
+# built as a staging directory of links.
+set(NITRO_MODULES_STAGING "${CMAKE_CURRENT_BINARY_DIR}/nitro_modules")
+if(NITRO_ONNX_VISION_HAS_BINDINGS)
+  file(GLOB_RECURSE _nitro_headers LIST_DIRECTORIES false
+       "${NITRO_NITRO_MODULES_CPP_DIR}/*.hpp" "${NITRO_NITRO_MODULES_CPP_DIR}/*.h")
+  foreach(_header ${_nitro_headers})
+    get_filename_component(_name "${_header}" NAME)
+    set(_link "${NITRO_MODULES_STAGING}/NitroModules/${_name}")
+    if(NOT EXISTS "${_link}")
+      file(MAKE_DIRECTORY "${NITRO_MODULES_STAGING}/NitroModules")
+      file(CREATE_LINK "${_header}" "${_link}" SYMBOLIC)
+    endif()
+  endforeach()
+endif()
+
 # The scalar reference defines correctness, so a fast-math flag anywhere in the
 # global configuration destroys it: target_compile_options only appends, it
 # cannot delete an inherited flag, and fast-math is not reversible per
@@ -225,4 +270,63 @@ if(NITRO_ONNX_VISION_BUILD_TESTS)
 
   enable_testing()
   add_test(NAME nitro_onnx_vision_tests COMMAND nitro_onnx_vision_tests)
+endif()
+
+# ------------------------------------------------------------------------------
+# Nitro binding
+# ------------------------------------------------------------------------------
+if(NITRO_ONNX_VISION_HAS_BINDINGS)
+  include_directories(
+    "${NITRO_MODULES_STAGING}"
+    "${NITRO_NITRO_MODULES_CPP_DIR}"
+    "${NITRO_JSI_INCLUDE_DIR}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/nitrogen/generated/shared/c++"
+  )
+
+  set(VISION_BINDING_SOURCES
+    nitrogen/generated/shared/c++/HybridImageSpec.cpp
+    nitrogen/generated/shared/c++/HybridImagePipelineSpec.cpp
+    nitrogen/generated/shared/c++/HybridImageCodecSpec.cpp
+    nitrogen/generated/shared/c++/HybridOnnxVisionSpec.cpp
+    cpp/ImageObject.cpp
+    cpp/PipelineObject.cpp
+    cpp/CodecObject.cpp
+    cpp/NitroOnnxVision.cpp
+  )
+
+  add_library(NitroOnnxVision STATIC ${VISION_BINDING_SOURCES})
+  target_include_directories(NitroOnnxVision
+    PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/../core/include"
+  )
+  target_link_libraries(NitroOnnxVision PUBLIC nitro_onnx_vision)
+  target_compile_features(NitroOnnxVision PUBLIC cxx_std_20)
+  target_compile_definitions(NitroOnnxVision PRIVATE NITRO_ONNX_VISION_VERSION="0.3.15")
+  set_target_properties(NitroOnnxVision PROPERTIES
+    CXX_VISIBILITY_PRESET hidden
+    VISIBILITY_INLINES_HIDDEN YES
+    POSITION_INDEPENDENT_CODE YES
+  )
+  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(NitroOnnxVision PRIVATE -Wall -Wextra)
+  endif()
+
+  if(NITRO_ONNX_VISION_BUILD_TESTS)
+    # Conversions and the synthetic view need no HybridObject, so this one runs
+    # outside an app: it is the regression gate for the binding's mapping layer.
+    add_executable(nitro_onnx_vision_binding_tests cpp/tests/test_binding_conversions.cpp)
+    target_include_directories(nitro_onnx_vision_binding_tests PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/cpp
+      ${CMAKE_CURRENT_SOURCE_DIR}/nitrogen/generated/shared/c++
+      ${NITRO_MODULES_STAGING}
+      ${NITRO_NITRO_MODULES_CPP_DIR}
+      ${NITRO_JSI_INCLUDE_DIR})
+    target_link_libraries(nitro_onnx_vision_binding_tests PRIVATE nitro_onnx_vision)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+      target_compile_options(nitro_onnx_vision_binding_tests PRIVATE -Wall -Wextra)
+    endif()
+    add_test(NAME nitro_onnx_vision_binding_tests COMMAND nitro_onnx_vision_binding_tests)
+  endif()
 endif()
