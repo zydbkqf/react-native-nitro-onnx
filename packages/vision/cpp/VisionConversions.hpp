@@ -9,8 +9,10 @@
 // ------------------------------------------------------------------------------
 #pragma once
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -95,8 +97,21 @@ inline TensorLayout toJsLayout(nv::TensorLayout layout) {
 
 // JS numbers are doubles; an extent that is not a whole positive number is a
 // caller bug, and truncating it would build a plan for the wrong geometry.
+// The extent is an image dimension, so it has to be a positive whole number that
+// fits std::int32_t. Test the double before converting: casting a NaN, an
+// infinity or anything outside int64's range to an integer is undefined
+// behaviour, and "convert then compare back" would already be too late. The
+// int32 upper bound matters on its own — a value can be a perfectly good int64
+// and still wrap when narrowed.
 inline std::int32_t toExtent(double value, const char* name) {
-  if (!(value > 0.0) || value != static_cast<double>(static_cast<std::int64_t>(value))) {
+  if (!std::isfinite(value) || value <= 0.0) {
+    throw std::invalid_argument(std::string(name) + " must be a positive whole number");
+  }
+  if (value > static_cast<double>(std::numeric_limits<std::int32_t>::max())) {
+    throw std::invalid_argument(std::string(name) + " must not exceed " +
+                                std::to_string(std::numeric_limits<std::int32_t>::max()));
+  }
+  if (value != std::trunc(value)) {
     throw std::invalid_argument(std::string(name) + " must be a positive whole number");
   }
   return static_cast<std::int32_t>(value);

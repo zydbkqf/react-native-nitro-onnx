@@ -8,6 +8,7 @@
 // ------------------------------------------------------------------------------
 #pragma once
 
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <stdexcept>
@@ -51,17 +52,30 @@ inline std::vector<double> toJsShape(const std::vector<int64_t>& shape) {
   return result;
 }
 
+// The largest integer a JS number represents exactly: 2^53 - 1. A shape entry
+// beyond it cannot be trusted even if it looks whole.
+constexpr double kMaxSafeInteger = 9007199254740991.0;
+
 inline std::vector<int64_t> toCoreShape(const std::vector<double>& shape) {
   std::vector<int64_t> result;
   result.reserve(shape.size());
   for (double dimension : shape) {
+    // Test the double, then convert: casting a NaN, an infinity or a value
+    // outside int64's range to an integer is undefined behaviour, so a
+    // "convert and compare back" check is already too late.
+    if (!std::isfinite(dimension)) {
+      throw std::invalid_argument("Tensor shape entries must be finite numbers");
+    }
+    if (dimension < 0.0) {
+      throw std::invalid_argument("Tensor shape entries must not be negative");
+    }
+    if (dimension > kMaxSafeInteger) {
+      throw std::invalid_argument("Tensor shape entries must not exceed 2^53 - 1");
+    }
     // JS numbers are doubles; a shape entry that is not a whole number is a
     // caller bug, and truncating it silently would build the wrong tensor.
-    if (dimension != static_cast<double>(static_cast<int64_t>(dimension))) {
+    if (dimension != std::trunc(dimension)) {
       throw std::invalid_argument("Tensor shape entries must be whole numbers");
-    }
-    if (dimension < 0) {
-      throw std::invalid_argument("Tensor shape entries must not be negative");
     }
     result.push_back(static_cast<int64_t>(dimension));
   }
@@ -79,6 +93,23 @@ inline std::string describeShape(const std::vector<int64_t>& shape) {
   return result;
 }
 
+// One rule for shape arithmetic. core's TensorView owns the checked
+// multiplication, so the length this binding promises cannot drift from the one
+// run() will accept — and an overflowing shape is rejected here instead of
+// arriving as a wrong byte count.
+inline std::size_t expectedByteSize(const std::vector<int64_t>& shape, core::DType dtype) {
+  core::TensorView probe;
+  probe.shape = shape;
+  probe.dtype = dtype;
+  std::size_t size = 0;
+  if (!probe.byteSize(size)) {
+    throw std::invalid_argument("shape " + describeShape(shape) + " cannot be sized with dtype " +
+                                core::toString(dtype) +
+                                " (negative dimension or byte count overflow)");
+  }
+  return size;
+}
+
 inline StagedInput stage(const std::string& name, TensorDType dtype,
                          const std::vector<double>& shape, const void* data, size_t bytes) {
   StagedInput staged;
@@ -88,11 +119,7 @@ inline StagedInput stage(const std::string& name, TensorDType dtype,
 
   // Validate here rather than let core reject it later: the message can name
   // the offending tensor, and the caller learns the expected length.
-  uint64_t expected = 1;
-  for (int64_t dimension : staged.shape) {
-    expected *= static_cast<uint64_t>(dimension);
-  }
-  const size_t expected_bytes = expected * core::elementSize(staged.dtype);
+  const size_t expected_bytes = expectedByteSize(staged.shape, staged.dtype);
   if (bytes != expected_bytes) {
     throw std::invalid_argument("Tensor '" + name + "' needs " + std::to_string(expected_bytes) +
                                 " bytes for shape [" + describeShape(staged.shape) + "], got " +
@@ -129,12 +156,8 @@ inline StagedInput stageBuffer(const std::string& name, TensorDType dtype,
   staged.keepAlive = buffer;
   // Same agreement check the copy path does, so a native buffer with the wrong
   // length is rejected here rather than inside ONNX Runtime.
-  uint64_t expected = 1;
-  for (int64_t dimension : staged.shape) {
-    expected *= static_cast<uint64_t>(dimension);
-  }
-  const uint64_t actual = static_cast<uint64_t>(buffer->size());
-  const uint64_t needed = expected * core::elementSize(staged.dtype);
+  const size_t actual = buffer->size();
+  const size_t needed = expectedByteSize(staged.shape, staged.dtype);
   if (actual != needed) {
     throw std::invalid_argument("tensor \"" + name + "\" has " + std::to_string(actual) +
                                 " bytes, shape " + describeShape(staged.shape) + " and dtype " +
