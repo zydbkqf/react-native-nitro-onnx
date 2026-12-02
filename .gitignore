@@ -110,3 +110,6 @@ packages/nitro-onnx/lib/
 dev/
 /packages/integration/lib/
 /packages/integration/lib-test/
+/packages/integration/lib/
+/packages/session/lib/
+/packages/vision/lib/

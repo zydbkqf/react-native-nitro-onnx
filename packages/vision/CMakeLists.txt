@@ -293,6 +293,7 @@ add_library(NitroOnnxVision STATIC
   cpp/PipelineObject.cpp
   cpp/CodecObject.cpp
   cpp/NitroOnnxVision.cpp
+  cpp/NativeBridge.cpp
 )
 target_include_directories(NitroOnnxVision
   PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
