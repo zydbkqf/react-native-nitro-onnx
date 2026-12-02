@@ -20,29 +20,6 @@ float readSample(const ImagePlaneT<const std::uint8_t>& plane, std::int32_t x, s
                  static_cast<std::size_t>(component)]);
 }
 
-float bilinear(const ImagePlaneT<const std::uint8_t>& plane, std::int32_t component, float x,
-               float y) {
-  const float sampleX = x - 0.5f;
-  const float sampleY = y - 0.5f;
-  const std::int32_t baseX = static_cast<std::int32_t>(std::floor(sampleX));
-  const std::int32_t baseY = static_cast<std::int32_t>(std::floor(sampleY));
-  const float fx = sampleX - static_cast<float>(baseX);
-  const float fy = sampleY - static_cast<float>(baseY);
-
-  const std::int32_t maxX = plane.width - 1;
-  const std::int32_t maxY = plane.height - 1;
-  const std::int32_t x0 = std::clamp(baseX, 0, maxX);
-  const std::int32_t x1 = std::clamp(baseX + 1, 0, maxX);
-  const std::int32_t y0 = std::clamp(baseY, 0, maxY);
-  const std::int32_t y1 = std::clamp(baseY + 1, 0, maxY);
-
-  const float top = readSample(plane, x0, y0, component) * (1.0f - fx) +
-                    readSample(plane, x1, y0, component) * fx;
-  const float bottom = readSample(plane, x0, y1, component) * (1.0f - fx) +
-                       readSample(plane, x1, y1, component) * fx;
-  return top * (1.0f - fy) + bottom * fy;
-}
-
 float nearest(const ImagePlaneT<const std::uint8_t>& plane, std::int32_t component, float x,
               float y) {
   const std::int32_t px = std::clamp(static_cast<std::int32_t>(std::floor(x)), 0, plane.width - 1);
@@ -241,7 +218,6 @@ void applyFused(const ImageView& src, const FusedSpec& spec, TensorBuffer& dst) 
   // pixel; the pixel loop now only reads and multiplies. This is the row-block
   // reuse: one pass of geometry for the whole block of rows each task takes.
   std::vector<std::int32_t> realizedColumns(outputWidth, 0);
-  std::vector<std::uint8_t> paddingColumn(outputWidth, 0);
   std::vector<AxisTaps> lumaTapsX(outputWidth);
   std::vector<AxisTaps> chromaTapsX(outputWidth);
   std::vector<std::int32_t> lumaNearestX(outputWidth, 0);
@@ -249,15 +225,12 @@ void applyFused(const ImageView& src, const FusedSpec& spec, TensorBuffer& dst) 
 
   for (std::int32_t column = 0; column < outputWidth; ++column) {
     std::int32_t realizedColumn = column;
-    bool padding = false;
     if (fit) {
       realizedColumn = column - spec.padLeft;
-      padding = realizedColumn < 0 || realizedColumn >= spec.realizedWidth;
     } else if (fill) {
       realizedColumn = column + spec.cropX0;
     }
     realizedColumns[column] = realizedColumn;
-    paddingColumn[column] = padding ? 1 : 0;
 
     const float lumaX =
         geometry.originX + (static_cast<float>(realizedColumn) + 0.5f) * geometry.scaleX;
@@ -304,17 +277,34 @@ void applyFused(const ImageView& src, const FusedSpec& spec, TensorBuffer& dst) 
       }
     }
 
-    for (std::int32_t column = 0; column < outputWidth; ++column) {
-      if (paddingRow || paddingColumn[column] != 0) {
+    // Letterbox padding is a contiguous run on each side of the sampled span,
+    // so fill it once and keep the hot loop free of a per-pixel branch.
+    auto fillSpan = [&](std::int32_t first, std::int32_t last) {
+      for (std::int32_t column = first; column < last; ++column) {
         for (std::int32_t c = 0; c < channels; ++c) {
           float* destination =
               nchw ? rowOut + static_cast<std::size_t>(c) * planeStride + column
                    : rowOut + static_cast<std::size_t>(column) * channels + c;
           *destination = fillValues[c];
         }
-        continue;
       }
+    };
 
+    if (paddingRow) {
+      fillSpan(0, outputWidth);
+      return;
+    }
+
+    std::int32_t firstSample = 0;
+    std::int32_t lastSample = outputWidth;
+    if (fit) {
+      firstSample = std::min(std::max(spec.padLeft, 0), outputWidth);
+      lastSample = std::min(std::max(spec.padLeft + spec.realizedWidth, firstSample), outputWidth);
+      fillSpan(0, firstSample);
+      fillSpan(lastSample, outputWidth);
+    }
+
+    for (std::int32_t column = firstSample; column < lastSample; ++column) {
       float samples[4] = {0.0f, 0.0f, 0.0f, 1.0f};
       if (area) {
         const float left = geometry.originX +
