@@ -443,13 +443,23 @@ Availability availabilityFor(const std::string& canonical,
                            "\" cannot be loaded by this process (vendor namespace or SELinux "
                            "restriction)"};
       }
-      const std::string customSystem = siblingLibrary(customBackend, "libQnnSystem.so");
-      if (!fileExists(customSystem)) {
-        return {false, "libQnnSystem.so was not found next to the provided backend_path \"" +
-                           customBackend + "\""};
-      }
-      if (!probeAbsoluteLibrary(customSystem)) {
-        return {false, customSystem + " cannot be loaded by this process"};
+      // ORT derives the system library from backend_path: an absolute path is read
+      // as "same directory, then load", a bare soname is handed to the linker
+      // namespace. So only a path with a directory may be checked on disk; a soname
+      // must be probed with dlopen, since fileExists would stat the working directory.
+      if (customBackend.find('/') != std::string::npos) {
+        const std::string customSystem = siblingLibrary(customBackend, "libQnnSystem.so");
+        if (!fileExists(customSystem)) {
+          return {false, "libQnnSystem.so was not found next to the provided backend_path \"" +
+                             customBackend + "\""};
+        }
+        if (!probeAbsoluteLibrary(customSystem)) {
+          return {false, customSystem + " cannot be loaded by this process"};
+        }
+      } else if (!probeLibrary("libQnnSystem.so")) {
+        return {false,
+                "libQnnSystem.so cannot be resolved by soname; pass an absolute backend_path "
+                "next to a bundled libQnnSystem.so"};
       }
       const char* adsp = std::getenv("ADSP_LIBRARY_PATH");
       const bool skelFound = (adsp != nullptr && *adsp != '\0') || !findSkelDir().empty();
@@ -531,9 +541,11 @@ std::vector<ProviderOption> effectiveOptions(const std::string& canonical,
   if (canonical == kQnn) {
     const QnnPaths& paths = qnnPaths();
     if (paths.backendIsAbsolute && paths.librariesLoadable) {
-      // backend_type picks a backend kind ("htp"), it says nothing about where the
-      // library lives, so only an explicit backend_path counts as a choice.
-      if (optionValue(preference.options, "backend_path").empty()) {
+      // ORT rejects backend_type together with backend_path, so an explicit type
+      // keeps the caller's configuration untouched and the path is only injected
+      // when neither key is present.
+      if (optionValue(preference.options, "backend_path").empty() &&
+          optionValue(preference.options, "backend_type").empty()) {
         std::vector<ProviderOption> copy = preference.options;
         copy.push_back({"backend_path", paths.backend});
         return copy;

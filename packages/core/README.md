@@ -99,14 +99,16 @@ destruction that are not defined yet. It arrives in P1 together with the thread 
   and logs the change; when the app set a real value first, core keeps it.
   Vendor libraries found by path must also pass a real `dlopen` in this process — file
   existence alone reports unavailable (vendor namespace / SELinux). When QNN is used
-  through such an absolute path and the caller did not set `backend_path`, core injects
-  `backend_path=<absolute>` so the provider loads exactly the libraries the probe
-  verified. `backend_type` alone (for example `{"backend_type", "htp"}`) does not count as
-  a path choice: it names a backend kind, not a location.
+  through such an absolute path, core injects `backend_path=<absolute>` so the provider
+  loads exactly the libraries the probe verified — but only when the caller set neither
+  `backend_path` nor `backend_type`, because ORT rejects the two keys together.
   A caller-provided `backend_path` is authoritative: core probes that library instead of
-  requiring its own vendor discovery, also requires `libQnnSystem.so` beside it, and
-  still needs a skel reachable via `ADSP_LIBRARY_PATH`. Required QNN with an unusable
-  custom path throws; optional QNN follows the normal downgrade/fallback path.
+  requiring its own vendor discovery. `libQnnSystem.so` is checked the way ORT resolves
+  it — an absolute `backend_path` must have the system library beside it and that file
+  must load, while a bare soname is resolved with `dlopen("libQnnSystem.so")` instead of
+  a filesystem lookup. A skel must still be reachable via `ADSP_LIBRARY_PATH`. Required
+  QNN with an unusable custom path throws; optional QNN follows the normal
+  downgrade/fallback path.
 
 Names must match exactly after removing `_`, `-` and spaces: `qnn`,
 `QNNExecutionProvider`, `qnn_execution_provider` are the same provider, while
