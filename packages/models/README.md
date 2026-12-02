@@ -62,6 +62,24 @@ Decoder outputs take a `core::TensorView` you build from whatever you have — a
 (see that package) is the end-to-end entry: it runs `runOnImage`, borrows the
 output, and decodes with the pipeline's geometry.
 
+## What a second model proved
+
+YOLOv10n (`[1, 300, 6]`, NMS-free) and YOLO11n (`[1, 84, 8400]`, raw) are both
+driven by the same `detectYolo` with one flag between them. That is the whole
+reason there is no `Detector` / `ModelRunner` / `InferencePipeline` class: the
+two real contracts in hand differ by a boolean, not by an interface, and
+inventing one now would freeze a shape around whichever model arrived first.
+
+The check that matters is numeric, not structural: on a 640x640 synthetic frame,
+`detectYolo`'s best box for YOLO11n is `214.6, 211.7, 395.4, 437.6` with score
+`0.001091`, class 0 — identical to a numpy reference that decodes the same
+ONNX output with the same rules. For YOLOv10n the end-to-end box
+`197.9, 197.4, 444.0, 439.9` matches ONNX Runtime's own output the same way.
+
+A third model with objectness (the YOLOv5 five-column head) has no export on
+disk here and is not invented to fit; when one arrives, `Detector` can be
+reconsidered with three contracts instead of two.
+
 ## Coordinate contract
 
 `Detection.box` is in the coordinate space of the `ImageView` handed to

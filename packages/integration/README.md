@@ -122,13 +122,27 @@ cd packages/integration && npm test
  They need no model and no runtime binary.
 The `session.run` step itself is covered on device, where a real model exists.
 
-Two more binaries need ONNX Runtime and a model, and skip when the variable is
+Three more binaries need ONNX Runtime and models, and skip when the variable is
 unset:
 
 ```sh
 NITRO_ONNX_TEST_IMAGE_MODEL=/path/to/image.onnx ./build-integration/nitro_onnx_integration_native_tests
 NITRO_ONNX_TEST_DETECT_DIR=/path/to/gen_detect_test_model/output ./build-integration/nitro_onnx_integration_detect_tests
 ```
+
+The real-export check fetches its weights itself rather than assuming they are
+already there:
+
+```sh
+./cpp/tests/download_real_models.sh /tmp/models      # yolo11n, yolov10n, mobilenetv2-10
+NITRO_ONNX_TEST_REAL_MODELS_DIR=/tmp/models ./build-integration/nitro_onnx_integration_real_model_tests
+```
+
+YOLO11n (`[1, 84, 8400]`) and YOLOv10n (`[1, 300, 6]`) exercise both detection
+contracts with real activations; MobileNetV2 does the classification smoke. The
+YOLO11n numbers agree exactly with a numpy decode of the same output, so a
+regression in layout probing, NMS or the geometry would show up as a different
+box rather than as a different count.
 
 ## Native module
 

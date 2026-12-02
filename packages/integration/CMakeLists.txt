@@ -74,14 +74,24 @@ if(NITRO_ONNX_INTEGRATION_BUILD_TESTS)
   add_executable(nitro_onnx_integration_detect_tests
     cpp/tests/test_native_detect.cpp
     ../session/cpp/CoreBackedSession.cpp)
+  # Real exports instead of synthetic graphs; skips unless the weights are on
+  # disk (cpp/tests/download_real_models.sh).
+  add_executable(nitro_onnx_integration_real_model_tests
+    cpp/tests/test_real_models.cpp
+    ../session/cpp/CoreBackedSession.cpp)
   target_include_directories(nitro_onnx_integration_native_tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../session/cpp)
   target_include_directories(nitro_onnx_integration_detect_tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../session/cpp)
+  target_include_directories(nitro_onnx_integration_real_model_tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../session/cpp)
   target_link_libraries(nitro_onnx_integration_native_tests PRIVATE nitro_onnx_integration)
   target_link_libraries(nitro_onnx_integration_detect_tests PRIVATE nitro_onnx_integration)
+  target_link_libraries(nitro_onnx_integration_real_model_tests PRIVATE nitro_onnx_integration)
   foreach(_native
-      nitro_onnx_integration_native_tests nitro_onnx_integration_detect_tests)
+      nitro_onnx_integration_native_tests
+      nitro_onnx_integration_detect_tests
+      nitro_onnx_integration_real_model_tests)
     if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
       target_compile_options(${_native} PRIVATE -Wall -Wextra)
     endif()
