@@ -1,0 +1,363 @@
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "internal/scalar_reference.hpp"
+#include "nitro_onnx/vision/preprocess.hpp"
+#include "nitro_onnx/vision/vision.hpp"
+
+using namespace nitro_onnx::vision;
+using namespace nitro_onnx::vision::internal;
+
+namespace {
+
+int failures = 0;
+
+void check(bool condition, const std::string& label) {
+  if (!condition) {
+    ++failures;
+    std::fprintf(stderr, "FAIL: %s\n", label.c_str());
+  }
+}
+
+bool nearly(float actual, float expected, float tolerance) {
+  return std::fabs(actual - expected) <= tolerance;
+}
+
+// Fills every plane pixel by pixel, honouring the padded strides the allocator
+// hands out. Wrong stride handling shows up as a shifted image, which the
+// analytic cases below would then flag.
+ImageBuffer makePacked(std::int32_t width, std::int32_t height, PixelFormat format,
+                       const std::function<std::uint8_t(std::int32_t, std::int32_t, int)>& fill) {
+  ImageBuffer buffer = ImageBuffer::alloc(width, height, format);
+  auto view = buffer.mutableView();
+  const auto& plane = view.planes[0];
+  for (std::int32_t y = 0; y < height; ++y) {
+    for (std::int32_t x = 0; x < width; ++x) {
+      std::uint8_t* pixel = plane.data + static_cast<std::size_t>(y) * plane.rowStride +
+                            static_cast<std::size_t>(x) * plane.pixelStride;
+      for (std::int32_t c = 0; c < static_cast<std::int32_t>(plane.pixelStride); ++c) {
+        pixel[c] = fill(x, y, c);
+      }
+    }
+  }
+  return buffer;
+}
+
+ImageBuffer makeYuv(std::int32_t width, std::int32_t height, PixelFormat format,
+                    const std::function<std::uint8_t(std::int32_t, std::int32_t)>& luma,
+                    const std::function<std::uint8_t(std::int32_t, std::int32_t)>& u,
+                    const std::function<std::uint8_t(std::int32_t, std::int32_t)>& v) {
+  ImageBuffer buffer = ImageBuffer::alloc(width, height, format);
+  auto view = buffer.mutableView();
+
+  const auto& yPlane = view.planes[0];
+  for (std::int32_t y = 0; y < height; ++y) {
+    for (std::int32_t x = 0; x < width; ++x) {
+      yPlane.data[static_cast<std::size_t>(y) * yPlane.rowStride +
+                  static_cast<std::size_t>(x) * yPlane.pixelStride] = luma(x, y);
+    }
+  }
+
+  const auto& planeA = view.planes[1];
+  const std::int32_t chromaWidth = planeA.width;
+  const std::int32_t chromaHeight = planeA.height;
+  if (format == PixelFormat::I420) {
+    const auto& planeB = view.planes[2];
+    for (std::int32_t y = 0; y < chromaHeight; ++y) {
+      for (std::int32_t x = 0; x < chromaWidth; ++x) {
+        planeA.data[static_cast<std::size_t>(y) * planeA.rowStride +
+                    static_cast<std::size_t>(x) * planeA.pixelStride] = u(x, y);
+        planeB.data[static_cast<std::size_t>(y) * planeB.rowStride +
+                    static_cast<std::size_t>(x) * planeB.pixelStride] = v(x, y);
+      }
+    }
+  } else {
+    const std::uint8_t uOffset = format == PixelFormat::NV12 ? 0 : 1;
+    const std::uint8_t vOffset = format == PixelFormat::NV12 ? 1 : 0;
+    for (std::int32_t y = 0; y < chromaHeight; ++y) {
+      for (std::int32_t x = 0; x < chromaWidth; ++x) {
+        std::uint8_t* pair = planeA.data + static_cast<std::size_t>(y) * planeA.rowStride +
+                             static_cast<std::size_t>(x) * planeA.pixelStride;
+        pair[uOffset] = u(x, y);
+        pair[vOffset] = v(x, y);
+      }
+    }
+  }
+  return buffer;
+}
+
+ReferenceOptions baseOptions(std::int32_t width, std::int32_t height) {
+  ReferenceOptions options;
+  options.roi = {0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height)};
+  options.outputWidth = width;
+  options.outputHeight = height;
+  options.interpolation = Interpolation::Bilinear;
+  return options;
+}
+
+float tensorAt(const TensorBuffer& tensor, std::int32_t channel, std::int32_t x, std::int32_t y,
+               std::int32_t width, std::int32_t height, bool nchw) {
+  const float* data = static_cast<const float*>(tensor.data());
+  const std::size_t index = nchw
+                                ? (static_cast<std::size_t>(channel) * height + y) * width + x
+                                : (static_cast<std::size_t>(y) * width + x) * 3 + channel;
+  return data[index];
+}
+
+// ---- analytic case 1: a constant image survives any resample unchanged -------
+void solidColourIsExact() {
+  ImageBuffer image = makePacked(8, 8, PixelFormat::RGB888, [](std::int32_t, std::int32_t, int c) {
+    return static_cast<std::uint8_t>(c == 0 ? 17 : (c == 1 ? 128 : 233));
+  });
+
+  ReferenceOptions options = baseOptions(8, 8);
+  options.outputWidth = 5;
+  options.outputHeight = 3;
+  const TensorBuffer tensor = referenceToTensor(image.view(), options);
+
+  for (std::int32_t y = 0; y < 3; ++y) {
+    for (std::int32_t x = 0; x < 5; ++x) {
+      check(nearly(tensorAt(tensor, 0, x, y, 5, 3, true), 17.0f / 255.0f, 1e-6f),
+            "solid red channel");
+      check(nearly(tensorAt(tensor, 1, x, y, 5, 3, true), 128.0f / 255.0f, 1e-6f),
+            "solid green channel");
+      check(nearly(tensorAt(tensor, 2, x, y, 5, 3, true), 233.0f / 255.0f, 1e-6f),
+            "solid blue channel");
+    }
+  }
+}
+
+// ---- analytic case 2: BGRA is read in storage order, not as RGBA ------------
+void bgraStorageOrder() {
+  ImageBuffer image = makePacked(4, 4, PixelFormat::BGRA8888,
+                                 [](std::int32_t, std::int32_t, int c) {
+                                   // Storage is B, G, R, A.
+                                   return static_cast<std::uint8_t>(
+                                       c == 0 ? 10 : (c == 1 ? 20 : (c == 2 ? 30 : 255)));
+                                 });
+  const TensorBuffer tensor = referenceToTensor(image.view(), baseOptions(4, 4));
+  check(nearly(tensorAt(tensor, 0, 0, 0, 4, 4, true), 30.0f / 255.0f, 1e-6f), "BGRA red");
+  check(nearly(tensorAt(tensor, 1, 0, 0, 4, 4, true), 20.0f / 255.0f, 1e-6f), "BGRA green");
+  check(nearly(tensorAt(tensor, 2, 0, 0, 4, 4, true), 10.0f / 255.0f, 1e-6f), "BGRA blue");
+}
+
+// ---- analytic case 3: a step edge lands where the mapping says it does ------
+void stepEdgePosition() {
+  ImageBuffer image = makePacked(8, 1, PixelFormat::Gray8, [](std::int32_t x, std::int32_t, int) {
+    return static_cast<std::uint8_t>(x < 4 ? 0 : 255);
+  });
+
+  ReferenceOptions options = baseOptions(8, 1);
+  options.outputWidth = 4;
+  options.outputHeight = 1;
+  const TensorBuffer tensor = referenceToTensor(image.view(), options);
+
+  // Downscaling 8 -> 4 with bilinear samples at luma 1, 3, 5, 7; the first two
+  // stay on the black side and the last two on the white side.
+  check(nearly(tensorAt(tensor, 0, 0, 0, 4, 1, true), 0.0f, 1e-6f), "step: left black");
+  check(nearly(tensorAt(tensor, 0, 1, 0, 4, 1, true), 0.0f, 1e-6f), "step: second black");
+  check(nearly(tensorAt(tensor, 0, 2, 0, 4, 1, true), 1.0f, 1e-6f), "step: third white");
+  check(nearly(tensorAt(tensor, 0, 3, 0, 4, 1, true), 1.0f, 1e-6f), "step: right white");
+}
+
+// ---- analytic case 4: solid YUV converts to one known RGB value ------------
+void solidYuvConversion() {
+  ImageBuffer image = makeYuv(4, 4, PixelFormat::I420, [](std::int32_t, std::int32_t) { return 126; },
+                              [](std::int32_t, std::int32_t) { return 128; },
+                              [](std::int32_t, std::int32_t) { return 128; });
+
+  ReferenceOptions options = baseOptions(4, 4);
+  options.hasYuv = true;
+  options.yuv = {ColorSpace::BT601, ColorRange::Limited, ChromaSiting::Centered};
+  const TensorBuffer tensor = referenceToTensor(image.view(), options);
+
+  // Neutral chroma: every channel is (126 - 16) * 255/219.
+  const float expected = (126.0f - 16.0f) * (255.0f / 219.0f) / 255.0f;
+  for (int c = 0; c < 3; ++c) {
+    check(nearly(tensorAt(tensor, c, 1, 1, 4, 4, true), expected, 2e-6f), "solid yuv channel");
+  }
+}
+
+// ---- analytic case 5: siting is a live parameter, not a comment ------------
+// Chroma alternates between 0 and 255 along the horizontal axis; luma is flat.
+// Moving the chroma sample by half a luma pixel must change the output.
+void chromaSitingChangesChroma() {
+  auto uAt = [](std::int32_t x, std::int32_t) {
+    return static_cast<std::uint8_t>(x == 0 ? 0 : 255);
+  };
+
+  ImageBuffer image = makeYuv(4, 4, PixelFormat::I420, [](std::int32_t, std::int32_t) { return 128; },
+                              uAt, [](std::int32_t, std::int32_t) { return 128; });
+
+  ReferenceOptions options = baseOptions(4, 4);
+  options.hasYuv = true;
+
+  options.yuv = {ColorSpace::BT601, ColorRange::Limited, ChromaSiting::LeftAligned};
+  const TensorBuffer left = referenceToTensor(image.view(), options);
+
+  options.yuv = {ColorSpace::BT601, ColorRange::Limited, ChromaSiting::Centered};
+  const TensorBuffer centered = referenceToTensor(image.view(), options);
+
+  // Column 2 is the discriminator: left-aligned samples chroma column 1 almost
+  // fully (bilinear weight 0.75, so U = 191), centred sits exactly between the
+  // two chroma columns (U = 127.5). Column 0 and column 1 differ only by a
+  // fraction of a chroma step, which is exactly why a visual check never finds
+  // a siting bug.
+  const float leftBlue2 = tensorAt(left, 2, 2, 0, 4, 4, true);
+  const float centeredBlue2 = tensorAt(centered, 2, 2, 0, 4, 4, true);
+  check(std::fabs(leftBlue2 - centeredBlue2) > 0.3f, "siting changes chroma sampling");
+  check(nearly(leftBlue2, 1.0f, 0.02f), "left-aligned reads chroma column 1");
+  check(nearly(centeredBlue2, 0.5075f, 0.02f), "centred reads between chroma columns");
+
+  float totalDifference = 0.0f;
+  for (std::int32_t y = 0; y < 4; ++y) {
+    for (std::int32_t x = 0; x < 4; ++x) {
+      totalDifference += std::fabs(tensorAt(left, 1, x, y, 4, 4, true) -
+                                   tensorAt(centered, 1, x, y, 4, 4, true));
+    }
+  }
+  check(totalDifference > 0.5f, "siting changes the image as a whole");
+}
+
+// ---- analytic case 6: odd dimensions keep chroma at ceil(W/2), ceil(H/2) ---
+void oddDimensions() {
+  const PixelFormatInfo info = describe(PixelFormat::I420);
+  std::int32_t chromaWidth = 0;
+  std::int32_t chromaHeight = 0;
+  check(planeExtent(info, 500, 375, 1, &chromaWidth, &chromaHeight), "odd extent resolves");
+  check(chromaWidth == 250 && chromaHeight == 188, "4:2:0 chroma uses ceil for odd height");
+
+  ImageBuffer image = makeYuv(500, 375, PixelFormat::I420,
+                              [](std::int32_t x, std::int32_t y) {
+                                return static_cast<std::uint8_t>((x + y) % 200 + 20);
+                              },
+                              [](std::int32_t, std::int32_t) { return 128; },
+                              [](std::int32_t, std::int32_t) { return 128; });
+
+  ReferenceOptions options = baseOptions(500, 375);
+  options.hasYuv = true;
+  options.yuv = {ColorSpace::BT709, ColorRange::Limited, ChromaSiting::LeftAligned};
+  options.outputWidth = 224;
+  options.outputHeight = 224;
+  const TensorBuffer tensor = referenceToTensor(image.view(), options);
+
+  const float* data = static_cast<const float*>(tensor.data());
+  bool finite = true;
+  for (std::size_t i = 0; i < 3 * 224 * 224; ++i) {
+    finite = finite && std::isfinite(data[i]);
+  }
+  check(finite, "odd 500x375 I420 produces finite tensor values");
+  check(tensor.shape() == std::vector<std::int64_t>({1, 3, 224, 224}), "odd case shape");
+}
+
+// ---- analytic case 7: area downscaling of a constant image is exact --------
+void areaOfConstantIsExact() {
+  ImageBuffer image = makePacked(64, 48, PixelFormat::RGB888,
+                                 [](std::int32_t, std::int32_t, int c) {
+                                   return static_cast<std::uint8_t>(c == 0 ? 40 : (c == 1 ? 80 : 120));
+                                 });
+  ReferenceOptions options = baseOptions(64, 48);
+  options.outputWidth = 17;   // deliberately not a divisor of 64
+  options.outputHeight = 13;
+  options.interpolation = Interpolation::Area;
+  const TensorBuffer tensor = referenceToTensor(image.view(), options);
+
+  check(nearly(tensorAt(tensor, 0, 8, 6, 17, 13, true), 40.0f / 255.0f, 1e-5f), "area red");
+  check(nearly(tensorAt(tensor, 1, 8, 6, 17, 13, true), 80.0f / 255.0f, 1e-5f), "area green");
+  check(nearly(tensorAt(tensor, 2, 8, 6, 17, 13, true), 120.0f / 255.0f, 1e-5f), "area blue");
+}
+
+// ---- A-grade check: the reference and the P1 plan agree where quantisation
+// cancels, i.e. on constant images. Elsewhere they differ by up to 1 LSB, which
+// is the B-grade contract.
+void referenceAgreesWithPlanOnConstantImage() {
+  ImageBuffer image = makePacked(16, 16, PixelFormat::RGBA8888,
+                                 [](std::int32_t, std::int32_t, int c) {
+                                   return static_cast<std::uint8_t>(
+                                       c == 0 ? 64 : (c == 1 ? 128 : (c == 2 ? 192 : 255)));
+                                 });
+
+  PreprocessOptions planOptions;
+  planOptions.resizeMode = ResizeMode::Stretch;
+  planOptions.outputWidth = 8;
+  planOptions.outputHeight = 8;
+  planOptions.outputFormat = PixelFormat::RGB888;
+  planOptions.interpolation = Interpolation::Bilinear;
+  planOptions.layout = TensorLayout::NCHW;
+  planOptions.normalize.scale = 1.0f / 255.0f;
+  planOptions.normalize.meanNormalized = {0.0f, 0.0f, 0.0f};
+  planOptions.normalize.stdNormalized = {1.0f, 1.0f, 1.0f};
+  const PreprocessPlan plan = PreprocessPlan::compile(image.view(), planOptions);
+
+  ReferenceOptions referenceOptions;
+  referenceOptions.roi = {0.0f, 0.0f, 16.0f, 16.0f};
+  referenceOptions.outputWidth = 8;
+  referenceOptions.outputHeight = 8;
+  referenceOptions.interpolation = Interpolation::Bilinear;
+  referenceOptions.layout = TensorLayout::NCHW;
+  referenceOptions.normalise = true;
+  referenceOptions.scale = 1.0f / 255.0f;
+  referenceOptions.mean = {0.0f, 0.0f, 0.0f};
+  referenceOptions.stddev = {1.0f, 1.0f, 1.0f};
+  const TensorBuffer referenceTensor = referenceToTensor(image.view(), referenceOptions);
+  const TensorBuffer planTensor = plan.applyToTensor(image.view());
+
+  const float* a = static_cast<const float*>(referenceTensor.data());
+  const float* b = static_cast<const float*>(planTensor.data());
+  float worst = 0.0f;
+  for (std::size_t i = 0; i < 3 * 8 * 8; ++i) {
+    worst = std::max(worst, std::fabs(a[i] - b[i]));
+  }
+  check(worst <= 1e-6f, "reference and plan agree on a constant image");
+}
+
+// ---- chroma mapping is pinned independently of the sampling code ----------
+void chromaOffsetConvention() {
+  float dx = 0.0f;
+  float dy = 0.0f;
+  referenceChromaOffsets(PixelFormat::I420, ChromaSiting::LeftAligned, &dx, &dy);
+  check(nearly(dx, 0.0f, 1e-6f) && nearly(dy, 0.5f, 1e-6f), "4:2:0 left-aligned offsets");
+  referenceChromaOffsets(PixelFormat::NV12, ChromaSiting::Centered, &dx, &dy);
+  check(nearly(dx, 0.5f, 1e-6f) && nearly(dy, 0.5f, 1e-6f), "4:2:0 centred offsets");
+  referenceChromaOffsets(PixelFormat::RGB888, ChromaSiting::Centered, &dx, &dy);
+  check(nearly(dx, 0.0f, 1e-6f) && nearly(dy, 0.0f, 1e-6f), "4:4:4 has no offset");
+}
+
+// ---- layout: NHWC writes the same values in the other order --------------
+void layoutOrder() {
+  ImageBuffer image = makePacked(4, 4, PixelFormat::RGB888, [](std::int32_t, std::int32_t, int c) {
+    return static_cast<std::uint8_t>(c == 0 ? 10 : (c == 1 ? 20 : 30));
+  });
+  ReferenceOptions options = baseOptions(4, 4);
+  options.layout = TensorLayout::NHWC;
+  const TensorBuffer tensor = referenceToTensor(image.view(), options);
+  check(nearly(tensorAt(tensor, 0, 2, 3, 4, 4, false), 10.0f / 255.0f, 1e-6f), "NHWC red");
+  check(nearly(tensorAt(tensor, 2, 2, 3, 4, 4, false), 30.0f / 255.0f, 1e-6f), "NHWC blue");
+}
+
+}  // namespace
+
+int main() {
+  solidColourIsExact();
+  bgraStorageOrder();
+  stepEdgePosition();
+  solidYuvConversion();
+  chromaSitingChangesChroma();
+  oddDimensions();
+  areaOfConstantIsExact();
+  referenceAgreesWithPlanOnConstantImage();
+  chromaOffsetConvention();
+  layoutOrder();
+
+  if (failures == 0) {
+    std::printf("test_reference: all checks passed\n");
+    return 0;
+  }
+  std::fprintf(stderr, "test_reference: %d check(s) failed\n", failures);
+  return 1;
+}

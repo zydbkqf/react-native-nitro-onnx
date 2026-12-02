@@ -3,6 +3,21 @@ project(NitroOnnxVision LANGUAGES C CXX)
 
 option(NITRO_ONNX_VISION_BUILD_TESTS "Build the standalone vision tests" OFF)
 option(NITRO_ONNX_VISION_BUILD_CODECS "Build the vendored JPEG/PNG/WebP decoders" OFF)
+option(NITRO_ONNX_VISION_BUILD_BENCH "Build the preprocessing benchmark harness" OFF)
+
+# The scalar reference defines correctness, so a fast-math flag anywhere in the
+# global configuration destroys it: target_compile_options only appends, it
+# cannot delete an inherited flag, and fast-math is not reversible per
+# translation unit. Fail configure instead of producing an oracle that quietly
+# disagrees with the specification (see dev/p2-0-baseline.md §14).
+foreach(_flag_var CMAKE_CXX_FLAGS CMAKE_CXX_FLAGS_RELEASE CMAKE_CXX_FLAGS_RELWITHDEBINFO
+                   CMAKE_CXX_FLAGS_MINSIZEREL CMAKE_CXX_FLAGS_DEBUG)
+  if(${_flag_var} MATCHES "(^| )(fast-math|Ofast|fp:fast)")
+    message(FATAL_ERROR
+      "${_flag_var} contains a fast-math flag (${${_flag_var}}). The scalar reference cannot "
+      "recover strict IEEE semantics per translation unit; remove the flag before building vision.")
+  endif()
+endforeach()
 
 if(NITRO_ONNX_VISION_BUILD_CODECS)
   add_subdirectory(thirdparty)
@@ -107,7 +122,47 @@ foreach(_directory ${_vision_include_directories})
   endif()
 endforeach()
 
+if(NITRO_ONNX_VISION_BUILD_BENCH)
+  add_executable(nitro_onnx_vision_bench cpp/bench/bench_preprocess.cpp)
+  target_link_libraries(nitro_onnx_vision_bench PRIVATE nitro_onnx_vision)
+  if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    # A benchmark built without -O2 measures the compiler, not the pipeline.
+    target_compile_options(nitro_onnx_vision_bench PRIVATE -O2)
+  endif()
+  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(nitro_onnx_vision_bench PRIVATE -Wall -Wextra)
+  endif()
+endif()
+
 if(NITRO_ONNX_VISION_BUILD_TESTS)
+  # Scalar reference: its own object library, its own floating-point flags, linked
+  # only into the reference tests. It never enters nitro_onnx_vision, so no
+  # production binary carries the oracle and no optimisation of the production
+  # kernels can reach it. Do not add these sources to VISION_SOURCES.
+  add_library(nitro_onnx_vision_reference OBJECT cpp/internal/scalar_reference.cpp)
+  target_compile_features(nitro_onnx_vision_reference PRIVATE cxx_std_20)
+  target_include_directories(nitro_onnx_vision_reference PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../core/include)
+  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(nitro_onnx_vision_reference PRIVATE
+      -ffp-contract=off -fno-fast-math -Wall -Wextra)
+  elseif(MSVC)
+    target_compile_options(nitro_onnx_vision_reference PRIVATE /fp:precise)
+  endif()
+
+  add_executable(nitro_onnx_vision_reference_tests
+    cpp/tests/test_reference.cpp
+    $<TARGET_OBJECTS:nitro_onnx_vision_reference>)
+  target_link_libraries(nitro_onnx_vision_reference_tests PRIVATE nitro_onnx_vision)
+  target_include_directories(nitro_onnx_vision_reference_tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/cpp)
+  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(nitro_onnx_vision_reference_tests PRIVATE -Wall -Wextra)
+  endif()
+  add_test(NAME nitro_onnx_vision_reference_tests COMMAND nitro_onnx_vision_reference_tests)
+
   add_executable(nitro_onnx_vision_tests cpp/tests/test_vision.cpp)
   target_link_libraries(nitro_onnx_vision_tests PRIVATE nitro_onnx_vision)
   target_include_directories(nitro_onnx_vision_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cpp)
