@@ -21,7 +21,10 @@ let package = Package(
     .package(path: "../vision"),
     // integration itself includes core/tensor_view.hpp and the native result
     // types, which live in the ORT-free half.
-    .package(path: "../core-common")
+    .package(path: "../core-common"),
+    // The decode driver returns models types, so the task layer is on this
+    // package's public interface.
+    .package(path: "../models")
   ],
   targets: [
     // Swift Package Manager cannot mix Swift and C++ in one target, so the C++/ObjC++
@@ -33,7 +36,8 @@ let package = Package(
         .product(name: "NitroModules", package: "react-native-nitro-modules"),
         .product(name: "NitroOnnxSession", package: "session"),
         .product(name: "NitroOnnxVision", package: "vision"),
-        .product(name: "NitroOnnxCoreCommon", package: "core-common")
+        .product(name: "NitroOnnxCoreCommon", package: "core-common"),
+        .product(name: "NitroOnnxModels", package: "models")
       ],
       path: ".",
       // `cpp/tests` carries its own main(), `node_modules` and `lib-test` are

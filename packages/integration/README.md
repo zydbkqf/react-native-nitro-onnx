@@ -46,6 +46,26 @@ this layer's.
 from one image; guessing which input the picture belongs to turns a wiring bug
 into a plausible number. Use `Session.run` for those.
 
+## Detection: runOnImageDetect
+
+`runOnImageDetect(pipeline, image, scratch, session, options)` is `runOnImage`
+plus decoding: preprocess, infer, borrow the chosen output as a `TensorView`,
+`models::detectYolo` it with the pipeline's geometry, and return
+`std::vector<models::Detection>` whose boxes are already in source pixels. The
+pipeline exposes `geometry()` for exactly this, so nobody has to keep a second
+copy of the plan around to ask it.
+
+It is here rather than in `models` because it is the only package that may see
+both halves, and because the dependency should point down: `integration` →
+`models`, never back. A rejection from the model layer (wrong rank, a layout it
+cannot tell apart, a bad class id) comes back as a `NativeError` status, like
+every other failure on this seam.
+
+End-to-end checks are gated on `NITRO_ONNX_TEST_DETECT_DIR`; the graphs come
+from `cpp/tests/gen_detect_test_model.py`, which needs only `onnx` (no
+`onnxruntime`). Those are synthetic constant-payload graphs: they prove wiring,
+shapes, NMS and geometry, not weights.
+
 ## JavaScript face
 
 React Native callers compose the two packages in JS rather than through a native
@@ -101,6 +121,14 @@ cd packages/integration && npm test
 
  They need no model and no runtime binary.
 The `session.run` step itself is covered on device, where a real model exists.
+
+Two more binaries need ONNX Runtime and a model, and skip when the variable is
+unset:
+
+```sh
+NITRO_ONNX_TEST_IMAGE_MODEL=/path/to/image.onnx ./build-integration/nitro_onnx_integration_native_tests
+NITRO_ONNX_TEST_DETECT_DIR=/path/to/gen_detect_test_model/output ./build-integration/nitro_onnx_integration_detect_tests
+```
 
 ## Native module
 

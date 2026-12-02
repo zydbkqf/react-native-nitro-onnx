@@ -12,9 +12,15 @@ endif()
 if(NOT TARGET nitro_onnx_vision)
   add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../vision" "${CMAKE_CURRENT_BINARY_DIR}/vision")
 endif()
+# The decode driver composes the model task layer with the inference chain, so
+# everything it returns is a models type.
+if(NOT TARGET nitro_onnx_models)
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../models" "${CMAKE_CURRENT_BINARY_DIR}/models")
+endif()
 
 set(INTEGRATION_SOURCES
   cpp/ImageInput.cpp
+  cpp/NativeDetect.cpp
   cpp/NativeRunOnImage.cpp
   cpp/RunOnImage.cpp
 )
@@ -28,9 +34,10 @@ target_include_directories(nitro_onnx_integration
     # part of integration's interface even though the session library itself is
     # optional here (the Nitro binding pulls it in, a C++-only build need not).
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../session/include>
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../models/include>
     $<INSTALL_INTERFACE:include>
 )
-target_link_libraries(nitro_onnx_integration PUBLIC nitro_onnx_vision nitro_onnx_core)
+target_link_libraries(nitro_onnx_integration PUBLIC nitro_onnx_models nitro_onnx_vision nitro_onnx_core)
 target_compile_features(nitro_onnx_integration PUBLIC cxx_std_20)
 target_compile_definitions(nitro_onnx_integration PRIVATE NITRO_ONNX_INTEGRATION_BUILD=1)
 
@@ -62,12 +69,23 @@ if(NITRO_ONNX_INTEGRATION_BUILD_TESTS)
   add_executable(nitro_onnx_integration_native_tests
     cpp/tests/test_native_run_on_image.cpp
     ../session/cpp/CoreBackedSession.cpp)
+  # Same ONNX Runtime requirement, separate binary: the decode chain is what
+  # P3-5 delivers and it should be able to fail alone.
+  add_executable(nitro_onnx_integration_detect_tests
+    cpp/tests/test_native_detect.cpp
+    ../session/cpp/CoreBackedSession.cpp)
   target_include_directories(nitro_onnx_integration_native_tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../session/cpp)
+  target_include_directories(nitro_onnx_integration_detect_tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../session/cpp)
   target_link_libraries(nitro_onnx_integration_native_tests PRIVATE nitro_onnx_integration)
-  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(nitro_onnx_integration_native_tests PRIVATE -Wall -Wextra)
-  endif()
+  target_link_libraries(nitro_onnx_integration_detect_tests PRIVATE nitro_onnx_integration)
+  foreach(_native
+      nitro_onnx_integration_native_tests nitro_onnx_integration_detect_tests)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+      target_compile_options(${_native} PRIVATE -Wall -Wextra)
+    endif()
+  endforeach()
 endif()
 
 # ------------------------------------------------------------------------------
@@ -160,7 +178,7 @@ target_link_libraries(NitroOnnxIntegration PUBLIC
   NitroOnnxSession
 )
 target_compile_features(NitroOnnxIntegration PUBLIC cxx_std_20)
-target_compile_definitions(NitroOnnxIntegration PRIVATE NITRO_ONNX_INTEGRATION_VERSION="0.3.15")
+target_compile_definitions(NitroOnnxIntegration PRIVATE NITRO_ONNX_INTEGRATION_VERSION="0.3.16")
 set_target_properties(NitroOnnxIntegration PROPERTIES
   CXX_VISIBILITY_PRESET hidden
   VISIBILITY_INLINES_HIDDEN YES

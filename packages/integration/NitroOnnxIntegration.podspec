@@ -29,6 +29,7 @@ Pod::Spec.new do |s|
   s.dependency "RNNitroOnnxCore"
   s.dependency "NitroOnnxVision"
   s.dependency "NitroOnnxSession"
+  s.dependency "NitroOnnxModels"
 
   s.pod_target_xcconfig = {
     "CLANG_CXX_LANGUAGE_STANDARD" => "c++20",
