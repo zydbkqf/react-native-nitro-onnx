@@ -4,10 +4,23 @@
 
 #include <exception>
 #include <memory>
+#include <mutex>
 #include <vector>
 
 #include "CoreBackedSession.hpp"
 #include "SessionObject.hpp"
+
+namespace margelo::nitro::onnx::session {
+
+std::shared_ptr<nitro_onnx::session::NativeSession> SessionObject::nativeHandle() const {
+  const std::lock_guard<std::mutex> lock(nativeMutex_);
+  if (!native_) {
+    native_ = std::make_shared<nitro_onnx::session::CoreBackedSession>(session_);
+  }
+  return native_;
+}
+
+}  // namespace margelo::nitro::onnx::session
 
 namespace nitro_onnx::session {
 
@@ -22,7 +35,7 @@ std::shared_ptr<NativeSession> nativeSession(
   if (!object || !object->coreSession()) {
     return nullptr;
   }
-  return std::make_shared<CoreBackedSession>(object->coreSession());
+  return object->nativeHandle();
 }
 
 }  // namespace nitro_onnx::session
