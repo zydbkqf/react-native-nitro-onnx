@@ -1,5 +1,7 @@
 #include "nitro_onnx/core/core.hpp"
 
+#include "internal/fallback.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -104,6 +106,74 @@ void testBuffersOnly() {
                                  DType::Float32);
   check(tensor.shape() == std::vector<int64_t>({1, 512}), "shape is preserved");
   check(tensor.data() == samples.data(), "input tensor borrows the buffer");
+}
+
+void testFallbackPolicy() {
+  SessionOptions options;
+  options.executionProviders = {{"qnn", false, {}}, {"xnnpack", false, {}}};
+
+  const auto qnnPlan = detail::planFallback("Failed to initialize QNN backend", options, {});
+  check(qnnPlan.retry, "a specific provider failure retries");
+  check(qnnPlan.skip.size() == 1 && qnnPlan.skip[0] == "QNNExecutionProvider",
+        "only the failing optional provider is skipped");
+
+  const auto genericPlan =
+      detail::planFallback("Failed to create session: execution provider error", options, {});
+  check(genericPlan.retry, "a generic provider failure retries");
+  check(genericPlan.skip.size() == 2, "a generic failure drops every optional provider");
+
+  const auto modelPlan = detail::planFallback("Load model failed: file is corrupt", options, {});
+  check(!modelPlan.retry, "a model error does not retry");
+
+  SessionOptions requiredOnly;
+  requiredOnly.executionProviders = {{"qnn", true, {}}};
+  check(!detail::planFallback("QNN provider failed", requiredOnly, {}).retry,
+        "a required provider is never retried away");
+
+  SessionOptions mixed;
+  mixed.executionProviders = {{"qnn", true, {}}, {"xnnpack", false, {}}};
+  const auto mixedPlan = detail::planFallback("QNN provider failed", mixed, {});
+  check(mixedPlan.retry && mixedPlan.skip.size() == 1 &&
+            mixedPlan.skip[0] == "XNNPACKExecutionProvider",
+        "only optional providers are skipped around a required one");
+
+  // First attempt fails on QNN, the retry without it succeeds.
+  const auto specific = detail::runFallbackLoop(options, [](const std::vector<std::string>& skipped) {
+    detail::FallbackAttemptResult result;
+    if (skipped.empty()) {
+      result.succeeded = false;
+      result.error = "Failed to initialize QNN backend";
+    } else {
+      result.succeeded = true;
+    }
+    return result;
+  });
+  check(specific.succeeded && specific.attempts == 2, "the second attempt can succeed");
+  check(specific.skipped.size() == 1 && specific.skipped[0] == "QNNExecutionProvider",
+        "the retry only drops the failing provider");
+
+  const auto generic = detail::runFallbackLoop(options, [](const std::vector<std::string>& skipped) {
+    detail::FallbackAttemptResult result;
+    if (skipped.size() < 2) {
+      result.succeeded = false;
+      result.error = "execution provider initialization failed";
+    } else {
+      result.succeeded = true;
+    }
+    return result;
+  });
+  check(generic.succeeded && generic.attempts == 2, "generic failures converge on a retry");
+
+  // Required providers stay in place, so a persistent failure is reported.
+  const auto blocked = detail::runFallbackLoop(mixed, [](const std::vector<std::string>&) {
+    detail::FallbackAttemptResult result;
+    result.succeeded = false;
+    result.error = "QNN provider failed";
+    return result;
+  });
+  check(!blocked.succeeded && blocked.attempts == 2, "a required failure cannot be retried away");
+  check(blocked.skipped.size() == 1 && blocked.skipped[0] == "XNNPACKExecutionProvider",
+        "the required provider is not skipped");
 }
 
 void testProviderList() {
@@ -409,6 +479,7 @@ int main(int argc, char** argv) {
     testTensorValidation();
     testBuffersOnly();
     testProviderList();
+    testFallbackPolicy();
 
     const char* envModel = std::getenv("NITRO_ONNX_TEST_MODEL");
     const std::string modelPath = argc > 1 ? argv[1] : (envModel != nullptr ? envModel : "");

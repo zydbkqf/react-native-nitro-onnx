@@ -95,8 +95,13 @@ destruction that are not defined yet. It arrives in P1 together with the thread 
   system pair loaded by soname is reported as one vendor directory only when it
   actually resolved to a single vendor version directory; otherwise the common origin
   stays unknown instead of being assumed.
-  Core sets `ADSP_LIBRARY_PATH` only when it is unset, and logs the change; when the app
-  set it first, core keeps the app value.
+  Core sets `ADSP_LIBRARY_PATH` only when it is unset (an empty value counts as unset),
+  and logs the change; when the app set a real value first, core keeps it.
+  Vendor libraries found by path must also pass a real `dlopen` in this process — file
+  existence alone reports unavailable (vendor namespace / SELinux). When QNN is used
+  through such an absolute path and the caller did not set `backend_path` or
+  `backend_type`, core injects `backend_path=<absolute>` so the provider loads exactly
+  the libraries the probe verified.
 
 Names must match exactly after removing `_`, `-` and spaces: `qnn`,
 `QNNExecutionProvider`, `qnn_execution_provider` are the same provider, while
@@ -122,10 +127,12 @@ Optional providers are also retried at session level. Some providers only fail i
 `CreateSession()` (QNN device initialization, CoreML specialization), which no
 append-time check can see. When session creation fails **and** the error names a
 provider (generic "provider", the raw preference name, the canonical name or the short
-alias such as `qnn`), core rebuilds the options without the optional
-preferences and tries once more; `required` providers are never dropped. Errors that do
-not mention a provider — a corrupt file, an unsupported operator — are reported
-immediately, without a meaningless CPU retry.
+alias such as `qnn`), core retries after skipping providers: a failure that names one
+provider drops only that provider; a generic provider failure drops every remaining
+optional provider. `required` providers are never dropped. Errors that do not mention a
+provider — a corrupt file, an unsupported operator — are reported immediately, without a
+meaningless CPU retry. This classification is best-effort because ONNX Runtime exposes
+no structured error kind.
 
 ## Wiring
 

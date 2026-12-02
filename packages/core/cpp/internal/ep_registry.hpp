@@ -12,10 +12,10 @@ namespace nitro_onnx::core::detail {
 
 // Appends the configured providers in preference order and guarantees a CPU
 // fallback. Throws ProviderUnavailable / ProviderInitializationFailed only for
-// preferences marked required. With includeOptional == false the optional
-// preferences are skipped, which is how session creation retries without them.
+// preferences marked required. Optional preferences named in `skipped` are
+// left out, which is how session creation retries without a failing provider.
 void appendExecutionProviders(const SessionOptions& options, OrtSessionOptions* ortOptions,
-                              bool includeOptional);
+                              const std::vector<std::string>& skipped);
 
 // Providers ONNX Runtime attributes to the session's inputs and outputs.
 std::vector<std::string> queryActiveProviders(const OrtSession* session, size_t inputCount,

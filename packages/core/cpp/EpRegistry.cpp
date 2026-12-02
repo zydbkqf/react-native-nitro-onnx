@@ -182,6 +182,15 @@ bool probeLibrary(const char* name) {
   return true;
 }
 
+bool probeAbsoluteLibrary(const std::string& path) {
+  void* handle = dlopen(path.c_str(), RTLD_LAZY | RTLD_LOCAL);
+  if (handle == nullptr) {
+    return false;
+  }
+  dlclose(handle);
+  return true;
+}
+
 bool fileExists(const std::string& path) {
   FILE* file = std::fopen(path.c_str(), "rb");
   if (file == nullptr) {
@@ -255,9 +264,14 @@ struct QnnPaths {
   std::string adsp;
   bool skelFromSystem = false;
   bool skelFromEnvironment = false;
-  // True only when both libraries were resolved from the same vendor version
-  // directory. Loading them by soname does not prove a shared origin.
-  bool sameSourceVerified = false;
+  // File existence is not runtime availability. When the libraries come from a
+  // vendor directory, this records whether dlopen on the absolute paths worked
+  // in this process.
+  bool librariesLoadable = false;
+  bool backendIsAbsolute = false;
+  // Both files were found in one vendor version directory. This is a location
+  // fact, not proof that the runtime loads exactly those files.
+  bool sameDirectoryLocated = false;
 
   bool ok() const { return !backend.empty() && !system.empty(); }
 };
@@ -273,6 +287,7 @@ const QnnPaths& qnnPaths() {
     if (probeLibrary("libQnnHtp.so") && probeLibrary("libQnnSystem.so")) {
       result.backend = "libQnnHtp.so";
       result.system = "libQnnSystem.so";
+      result.librariesLoadable = true;
       result.adsp = findSkelDir();
     } else {
       const std::string vendorDir = findVersionedQnnDir();
@@ -282,8 +297,11 @@ const QnnPaths& qnnPaths() {
         if (fileExists(backend) && fileExists(system)) {
           result.backend = backend;
           result.system = system;
-          // Both resolved inside one vendor version directory.
-          result.sameSourceVerified = true;
+          result.backendIsAbsolute = true;
+          // Both found inside one vendor version directory, but only a real
+          // load proves this process may use them.
+          result.sameDirectoryLocated = true;
+          result.librariesLoadable = probeAbsoluteLibrary(backend) && probeAbsoluteLibrary(system);
           result.adsp = findSkelDir();
         }
       }
@@ -399,6 +417,11 @@ Availability availabilityFor(const std::string& canonical) {
       return {false,
               "libQnnHtp.so / libQnnSystem.so were not found; bundle QAIRT or use the vendor image"};
     }
+    if (!paths.librariesLoadable) {
+      return {false,
+              "QNN libraries exist at " + paths.backend +
+                  " but this process cannot load them (vendor namespace or SELinux restriction)"};
+    }
     if (!paths.skelFromSystem && !paths.skelFromEnvironment) {
       return {false,
               "no HTP skel found (libQnnHtpV*Skel.so); bundle QAIRT in the APK or set "
@@ -406,8 +429,8 @@ Availability availabilityFor(const std::string& canonical) {
     }
     std::fprintf(stderr,
                  "[nitro-onnx] QNN ready (%s); QNN version compatibility is not verified\n",
-                 paths.sameSourceVerified
-                     ? "backend/system from one vendor directory"
+                 paths.sameDirectoryLocated
+                     ? "backend/system located in one vendor directory"
                      : "backend/system resolved by soname, common origin unknown");
     return {true, {}};
 #else
@@ -433,28 +456,57 @@ struct OptionPointers {
   std::vector<const char*> values;
 };
 
-OptionPointers optionPointers(const EpPreference& preference) {
+OptionPointers optionPointers(const std::vector<ProviderOption>& options) {
   OptionPointers result;
-  result.keys.reserve(preference.options.size());
-  result.values.reserve(preference.options.size());
-  for (const auto& option : preference.options) {
+  result.keys.reserve(options.size());
+  result.values.reserve(options.size());
+  for (const auto& option : options) {
     result.keys.push_back(option.key.c_str());
     result.values.push_back(option.value.c_str());
   }
   return result;
 }
 
+// When QNN was located through an absolute vendor path, ONNX Runtime has no
+// reason to guess that path, so pass it as backend_path unless the caller
+// already chose a backend explicitly. The system library is resolved by QNN
+// next to the backend.
+std::vector<ProviderOption> effectiveOptions(const std::string& canonical,
+                                             const EpPreference& preference) {
+  (void)canonical;  // only Android resolves QNN through an absolute vendor path
+#if defined(__ANDROID__)
+  if (canonical == kQnn) {
+    const QnnPaths& paths = qnnPaths();
+    if (paths.backendIsAbsolute && paths.librariesLoadable) {
+      const bool backendChosen =
+          std::any_of(preference.options.begin(), preference.options.end(),
+                      [](const ProviderOption& option) {
+                        return option.key == "backend_path" || option.key == "backend_type";
+                      });
+      if (!backendChosen) {
+        std::vector<ProviderOption> copy = preference.options;
+        copy.push_back({"backend_path", paths.backend});
+        return copy;
+      }
+    }
+  }
+#endif
+  return preference.options;
+}
+
 void appendProvider(const std::string& canonical, const EpPreference& preference,
                     OrtSessionOptions* options) {
-  const OptionPointers pointers = optionPointers(preference);
+  const std::vector<ProviderOption> effective = effectiveOptions(canonical, preference);
+  const OptionPointers pointers = optionPointers(effective);
   const char* const* keys = pointers.keys.empty() ? nullptr : pointers.keys.data();
   const char* const* values = pointers.values.empty() ? nullptr : pointers.values.data();
+  const size_t optionCount = effective.size();
 
   // XNNPACK is configured through the name-based append. It is the documented
   // entry point for it and works whether or not the runtime registers a device.
   if (canonical == kXnnpack) {
     throwStatus(api().SessionOptionsAppendExecutionProvider(options, "XNNPACK", keys, values,
-                                                            preference.options.size()),
+                                                            optionCount),
                 Error::Code::ProviderInitializationFailed, "append XNNPACK", preference.name);
     return;
   }
@@ -469,7 +521,7 @@ void appendProvider(const std::string& canonical, const EpPreference& preference
   if (!devices.empty()) {
     throwStatus(api().SessionOptionsAppendExecutionProvider_V2(
                     options, envHandle(), devices.data(), devices.size(), keys, values,
-                    preference.options.size()),
+                    optionCount),
                 Error::Code::ProviderInitializationFailed, "append " + canonical,
                 preference.name);
     return;
@@ -525,7 +577,7 @@ std::string canonicalProviderName(const std::string& name) {
 }
 
 void appendExecutionProviders(const SessionOptions& options, OrtSessionOptions* ortOptions,
-                              bool includeOptional) {
+                              const std::vector<std::string>& skipped) {
   std::unordered_set<std::string> seen;
   for (const auto& preference : options.executionProviders) {
     const std::string canonical = canonicalProviderName(preference.name);
@@ -540,7 +592,8 @@ void appendExecutionProviders(const SessionOptions& options, OrtSessionOptions* 
   for (const auto& preference : options.executionProviders) {
     const std::string canonical = canonicalProviderName(preference.name);
 
-    if (!includeOptional && !preference.required && canonical != kCpu) {
+    if (!preference.required &&
+        std::find(skipped.begin(), skipped.end(), canonical) != skipped.end()) {
       continue;
     }
 

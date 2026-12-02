@@ -1,5 +1,6 @@
 #include "nitro_onnx/core/session.hpp"
 
+#include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <cstring>
@@ -11,6 +12,7 @@
 #include "internal/api.hpp"
 #include "internal/env_internal.hpp"
 #include "internal/ep_registry.hpp"
+#include "internal/fallback.hpp"
 #include "internal/metadata_internal.hpp"
 #include "internal/session_impl.hpp"
 #include "internal/tensor_impl.hpp"
@@ -18,7 +20,8 @@
 namespace nitro_onnx::core {
 namespace {
 
-detail::SessionOptionsPtr buildOptions(const SessionOptions& options, bool includeOptional) {
+detail::SessionOptionsPtr buildOptions(const SessionOptions& options,
+                                       const std::vector<std::string>& skipped) {
   OrtSessionOptions* raw = nullptr;
   detail::throwStatus(detail::api().CreateSessionOptions(&raw), Error::Code::SessionCreationFailed,
                       "create session options");
@@ -72,7 +75,7 @@ detail::SessionOptionsPtr buildOptions(const SessionOptions& options, bool inclu
                         "set session config entry \"" + entry.key + "\"");
   }
 
-  detail::appendExecutionProviders(options, raw, includeOptional);
+  detail::appendExecutionProviders(options, raw, skipped);
   return result;
 }
 
@@ -84,9 +87,9 @@ struct SessionAttempt {
 };
 
 SessionAttempt attemptSession(const SessionOptions& options, const CreateSessionCall& create,
-                              bool includeOptional) {
+                              const std::vector<std::string>& skipped) {
   SessionAttempt attempt;
-  detail::SessionOptionsPtr ortOptions = buildOptions(options, includeOptional);
+  detail::SessionOptionsPtr ortOptions = buildOptions(options, skipped);
   OrtStatus* status = create(ortOptions.get(), &attempt.session);
   if (status != nullptr) {
     attempt.error = detail::api().GetErrorMessage(status);
@@ -94,18 +97,6 @@ SessionAttempt attemptSession(const SessionOptions& options, const CreateSession
     attempt.session = nullptr;
   }
   return attempt;
-}
-
-bool hasOptionalProvider(const SessionOptions& options) {
-  for (const auto& preference : options.executionProviders) {
-    if (preference.required) {
-      continue;
-    }
-    if (detail::canonicalProviderName(preference.name) != "CPUExecutionProvider") {
-      return true;
-    }
-  }
-  return false;
 }
 
 std::string toLowerCopy(std::string text) {
@@ -133,48 +124,31 @@ std::vector<std::string> providerNameTokens(const std::string& rawName,
   return tokens;
 }
 
-bool failureMentionsProvider(const std::string& message, const SessionOptions& options) {
-  const std::string lower = toLowerCopy(message);
-  if (lower.find("provider") != std::string::npos) {
-    return true;
-  }
-  for (const auto& preference : options.executionProviders) {
-    if (preference.required) {
-      continue;
-    }
-    for (const auto& token : providerNameTokens(preference.name,
-                                               detail::canonicalProviderName(preference.name))) {
-      if (!token.empty() && lower.find(token) != std::string::npos) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
 OrtSession* createWithFallback(const SessionOptions& options, const CreateSessionCall& create,
                                const std::string& target) {
-  SessionAttempt first = attemptSession(options, create, true);
-  if (first.session != nullptr) {
-    return first.session;
+  OrtSession* created = nullptr;
+  const detail::FallbackOutcome outcome = detail::runFallbackLoop(
+      options, [&](const std::vector<std::string>& skipped) {
+        SessionAttempt attempt = attemptSession(options, create, skipped);
+        created = attempt.session;
+        detail::FallbackAttemptResult result;
+        result.succeeded = attempt.session != nullptr;
+        result.error = std::move(attempt.error);
+        return result;
+      });
+
+  if (outcome.succeeded) {
+    if (!outcome.skipped.empty()) {
+      std::fprintf(stderr, "[nitro-onnx] session created after dropping optional providers\n");
+    }
+    return created;
   }
 
-  if (!hasOptionalProvider(options) || !failureMentionsProvider(first.error, options)) {
-    throw Error(Error::Code::ModelLoadFailed, target + ": " + first.error);
+  std::string message = target + ": " + outcome.finalError;
+  if (outcome.attempts > 1) {
+    message += " (retried after dropping optional execution providers)";
   }
-
-  std::fprintf(stderr,
-               "[nitro-onnx] %s failed, retrying without optional execution providers: %s\n",
-               target.c_str(), first.error.c_str());
-  SessionAttempt retry = attemptSession(options, create, false);
-  if (retry.session != nullptr) {
-    std::fprintf(stderr, "[nitro-onnx] session created without optional execution providers\n");
-    return retry.session;
-  }
-  throw Error(Error::Code::ModelLoadFailed,
-              target + ": " + first.error +
-                  " (retry without optional execution providers also failed: " + retry.error +
-                  ")");
+  throw Error(Error::Code::ModelLoadFailed, message);
 }
 
 void validateTensor(const Tensor& tensor, const TensorInfo& info, const std::string& name) {
@@ -204,6 +178,92 @@ void validateTensor(const Tensor& tensor, const TensorInfo& info, const std::str
 }
 
 }  // namespace
+
+namespace detail {
+
+FallbackPlan planFallback(const std::string& error, const SessionOptions& options,
+                          const std::vector<std::string>& alreadySkipped) {
+  FallbackPlan plan;
+  plan.skip = alreadySkipped;
+
+  struct Optional {
+    std::string canonical;
+    std::vector<std::string> tokens;
+  };
+  std::vector<Optional> optional;
+  for (const auto& preference : options.executionProviders) {
+    if (preference.required) {
+      continue;
+    }
+    const std::string canonical = canonicalProviderName(preference.name);
+    if (canonical == "CPUExecutionProvider") {
+      continue;
+    }
+    if (std::find(alreadySkipped.begin(), alreadySkipped.end(), canonical) !=
+        alreadySkipped.end()) {
+      continue;
+    }
+    optional.push_back({canonical, providerNameTokens(preference.name, canonical)});
+  }
+  if (optional.empty()) {
+    return plan;
+  }
+
+  const std::string lower = toLowerCopy(error);
+  for (const auto& candidate : optional) {
+    for (const auto& token : candidate.tokens) {
+      if (!token.empty() && lower.find(token) != std::string::npos) {
+        plan.retry = true;
+        plan.skip.push_back(candidate.canonical);
+        return plan;
+      }
+    }
+  }
+
+  if (lower.find("provider") != std::string::npos) {
+    plan.retry = true;
+    for (const auto& candidate : optional) {
+      plan.skip.push_back(candidate.canonical);
+    }
+  }
+  return plan;
+}
+
+FallbackOutcome runFallbackLoop(const SessionOptions& options, const FallbackAttempt& attempt) {
+  FallbackOutcome outcome;
+  std::vector<std::string> skipped;
+  FallbackAttemptResult result;
+
+  for (;;) {
+    result = attempt(skipped);
+    ++outcome.attempts;
+    if (result.succeeded) {
+      outcome.succeeded = true;
+      outcome.skipped = skipped;
+      return outcome;
+    }
+
+    const FallbackPlan plan = planFallback(result.error, options, skipped);
+    if (!plan.retry || plan.skip == skipped) {
+      break;
+    }
+
+    std::string names;
+    for (const auto& name : plan.skip) {
+      names += (names.empty() ? "" : ", ") + name;
+    }
+    std::fprintf(stderr,
+                 "[nitro-onnx] retrying without optional execution providers: %s (after: %s)\n",
+                 names.c_str(), result.error.c_str());
+    skipped = plan.skip;
+  }
+
+  outcome.skipped = skipped;
+  outcome.finalError = result.error;
+  return outcome;
+}
+
+}  // namespace detail
 
 Session::Session(const std::string& modelPath, const SessionOptions& options)
     : impl_(std::make_unique<detail::SessionImpl>()) {

@@ -68,7 +68,9 @@ if(NITRO_ONNX_CORE_BUILD_TESTS)
 
   add_executable(nitro_onnx_core_tests cpp/tests/test_core.cpp)
   target_link_libraries(nitro_onnx_core_tests PRIVATE nitro_onnx_core)
-  target_include_directories(nitro_onnx_core_tests PRIVATE ${NITRO_ONNX_ORT_INCLUDE_DIR})
+  target_include_directories(nitro_onnx_core_tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/cpp
+    ${NITRO_ONNX_ORT_INCLUDE_DIR})
   if(APPLE)
     # ONNX Runtime's bundled abseil time zone code touches CoreFoundation.
     target_link_libraries(nitro_onnx_core_tests PRIVATE "-framework CoreFoundation"
