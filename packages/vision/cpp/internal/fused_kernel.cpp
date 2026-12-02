@@ -223,10 +223,15 @@ void applyFused(const ImageView& src, const FusedSpec& spec, TensorBuffer& dst) 
   // sample: that is what the two-stage path produced, and treating them as
   // literal zeros would shift every padded detection model's activations.
   float fillValues[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+  // Normalisation divides once per sample; the reciprocal turns the inner loop
+  // into a multiply. The resulting 1-ulp difference is three orders of
+  // magnitude inside the A-tier tolerance.
+  float invStddev[4] = {1.0f, 1.0f, 1.0f, 1.0f};
   for (std::int32_t c = 0; c < channels; ++c) {
+    invStddev[c] = 1.0f / spec.stddev[c];
     float value = 0.0f * scale;
     if (normalise) {
-      value = (value - spec.mean[c]) / spec.stddev[c];
+      value = (value - spec.mean[c]) * invStddev[c];
     }
     fillValues[c] = value;
   }
@@ -266,7 +271,11 @@ void applyFused(const ImageView& src, const FusedSpec& spec, TensorBuffer& dst) 
     }
   }
 
+  const std::size_t planeStride = static_cast<std::size_t>(outputHeight) * outputWidth;
+
   auto renderRows = [&](std::int32_t row) {
+    float* rowOut = output + (nchw ? static_cast<std::size_t>(row) * outputWidth
+                                   : static_cast<std::size_t>(row) * outputWidth * channels);
     std::int32_t realizedRow = row;
     bool paddingRow = false;
     if (fit) {
@@ -298,11 +307,10 @@ void applyFused(const ImageView& src, const FusedSpec& spec, TensorBuffer& dst) 
     for (std::int32_t column = 0; column < outputWidth; ++column) {
       if (paddingRow || paddingColumn[column] != 0) {
         for (std::int32_t c = 0; c < channels; ++c) {
-          const std::size_t index =
-              nchw ? static_cast<std::size_t>(c) * outputHeight * outputWidth +
-                         static_cast<std::size_t>(row) * outputWidth + column
-                   : static_cast<std::size_t>(row) * outputWidth * channels + column * channels + c;
-          output[index] = fillValues[c];
+          float* destination =
+              nchw ? rowOut + static_cast<std::size_t>(c) * planeStride + column
+                   : rowOut + static_cast<std::size_t>(column) * channels + c;
+          *destination = fillValues[c];
         }
         continue;
       }
@@ -353,13 +361,11 @@ void applyFused(const ImageView& src, const FusedSpec& spec, TensorBuffer& dst) 
         const float clamped = std::clamp(samples[c], 0.0f, 255.0f);
         float value = clamped * scale;
         if (normalise) {
-          value = (value - spec.mean[c]) / spec.stddev[c];
+          value = (value - spec.mean[c]) * invStddev[c];
         }
-        const std::size_t index =
-            nchw ? static_cast<std::size_t>(c) * outputHeight * outputWidth +
-                       static_cast<std::size_t>(row) * outputWidth + column
-                 : static_cast<std::size_t>(row) * outputWidth * channels + column * channels + c;
-        output[index] = value;
+        float* destination = nchw ? rowOut + static_cast<std::size_t>(c) * planeStride + column
+                                  : rowOut + static_cast<std::size_t>(column) * channels + c;
+        *destination = value;
       }
     }
   };
