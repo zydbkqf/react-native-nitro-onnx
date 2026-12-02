@@ -1,5 +1,6 @@
 #pragma once
 
+#include <exception>
 #include <memory>
 #include <string>
 #include <vector>
@@ -37,28 +38,32 @@ class CoreBackedSession final : public NativeSession {
   NativeResult<std::vector<Tensor>> run(const std::vector<std::string>& names,
                                         const std::vector<TensorView>& views,
                                         const std::vector<std::string>& outputNames) const override {
-    if (names.size() != views.size()) {
-      return NativeError{core::Error::Code::InvalidArgument,
-                         "got " + std::to_string(names.size()) + " names for " +
-                             std::to_string(views.size()) + " tensors"};
-    }
-
-    std::vector<Tensor> tensors;
-    tensors.reserve(views.size());
-    for (std::size_t i = 0; i < views.size(); ++i) {
-      const TensorView& view = views[i];
-      std::string why;
-      if (!view.validate(why)) {
-        return NativeError{core::Error::Code::InvalidArgument,
-                           "input \"" + names[i] + "\": " + why};
-      }
-      // Borrows the caller's bytes. No copy happens here on purpose: the whole
-      // point of the native path is that a preprocessed frame reaches ONNX
-      // Runtime without a staging buffer in between.
-      tensors.push_back(Tensor::fromData(view.data, view.bytes, view.shape, view.dtype));
-    }
-
+    // Everything is inside the boundary, including the argument checks and the
+    // vector growth: this is the cross-library entry point, so an allocation
+    // failure has to come back as a NativeError instead of escaping as an
+    // exception the caller's ABI does not expect.
     try {
+      if (names.size() != views.size()) {
+        return NativeError{core::Error::Code::InvalidArgument,
+                           "got " + std::to_string(names.size()) + " names for " +
+                               std::to_string(views.size()) + " tensors"};
+      }
+
+      std::vector<Tensor> tensors;
+      tensors.reserve(views.size());
+      for (std::size_t i = 0; i < views.size(); ++i) {
+        const TensorView& view = views[i];
+        std::string why;
+        if (!view.validate(why)) {
+          return NativeError{core::Error::Code::InvalidArgument,
+                             "input \"" + names[i] + "\": " + why};
+        }
+        // Borrows the caller's bytes. No copy happens here on purpose: the whole
+        // point of the native path is that a preprocessed frame reaches ONNX
+        // Runtime without a staging buffer in between.
+        tensors.push_back(Tensor::fromData(view.data, view.bytes, view.shape, view.dtype));
+      }
+
       return session_->run(names, tensors, outputNames);
     } catch (const core::Error& error) {
       return NativeError{error.code(), error.what()};

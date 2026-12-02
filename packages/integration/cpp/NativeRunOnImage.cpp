@@ -6,6 +6,8 @@
 #include <variant>
 #include <vector>
 
+#include "nitro_onnx/integration/image_input.hpp"
+
 namespace nitro_onnx::integration {
 
 namespace {
@@ -22,13 +24,11 @@ NativeError fromStatus(const core::NativeStatus& status) {
   return std::get<NativeError>(status);
 }
 
-}  // namespace
-
-NativeResult<std::vector<Tensor>> runOnImage(const vision::NativePipeline& pipeline,
-                                             const vision::NativeImage& image,
-                                             vision::TensorBuffer& scratch,
-                                             const session::NativeSession& session,
-                                             const NativeRunOnImageOptions& options) {
+NativeResult<std::vector<Tensor>> runOnImageImpl(const vision::NativePipeline& pipeline,
+                                                 const vision::NativeImage& image,
+                                                 vision::TensorBuffer& scratch,
+                                                 const session::NativeSession& session,
+                                                 const NativeRunOnImageOptions& options) {
   if (!pipeline.usable()) {
     return NativeError{Error::Code::InvalidArgument, "preprocess: plan has not been compiled"};
   }
@@ -53,28 +53,21 @@ NativeResult<std::vector<Tensor>> runOnImage(const vision::NativePipeline& pipel
                        "input \"" + input.name + "\" is a " + input.typeName + ", not a tensor"};
   }
 
-  // Shape compatibility before the expensive part: the plan knows what it
-  // produces without touching a pixel, so a mismatch costs no preprocess pass.
-  const std::vector<int64_t>& produced = pipeline.output().shape;
-  if (produced.size() != input.shape.size()) {
-    return NativeError{Error::Code::InvalidArgument,
-                       "preprocessed output has rank " + std::to_string(produced.size()) +
-                           " but input \"" + input.name + "\" expects rank " +
-                           std::to_string(input.shape.size())};
-  }
-  for (std::size_t i = 0; i < produced.size(); ++i) {
-    // Only a negative dimension is dynamic; a fixed one may not disagree at all.
-    if (input.shape[i] >= 0 && input.shape[i] != produced[i]) {
-      return NativeError{Error::Code::InvalidArgument,
-                         "preprocessed output dimension " + std::to_string(i) + " is " +
-                             std::to_string(produced[i]) + " but input \"" + input.name +
-                             "\" expects " + std::to_string(input.shape[i])};
-    }
-  }
-  if (input.dtype != core::DType::Float32 || pipeline.output().dtype != core::DType::Float32) {
+  const vision::ImageOutputSpec& output = pipeline.output();
+  if (input.dtype != core::DType::Float32 || output.dtype != core::DType::Float32) {
     return NativeError{Error::Code::UnsupportedType,
                        "the fused path writes Float32; input \"" + input.name + "\" is " +
                            core::toString(input.dtype)};
+  }
+
+  // Shape compatibility before the expensive part, through the same check the
+  // JS and the C++ stageImage paths use: the plan knows what it produces without
+  // touching a pixel, so a mismatch costs no preprocess pass and reads the same
+  // whichever entrance the caller came through.
+  const InputCheck check = checkImageInput(output.shape, output.dtype, input);
+  if (!check.ok()) {
+    return NativeError{Error::Code::InvalidArgument,
+                       describe(check, output.shape, output.dtype, input)};
   }
 
   const core::NativeStatus processed = pipeline.process(image, scratch);
@@ -92,8 +85,23 @@ NativeResult<std::vector<Tensor>> runOnImage(const vision::NativePipeline& pipel
   std::vector<std::string> names;
   names.push_back(input.name);
 
+  return session.run(names, std::vector<core::TensorView>{view}, options.outputNames);
+}
+
+}  // namespace
+
+NativeResult<std::vector<Tensor>> runOnImage(const vision::NativePipeline& pipeline,
+                                             const vision::NativeImage& image,
+                                             vision::TensorBuffer& scratch,
+                                             const session::NativeSession& session,
+                                             const NativeRunOnImageOptions& options) {
+  // Same reason as CoreBackedSession::run: the containers this function builds
+  // can fail to allocate, and the promised NativeResult must still be the way
+  // out. The session's own run() already converts its exceptions.
   try {
-    return session.run(names, std::vector<core::TensorView>{view}, options.outputNames);
+    return runOnImageImpl(pipeline, image, scratch, session, options);
+  } catch (const core::Error& error) {
+    return NativeError{error.code(), error.what()};
   } catch (const std::exception& error) {
     return NativeError{Error::Code::InternalError, error.what()};
   }

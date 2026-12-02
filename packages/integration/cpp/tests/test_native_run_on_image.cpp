@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <variant>
@@ -147,6 +148,31 @@ int main() {
   const auto badName =
       runOnImage(*pipeline, *native, scratch, *session, NativeRunOnImageOptions{"nope", {}});
   check(std::holds_alternative<core::NativeError>(badName), "unknown input name is rejected");
+
+  // A shape the model cannot take is rejected before any pixel is resampled:
+  // the same order the JS and C++ stageImage paths use, so a wrong plan costs a
+  // message instead of a full preprocess pass.
+  vision::PreprocessOptions wrongOptions = options;
+  wrongOptions.outputWidth = 320;
+  wrongOptions.outputHeight = 320;
+  const vision::PreprocessPlan wrongPlan =
+      vision::PreprocessPlan::compile(image->view(), wrongOptions);
+  std::shared_ptr<vision::NativePipeline> wrongPipeline = vision::nativePipeline(wrongPlan);
+  vision::TensorBuffer untouched = vision::TensorBuffer::alloc(wrongPipeline->output().shape);
+  std::memset(untouched.mutableData(), 0x7f, untouched.byteSize());
+
+  const auto wrongShape = runOnImage(*wrongPipeline, *native, untouched, *session, {});
+  check(std::holds_alternative<core::NativeError>(wrongShape),
+        "a plan the model cannot take is rejected");
+  if (const auto* error = std::get_if<core::NativeError>(&wrongShape)) {
+    check(error->code == core::Error::Code::InvalidArgument, "shape mismatch is InvalidArgument");
+  }
+  const unsigned char* bytes = static_cast<const unsigned char*>(untouched.data());
+  bool untouchedBytes = true;
+  for (std::size_t i = 0; i < untouched.byteSize(); ++i) {
+    untouchedBytes = untouchedBytes && bytes[i] == 0x7f;
+  }
+  check(untouchedBytes, "a rejected shape leaves the scratch untouched");
 
   if (failures == 0) {
     std::printf("OK: native runOnImage checks passed\n");
