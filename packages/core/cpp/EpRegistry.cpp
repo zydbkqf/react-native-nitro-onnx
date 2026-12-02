@@ -340,6 +340,25 @@ struct Availability {
   std::string reason;
 };
 
+#if defined(__ANDROID__)
+std::string optionValue(const std::vector<ProviderOption>& options, const std::string& key) {
+  for (const auto& option : options) {
+    if (option.key == key) {
+      return option.value;
+    }
+  }
+  return {};
+}
+
+std::string siblingLibrary(const std::string& library, const std::string& name) {
+  const size_t slash = library.rfind('/');
+  if (slash == std::string::npos) {
+    return name;
+  }
+  return library.substr(0, slash + 1) + name;
+}
+#endif
+
 // XNNPACK has no dedicated factory symbol and 1.28 does not expose an
 // OrtEpDevice for it, so the only runtime evidence is whether the append call
 // succeeds. Appending to a throwaway session options creates no device and no
@@ -367,7 +386,9 @@ Availability xnnpackAvailability() {
   return availability;
 }
 
-Availability availabilityFor(const std::string& canonical) {
+Availability availabilityFor(const std::string& canonical,
+                             const std::vector<ProviderOption>& options) {
+  (void)options;  // only QNN inspects provider options, and only on Android
   if (canonical == kCpu) {
     return {true, {}};
   }
@@ -412,6 +433,38 @@ Availability availabilityFor(const std::string& canonical) {
     if (!fastRpcAvailable()) {
       return {false, "libcdsprpc.so is missing, this is not a Qualcomm device"};
     }
+
+    // A caller-provided backend_path is authoritative: probe the library the
+    // caller named instead of requiring core's vendor discovery to succeed.
+    const std::string customBackend = optionValue(options, "backend_path");
+    if (!customBackend.empty()) {
+      if (!probeAbsoluteLibrary(customBackend)) {
+        return {false, "QNN backend_path \"" + customBackend +
+                           "\" cannot be loaded by this process (vendor namespace or SELinux "
+                           "restriction)"};
+      }
+      const std::string customSystem = siblingLibrary(customBackend, "libQnnSystem.so");
+      if (!fileExists(customSystem)) {
+        return {false, "libQnnSystem.so was not found next to the provided backend_path \"" +
+                           customBackend + "\""};
+      }
+      if (!probeAbsoluteLibrary(customSystem)) {
+        return {false, customSystem + " cannot be loaded by this process"};
+      }
+      const char* adsp = std::getenv("ADSP_LIBRARY_PATH");
+      const bool skelFound = (adsp != nullptr && *adsp != '\0') || !findSkelDir().empty();
+      if (!skelFound) {
+        return {false,
+                "no HTP skel found next to the provided backend_path; set ADSP_LIBRARY_PATH to "
+                "the directory holding libQnnHtpV*Skel.so"};
+      }
+      std::fprintf(stderr,
+                   "[nitro-onnx] QNN ready (caller-provided backend_path %s); QNN version "
+                   "compatibility is not verified\n",
+                   customBackend.c_str());
+      return {true, {}};
+    }
+
     const QnnPaths& paths = qnnPaths();
     if (!paths.ok()) {
       return {false,
@@ -478,12 +531,9 @@ std::vector<ProviderOption> effectiveOptions(const std::string& canonical,
   if (canonical == kQnn) {
     const QnnPaths& paths = qnnPaths();
     if (paths.backendIsAbsolute && paths.librariesLoadable) {
-      const bool backendChosen =
-          std::any_of(preference.options.begin(), preference.options.end(),
-                      [](const ProviderOption& option) {
-                        return option.key == "backend_path" || option.key == "backend_type";
-                      });
-      if (!backendChosen) {
+      // backend_type picks a backend kind ("htp"), it says nothing about where the
+      // library lives, so only an explicit backend_path counts as a choice.
+      if (optionValue(preference.options, "backend_path").empty()) {
         std::vector<ProviderOption> copy = preference.options;
         copy.push_back({"backend_path", paths.backend});
         return copy;
@@ -552,7 +602,7 @@ void appendProvider(const std::string& canonical, const EpPreference& preference
 
 ProviderProbe probeProvider(const std::string& canonicalName) {
   ProviderProbe probe;
-  const Availability availability = availabilityFor(canonicalName);
+  const Availability availability = availabilityFor(canonicalName, {});
   probe.available = availability.available;
   probe.reason = availability.reason;
   for (const auto& device : epDevices()) {
@@ -603,7 +653,7 @@ void appendExecutionProviders(const SessionOptions& options, OrtSessionOptions* 
       continue;
     }
 
-    const Availability availability = availabilityFor(canonical);
+    const Availability availability = availabilityFor(canonical, preference.options);
     if (!availability.available) {
       if (preference.required) {
         throw Error(Error::Code::ProviderUnavailable,
