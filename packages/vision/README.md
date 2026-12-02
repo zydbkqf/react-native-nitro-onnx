@@ -117,7 +117,15 @@ codecs in `thirdparty/` are built by CMake because their headers (`jconfig.h`,
 `pnglibconf.h`) are generated at configure time; a podspec cannot express that
 without a prebuild step, so those platforms get pixels straight from ImageIO /
 `CVPixelBuffer` through `createImage`, which is the path the P2 plan targets
-anyway. Desktop and the test suite keep the codecs.
+anyway. Desktop and the test suite keep the codecs. `Decoder.cpp` is still
+compiled on iOS so `vision::decode` exists for `CodecObject`; without the codec
+macros it reports the format as unsupported.
+
+**The production source set is explicit.** Both manifests mirror `VISION_SOURCES`
+in `CMakeLists.txt` instead of globbing `cpp/`: `cpp/bench` has its own `main()`
+and `cpp/internal/scalar_reference.cpp` is the correctness oracle, which must be
+linked only into the reference tests. A `cpp/internal/*.cpp` glob silently pulled
+both into a shipping build.
 
 ## Build
 

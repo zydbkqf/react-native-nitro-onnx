@@ -16,14 +16,42 @@ Pod::Spec.new do |s|
   s.platforms    = { :ios => "15.0" }
   s.static_framework = true
 
-  # `cpp/internal` is included because the fused kernel and the resampler live
-  # there and are called from elsewhere in `cpp`. `thirdparty` is NOT: the vendored
-  # codecs are built by CMake (their headers need generated config files, see
-  # README); on iOS pixels arrive already decoded by the platform layer.
+  # The production translation units are listed one by one, mirroring
+  # VISION_SOURCES in CMakeLists.txt. An internal/*.cpp glob used to drag in
+  # scalar_reference.cpp, which is the correctness oracle: it must be linked only
+  # into the reference tests, never into a shipping binary. `cpp/bench` and
+  # `cpp/tests` carry their own main() and are out for the same reason.
+  # `thirdparty` is NOT included: the vendored codecs are built by CMake (their
+  # headers need generated config files, see README); on iOS pixels arrive
+  # already decoded by the platform layer.
   s.source_files = [
-    "cpp/*.{h,hpp,c,cpp}",
-    "cpp/internal/*.{h,hpp,c,cpp}",
+    "cpp/*.{h,hpp}",
+    "cpp/internal/*.{h,hpp}",
+    "cpp/Error.cpp",
+    "cpp/ImageBuffer.cpp",
+    "cpp/ImageGeometry.cpp",
+    "cpp/PixelFormat.cpp",
+    "cpp/PreprocessPlan.cpp",
+    "cpp/TensorBuffer.cpp",
+    "cpp/internal/allocation_probe.cpp",
+    "cpp/internal/fused_kernel.cpp",
+    "cpp/internal/resample.cpp",
+    "cpp/internal/yuv.cpp",
+    "cpp/internal/yuv_color.cpp",
+    "cpp/NativeAccess.cpp",
+    # Decoder.cpp is compiled but without the codec macros: it still has to
+    # define vision::decode for CodecObject, and this build reports the format as
+    # unsupported. On iOS the platform layer decodes and calls createImage.
+    "cpp/Decoder.cpp",
+    "cpp/NativeBridge.cpp",
+    "cpp/ImageObject.cpp",
+    "cpp/PipelineObject.cpp",
+    "cpp/CodecObject.cpp",
+    "cpp/NitroOnnxVision.cpp",
     "include/nitro_onnx/vision/*.hpp"
+  ]
+  s.exclude_files = [
+    "cpp/internal/scalar_reference.*"
   ]
   s.public_header_files = "include/nitro_onnx/vision/*.hpp"
   s.header_mappings_dir = "include"

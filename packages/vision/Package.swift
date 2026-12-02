@@ -31,11 +31,17 @@ let package = Package(
         .product(name: "NitroOnnxCore", package: "core")
       ],
       path: ".",
-      // `cpp/tests` carries its own main() and test-only shims, `node_modules`
-      // and `lib` are build inputs/outputs, and the Swift stub belongs to the
-      // target below. `nitrogen/spm` is the public header tree and must stay in.
+      // `cpp/tests` and `cpp/bench` carry their own main() and test-only shims,
+      // and `cpp/internal/scalar_reference.*` is the correctness oracle: SwiftPM
+      // has no per-file source list here, so it is excluded rather than compiled
+      // into the shipping target. `node_modules` and `lib` are build
+      // inputs/outputs, and the Swift stub belongs to the target below.
+      // `nitrogen/spm` is the public header tree and must stay in.
       exclude: [
         "cpp/tests",
+        "cpp/bench",
+        "cpp/internal/scalar_reference.cpp",
+        "cpp/internal/scalar_reference.hpp",
         "build",
         "build-session",
         "lib",
