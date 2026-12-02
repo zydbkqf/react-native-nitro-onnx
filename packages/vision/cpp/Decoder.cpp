@@ -123,7 +123,10 @@ std::uint8_t* allocPixels(std::int32_t width, std::int32_t height, PixelFormat f
 }
 
 // EXIF orientation lookup, shared by JPEG (APP1) and WebP (EXIF chunk). Both
-// carry a TIFF block; PNG is ignored by contract.
+// carry a TIFF block; PNG is ignored by contract. Guarded with its two callers:
+// a build without those codecs (iOS) would otherwise carry three unused
+// internal functions into the target.
+#if defined(NITRO_ONNX_VISION_HAVE_JPEG) || defined(NITRO_ONNX_VISION_HAVE_WEBP)
 int readTiffOrientation(const std::uint8_t* tiff, std::size_t size) noexcept {
   if (tiff == nullptr || size < 8) {
     return 1;
@@ -172,6 +175,9 @@ int readTiffOrientation(const std::uint8_t* tiff, std::size_t size) noexcept {
   return 1;
 }
 
+#endif
+
+#if defined(NITRO_ONNX_VISION_HAVE_JPEG)
 int jpegOrientation(const std::uint8_t* bytes, std::size_t size) noexcept {
   std::size_t offset = 2;  // past SOI
   while (offset + 4 <= size) {
@@ -201,6 +207,9 @@ int jpegOrientation(const std::uint8_t* bytes, std::size_t size) noexcept {
   return 1;
 }
 
+#endif
+
+#if defined(NITRO_ONNX_VISION_HAVE_WEBP)
 int webpOrientation(const std::uint8_t* bytes, std::size_t size) noexcept {
   if (size < 12) {
     return 1;
@@ -226,6 +235,8 @@ int webpOrientation(const std::uint8_t* bytes, std::size_t size) noexcept {
   }
   return 1;
 }
+
+#endif
 
 void swapRedBlue(RawImage& image) {
   const std::int32_t channels = channelsOf(image.format);
