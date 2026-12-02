@@ -28,17 +28,21 @@ registry-hosted SPM package means moving the binary target to a `.zip` URL with 
 The binary is identical to `build/sherpa-onnx/build-ios/ios-onnxruntime/1.28.2/onnxruntime.xcframework`;
 see `manifest.json` for the exact build inputs.
 
-## Intel Macs and the x86_64 simulator slice
+## Intel and x86_64 simulator slices
 
 npm ships an **arm64-only** simulator slice: the `ios-arm64_x86_64-simulator` folder keeps
 its name (that is what Xcode's `Info.plist` expects) but the archive inside is thinned to
 arm64, which saves about 52 MB per install. The x86_64 half lives in a GitHub Release
 asset listed in `manifest.json` under `simulatorX86_64`.
 
-On an Intel Mac the package's `postinstall` (`scripts/sim-x86_64.cjs`) runs only when
-`process.arch === 'x64'` (or `NITRO_ONNX_ARCH=intel` is set): it downloads that asset,
-checks the sha256, and merges it back with `lipo -create`. It is idempotent, and on
-failure it prints the URL plus the manual `lipo` command instead of breaking the install.
+The package's `postinstall` (`scripts/sim-x86_64.cjs`) downloads that asset, checks the
+sha256, and merges it back with `lipo -create` whenever the machine may build for the
+Intel simulator: an Intel host, `NITRO_ONNX_ARCH=intel`, or an installed Xcode SDK whose
+`iphonesimulator` target still lists x86_64 (on Apple Silicon this is the case for
+`-destination 'generic/platform=iOS Simulator'`, which compiles both archs). Set
+`NITRO_ONNX_ARCH=arm64` to skip it deliberately. It is idempotent; on Intel a failed
+download stops the install and prints the URL plus the manual `lipo` command, while on
+Apple Silicon it only warns (plain arm64 builds still work).
 
 Installs made with `--ignore-scripts` (or `NITRO_ONNX_SKIP_POSTINSTALL=1`) never get the
 Intel slice; run `node node_modules/@react-native-nitro-onnx/<package>/scripts/sim-x86_64.cjs`

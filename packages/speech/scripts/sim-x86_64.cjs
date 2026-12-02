@@ -1,10 +1,12 @@
 #!/usr/bin/env node
-// Restores the x86_64 iOS simulator slice on Intel Macs.
+// Restores the x86_64 iOS simulator slice.
 //
 // npm ships an arm64-only simulator slice (~70 MB smaller per install). The
 // Intel half lives in a GitHub Release asset and gets merged back into the
-// vendored xcframework here with `lipo -create`. No-ops on Apple Silicon, Linux,
-// Windows and when NITRO_ONNX_ARCH is not asking for the Intel slice.
+// vendored xcframework here with `lipo -create`. Runs on Intel hosts, when
+// NITRO_ONNX_ARCH=intel is set, and on Apple Silicon whenever the installed
+// Xcode SDK still advertises x86_64 for the simulator (generic destination
+// builds target both archs). No-ops on Linux and Windows.
 'use strict'
 
 const fs = require('node:fs')
@@ -23,7 +25,23 @@ const log = (msg) => process.stdout.write(`[nitro-onnx/speech] ${msg}\n`)
 
 function wantsIntelSlice() {
   if (process.platform !== 'darwin') return false
-  return process.arch === 'x64' || process.env.NITRO_ONNX_ARCH === 'intel'
+  if (process.arch === 'x64' || process.env.NITRO_ONNX_ARCH === 'intel') return true
+  if (process.env.NITRO_ONNX_ARCH) return false
+  // Apple Silicon still links x86_64 for `-destination 'generic/platform=iOS
+  // Simulator'`, so restore the slice whenever the SDK can target it.
+  try {
+    const sdkPath = execFileSync('xcrun', ['--sdk', 'iphonesimulator', '--show-sdk-path'], {
+      encoding: 'utf8',
+    }).trim()
+    const settings = JSON.parse(
+      execFileSync('plutil', ['-convert', 'json', '-o', '-', path.join(sdkPath, 'SDKSettings.plist')], {
+        encoding: 'utf8',
+      }),
+    )
+    return (settings.SupportedTargets?.iphonesimulator?.Archs ?? []).includes('x86_64')
+  } catch {
+    return false
+  }
 }
 
 function hasArch(file, arch) {
@@ -48,17 +66,25 @@ function manualHint(asset, reason) {
   log('then run:')
   log(`  lipo -create "${SIM_BIN}" <downloaded .a> -output "${SIM_BIN}.fat" && mv "${SIM_BIN}.fat" "${SIM_BIN}"`)
   log('')
-  log('Failing the install on purpose: the xcframework Info.plist still lists')
-  log('x86_64, so Xcode would try to link it and stop with "missing architecture".')
-  log('Fix the download, or set NITRO_ONNX_SKIP_POSTINSTALL=1 if this machine will')
-  log('never build for the Intel simulator.')
-  process.exitCode = 1
+  if (process.arch === 'x64') {
+    log('Failing the install on purpose: the xcframework Info.plist still lists')
+    log('x86_64, so Xcode would try to link it and stop with "missing architecture".')
+    log('Fix the download, or set NITRO_ONNX_SKIP_POSTINSTALL=1 if this machine will')
+    log('never build for the Intel simulator.')
+    process.exitCode = 1
+  } else {
+    log('Apple Silicon: install continues, but builds that target the Intel simulator')
+    log('will fail to link until the slice is merged. Set NITRO_ONNX_ARCH=arm64 to')
+    log('skip this download entirely.')
+  }
 }
 
 function download(url, dest) {
-  execFileSync('curl', ['-fsSL', '--retry', '3', '--retry-delay', '2', '-o', dest, url], {
-    stdio: 'inherit',
-  })
+  execFileSync(
+    'curl',
+    ['-fsSL', '--retry', '3', '--retry-delay', '2', '--retry-all-errors', '--http1.1', '-o', dest, url],
+    { stdio: 'inherit' },
+  )
 }
 
 function main() {
