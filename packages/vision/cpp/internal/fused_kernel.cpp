@@ -164,10 +164,43 @@ float areaSample(const ImagePlaneT<const std::uint8_t>& plane, std::int32_t comp
 
 }  // namespace
 
+// One axis of a bilinear fetch: the two source indices and the weight of the
+// second. Computed once per column or row rather than once per pixel.
+struct AxisTaps {
+  std::int32_t i0 = 0;
+  std::int32_t i1 = 0;
+  float fraction = 0.0f;
+};
+
+AxisTaps bilinearAxis(float coordinate, std::int32_t extent) {
+  const float sample = coordinate - 0.5f;
+  const std::int32_t base = static_cast<std::int32_t>(std::floor(sample));
+  const std::int32_t last = extent - 1;
+  AxisTaps taps;
+  taps.i0 = std::clamp(base, 0, last);
+  taps.i1 = std::clamp(base + 1, 0, last);
+  taps.fraction = sample - static_cast<float>(base);
+  return taps;
+}
+
+std::int32_t nearestIndex(float coordinate, std::int32_t extent) {
+  return std::clamp(static_cast<std::int32_t>(std::floor(coordinate)), 0, extent - 1);
+}
+
+// Same expression order as bilinear(), so results stay bit-identical: the
+// precomputed taps only move the floor/clamp work out of the pixel loop.
+float gather(const ImagePlaneT<const std::uint8_t>& plane, std::int32_t component,
+             const AxisTaps& x, const AxisTaps& y) {
+  const float top = readSample(plane, x.i0, y.i0, component) * (1.0f - x.fraction) +
+                    readSample(plane, x.i1, y.i0, component) * x.fraction;
+  const float bottom = readSample(plane, x.i0, y.i1, component) * (1.0f - x.fraction) +
+                       readSample(plane, x.i1, y.i1, component) * x.fraction;
+  return top * (1.0f - y.fraction) + bottom * y.fraction;
+}
+
 void applyFused(const ImageView& src, const FusedSpec& spec, TensorBuffer& dst) {
   validate(src, spec, dst);
 
-  const ImagePlaneT<const std::uint8_t>& plane = src.planes[0];
   const RowGeometry geometry = geometryOf(spec);
   float* output = static_cast<float*>(dst.mutableData());
 
@@ -179,6 +212,12 @@ void applyFused(const ImageView& src, const FusedSpec& spec, TensorBuffer& dst) 
   const bool fill = spec.mode == ResizeMode::Fill;
   const bool normalise = spec.normalise;
   const float scale = spec.scale;
+  const bool area = spec.interpolation == Interpolation::Area;
+  const bool nearestSampling = spec.interpolation == Interpolation::Nearest;
+
+  const ImagePlaneT<const std::uint8_t>& packedPlane = src.planes[0];
+  const ImagePlaneT<const std::uint8_t>& lumaPlane = src.planes[spec.yuv ? spec.lumaPlane : 0];
+  const ImagePlaneT<const std::uint8_t>& chromaPlane = src.planes[spec.yuv ? spec.uPlane : 0];
 
   // Letterbox pixels are 0 in pixel space, then normalised like any other
   // sample: that is what the two-stage path produced, and treating them as
@@ -192,9 +231,42 @@ void applyFused(const ImageView& src, const FusedSpec& spec, TensorBuffer& dst) 
     fillValues[c] = value;
   }
 
+  // The horizontal mapping is identical on every output row, and the vertical
+  // one is identical on every output column. Both used to be recomputed per
+  // pixel; the pixel loop now only reads and multiplies. This is the row-block
+  // reuse: one pass of geometry for the whole block of rows each task takes.
+  std::vector<std::int32_t> realizedColumns(outputWidth, 0);
+  std::vector<std::uint8_t> paddingColumn(outputWidth, 0);
+  std::vector<AxisTaps> lumaTapsX(outputWidth);
+  std::vector<AxisTaps> chromaTapsX(outputWidth);
+  std::vector<std::int32_t> lumaNearestX(outputWidth, 0);
+  std::vector<std::int32_t> chromaNearestX(outputWidth, 0);
+
+  for (std::int32_t column = 0; column < outputWidth; ++column) {
+    std::int32_t realizedColumn = column;
+    bool padding = false;
+    if (fit) {
+      realizedColumn = column - spec.padLeft;
+      padding = realizedColumn < 0 || realizedColumn >= spec.realizedWidth;
+    } else if (fill) {
+      realizedColumn = column + spec.cropX0;
+    }
+    realizedColumns[column] = realizedColumn;
+    paddingColumn[column] = padding ? 1 : 0;
+
+    const float lumaX =
+        geometry.originX + (static_cast<float>(realizedColumn) + 0.5f) * geometry.scaleX;
+    const float chromaX = (lumaX - spec.chromaDeltaX) * 0.5f;
+    if (nearestSampling) {
+      lumaNearestX[column] = nearestIndex(lumaX, lumaPlane.width);
+      chromaNearestX[column] = nearestIndex(chromaX, chromaPlane.width);
+    } else {
+      lumaTapsX[column] = bilinearAxis(lumaX, lumaPlane.width);
+      chromaTapsX[column] = bilinearAxis(chromaX, chromaPlane.width);
+    }
+  }
+
   auto renderRows = [&](std::int32_t row) {
-    // Every output row maps to one realized row; rows outside the realization
-    // are pure padding.
     std::int32_t realizedRow = row;
     bool paddingRow = false;
     if (fit) {
@@ -207,18 +279,24 @@ void applyFused(const ImageView& src, const FusedSpec& spec, TensorBuffer& dst) 
     const float lumaY = geometry.originY + (static_cast<float>(realizedRow) + 0.5f) * geometry.scaleY;
     const float top = geometry.originY + static_cast<float>(realizedRow) * geometry.scaleY;
     const float bottom = geometry.originY + static_cast<float>(realizedRow + 1) * geometry.scaleY;
+    const float chromaY = (lumaY - spec.chromaDeltaY) * 0.5f;
+
+    AxisTaps lumaTapsY;
+    AxisTaps chromaTapsY;
+    std::int32_t lumaNearestY = 0;
+    std::int32_t chromaNearestY = 0;
+    if (!area) {
+      if (nearestSampling) {
+        lumaNearestY = nearestIndex(lumaY, lumaPlane.height);
+        chromaNearestY = nearestIndex(chromaY, chromaPlane.height);
+      } else {
+        lumaTapsY = bilinearAxis(lumaY, lumaPlane.height);
+        chromaTapsY = bilinearAxis(chromaY, chromaPlane.height);
+      }
+    }
 
     for (std::int32_t column = 0; column < outputWidth; ++column) {
-      std::int32_t realizedColumn = column;
-      bool paddingColumn = false;
-      if (fit) {
-        realizedColumn = column - spec.padLeft;
-        paddingColumn = realizedColumn < 0 || realizedColumn >= spec.realizedWidth;
-      } else if (fill) {
-        realizedColumn = column + spec.cropX0;
-      }
-
-      if (paddingRow || paddingColumn) {
+      if (paddingRow || paddingColumn[column] != 0) {
         for (std::int32_t c = 0; c < channels; ++c) {
           const std::size_t index =
               nchw ? static_cast<std::size_t>(c) * outputHeight * outputWidth +
@@ -229,46 +307,42 @@ void applyFused(const ImageView& src, const FusedSpec& spec, TensorBuffer& dst) 
         continue;
       }
 
-      const float lumaX =
-          geometry.originX + (static_cast<float>(realizedColumn) + 0.5f) * geometry.scaleX;
-
       float samples[4] = {0.0f, 0.0f, 0.0f, 1.0f};
-      if (spec.yuv) {
-        // Chroma sits at its own coordinate: (luma - delta) / 2, where delta is
-        // the siting offset from §8.3. Sampling chroma in place instead of
-        // upsampling the whole plane first is what removes the intermediate.
-        const bool useNearest = spec.interpolation == Interpolation::Nearest;
-        const ImagePlaneT<const std::uint8_t>& lumaPlane = src.planes[spec.lumaPlane];
+      if (area) {
+        const float left = geometry.originX +
+                           static_cast<float>(realizedColumns[column]) * geometry.scaleX;
+        const float right = left + geometry.scaleX;
+        for (std::int32_t c = 0; c < channels; ++c) {
+          samples[c] = areaSample(packedPlane, spec.channelMap[c], geometry, left, right, top,
+                                  bottom);
+        }
+      } else if (spec.yuv) {
         const ImagePlaneT<const std::uint8_t>& uPlane = src.planes[spec.uPlane];
         const ImagePlaneT<const std::uint8_t>& vPlane = src.planes[spec.vPlane];
-        const float lumaValue = useNearest ? nearest(lumaPlane, 0, lumaX, lumaY)
-                                           : bilinear(lumaPlane, 0, lumaX, lumaY);
-        const float chromaX = (lumaX - spec.chromaDeltaX) * 0.5f;
-        const float chromaY = (lumaY - spec.chromaDeltaY) * 0.5f;
-        const float uValue =
-            useNearest ? nearest(uPlane, spec.uComponent, chromaX, chromaY)
-                       : bilinear(uPlane, spec.uComponent, chromaX, chromaY);
-        const float vValue =
-            useNearest ? nearest(vPlane, spec.vComponent, chromaX, chromaY)
-                       : bilinear(vPlane, spec.vComponent, chromaX, chromaY);
+        float lumaValue;
+        float uValue;
+        float vValue;
+        if (nearestSampling) {
+          lumaValue = readSample(lumaPlane, lumaNearestX[column], lumaNearestY, 0);
+          uValue = readSample(uPlane, chromaNearestX[column], chromaNearestY, spec.uComponent);
+          vValue = readSample(vPlane, chromaNearestX[column], chromaNearestY, spec.vComponent);
+        } else {
+          lumaValue = gather(lumaPlane, 0, lumaTapsX[column], lumaTapsY);
+          uValue = gather(uPlane, spec.uComponent, chromaTapsX[column], chromaTapsY);
+          vValue = gather(vPlane, spec.vComponent, chromaTapsX[column], chromaTapsY);
+        }
         float rgb[3];
         yuvToRgb(lumaValue, uValue, vValue, spec.yuvCoefficients, rgb);
         samples[0] = rgb[0];
         samples[1] = rgb[1];
         samples[2] = rgb[2];
         samples[3] = 255.0f;
-      } else if (spec.interpolation == Interpolation::Area) {
-        const float left = geometry.originX + static_cast<float>(realizedColumn) * geometry.scaleX;
-        const float right = left + geometry.scaleX;
-        for (std::int32_t c = 0; c < channels; ++c) {
-          samples[c] = areaSample(plane, spec.channelMap[c], geometry, left, right, top, bottom);
-        }
       } else {
-        const bool useNearest = spec.interpolation == Interpolation::Nearest;
         for (std::int32_t c = 0; c < channels; ++c) {
           const std::int32_t component = spec.channelMap[c];
-          samples[c] = useNearest ? nearest(plane, component, lumaX, lumaY)
-                                  : bilinear(plane, component, lumaX, lumaY);
+          samples[c] = nearestSampling
+                           ? readSample(packedPlane, lumaNearestX[column], lumaNearestY, component)
+                           : gather(packedPlane, component, lumaTapsX[column], lumaTapsY);
         }
       }
 
