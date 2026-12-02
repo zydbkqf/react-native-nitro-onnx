@@ -1,9 +1,11 @@
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <functional>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "internal/allocation_probe.hpp"
@@ -611,6 +613,74 @@ void fusedYuvAllocatesNothing() {
   check(probe.tensors == 0, "fused yuv allocates no TensorBuffer");
 }
 
+
+// ---- P2-C3: one compiled plan may be driven from several threads ----------
+// The plan itself is immutable, but the fused kernel keeps per-thread axis
+// tables and core's pool serialises external batches. Concurrent use must
+// therefore produce bit-identical tensors on every thread, not merely avoid
+// crashing, so this compares against a single-threaded baseline byte for byte.
+void sharedPlanIsThreadSafe(const PreprocessPlan& plan, const ImageView& source,
+                            const std::string& label) {
+  TensorBuffer expected = plan.applyToTensor(source);
+  const std::size_t bytes = expected.byteSize();
+  constexpr std::int32_t kThreads = 4;
+  constexpr std::int32_t kIterations = 12;
+
+  std::atomic<std::int32_t> mismatched{0};
+  std::vector<std::thread> threads;
+  threads.reserve(kThreads);
+  for (std::int32_t t = 0; t < kThreads; ++t) {
+    threads.emplace_back([&] {
+      TensorBuffer local = TensorBuffer::alloc(expected.shape(), expected.dtype());
+      for (std::int32_t i = 0; i < kIterations; ++i) {
+        plan.applyToTensor(source, local);
+        if (std::memcmp(local.data(), expected.data(), bytes) != 0) {
+          ++mismatched;
+        }
+      }
+    });
+  }
+  for (auto& thread : threads) {
+    thread.join();
+  }
+  check(mismatched.load() == 0, label + ": concurrent output matches baseline");
+}
+
+void concurrentSharedPlan() {
+  ImageBuffer packed = makePacked(50, 37, PixelFormat::RGBA8888,
+                                 [](std::int32_t x, std::int32_t y, int c) {
+                                   return static_cast<std::uint8_t>((x * 11 + y * 3 + c * 37) & 0xFF);
+                                 });
+  PreprocessOptions packedOptions;
+  packedOptions.resizeMode = ResizeMode::Fit;
+  packedOptions.outputWidth = 160;
+  packedOptions.outputHeight = 160;
+  packedOptions.outputFormat = PixelFormat::RGB888;
+  packedOptions.interpolation = Interpolation::Bilinear;
+  packedOptions.normalize.scale = 1.0f / 255.0f;
+  packedOptions.normalize.meanNormalized = {0.485f, 0.456f, 0.406f};
+  packedOptions.normalize.stdNormalized = {0.229f, 0.224f, 0.225f};
+  const PreprocessPlan packedPlan = PreprocessPlan::compile(packed.view(), packedOptions);
+  sharedPlanIsThreadSafe(packedPlan, packed.view(), "packed plan");
+
+  auto luma = [](std::int32_t x, std::int32_t y) {
+    return static_cast<std::uint8_t>((x * 7 + y * 13) & 0xFF);
+  };
+  auto chromaU = [](std::int32_t x, std::int32_t y) {
+    return static_cast<std::uint8_t>((x * 3 + y * 19 + 64) & 0xFF);
+  };
+  auto chromaV = [](std::int32_t x, std::int32_t y) {
+    return static_cast<std::uint8_t>((x * 29 + y * 5 + 128) & 0xFF);
+  };
+  ImageBuffer yuv = makeYuv(54, 42, PixelFormat::I420, luma, chromaU, chromaV);
+  PreprocessOptions yuvOptions = packedOptions;
+  yuvOptions.outputWidth = 120;
+  yuvOptions.outputHeight = 120;
+  yuvOptions.colorMatrix = YuvMatrix{ColorSpace::BT709, ColorRange::Limited};
+  const PreprocessPlan yuvPlan = PreprocessPlan::compile(yuv.view(), yuvOptions);
+  sharedPlanIsThreadSafe(yuvPlan, yuv.view(), "yuv plan");
+}
+
 }  // namespace
 
 int main() {
@@ -629,6 +699,7 @@ int main() {
   fusedPathAllocatesNothing();
   fusedYuvMatchesReference();
   fusedYuvAllocatesNothing();
+  concurrentSharedPlan();
 
   if (failures == 0) {
     std::printf("test_reference: all checks passed\n");
