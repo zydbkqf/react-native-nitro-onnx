@@ -115,6 +115,78 @@ void checkPreprocessContract() {
       throw;
     }
   }
+
+  // NHWC uses the same channel rules; only the axis order changes.
+  core::TensorInfo nhwc;
+  nhwc.name = "input";
+  nhwc.dtype = core::DType::Float32;
+  nhwc.shape = {1, 112, 112, 3};
+  const nv::PreprocessOptions nhwcDefaults = embeddingPreprocess(nhwc, std::nullopt, 224);
+  if (nhwcDefaults.outputFormat != nv::PixelFormat::RGB888 ||
+      nhwcDefaults.layout != nv::TensorLayout::NHWC || nhwcDefaults.outputWidth != 112 ||
+      nhwcDefaults.outputHeight != 112) {
+    throw std::runtime_error("NHWC three-channel model did not default to RGB888 at 112x112");
+  }
+
+  DetectorInput nhwcRgb;
+  nhwcRgb.width = 112;
+  nhwcRgb.height = 112;
+  nhwcRgb.format = PixelFormat::RGB888;
+  if (embeddingPreprocess(nhwc, nhwcRgb, 224).outputFormat != nv::PixelFormat::RGB888) {
+    throw std::runtime_error("NHWC explicit RGB888 was not accepted for a three-channel model");
+  }
+
+  DetectorInput nhwcRgba;
+  nhwcRgba.width = 112;
+  nhwcRgba.height = 112;
+  nhwcRgba.format = PixelFormat::RGBA8888;
+  try {
+    embeddingPreprocess(nhwc, nhwcRgba, 224);
+    throw std::runtime_error("NHWC RGBA8888 was accepted for a three-channel model");
+  } catch (const std::runtime_error& error) {
+    if (std::string(error.what()).find("channels") == std::string::npos) {
+      throw;
+    }
+  }
+
+  core::TensorInfo nhwcGray;
+  nhwcGray.name = "input";
+  nhwcGray.dtype = core::DType::Float32;
+  nhwcGray.shape = {1, 112, 112, 1};
+  const nv::PreprocessOptions nhwcGrayOptions = embeddingPreprocess(nhwcGray, std::nullopt, 224);
+  if (nhwcGrayOptions.outputFormat != nv::PixelFormat::Gray8 ||
+      nhwcGrayOptions.layout != nv::TensorLayout::NHWC) {
+    throw std::runtime_error("NHWC one-channel model did not default to Gray8");
+  }
+
+  core::TensorInfo nhwcFour;
+  nhwcFour.name = "input";
+  nhwcFour.dtype = core::DType::Float32;
+  nhwcFour.shape = {1, 112, 112, 4};
+  if (embeddingPreprocess(nhwcFour, std::nullopt, 224).outputFormat !=
+      nv::PixelFormat::RGBA8888) {
+    throw std::runtime_error("NHWC four-channel model did not default to RGBA8888");
+  }
+}
+
+// A tiny Identity graph whose input is UINT8 or INT32. ONNX Runtime can load
+// it, so the only reason load() fails is the dtype guard under test.
+void checkDtypeRejected(const std::string& path) {
+  using margelo::nitro::onnx::vision::EmbeddingEngine;
+  const std::vector<std::uint8_t> model = readFile(path);
+  bool rejected = false;
+  try {
+    EmbeddingEngine::load(std::move(model), nitro_onnx::core::SessionOptions{}, {});
+  } catch (const std::exception& error) {
+    const std::string message = error.what();
+    if (message.find("must be float32") == std::string::npos) {
+      throw;
+    }
+    rejected = true;
+  }
+  if (!rejected) {
+    throw std::runtime_error(path + " was accepted but is not a float32 image model");
+  }
 }
 
 }  // namespace
@@ -122,6 +194,8 @@ void checkPreprocessContract() {
 int main() {
   try {
     checkPreprocessContract();
+    checkDtypeRejected(std::string(NITRO_ONNX_TEST_FIXTURES) + "/uint8_identity.onnx");
+    checkDtypeRejected(std::string(NITRO_ONNX_TEST_FIXTURES) + "/int32_identity.onnx");
   } catch (const std::exception& error) {
     std::printf("FAIL: %s\n", error.what());
     return 1;

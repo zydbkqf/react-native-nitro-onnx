@@ -249,6 +249,8 @@ if(NITRO_ONNX_VISION_BUILD_TESTS)
       ${NITRO_MODULES_STAGING}
       ${NITRO_NITRO_MODULES_CPP_DIR}
       ${NITRO_JSI_INCLUDE_DIR})
+    target_compile_definitions(nitro_onnx_vision_embedding_tests PRIVATE
+      NITRO_ONNX_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/cpp/tests/fixtures")
     if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
       target_compile_options(nitro_onnx_vision_embedding_tests PRIVATE -Wall -Wextra)
     endif()
