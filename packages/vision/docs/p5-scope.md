@@ -1,168 +1,259 @@
-# P5 scope and interface draft
+# Phase 5 — Vision Runtime & API Stabilization
 
-This is a design draft, not an implementation plan for a `ModelObject`. P5
-keeps the four public objects and extracts only the state and invocation rules
-they already share. The order below is deliberate: the frame contract is cheap
-and hard to change later, batch depends on a stable session rule, and a broad
-refactor before batch would be rewritten by batch.
+Goal: stabilize model loading, image input, inference execution, resource
+lifetime and cross-platform behaviour, so Phase 6 can freeze a public API on
+evidence rather than on the set of ONNX Runtime features that happen to compile.
 
-## Goals
+Phase 5 keeps the five public objects (`Detector`, `Segmenter`, `Ocr`,
+`ImageEmbedder`, `FaceRecognizer`). It extracts shared runtime rules; it does
+not merge them into one `ModelObject`.
 
-1. Freeze the native frame contract, including ownership, orientation and YUV
-   metadata, so a future camera module never has to route pixels through
-   JavaScript.
-2. Make inference invocation consistent: one load/replace/unload rule, one
-   session run rule, one output lifetime rule, one plan cache.
-3. Batch face recognition, then whole-image embeddings. OCR recognition batching
-   is explicitly out of scope.
+## Exit criteria
 
-## Non-goals
+- One load/replace/unload rule and one session-run rule across all five objects.
+- Sync/async boundaries are documented and tested, including unload during an
+  in-flight call.
+- Batch exists only where measured useful; explicit batch calls reject models
+  that cannot batch.
+- A native camera frame can enter Vision without a JavaScript ArrayBuffer copy.
+- Both platforms pass the regression matrix, including memory and stress runs.
+- Every EP has a documented support tier and a reproducible measurement, not
+  just "it loads".
 
-- A unified `ModelObject` or a shared detector/OCR/segmenter/embedding engine.
-- Camera capture, platform lock management, or an end-to-end camera pipeline.
-- OCR recognition batching and dynamic micro-batching across JavaScript calls.
-- New embedding or detection models.
-- Rotation implementation. P5 defines the metadata and rejection rule only.
+## P5-A — Inference Runtime
 
-## Interface draft
+Unify how a loaded model is acquired, invoked, replaced and released.
 
-### Frame contract
+### Rules
 
-`NativeImage` already carries a view and an owner. P5 adds metadata beside it
-rather than redefining the pixels:
+- **Session invocation.** Add an internal `SessionInvoker` over
+  `NativeSession`. It validates input names/count once at load, runs, checks
+  output count, and defines output lifetime.
+- **Output lifetime.** Tensors returned by `NativeSession::run` are owned by the
+  session and valid only until the next call on that invoker. They are decoded
+  or copied before returning to the caller. No `core::Tensor` crosses an
+  `await`.
+- **Concurrency.** Initial contract is one in-flight `Run` per session. CPU EP
+  tolerates concurrent `Run`, but NNAPI/QNN/CoreML do not all guarantee it.
+  Concurrency becomes opt-in per EP only after P5-E measures it; parallel
+  throughput otherwise comes from multiple sessions or batch.
+- **Model slot.** Extract an internal `ModelSlot<Engine>` handling state,
+  generation, install-on-success and unload. A failed load leaves the old engine
+  active. In-flight calls hold `shared_ptr<Engine>`, so unload during inference
+  finishes on the old engine and never dangles.
+- **Sync/async boundary.** Native inference stays synchronous and borrowed. The
+  Nitro objects own the Promise and the worker-thread hop. No async callback is
+  introduced into the native layer.
+- **Memory stability.** Stress repeated load, unload, reload, sequential runs
+  and concurrent calls while tracking RSS/PSS; record the baseline before P5-B
+  and P5-E add paths.
 
-```cpp
-enum class FrameOrientation : std::uint8_t {
-  Up = 0,
-  UpMirrored,
-  Rotate90,
-  Rotate90Mirrored,
-  Rotate180,
-  Rotate180Mirrored,
-  Rotate270,
-  Rotate270Mirrored,
-};
+### Acceptance
 
-struct FrameInfo {
-  std::shared_ptr<NativeImage> image;
-  // Required when the image is I420/NV12/NV21, ignored otherwise.
-  std::optional<YuvMatrix> colorMatrix;
-  FrameOrientation orientation = FrameOrientation::Up;
-  std::uint64_t timestampNs = 0;
-  std::uint32_t sequence = 0;
-};
-```
+- Repeated load/replace/unload races have deterministic generation outcomes.
+- Concurrent callers all complete but do not overlap inside a serialized session.
+- An unload during inference completes on the old engine with no use-after-free.
+- The same object can be reloaded after a failed load without losing the old
+  model.
 
-Rules:
+## P5-B — Batch Inference
 
-- `image` and its owner stay alive until the consuming call returns. An
-  asynchronous consumer holds the `shared_ptr`, not a raw view.
-- A platform owner such as CVPixelBuffer or AHardwareBuffer is responsible for
-  retaining and unlocking; the view must not change or unlock during a call.
-- A non-`Up` orientation is rejected until rotation lands. Silently reading a
-  rotated buffer is worse than an explicit error.
-- Subsampled formats require `colorMatrix`; no inference from platform defaults.
-- The native entry point consumes `FrameInfo` directly. The existing
-  `HybridImageSpec` + ArrayBuffer path stays for JavaScript callers only.
+Batch only where there is a measured reason. This is not an API-completeness
+exercise.
 
-### Session invocation
+### Scope
 
-```cpp
-class SessionInvoker {
- public:
-  explicit SessionInvoker(std::shared_ptr<session::NativeSession> session);
+- **Embedding and face recognition first.** Face crops share a fixed input size,
+  so `[N,3,H,W]` is straightforward and the payoff is direct.
+- **OCR recognition second.** Recognition crops are variable-width; batch by
+  width buckets and pad to bucket width, then map results back by index.
+- **Detector/Segmenter only if the model genuinely declares batch.** A loop over
+  images is not a batch implementation.
 
-  // Serialized by default: one in-flight Run per session. Returns tensors owned
-  // by the session and valid only until the next call on this invoker.
-  core::NativeResult<std::vector<core::Tensor>> run(
-      const std::vector<core::TensorView>& views,
-      const std::vector<std::string>& outputNames);
-};
-```
+### Contract
 
-Rules:
+- Add `maxBatchSize` (default 8; `0` or negative rejected). Inputs larger than
+  the limit are split into chunks, and results preserve input order.
+- At load, inspect the model batch dimension. A fixed dimension of 1 means the
+  model cannot batch.
+- **Explicit batch entry points reject a non-batch model** with a clear error.
+  Existing multi-region calls may still use a per-item loop for compatibility,
+  but that loop is an implementation detail and must not be presented as batch
+  inference.
+- Empty input returns an empty result without running the model.
+- One model run is atomic: if a chunk fails, the call rejects. Do not return a
+  partially filled array.
+- Output must be rank 2 with first dimension equal to the chunk size; a mismatch
+  is an error, not a reason to silently retry one item at a time.
+- JS shape stays stable: `FaceRecognizer.recognize*` still returns
+  `Embedding[]`; OCR results still map one-to-one to input regions.
 
-- Default is one in-flight `Run` per session. CPU EP tolerates concurrency, but
-  NNAPI, QNN and CoreML do not all guarantee it. Throughput comes from batch and
-  queues; multiple sessions are the explicit way to run in parallel.
-- Outputs are decoded or copied before `run` returns to the caller. No
-  `core::Tensor` crosses an `await`.
-- Input names and shapes are validated once at load, not on every frame.
-- An optional per-provider concurrency flag can come later, backed by tests for
-  each EP; P5 does not expose it.
+### Acceptance
 
-### Model slot
+- 3-face and 8-face batches beat per-face loops in median latency; peak memory
+  stays bounded.
+- Non-batch models reject the explicit batch API and still work through the
+  existing single-item path.
+- OCR bucket padding does not change recognition output relative to single-item
+  recognition beyond normal numerical tolerance.
 
-Internal template, not a public type:
+## P5-C — NativeImage Contract
 
-```cpp
-template <typename Engine>
-class ModelSlot {
- public:
-  State state() const;
-  std::shared_ptr<Engine> acquire() const;
-  void beginLoad();                 // generation++
-  bool install(std::shared_ptr<Engine>, std::uint64_t generation);
-  void unload();
-};
-```
+This is the contract that decides whether a future camera can feed Vision
+directly, without `JS ArrayBuffer → native copy → inference`.
 
-Rules:
+### Existing base
 
-- Install only succeeds for the current generation and only after the engine is
-  fully constructed. A failed load leaves the previous engine active.
-- In-flight calls hold `shared_ptr<Engine>`; `unload()` drops the slot's
-  reference and the call finishes on the old engine.
-- All five objects use this slot instead of their own generation counters.
+`ImageBuffer` already supports multi-plane storage, row/pixel stride and
+`adopt` with a `shared_ptr<void>` owner. `NativeImage` already distinguishes
+native from host hosting, and `NativePipeline::process` can write into a
+caller-owned `TensorBuffer`. P5-C closes the contract rather than replacing it.
 
-### Plan cache and scratch
+### Contract
 
-- Cache `PreprocessPlan` by `(source width, height, format, crop, output
-  options)` inside the engine. Plan compilation is already cheap and stateless
-  after compile; duplicate compiles per frame are the waste.
-- A `TensorBuffer` is allocated per in-flight call, not per engine. Reusing a
-  single engine-level scratch buffer races under concurrent calls.
-- Detector-sized buffers may use a small free list keyed by shape; face-sized
-  buffers do not need one until measurement says otherwise.
+- **Pixel semantics.** One definition for `PixelFormat`, plane count,
+  `rowStride`, `pixelStride`, logical width/height and plane dimensions. A view
+  with inconsistent strides is rejected at entry.
+- **Format behaviour.** RGB/BGR and RGBA/BGRA reorder channels; Gray stays one
+  channel; NV12/NV21/I420 stay multi-plane and require an explicit `YuvMatrix`.
+  Alpha is dropped or premultiplied according to the configured `AlphaMode`.
+- **Precedence.** Semantic order is: orientation normalisation → crop in
+  oriented coordinates → colour/alpha conversion → resize/interpolation →
+  layout + normalise. Crop and resize stay folded into one geometry mapping; no
+  intermediate image is materialised.
+- **Orientation.** Define all eight EXIF-style orientations. P5-C accepts them
+  and normalises to `Up` before crop; unsupported metadata is rejected. A frame
+  declared `Up` is never guessed to be rotated.
+- **Ownership.** `NativeImage` owns or retains its pixels through
+  `shared_ptr<void>`; platform owners (`CVPixelBuffer`, `AHardwareBuffer`) retain,
+  lock and unlock in their deleter. A borrowed view is valid only for a
+  synchronous call. An asynchronous consumer must hold a retaining handle.
+- **No forced copy.** A native caller can adopt an external buffer and preprocess
+  in place. The JS path may copy when host-affinity requires it; that copy is a
+  property of the host buffer, not of the unified interface.
+- **Native entry.** Define a frame descriptor carrying `NativeImage`,
+  `YuvMatrix`, orientation, timestamp and sequence. Camera integration uses this
+  entry; `HybridImageSpec` remains the JavaScript path only.
 
-### Batch
+### Acceptance
 
-Native config addition:
+- A three-plane padded YUV frame preprocesses correctly and reaches inference.
+- Owner refcount drops only after an async consumer finishes.
+- Reusing or unlocking a frame during an async call is impossible through the
+  API, not merely documented as forbidden.
+- Rotation and crop precedence is covered by a fixture for each orientation.
 
-```cpp
-struct BatchOptions {
-  std::int32_t maxBatchSize = 8;  // 1 disables batching
-};
-```
+## P5-D — Runtime Regression
 
-Rules:
+Continuous during A–E; final gate before P6.
 
-- Face input becomes one `[N, 3, H, W]` buffer; alignment writes each face at
-  its batch offset, then one `run`.
-- At load, a fixed batch dimension of 1 disables batching automatically; `-1`
-  or a dimension greater than 1 enables it. Do not fail a model just because it
-  cannot batch.
-- `N > maxBatchSize` is split into chunks of at most `maxBatchSize`.
-- Output must be rank 2 with first dimension equal to the chunk size. A runtime
-  failure is reported, never silently retried one face at a time.
-- The JavaScript API does not change: `FaceRecognizer.recognize*` still returns
-  `Embedding[]`. `ImageEmbedder` may later gain a multi-image overload; it is not
-  part of P5.5.
+- **Cross-platform consistency.** Same models, same inputs, same expected
+  ordering on iOS and Android; compare outputs with tolerance, not exact floats.
+- **Input matrix.** RGB/BGR/RGBA/BGRA/Gray/NV12/NV21/I420, padded strides,
+  non-multiple-of-16 sizes, all orientations.
+- **Lifecycle stress.** Repeated load/unload/reload, failed load followed by
+  successful load, unload during inference, concurrent load races.
+- **Inference stress.** Sequential runs, concurrent calls, batch chunks,
+  long-running sessions; track peak memory and RSS/PSS drift.
+- **Model separation.** Regression CI uses small committed fixtures; real models
+  are optional environment-driven checks. Do not make CI depend on
+  non-public or restrictively licensed weights.
 
-## Task split
+Acceptance: both platforms green on the matrix; memory returns to baseline after
+unload; no growth across repeated cycles beyond a recorded threshold.
 
-| Task | Deliverable | Acceptance |
-| --- | --- | --- |
-| P5.1 Frame contract | `FrameInfo`, native entry signature, header rules | Owner refcount reaches zero only after an async consumer finishes; a three-plane padded frame preprocesses correctly; missing YUV matrix and non-`Up` orientation are rejected |
-| P5.2 SessionInvoker | Serialized invocation wrapper | Concurrent callers all complete but never overlap inside `run`; output lifetime test proves no tensor survives the call |
-| P5.3 ModelSlot | Internal slot and five call sites migrated | Failed load keeps the old model; unload during inference completes on the old engine; generation races are covered by tests |
-| P5.4 Plan cache | Keyed plan cache and per-call scratch | Repeated frames compile once; concurrent calls use distinct buffers |
-| P5.5 Face batch | Batch path with preflight and chunking | 3 and 8 faces beat the loop in median latency; peak memory stays bounded; batch-dim-1 models fall back cleanly |
-| P5.6 Docs | Contract and limits in README | Serialization default, batch limits and frame ownership are stated where users look |
+## P5-E — Execution Provider Evaluation
+
+P5-E decides which EPs ship, which stay experimental, and which are not
+recommended. It does not promise all five as public capabilities.
+
+### EP scope
+
+| EP | Android | iOS | Purpose |
+| --- | --- | --- | --- |
+| CPU | Baseline | Baseline | Reliable fallback everywhere |
+| XNNPACK | Primary | Primary | General CPU acceleration |
+| QNN HTP | Primary | — | Qualcomm NPU |
+| NNAPI | Evaluate | — | Generic Android acceleration |
+| CoreML | — | Primary | Apple GPU / Neural Engine |
+
+Start from CPU/XNNPACK, then evaluate NNAPI/CoreML per device and model.
+
+### Android build policy
+
+Treat QNN and NNAPI as mutually exclusive release configurations, not as two EPs
+to combine in one artifact:
+
+- `cpu-xnnpack` — universal baseline.
+- `cpu-xnnpack-qnn` — Qualcomm NPU build.
+- `cpu-xnnpack-nnapi` — generic hardware-acceleration build.
+
+QNN and NNAPI must not appear in the same Android distribution. This is a
+build/test/release matrix decision, not a claim that ORT cannot compile both.
+It avoids two overlapping hardware paths with unpredictable EP priority and
+fallback.
+
+NNAPI is worth evaluating but is not the default Android accelerator. Its
+performance depends on driver and operator partitioning; NNAPI CPU fallback can
+be slower than ORT CPU kernels. Validate vendor coverage, actual GPU/NPU/CPU
+placement, `NNAPI_FLAG_CPU_DISABLED`, partition count and data transfer, then
+compare latency, power and memory with XNNPACK.
+
+### iOS policy
+
+Compare CPU, XNNPACK, CoreML, and CoreML/XNNPACK priority combinations where the
+runtime allows it. CoreML is not an "ANE EP": `MLComputeUnits` selects
+CPU/GPU/ANE, and operator support still decides which nodes run on CoreML.
+
+Measure `CPUAndNeuralEngine` and `ALL`, `MLProgram` versus the default
+`NeuralNetwork`, and the effect of static input shapes on partitioning. Even an
+ANE-only setting does not guarantee the whole graph runs on ANE.
+
+### Model/EP matrix
+
+No model gets a permanent EP label before measurement.
+
+| Model class | XNNPACK | QNN HTP | NNAPI | CoreML |
+| --- | --- | --- | --- | --- |
+| YOLO detection | Primary | Primary | Evaluate | Primary |
+| YOLO segmentation | Primary | Evaluate | Evaluate | Evaluate |
+| BlazeFace | Primary | Primary | Evaluate | Primary |
+| MoveNet | Primary | Evaluate | Evaluate | Evaluate |
+| PaddleOCR detection | Primary | Evaluate | Evaluate | Evaluate |
+| PaddleOCR recognition | Primary | Evaluate | Evaluate | Evaluate |
+| Image embedding | Primary | Defer | Evaluate | Primary |
+| Face recognition | Primary | Defer | Evaluate | Primary |
+
+"Primary" means invest validation first, not proven faster.
+
+### Metrics and method
+
+Use the same models, inputs and harness across EPs. Measure session creation,
+first inference, warmup mean, P50/P95, CPU utilisation, peak memory, partition
+and fallback, output error (FP16/INT8), and power. Report preprocess, inference
+and postprocess separately; otherwise OCR image conversion and DB postprocessing
+hide EP gains.
+
+### Support tiers
+
+- **Supported** — build, load, inference and real-device tests pass.
+- **Experimental** — path works, device coverage or performance is insufficient.
+- **Not recommended** — no measured gain, or compatibility/maintenance cost is
+  not justified.
+
+Record a negative NNAPI conclusion even if it never ships. P6 needs the
+evidence.
 
 ## Ordering
 
-P5.1 → P5.2 → P5.3 → P5.4 → P5.5 → P5.6.
+P5-C starts first and can run in parallel with P5-A: the frame contract is
+cheap and hard to reverse. P5-A follows, then P5-B; P5-D runs alongside A–E and gates
+the end of Phase 5. P5-E starts once P5-A/B are stable because EP evaluation
+depends on a fixed invocation and batch contract, and it is the long pole.
 
-`SessionInvoker` comes before `ModelSlot` because batch and the serialization
-rule shape how engines are acquired. P5.1 stays independent and can land first.
+## Out of scope
+
+- A unified model object or a shared detector/OCR/segmenter/embedding engine.
+- Camera capture, platform lock management and an end-to-end camera pipeline.
+- Exposing every EP ONNX Runtime can compile as a public option.
+- New detection or embedding models.
