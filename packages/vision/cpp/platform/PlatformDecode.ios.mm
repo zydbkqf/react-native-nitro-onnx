@@ -94,6 +94,12 @@ ImageBuffer decodePlatform(const std::uint8_t* bytes, std::size_t size,
         throw Error(Error::Code::Internal, "platform decode: CGBitmapContext creation failed");
       }
 
+      // ImageBuffer memory is uninitialised, and CGContextDrawImage blends
+      // source-over rather than replacing pixels: without a clear, a semi-
+      // transparent image is composited onto whatever the allocator returned
+      // and its alpha changes. Clear to transparent black first.
+      CGContextClearRect(context, CGRectMake(0, 0, width, height));
+
       // CGBitmapContext memory already starts at the top scanline, matching the
       // ImageBuffer; flipping the CTM here would store the image upside down.
       CGContextDrawImage(context, CGRectMake(0, 0, width, height), image);
