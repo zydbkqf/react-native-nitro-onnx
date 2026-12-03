@@ -114,7 +114,6 @@ ModelInput readModelInput(const core::TensorInfo& declared, const std::optional<
   // crop" rather than "fall back to a square".
   std::int32_t configuredHeight = 0;
   std::int32_t configuredWidth = 0;
-  std::int32_t configuredMaxWidth = 0;
   if (config.has_value() && config->height.has_value()) {
     configuredHeight = toExtent(*config->height, "input.height");
   }
@@ -122,10 +121,13 @@ ModelInput readModelInput(const core::TensorInfo& declared, const std::optional<
     configuredWidth = toExtent(*config->width, "input.width");
   }
   if (config.has_value() && config->maxWidth.has_value()) {
-    configuredMaxWidth = toExtent(*config->maxWidth, "input.maxWidth");
-  }
-  if (configuredMaxWidth > 0) {
-    input.maxWidth = configuredMaxWidth;
+    // toExtent already rejects 0/negative/NaN, so an explicit value cannot
+    // silently fall back to the default. It is only a dynamic-width bound, but
+    // a value below the 320 minimum is still a caller error.
+    input.maxWidth = toExtent(*config->maxWidth, "input.maxWidth");
+    if (input.maxWidth < 320) {
+      throw reject("input.maxWidth must be at least 320");
+    }
   }
   if (configuredHeight > 0) {
     if (heightFixed && configuredHeight != declaredHeight) {
@@ -147,10 +149,9 @@ ModelInput readModelInput(const core::TensorInfo& declared, const std::optional<
     input.width = 0;
   }
 
-  if (input.width > input.maxWidth) {
-    throw reject("input width " + std::to_string(input.width) +
-                 " exceeds input.maxWidth " + std::to_string(input.maxWidth));
-  }
+  // maxWidth bounds per-crop dynamic widths only. A fixed-width model already
+  // got its width from its own input metadata or from `input.width`, and must
+  // be allowed to exceed the dynamic default (e.g. a 5120-wide export).
   if (input.width == 0 && input.maxWidth < 320) {
     throw reject("input.maxWidth must be at least 320 for a dynamic-width model");
   }

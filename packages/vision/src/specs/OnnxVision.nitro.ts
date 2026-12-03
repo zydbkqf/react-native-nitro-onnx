@@ -382,9 +382,10 @@ export interface OcrInput {
   /** Fixed width. Omit for a dynamic-width model, where each crop gets its own. */
   width?: number;
   /**
-   * Upper bound for the width of a dynamic crop. Default 4096. A crop whose
-   * aspect ratio would exceed it is rejected rather than allocating an
-   * arbitrarily wide tensor; raise it explicitly for unusually long lines.
+   * Upper bound for the width of a dynamic crop; ignored when the model
+   * declares a fixed width. Default 4096, minimum 320. A crop whose aspect
+   * ratio would exceed it is rejected rather than allocating an arbitrarily
+   * wide tensor; raise it explicitly for unusually long lines.
    */
   maxWidth?: number;
   layout?: TensorLayout;
