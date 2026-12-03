@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <exception>
 #include <memory>
 #include <string>
@@ -22,7 +23,8 @@ namespace {
 // class loader is still current and keeps a global reference.
 JavaVM* gVm = nullptr;
 jclass gDecoderClass = nullptr;
-jmethodID gDecode = nullptr;
+jmethodID gProbe = nullptr;
+jmethodID gDecodeInto = nullptr;
 
 std::string javaMessage(JNIEnv* env, jthrowable throwable) {
   jclass throwableClass = env->FindClass("java/lang/Throwable");
@@ -57,13 +59,6 @@ std::string takeJavaException(JNIEnv* env) {
   std::string message = javaMessage(env, throwable);
   env->DeleteLocalRef(throwable);
   return message;
-}
-
-std::uint32_t readBigEndian32(const std::uint8_t* bytes) {
-  return (static_cast<std::uint32_t>(bytes[0]) << 24) |
-         (static_cast<std::uint32_t>(bytes[1]) << 16) |
-         (static_cast<std::uint32_t>(bytes[2]) << 8) |
-         static_cast<std::uint32_t>(bytes[3]);
 }
 
 // Attaches the calling thread only when it is not already attached, and detaches
@@ -130,16 +125,20 @@ extern "C" void nitroVisionCacheAndroidDecoder(JNIEnv* env) {
   if (gDecoderClass == nullptr) {
     return;
   }
-  gDecode = env->GetStaticMethodID(gDecoderClass, "decode", "([BIIJ)[B");
-  if (gDecode == nullptr) {
+  gProbe = env->GetStaticMethodID(gDecoderClass, "probe", "([BIIJ)[I");
+  gDecodeInto = env->GetStaticMethodID(
+      gDecoderClass, "decodeInto",
+      "([BLjava/nio/ByteBuffer;IIIJ)Ljava/nio/ByteBuffer;");
+  if (gProbe == nullptr || gDecodeInto == nullptr) {
     env->ExceptionClear();
     __android_log_print(ANDROID_LOG_ERROR, "VISION",
-                        "platform decoder method not found");
+                        "platform decoder methods not found");
   }
 }
 
 bool platformDecodeAvailable() noexcept {
-  return gVm != nullptr && gDecoderClass != nullptr && gDecode != nullptr;
+  return gVm != nullptr && gDecoderClass != nullptr && gProbe != nullptr &&
+         gDecodeInto != nullptr;
 }
 
 ImageBuffer decodePlatform(const std::uint8_t* bytes, std::size_t size,
@@ -172,51 +171,64 @@ ImageBuffer decodePlatform(const std::uint8_t* bytes, std::size_t size,
                           static_cast<jint>(size),
                           reinterpret_cast<const jbyte*>(bytes));
 
-  LocalRef output(
-      env,
-      env->CallStaticObjectMethod(gDecoderClass, gDecode, input.get(),
-                                  static_cast<jint>(options.maxWidth),
-                                  static_cast<jint>(options.maxHeight),
-                                  static_cast<jlong>(options.maxDecodedBytes)));
-
+  LocalRef bounds(
+      env, env->CallStaticObjectMethod(gDecoderClass, gProbe, input.get(),
+                                       static_cast<jint>(options.maxWidth),
+                                       static_cast<jint>(options.maxHeight),
+                                       static_cast<jlong>(options.maxDecodedBytes)));
   if (env->ExceptionCheck()) {
     throw Error(Error::Code::DecodeFailed, takeJavaException(env));
   }
-  jbyteArray outputArray = static_cast<jbyteArray>(output.get());
-  if (outputArray == nullptr) {
-    throw Error(Error::Code::DecodeFailed, "platform decode: no result");
+  jintArray boundsArray = static_cast<jintArray>(bounds.get());
+  if (boundsArray == nullptr) {
+    throw Error(Error::Code::DecodeFailed, "platform decode: no bounds");
   }
-
-  const jsize length = env->GetArrayLength(outputArray);
-  if (length < 8) {
-    throw Error(Error::Code::DecodeFailed, "platform decode: short result");
-  }
-
-  std::uint8_t header[8];
-  env->GetByteArrayRegion(outputArray, 0, 8, reinterpret_cast<jbyte*>(header));
-  const std::int32_t width = static_cast<std::int32_t>(readBigEndian32(header));
-  const std::int32_t height =
-      static_cast<std::int32_t>(readBigEndian32(header + 4));
+  jint extent[2];
+  env->GetIntArrayRegion(boundsArray, 0, 2, extent);
+  const std::int32_t width = static_cast<std::int32_t>(extent[0]);
+  const std::int32_t height = static_cast<std::int32_t>(extent[1]);
   if (width <= 0 || height <= 0) {
     throw Error(Error::Code::DecodeFailed, "platform decode: image has no extent");
   }
 
-  const std::size_t pixelBytes =
-      static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4;
-  if (static_cast<std::size_t>(length) < 8 + pixelBytes) {
-    throw Error(Error::Code::DecodeFailed, "platform decode: truncated result");
-  }
-
   ImageBuffer buffer = ImageBuffer::alloc(width, height, PixelFormat::RGBA8888);
   MutableImageView view = buffer.mutableView();
-  const std::size_t rowBytes = static_cast<std::size_t>(width) * 4;
-  std::uint8_t* target = view.planes[0].data;
-  for (std::int32_t y = 0; y < height; ++y) {
-    env->GetByteArrayRegion(
-        outputArray, static_cast<jint>(8 + static_cast<std::size_t>(y) * rowBytes),
-        static_cast<jint>(rowBytes),
-        reinterpret_cast<jbyte*>(target + static_cast<std::size_t>(y) *
-                                              view.planes[0].rowStride));
+  const std::int32_t rowStride = static_cast<std::int32_t>(view.planes[0].rowStride);
+  const std::size_t pixelBytes = static_cast<std::size_t>(width) * 4;
+
+  LocalRef target(
+      env, env->NewDirectByteBuffer(view.planes[0].data,
+                                    static_cast<jlong>(rowStride) * height));
+  if (target.get() == nullptr) {
+    env->ExceptionClear();
+    throw Error(Error::Code::Internal,
+                "platform decode: cannot wrap the output buffer");
+  }
+
+  LocalRef scratch(env,
+                   env->CallStaticObjectMethod(gDecoderClass, gDecodeInto,
+                                               input.get(), target.get(), rowStride,
+                                               static_cast<jint>(options.maxWidth),
+                                               static_cast<jint>(options.maxHeight),
+                                               static_cast<jlong>(options.maxDecodedBytes)));
+  if (env->ExceptionCheck()) {
+    throw Error(Error::Code::DecodeFailed, takeJavaException(env));
+  }
+
+  // A non-null scratch means the native row pitch has padding and Java could
+  // not write the tight bitmap directly; fold it into the destination here.
+  if (jobject scratchBuffer = scratch.get(); scratchBuffer != nullptr) {
+    std::uint8_t* source =
+        static_cast<std::uint8_t*>(env->GetDirectBufferAddress(scratchBuffer));
+    if (source == nullptr) {
+      throw Error(Error::Code::Internal,
+                  "platform decode: scratch is not a direct buffer");
+    }
+    std::uint8_t* destination = view.planes[0].data;
+    for (std::int32_t y = 0; y < height; ++y) {
+      std::memcpy(destination + static_cast<std::size_t>(y) * rowStride,
+                  source + static_cast<std::size_t>(y) * pixelBytes, pixelBytes);
+    }
   }
   return buffer;
 }

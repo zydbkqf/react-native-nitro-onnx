@@ -11,13 +11,15 @@ import java.nio.ByteBuffer
  * Android side of the platform image decoder. BitmapFactory covers JPEG, PNG,
  * WebP and (API 28+) HEIC, which is the set ImageIO covers on iOS.
  *
- * The result is an RGBA8888 byte array preceded by an 8-byte big-endian
- * width/height header, so C++ can allocate the ImageBuffer without a second
- * JNI round trip.
+ * The full-size RGBA result is written straight into a direct buffer owned by
+ * the native ImageBuffer. No IntArray, no RGBA ByteArray, and no JNI byte-array
+ * copy: at 4K that was eight transient bytes per pixel on top of the bitmap
+ * (IntArray plus RGBA ByteArray). When the native row stride has padding, a tight direct scratch is
+ * returned instead and the native side copies rows into the padded buffer.
  */
 object VisionImageDecoder {
   @JvmStatic
-  fun decode(bytes: ByteArray, maxWidth: Int, maxHeight: Int, maxDecodedBytes: Long): ByteArray {
+  fun probe(bytes: ByteArray, maxWidth: Int, maxHeight: Int, maxDecodedBytes: Long): IntArray {
     // Bounds-only pass: a header claiming a huge extent must be rejected before
     // BitmapFactory allocates the pixels.
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -34,6 +36,31 @@ object VisionImageDecoder {
       throw IllegalArgumentException("platform decode: image exceeds maxDecodedBytes")
     }
 
+    val orientation = readOrientation(bytes)
+    val outputWidth = if (swapsAxes(orientation)) height else width
+    val outputHeight = if (swapsAxes(orientation)) width else height
+    if (outputWidth > maxWidth || outputHeight > maxHeight ||
+      outputWidth.toLong() * outputHeight.toLong() * 4L > maxDecodedBytes
+    ) {
+      throw IllegalArgumentException("platform decode: oriented image exceeds limits")
+    }
+    return intArrayOf(outputWidth, outputHeight)
+  }
+
+  /**
+   * Decodes [bytes] and writes straight RGBA8888 into [target], whose row pitch
+   * is [targetRowStride]. Returns null when the write was direct, or a tight
+   * direct buffer that the caller must copy row by row.
+   */
+  @JvmStatic
+  fun decodeInto(
+    bytes: ByteArray,
+    target: ByteBuffer,
+    targetRowStride: Int,
+    maxWidth: Int,
+    maxHeight: Int,
+    maxDecodedBytes: Long,
+  ): ByteBuffer? {
     val options = BitmapFactory.Options().apply {
       inPreferredConfig = Bitmap.Config.ARGB_8888
       // Vision stores straight alpha; BitmapFactory premultiplies by default.
@@ -52,27 +79,33 @@ object VisionImageDecoder {
         throw IllegalArgumentException("platform decode: oriented image exceeds limits")
       }
 
-      val pixels = IntArray(outputWidth * outputHeight)
-      oriented.getPixels(pixels, 0, outputWidth, 0, 0, outputWidth, outputHeight)
-
-      val header = ByteBuffer.allocate(8).putInt(outputWidth).putInt(outputHeight).array()
-      val output = ByteArray(8 + pixels.size * 4)
-      System.arraycopy(header, 0, output, 0, 8)
-      var offset = 8
-      for (pixel in pixels) {
-        output[offset] = ((pixel shr 16) and 0xFF).toByte()
-        output[offset + 1] = ((pixel shr 8) and 0xFF).toByte()
-        output[offset + 2] = (pixel and 0xFF).toByte()
-        output[offset + 3] = ((pixel ushr 24) and 0xFF).toByte()
-        offset += 4
+      val pixelBytes = outputWidth * 4
+      if (targetRowStride == pixelBytes) {
+        target.position(0)
+        oriented.copyPixelsToBuffer(target)
+        return null
       }
-      return output
+
+      // The native buffer pads rows to its 64-byte alignment. copyPixelsToBuffer
+      // cannot insert that padding, so hand back one tight scratch and let C++
+      // memcpy each row into the padded destination.
+      val scratch = ByteBuffer.allocateDirect(outputWidth * outputHeight * 4)
+      oriented.copyPixelsToBuffer(scratch)
+      return scratch
     } finally {
       if (oriented !== decoded) {
         oriented.recycle()
       }
       decoded.recycle()
     }
+  }
+
+  private fun swapsAxes(orientation: Int): Boolean = when (orientation) {
+    ExifInterface.ORIENTATION_TRANSPOSE,
+    ExifInterface.ORIENTATION_ROTATE_90,
+    ExifInterface.ORIENTATION_TRANSVERSE,
+    ExifInterface.ORIENTATION_ROTATE_270 -> true
+    else -> false
   }
 
   private fun readOrientation(bytes: ByteArray): Int = try {
