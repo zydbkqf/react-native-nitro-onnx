@@ -233,6 +233,24 @@ int main() {
           "the first real box fills the slot");
   }
 
+  // ---- the raw cap also counts mapped detections ---------------------------
+  {
+    // A 6.5px top pad band: model y 1..5 is entirely outside the source frame.
+    const nitro_onnx::vision::ImageGeometry geometry =
+        nitro_onnx::vision::ImageGeometry::fromAffine(100, 113, 100, 100, 1.0f, 1.0f, 0.0f, 6.5f);
+    std::vector<float> data(6 * 2, 0.0f);
+    // Best anchor sits in the padding and clips to nothing.
+    putChannelFirst(data, 6, 2, 0, 50.0f, 3.0f, 40.0f, 4.0f, {0.95f});
+    // Runner-up is a real box and must take the only slot.
+    putChannelFirst(data, 6, 2, 1, 50.0f, 60.0f, 40.0f, 40.0f, {0.80f});
+
+    DetectionOptions options;
+    options.maxDetections = 1;
+    const auto detections = detectYolo(viewOf(data, {1, 6, 2}), geometry, options);
+    check(detections.size() == 1, "a raw degenerate best box does not consume the only slot");
+    check(near(detections[0].score, 0.80f), "the first real raw box fills the slot");
+  }
+
   // ---- rejections ---------------------------------------------------------
   {
     const nitro_onnx::vision::ImageGeometry geometry = identity(100, 100);

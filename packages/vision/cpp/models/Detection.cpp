@@ -33,9 +33,10 @@ float iou(const vision::BoxF& a, const vision::BoxF& b) {
 
 // Greedy per class: a box is dropped when it overlaps a kept box of the same
 // class above the threshold. Per class, because two objects of different classes
-// on top of each other is a real scene, not a duplicate.
-std::vector<Candidate> suppress(std::vector<Candidate> candidates, float iouThreshold,
-                                std::int32_t maxDetections) {
+// on top of each other is a real scene, not a duplicate. No cap here: the limit
+// counts detections that survive geometry mapping, and a high-scoring box inside
+// the letterbox padding must not consume a slot.
+std::vector<Candidate> suppress(std::vector<Candidate> candidates, float iouThreshold) {
   std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) {
     return a.score > b.score;
   });
@@ -54,9 +55,6 @@ std::vector<Candidate> suppress(std::vector<Candidate> candidates, float iouThre
       continue;
     }
     kept.push_back(candidate);
-    if (static_cast<std::int32_t>(kept.size()) >= maxDetections) {
-      break;
-    }
   }
   return kept;
 }
@@ -268,12 +266,7 @@ std::vector<Detection> decodeRaw(const core::TensorView& output,
     candidates.push_back(candidate);
   }
 
-  const std::vector<Candidate> kept = suppress(std::move(candidates), options.iouThreshold,
-                                               options.maxDetections);
-  // suppress() already stopped at maxDetections, so the limit here only keeps the
-  // two paths sharing one mapping stage; making the raw cap skip degenerate boxes
-  // as well would mean moving suppression after mapping and is left for the next
-  // change.
+  const std::vector<Candidate> kept = suppress(std::move(candidates), options.iouThreshold);
   return toDetections(std::move(kept), geometry,
                       static_cast<std::size_t>(options.maxDetections));
 }
