@@ -15,10 +15,11 @@ let package = Package(
   ],
   dependencies: [
     .package(url: "https://github.com/mrousavy/react-native-nitro-modules.git", from: "0.35.8"),
-    // Only the ORT-free half of core: dtype, parallelFor and the tensor view
-    // type. Resolved as a path dependency because both packages are published
-    // side by side under node_modules/@react-native-nitro-onnx/, the same layout
-    // CocoaPods uses.
+    // The session and integration halves call into core::Session/core::Tensor,
+    // and core pulls in runtime-ios for the ONNX Runtime binary. Both path
+    // dependencies assume the node_modules/@react-native-nitro-onnx/ layout,
+    // the same one CocoaPods sees.
+    .package(path: "../core"),
     .package(path: "../core-common")
   ],
   targets: [
@@ -29,6 +30,7 @@ let package = Package(
       name: "NitroOnnxVisionCxx",
       dependencies: [
         .product(name: "NitroModules", package: "react-native-nitro-modules"),
+        .product(name: "NitroOnnxCore", package: "core"),
         .product(name: "NitroOnnxCoreCommon", package: "core-common")
       ],
       path: ".",
@@ -74,6 +76,10 @@ let package = Package(
       publicHeadersPath: "nitrogen/spm/include",
       cxxSettings: [
         .headerSearchPath("cpp"),
+        // Core's public headers arrive as a product dependency, but its tree is
+        // rooted at `include` while our sources include "nitro_onnx/core/...",
+        // and SwiftPM does not add that root as -I for textual includes.
+        .headerSearchPath("../core/include"),
         .headerSearchPath("nitrogen/generated/ios"),
         .headerSearchPath("nitrogen/generated/shared/c++"),
         .define("NITRO_ONNX_VISION_VERSION", to: "\"0.3.16\""),
