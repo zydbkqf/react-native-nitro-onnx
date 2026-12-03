@@ -104,6 +104,29 @@ ImageBuffer decodePlatform(const std::uint8_t* bytes, std::size_t size,
       throw;
     }
 
+    // CGBitmapContext only supports premultiplied alpha, while the rest of the
+    // pipeline and the Android decoder work in straight RGBA. Unpremultiply in
+    // place so both platforms hand preprocess the same alpha association.
+    MutableImageView outputView = buffer.mutableView();
+    for (std::int32_t y = 0; y < height; ++y) {
+      std::uint8_t* row = outputView.planes[0].data +
+                          static_cast<std::size_t>(y) * outputView.planes[0].rowStride;
+      for (std::int32_t x = 0; x < width; ++x) {
+        std::uint8_t* pixel = row + static_cast<std::size_t>(x) * 4;
+        const std::uint8_t alpha = pixel[3];
+        if (alpha == 0) {
+          pixel[0] = 0;
+          pixel[1] = 0;
+          pixel[2] = 0;
+        } else if (alpha != 255) {
+          for (int channel = 0; channel < 3; ++channel) {
+            const int value = (static_cast<int>(pixel[channel]) * 255 + alpha / 2) / alpha;
+            pixel[channel] = static_cast<std::uint8_t>(value > 255 ? 255 : value);
+          }
+        }
+      }
+    }
+
     // Target format is deliberately ignored: ImageIO only draws into 32-bit
     // contexts here, and preprocessing accepts RGBA8888.
     return buffer;

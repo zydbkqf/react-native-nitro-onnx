@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -67,6 +68,9 @@ class DetectorObject final : public HybridDetectorSpec {
   std::mutex stateMutex_;
   DetectorState state_ = DetectorState::IDLE;
   std::shared_ptr<Loaded> loaded_;
+  // Bumped for every load request. A worker only commits when its generation is
+  // still current, so an older load cannot overwrite a newer one or clear it.
+  std::uint64_t loadGeneration_ = 0;
 };
 
 }  // namespace margelo::nitro::onnx::vision

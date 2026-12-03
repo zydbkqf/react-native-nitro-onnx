@@ -175,8 +175,10 @@ std::shared_ptr<Promise<std::vector<Detection>>> NitroOnnxIntegration::detectYol
 
     // Defaults mirror DetectionOptions: undefined means the decoder's own
     // default, and only a value it cannot use is rejected.
-    inputName = options.inputName.value_or(std::string{});
-    outputNames = options.outputNames.value_or(std::vector<std::string>{});
+    // DetectOptions no longer carries input/output selection; this legacy
+    // object keeps the model defaults.
+    inputName.clear();
+    outputNames.clear();
     outputName = options.outputName.value_or(std::string{});
     detection.scoreThreshold =
         static_cast<float>(unitInterval(options.scoreThreshold, 0.25, "scoreThreshold"));

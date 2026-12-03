@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <memory>
 #include <string>
 
 #include "nitro_onnx/vision/error.hpp"
@@ -29,8 +30,8 @@ std::string javaMessage(JNIEnv* env, jthrowable throwable) {
     env->ExceptionClear();
     return "platform decode failed";
   }
-  jmethodID toString = env->GetMethodID(throwableClass, "toString",
-                                        "()Ljava/lang/String;");
+  jmethodID toString =
+      env->GetMethodID(throwableClass, "toString", "()Ljava/lang/String;");
   std::string message = "platform decode failed";
   if (toString != nullptr) {
     jstring text = static_cast<jstring>(env->CallObjectMethod(throwable, toString));
@@ -64,6 +65,49 @@ std::uint32_t readBigEndian32(const std::uint8_t* bytes) {
          (static_cast<std::uint32_t>(bytes[2]) << 8) |
          static_cast<std::uint32_t>(bytes[3]);
 }
+
+// Attaches the calling thread only when it is not already attached, and detaches
+// it again on every exit path, including a throw from ImageBuffer::alloc.
+struct ThreadAttachment {
+  JavaVM* vm = nullptr;
+  JNIEnv* env = nullptr;
+  bool attached = false;
+
+  bool attach() {
+    if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) == JNI_OK) {
+      return true;
+    }
+    if (vm->AttachCurrentThread(&env, nullptr) != JNI_OK) {
+      return false;
+    }
+    attached = true;
+    return true;
+  }
+
+  ~ThreadAttachment() {
+    if (attached) {
+      vm->DetachCurrentThread();
+    }
+  }
+};
+
+class LocalRef {
+ public:
+  LocalRef(JNIEnv* env, jobject ref) : env_(env), ref_(ref) {}
+  ~LocalRef() {
+    if (ref_ != nullptr) {
+      env_->DeleteLocalRef(ref_);
+    }
+  }
+  LocalRef(const LocalRef&) = delete;
+  LocalRef& operator=(const LocalRef&) = delete;
+
+  jobject get() const { return ref_; }
+
+ private:
+  JNIEnv* env_;
+  jobject ref_;
+};
 
 }  // namespace
 
@@ -111,74 +155,55 @@ ImageBuffer decodePlatform(const std::uint8_t* bytes, std::size_t size,
     throw Error(Error::Code::InvalidArgument, "decode: input is too large");
   }
 
-  JNIEnv* env = nullptr;
-  bool attached = false;
-  if (gVm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
-    if (gVm->AttachCurrentThread(&env, nullptr) != JNI_OK) {
-      throw Error(Error::Code::Internal,
-                  "platform decode: cannot attach the calling thread");
-    }
-    attached = true;
+  ThreadAttachment thread{gVm, nullptr, false};
+  if (!thread.attach()) {
+    throw Error(Error::Code::Internal,
+                "platform decode: cannot attach the calling thread");
   }
+  JNIEnv* env = thread.env;
 
-  auto detach = [&]() {
-    if (attached) {
-      gVm->DetachCurrentThread();
-    }
-  };
-
-  jbyteArray input = env->NewByteArray(static_cast<jint>(size));
-  if (input == nullptr) {
+  LocalRef input(env, env->NewByteArray(static_cast<jint>(size)));
+  if (input.get() == nullptr) {
     env->ExceptionClear();
-    detach();
     throw Error(Error::Code::Internal,
                 "platform decode: cannot allocate the input buffer");
   }
-  env->SetByteArrayRegion(input, 0, static_cast<jint>(size),
+  env->SetByteArrayRegion(static_cast<jbyteArray>(input.get()), 0,
+                          static_cast<jint>(size),
                           reinterpret_cast<const jbyte*>(bytes));
 
-  jbyteArray output = static_cast<jbyteArray>(env->CallStaticObjectMethod(
-      gDecoderClass, gDecode, input, static_cast<jint>(options.maxWidth),
-      static_cast<jint>(options.maxHeight),
-      static_cast<jlong>(options.maxDecodedBytes)));
-  env->DeleteLocalRef(input);
+  LocalRef output(
+      env,
+      env->CallStaticObjectMethod(gDecoderClass, gDecode, input.get(),
+                                  static_cast<jint>(options.maxWidth),
+                                  static_cast<jint>(options.maxHeight),
+                                  static_cast<jlong>(options.maxDecodedBytes)));
 
   if (env->ExceptionCheck()) {
-    std::string message = takeJavaException(env);
-    if (output != nullptr) {
-      env->DeleteLocalRef(output);
-    }
-    detach();
-    throw Error(Error::Code::DecodeFailed, message);
+    throw Error(Error::Code::DecodeFailed, takeJavaException(env));
   }
-  if (output == nullptr) {
-    detach();
+  jbyteArray outputArray = static_cast<jbyteArray>(output.get());
+  if (outputArray == nullptr) {
     throw Error(Error::Code::DecodeFailed, "platform decode: no result");
   }
 
-  const jsize length = env->GetArrayLength(output);
+  const jsize length = env->GetArrayLength(outputArray);
   if (length < 8) {
-    env->DeleteLocalRef(output);
-    detach();
     throw Error(Error::Code::DecodeFailed, "platform decode: short result");
   }
 
   std::uint8_t header[8];
-  env->GetByteArrayRegion(output, 0, 8, reinterpret_cast<jbyte*>(header));
+  env->GetByteArrayRegion(outputArray, 0, 8, reinterpret_cast<jbyte*>(header));
   const std::int32_t width = static_cast<std::int32_t>(readBigEndian32(header));
   const std::int32_t height =
       static_cast<std::int32_t>(readBigEndian32(header + 4));
   if (width <= 0 || height <= 0) {
-    env->DeleteLocalRef(output);
-    detach();
     throw Error(Error::Code::DecodeFailed, "platform decode: image has no extent");
   }
 
   const std::size_t pixelBytes =
       static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4;
   if (static_cast<std::size_t>(length) < 8 + pixelBytes) {
-    env->DeleteLocalRef(output);
-    detach();
     throw Error(Error::Code::DecodeFailed, "platform decode: truncated result");
   }
 
@@ -188,13 +213,11 @@ ImageBuffer decodePlatform(const std::uint8_t* bytes, std::size_t size,
   std::uint8_t* target = view.planes[0].data;
   for (std::int32_t y = 0; y < height; ++y) {
     env->GetByteArrayRegion(
-        output, static_cast<jint>(8 + static_cast<std::size_t>(y) * rowBytes),
+        outputArray, static_cast<jint>(8 + static_cast<std::size_t>(y) * rowBytes),
         static_cast<jint>(rowBytes),
         reinterpret_cast<jbyte*>(target + static_cast<std::size_t>(y) *
                                               view.planes[0].rowStride));
   }
-  env->DeleteLocalRef(output);
-  detach();
   return buffer;
 }
 

@@ -77,10 +77,10 @@ std::int32_t detectionCap(const std::optional<double>& value, std::int32_t fallb
   if (!value.has_value()) {
     return fallback;
   }
-  if (!std::isfinite(*value) || *value < 0.0 ||
+  if (!std::isfinite(*value) || *value <= 0.0 ||
       *value > static_cast<double>(std::numeric_limits<std::int32_t>::max()) ||
       *value != std::trunc(*value)) {
-    throw std::invalid_argument("maxDetections must be a non-negative integer");
+    throw std::invalid_argument("maxDetections must be a positive integer");
   }
   return static_cast<std::int32_t>(*value);
 }
@@ -94,14 +94,7 @@ struct TensorShape {
   nv::TensorLayout layout = nv::TensorLayout::NCHW;
 };
 
-TensorShape inferShape(const core::TensorInfo& input, const std::optional<DetectorInput>& config,
-                       bool& fixed) {
-  fixed = true;
-  for (std::int64_t dim : input.shape) {
-    if (dim < 0) {
-      fixed = false;
-    }
-  }
+TensorShape inferShape(const core::TensorInfo& input, const std::optional<DetectorInput>& config) {
   if (input.shape.size() != 4) {
     throw reject("model input '" + input.name + "' is not a 4-D image tensor");
   }
@@ -121,34 +114,46 @@ TensorShape inferShape(const core::TensorInfo& input, const std::optional<Detect
                  "' has no channel axis a detector can identify");
   }
 
-  if (config.has_value()) {
-    if (config->layout.has_value()) {
-      shape.layout = toNativeLayout(*config->layout);
+  if (config.has_value() && config->layout.has_value()) {
+    shape.layout = toNativeLayout(*config->layout);
+    const std::int64_t channelAxis = shape.layout == nv::TensorLayout::NCHW
+                                         ? input.shape[1]
+                                         : input.shape[3];
+    if (!channels(channelAxis)) {
+      throw reject("input layout disagrees with model input '" + input.name + "'");
     }
-    shape.width = toExtent(config->width, "input.width");
-    shape.height = toExtent(config->height, "input.height");
-    if (fixed) {
-      // An override that disagrees with a static model is a caller bug, and
-      // ONNX Runtime would only say "got 640 expected 512" much later.
-      const std::int64_t expectedWidth = shape.layout == nv::TensorLayout::NCHW
-                                             ? input.shape[3]
-                                             : input.shape[2];
-      const std::int64_t expectedHeight = shape.layout == nv::TensorLayout::NCHW
-                                              ? input.shape[2]
-                                              : input.shape[1];
-      if (expectedWidth != shape.width || expectedHeight != shape.height) {
-        throw reject("input size " + std::to_string(shape.width) + "x" +
-                     std::to_string(shape.height) + " disagrees with model input '" +
-                     input.name + "'");
-      }
-    }
-  } else if (!fixed && (shape.width <= 0 || shape.height <= 0)) {
-    // A dynamic spatial extent is normal for exported detectors. 640 is the
-    // size Ultralytics trains and exports at; a caller that wants another size
-    // declares it, and the model accepts it because the axis is dynamic.
-    shape.width = 640;
-    shape.height = 640;
   }
+
+  // Axes are judged separately: a model may fix height and leave width dynamic
+  // (or the reverse), and a dynamic batch must not make the spatial extents look
+  // dynamic too. A negative dimension is ONNX's "unknown" marker.
+  const std::int64_t expectedWidth = shape.layout == nv::TensorLayout::NCHW
+                                         ? input.shape[3]
+                                         : input.shape[2];
+  const std::int64_t expectedHeight = shape.layout == nv::TensorLayout::NCHW
+                                          ? input.shape[2]
+                                          : input.shape[1];
+  const bool widthFixed = expectedWidth >= 0;
+  const bool heightFixed = expectedHeight >= 0;
+
+  if (config.has_value()) {
+    const std::int32_t width = toExtent(config->width, "input.width");
+    const std::int32_t height = toExtent(config->height, "input.height");
+    if ((heightFixed && height != expectedHeight) || (widthFixed && width != expectedWidth)) {
+      // An override that disagrees with a fixed axis is a caller bug, and ONNX
+      // Runtime would only say "got 640 expected 512" much later.
+      throw reject("input size " + std::to_string(width) + "x" + std::to_string(height) +
+                   " disagrees with model input '" + input.name + "'");
+    }
+    shape.width = width;
+    shape.height = height;
+  } else {
+    // 640 is the size Ultralytics trains and exports at; only the dynamic axes
+    // fall back to it, so a fixed 512 height stays 512.
+    shape.width = widthFixed ? static_cast<std::int32_t>(expectedWidth) : 640;
+    shape.height = heightFixed ? static_cast<std::int32_t>(expectedHeight) : 640;
+  }
+
   if (shape.width <= 0 || shape.height <= 0) {
     throw reject("model input '" + input.name + "' has no usable spatial extent");
   }
@@ -292,15 +297,21 @@ std::shared_ptr<Promise<void>> DetectorObject::load(std::vector<std::uint8_t> by
   const std::int32_t maxDetections = detectionCap(effective.maxDetections, 300);
   const bool endToEnd = effective.endToEnd.value_or(false);
 
+  std::uint64_t generation = 0;
   {
     std::lock_guard<std::mutex> guard(stateMutex_);
-    state_ = DetectorState::LOADING;
+    generation = ++loadGeneration_;
+    // A reload must not make the current model unavailable: only a first load
+    // (or a load after failure) has nothing to serve and reports LOADING.
+    if (loaded_ == nullptr) {
+      state_ = DetectorState::LOADING;
+    }
   }
 
   return Promise<void>::async([bytes = std::move(bytes), path = std::move(path),
                                sessionOptions = std::move(sessionOptions), effective, inputName,
                                outputName, scoreThreshold, iouThreshold, maxDetections,
-                               endToEnd, this]() {
+                               endToEnd, generation, this]() {
     try {
       std::shared_ptr<core::Session> session;
       if (!bytes.empty()) {
@@ -339,19 +350,24 @@ std::shared_ptr<Promise<void>> DetectorObject::load(std::vector<std::uint8_t> by
       if (declared->dtype != core::DType::Float32) {
         throw reject("model input '" + declared->name + "' is not float32");
       }
-      bool fixed = true;
-      const TensorShape shape = inferShape(*declared, effective.input, fixed);
+      const TensorShape shape = inferShape(*declared, effective.input);
       loaded->preprocess = toPreprocess(effective.input.value_or(DetectorInput{}), shape);
 
       {
         std::lock_guard<std::mutex> guard(stateMutex_);
+        if (generation != loadGeneration_) {
+          throw reject("load superseded by a newer request");
+        }
         loaded_ = std::move(loaded);
         state_ = DetectorState::READY;
       }
     } catch (...) {
       std::lock_guard<std::mutex> guard(stateMutex_);
-      loaded_.reset();
-      state_ = DetectorState::FAILED;
+      if (generation == loadGeneration_) {
+        // A failed reload leaves the model that was already serving in place;
+        // only a failure with nothing loaded reports FAILED.
+        state_ = loaded_ != nullptr ? DetectorState::READY : DetectorState::FAILED;
+      }
       throw;
     }
   });
@@ -400,15 +416,12 @@ std::shared_ptr<Promise<std::vector<Detection>>> DetectorObject::detect(
       static_cast<float>(unitInterval(effective.iouThreshold, loaded->iouThreshold,
                                       "iouThreshold"));
   const std::int32_t maxDetections = detectionCap(effective.maxDetections, loaded->maxDetections);
-  const std::string inputName =
-      effective.inputName.value_or(loaded->inputName);
-  const std::string outputName =
-      effective.outputName.value_or(loaded->outputName);
+  const std::string outputName = effective.outputName.value_or(loaded->outputName);
   const bool endToEnd = effective.endToEnd.value_or(loaded->endToEnd);
 
   return Promise<std::vector<Detection>>::async(
       [loaded, bytes = std::move(bytes), path = std::move(path), scoreThreshold, iouThreshold,
-       maxDetections, inputName, outputName, endToEnd]() {
+       maxDetections, outputName, endToEnd]() {
         const std::vector<std::uint8_t> frame = bytes.empty() ? readFile(path) : bytes;
         nv::ImageBuffer decoded = decodeImage(frame);
         auto image = nv::nativeImage(std::make_shared<const nv::ImageBuffer>(std::move(decoded)));
@@ -434,7 +447,10 @@ std::shared_ptr<Promise<std::vector<Detection>>> DetectorObject::detect(
         nv::TensorBuffer scratch = nv::TensorBuffer::alloc(output.shape, output.dtype);
 
         ni::NativeDetectOptions native;
-        native.run.inputName = inputName;
+        native.run.inputName = loaded->inputName;
+        // DetectOptions no longer carries output selection: the session was
+        // created for the model's declared inputs and outputs, and the decoder
+        // only needs the tensor that holds the boxes.
         native.run.outputNames = {};
         native.outputName = outputName;
         native.detection.scoreThreshold = scoreThreshold;

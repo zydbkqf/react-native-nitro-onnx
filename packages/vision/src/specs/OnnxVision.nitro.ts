@@ -254,10 +254,6 @@ export interface Detection {
 }
 
 export interface DetectOptions {
-  /** Model input name; empty means the model's first input. */
-  inputName?: string;
-  /** Output names to run; empty means every output in metadata order. */
-  outputNames?: string[];
   /** Output carrying the detections; empty means the first output. */
   outputName?: string;
   scoreThreshold?: number;

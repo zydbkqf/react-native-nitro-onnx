@@ -32,7 +32,6 @@
 
 #include <string>
 #include <optional>
-#include <vector>
 
 namespace margelo::nitro::onnx::vision {
 
@@ -41,8 +40,6 @@ namespace margelo::nitro::onnx::vision {
    */
   struct DetectOptions final {
   public:
-    std::optional<std::string> inputName     SWIFT_PRIVATE;
-    std::optional<std::vector<std::string>> outputNames     SWIFT_PRIVATE;
     std::optional<std::string> outputName     SWIFT_PRIVATE;
     std::optional<double> scoreThreshold     SWIFT_PRIVATE;
     std::optional<double> iouThreshold     SWIFT_PRIVATE;
@@ -51,7 +48,7 @@ namespace margelo::nitro::onnx::vision {
 
   public:
     DetectOptions() = default;
-    explicit DetectOptions(std::optional<std::string> inputName, std::optional<std::vector<std::string>> outputNames, std::optional<std::string> outputName, std::optional<double> scoreThreshold, std::optional<double> iouThreshold, std::optional<double> maxDetections, std::optional<bool> endToEnd): inputName(inputName), outputNames(outputNames), outputName(outputName), scoreThreshold(scoreThreshold), iouThreshold(iouThreshold), maxDetections(maxDetections), endToEnd(endToEnd) {}
+    explicit DetectOptions(std::optional<std::string> outputName, std::optional<double> scoreThreshold, std::optional<double> iouThreshold, std::optional<double> maxDetections, std::optional<bool> endToEnd): outputName(outputName), scoreThreshold(scoreThreshold), iouThreshold(iouThreshold), maxDetections(maxDetections), endToEnd(endToEnd) {}
 
   public:
     friend bool operator==(const DetectOptions& lhs, const DetectOptions& rhs) = default;
@@ -67,8 +64,6 @@ namespace margelo::nitro {
     static inline margelo::nitro::onnx::vision::DetectOptions fromJSI(jsi::Runtime& runtime, const jsi::Value& arg) {
       jsi::Object obj = arg.asObject(runtime);
       return margelo::nitro::onnx::vision::DetectOptions(
-        JSIConverter<std::optional<std::string>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "inputName"))),
-        JSIConverter<std::optional<std::vector<std::string>>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "outputNames"))),
         JSIConverter<std::optional<std::string>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "outputName"))),
         JSIConverter<std::optional<double>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "scoreThreshold"))),
         JSIConverter<std::optional<double>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "iouThreshold"))),
@@ -78,8 +73,6 @@ namespace margelo::nitro {
     }
     static inline jsi::Value toJSI(jsi::Runtime& runtime, const margelo::nitro::onnx::vision::DetectOptions& arg) {
       jsi::Object obj(runtime);
-      obj.setProperty(runtime, PropNameIDCache::get(runtime, "inputName"), JSIConverter<std::optional<std::string>>::toJSI(runtime, arg.inputName));
-      obj.setProperty(runtime, PropNameIDCache::get(runtime, "outputNames"), JSIConverter<std::optional<std::vector<std::string>>>::toJSI(runtime, arg.outputNames));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "outputName"), JSIConverter<std::optional<std::string>>::toJSI(runtime, arg.outputName));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "scoreThreshold"), JSIConverter<std::optional<double>>::toJSI(runtime, arg.scoreThreshold));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "iouThreshold"), JSIConverter<std::optional<double>>::toJSI(runtime, arg.iouThreshold));
@@ -95,8 +88,6 @@ namespace margelo::nitro {
       if (!nitro::isPlainObject(runtime, obj)) {
         return false;
       }
-      if (!JSIConverter<std::optional<std::string>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "inputName")))) return false;
-      if (!JSIConverter<std::optional<std::vector<std::string>>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "outputNames")))) return false;
       if (!JSIConverter<std::optional<std::string>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "outputName")))) return false;
       if (!JSIConverter<std::optional<double>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "scoreThreshold")))) return false;
       if (!JSIConverter<std::optional<double>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "iouThreshold")))) return false;
