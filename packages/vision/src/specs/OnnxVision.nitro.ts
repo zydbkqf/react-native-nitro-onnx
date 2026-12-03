@@ -239,16 +239,42 @@ export interface ImageCodec extends HybridObject<VisionPlatforms> {
 // Detector: the public task facade
 // ------------------------------------------------------------------------------
 
-/** Four corners in source pixels, ordered top-left, top-right, bottom-right, bottom-left. */
-export interface Quad {
-  x0: number;
-  y0: number;
-  x1: number;
-  y1: number;
-  x2: number;
-  y2: number;
-  x3: number;
-  y3: number;
+export interface Point {
+  x: number;
+  y: number;
+}
+
+/** A box's reference point: top-left corner or its centre. */
+export type BoxOrigin = "top-left" | "center";
+
+/** Width/height box whose x/y follow the `BoxOrigin` used to create it. */
+export interface Box {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Four corners in source pixels, ordered top-left, top-right, bottom-right,
+ * bottom-left. It is also a box: `toBox()` returns the axis-aligned extent and
+ * `createQuadFromBox()` builds a rectangle from a box.
+ */
+export interface Quad extends HybridObject<VisionPlatforms> {
+  readonly p0: Point;
+  readonly p1: Point;
+  readonly p2: Point;
+  readonly p3: Point;
+  /** Flat accessors kept for callers that already use x0..y3. */
+  readonly x0: number;
+  readonly y0: number;
+  readonly x1: number;
+  readonly y1: number;
+  readonly x2: number;
+  readonly y2: number;
+  readonly x3: number;
+  readonly y3: number;
+  toBox(origin?: BoxOrigin): Box;
 }
 
 export interface Keypoint {
@@ -348,6 +374,19 @@ export interface DetectorInput {
   padValue?: number;
 }
 
+export type DocumentMaskActivation = "auto" | "none" | "sigmoid";
+export type DocumentMaskRegion = "all" | "largest";
+
+/** Decoder options for `document-mask`, mainly for DocTR / DB exports. */
+export interface DocumentMaskConfig {
+  /** Foreground probability threshold. Default 0.5. */
+  threshold?: number;
+  /** Default "auto": sigmoid only when the tensor looks like logits. */
+  activation?: DocumentMaskActivation;
+  /** Default "all": DB text regions are merged into content bounds. */
+  region?: DocumentMaskRegion;
+}
+
 export interface DetectorConfig {
   /** Model family. Required so a YOLO export is never fed to a DB decoder. */
   type: DetectorType;
@@ -366,6 +405,8 @@ export interface DetectorConfig {
   endToEnd?: boolean;
   /** "normalized" (default) for [0,1] document corners and MoveNet joints. */
   coordinates?: CoordinateSpace;
+  /** Only read by `document-mask`. */
+  documentMask?: DocumentMaskConfig;
   /** Second output name for a two-head graph. BlazeFace: classificators. */
   auxOutputName?: string;
 }
@@ -549,6 +590,10 @@ export interface RectifyOptions {
 export interface OnnxVision extends HybridObject<VisionPlatforms> {
   /** A detector that owns its session, plan and label table. */
   createDetector(): Detector;
+  /** Construct a quad from four points, validated and finite. */
+  createQuad(points: Point[]): Quad;
+  /** Build an axis-aligned rectangle; `origin` says whether x/y is top-left or centre. */
+  createQuadFromBox(box: Box, origin?: BoxOrigin): Quad;
   /** Recognition-only OCR that owns its session, plan and charset. */
   createOcr(): Ocr;
   /** YOLOv8-seg mask segmenter. */

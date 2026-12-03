@@ -1,5 +1,7 @@
 #include "OcrObject.hpp"
 
+#include "QuadObject.hpp"
+
 #include <NitroModules/ArrayBuffer.hpp>
 #include <NitroModules/Promise.hpp>
 
@@ -199,11 +201,12 @@ nv::Quad quadOf(const TextRegion& box) {
   if (!box.quad.has_value()) {
     return boxQuad(box);
   }
-  const Quad& q = *box.quad;
-  return {nv::PointF{.x = static_cast<float>(q.x0), .y = static_cast<float>(q.y0)},
-          nv::PointF{.x = static_cast<float>(q.x1), .y = static_cast<float>(q.y1)},
-          nv::PointF{.x = static_cast<float>(q.x2), .y = static_cast<float>(q.y2)},
-          nv::PointF{.x = static_cast<float>(q.x3), .y = static_cast<float>(q.y3)}};
+  const auto quad = std::dynamic_pointer_cast<QuadObject>(*box.quad);
+  if (quad == nullptr) {
+    throw std::invalid_argument("TextRegion.quad was not created by createQuad");
+  }
+  const auto& points = quad->points();
+  return {points[0], points[1], points[2], points[3]};
 }
 
 nv::Quad clippedQuad(nv::Quad quad, std::int32_t width, std::int32_t height) {
@@ -251,10 +254,14 @@ core::Tensor runModel(const ns::NativeSession& session, const std::string& input
   return std::move(outputs.front());
 }
 
-bool validQuad(const Quad& quad) {
-  return std::isfinite(quad.x0) && std::isfinite(quad.y0) && std::isfinite(quad.x1) &&
-         std::isfinite(quad.y1) && std::isfinite(quad.x2) && std::isfinite(quad.y2) &&
-         std::isfinite(quad.x3) && std::isfinite(quad.y3);
+bool validQuad(const std::shared_ptr<HybridQuadSpec>& quad) {
+  if (quad == nullptr) {
+    return false;
+  }
+  return std::isfinite(quad->getX0()) && std::isfinite(quad->getY0()) &&
+         std::isfinite(quad->getX1()) && std::isfinite(quad->getY1()) &&
+         std::isfinite(quad->getX2()) && std::isfinite(quad->getY2()) &&
+         std::isfinite(quad->getX3()) && std::isfinite(quad->getY3());
 }
 
 }  // namespace
@@ -637,10 +644,7 @@ std::vector<TextLine> OcrObject::recognize(
     if (input.quad.has_value()) {
       // The recogniser samples the clipped quad; return the same geometry so a
       // caller cannot see an out-of-bounds corner that was never used.
-      box.quad = Quad{static_cast<double>(quad[0].x), static_cast<double>(quad[0].y),
-                      static_cast<double>(quad[1].x), static_cast<double>(quad[1].y),
-                      static_cast<double>(quad[2].x), static_cast<double>(quad[2].y),
-                      static_cast<double>(quad[3].x), static_cast<double>(quad[3].y)};
+      box.quad = std::make_shared<QuadObject>(quad);
     }
     const auto extent = quadExtent(quad);
     const double boxWidth = extent.first;

@@ -9,6 +9,7 @@
 
 #include "HybridDetectorSpec.hpp"
 
+#include "nitro_onnx/models/document.hpp"
 #include "nitro_onnx/session/native_session.hpp"
 #include "nitro_onnx/vision/native_access.hpp"
 #include "nitro_onnx/vision/preprocess.hpp"
@@ -48,6 +49,7 @@ class DetectorObject final : public HybridDetectorSpec {
     std::string outputName;
     std::string auxOutputName;
     bool normalizedCoordinates = true;
+    nitro_onnx::models::DocumentMaskOptions documentMask;
     float scoreThreshold = 0.25f;
     float iouThreshold = 0.45f;
     std::int32_t maxDetections = 300;

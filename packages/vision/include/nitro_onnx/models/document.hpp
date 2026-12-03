@@ -30,23 +30,49 @@ NITRO_ONNX_MODELS_API std::optional<Detection> detectDocumentQuad(
     const core::TensorView& output, const vision::ImageGeometry& geometry,
     const DocumentQuadOptions& options = {});
 
+enum class DocumentMaskActivation {
+  // Apply sigmoid only when the tensor looks like logits (a negative value or
+  // one above 1.2); a probability map is used as-is.
+  Auto,
+  None,
+  Sigmoid,
+};
+
+enum class DocumentMaskRegion {
+  // Union of every foreground pixel. DB emits text regions, so their union is
+  // the document's content bounds rather than a single text line.
+  All,
+  // Only the largest 8-connected component, for a page-shaped segmentation.
+  Largest,
+};
+
 struct DocumentMaskOptions {
   // Foreground probability threshold on the document mask.
   float threshold = 0.5f;
-  // Components smaller than this many model pixels are ignored.
+  // Foreground pixels below this count are ignored.
   std::int32_t minSize = 64;
+  // DocTR / DB exports logits and needs sigmoid; segmentation heads do not.
+  DocumentMaskActivation activation = DocumentMaskActivation::Auto;
+  // DB text regions should be merged; a page mask can keep the largest blob.
+  DocumentMaskRegion region = DocumentMaskRegion::All;
 };
 
 // Document boundary from a binary/segmentation mask.
 //
-// The largest foreground component supplies four extreme boundary points:
-// top-left (min x+y), bottom-right (max x+y), top-right (max x-y) and
-// bottom-left (min x-y). This handles an axis-aligned or rotated page and,
-// unlike a minimum-area rectangle, keeps a trapezoidal perspective page
-// trapezoidal. Curved or heavily folded pages need a model that regresses the
-// corners directly, because extremes collapse when a fold becomes the boundary.
+// Foreground pixels supply four extreme points: top-left (min x+y), bottom-right
+// (max x+y), top-right (max x-y) and bottom-left (min x-y). This handles an
+// axis-aligned or rotated page and, unlike a minimum-area rectangle, keeps a
+// trapezoidal perspective page trapezoidal. Curved or heavily folded pages need
+// a model that regresses the corners directly, because extremes collapse when a
+// fold becomes the boundary.
 //
-// Accepted mask shapes: [1, 1, H, W] and [1, H, W].
+// DocTR / DB detection heads emit text-region logits, not a page mask. Their
+// union approximates the content bounds of the page; it does not recover the
+// physical paper edge. Accepting `Sigmoid` (or `Auto`) makes those exports work
+// without an external sigmoid node.
+//
+// Accepted mask shapes: [H, W], [1, H, W], [1, 1, H, W] and [1, C, H, W]
+// (channel 0 is read).
 NITRO_ONNX_MODELS_API std::optional<Detection> detectDocumentMask(
     const core::TensorView& output, const vision::ImageGeometry& geometry,
     const DocumentMaskOptions& options = {});

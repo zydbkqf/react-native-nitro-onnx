@@ -61,6 +61,8 @@ Detection toDetection(const Quad& quad, float score) {
   return detection;
 }
 
+float sigmoid(float value) { return 1.0f / (1.0f + std::exp(-value)); }
+
 struct Component {
   std::int32_t count = 0;
   std::vector<vision::PointF> boundary;
@@ -160,6 +162,39 @@ Quad extremeQuad(const std::vector<vision::PointF>& points) {
   return {*topLeft, *topRight, *bottomRight, *bottomLeft};
 }
 
+std::optional<Quad> extremeQuadOfMask(const std::vector<float>& data, std::int32_t width,
+                                      std::int32_t height, float threshold,
+                                      std::int32_t minSize) {
+  std::int32_t count = 0;
+  vision::PointF topLeft{0.0f, 0.0f};
+  vision::PointF bottomRight{0.0f, 0.0f};
+  vision::PointF topRight{0.0f, 0.0f};
+  vision::PointF bottomLeft{0.0f, 0.0f};
+  for (std::int32_t y = 0; y < height; ++y) {
+    for (std::int32_t x = 0; x < width; ++x) {
+      const std::size_t index = static_cast<std::size_t>(y) * width + x;
+      if (data[index] < threshold) {
+        continue;
+      }
+      const vision::PointF point{static_cast<float>(x) + 0.5f,
+                                 static_cast<float>(y) + 0.5f};
+      if (count == 0) {
+        topLeft = bottomRight = topRight = bottomLeft = point;
+      } else {
+        if (point.x + point.y < topLeft.x + topLeft.y) topLeft = point;
+        if (point.x + point.y > bottomRight.x + bottomRight.y) bottomRight = point;
+        if (point.x - point.y > topRight.x - topRight.y) topRight = point;
+        if (point.x - point.y < bottomLeft.x - bottomLeft.y) bottomLeft = point;
+      }
+      ++count;
+    }
+  }
+  if (count < minSize) {
+    return std::nullopt;
+  }
+  return Quad{topLeft, topRight, bottomRight, bottomLeft};
+}
+
 }  // namespace
 
 std::optional<Detection> detectDocumentQuad(const core::TensorView& output,
@@ -211,12 +246,14 @@ std::optional<Detection> detectDocumentMask(const core::TensorView& output,
                                             const DocumentMaskOptions& options) {
   validateView(output, "detectDocumentMask");
   const std::vector<std::int64_t>& shape = output.shape;
-  const bool four = shape.size() == 4 && shape[0] == 1 && shape[1] == 1;
+  const bool four = shape.size() == 4 && shape[0] == 1 && shape[1] >= 1;
   const bool three = shape.size() == 3 && shape[0] == 1;
-  if (!four && !three) {
+  const bool two = shape.size() == 2;
+  if (!four && !three && !two) {
+    // A DB head may expose [1, C, H, W]; channel 0 is the probability map.
     throw Error(Error::Code::UnsupportedOutput,
-                "detectDocumentMask: expected [1, 1, H, W] or [1, H, W], got rank " +
-                    std::to_string(shape.size()));
+                "detectDocumentMask: expected [H, W], [1, H, W], [1, 1, H, W] or [1, C, H, W], got " +
+                    std::to_string(shape.size()) + " dimensions");
   }
   const std::int32_t height = static_cast<std::int32_t>(shape[shape.size() - 2]);
   const std::int32_t width = static_cast<std::int32_t>(shape[shape.size() - 1]);
@@ -231,17 +268,39 @@ std::optional<Detection> detectDocumentMask(const core::TensorView& output,
     throw Error(Error::Code::InvalidArgument, "detectDocumentMask: minSize must be positive");
   }
 
-  const float* data = static_cast<const float*>(output.data);
-  std::vector<Component> parts = components(data, width, height, options.threshold);
-  const auto largest = std::max_element(parts.begin(), parts.end(),
-                                        [](const Component& a, const Component& b) {
-                                          return a.count < b.count;
-                                        });
-  if (largest == parts.end() || largest->count < options.minSize) {
+  const std::size_t total = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
+  const float* source = static_cast<const float*>(output.data);
+  std::vector<float> selected(total);
+  std::copy(source, source + total, selected.begin());
+
+  if (options.activation == DocumentMaskActivation::Sigmoid) {
+    std::transform(selected.begin(), selected.end(), selected.begin(), sigmoid);
+  } else if (options.activation == DocumentMaskActivation::Auto) {
+    // DB exports raw logits, which go negative or above one. A probability map
+    // from a segmentation head never leaves 0..1, so no sigmoid is needed.
+    const auto [low, high] = std::minmax_element(selected.begin(), selected.end());
+    if (*low < 0.0f || *high > 1.2f) {
+      std::transform(selected.begin(), selected.end(), selected.begin(), sigmoid);
+    }
+  }
+
+  std::optional<Quad> modelQuad;
+  if (options.region == DocumentMaskRegion::All) {
+    modelQuad = extremeQuadOfMask(selected, width, height, options.threshold, options.minSize);
+  } else {
+    std::vector<Component> parts = components(selected.data(), width, height, options.threshold);
+    const auto largest = std::max_element(parts.begin(), parts.end(),
+                                          [](const Component& a, const Component& b) {
+                                            return a.count < b.count;
+                                          });
+    if (largest != parts.end() && largest->count >= options.minSize) {
+      modelQuad = extremeQuad(largest->boundary);
+    }
+  }
+  if (!modelQuad.has_value()) {
     return std::nullopt;
   }
-  const Quad modelQuad = extremeQuad(largest->boundary);
-  const Quad sourceQuad = mapQuad(modelQuad, geometry);
+  const Quad sourceQuad = mapQuad(*modelQuad, geometry);
   if (quadArea(sourceQuad) <= 1e-3f) {
     return std::nullopt;
   }

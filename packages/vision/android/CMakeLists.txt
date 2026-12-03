@@ -42,6 +42,7 @@ add_library(
   ${NITRO_ONNX_VISION_ROOT}/cpp/PipelineObject.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/CodecObject.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/DetectorObject.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/QuadObject.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/SegmenterObject.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/OcrObject.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/VisionDecode.cpp

@@ -15,27 +15,37 @@
 
 // Forward declaration of `HybridDetectorSpec` to properly resolve imports.
 namespace margelo::nitro::onnx::vision { class HybridDetectorSpec; }
+// Forward declaration of `HybridQuadSpec` to properly resolve imports.
+namespace margelo::nitro::onnx::vision { class HybridQuadSpec; }
+// Forward declaration of `Point` to properly resolve imports.
+namespace margelo::nitro::onnx::vision { struct Point; }
+// Forward declaration of `Box` to properly resolve imports.
+namespace margelo::nitro::onnx::vision { struct Box; }
+// Forward declaration of `BoxOrigin` to properly resolve imports.
+namespace margelo::nitro::onnx::vision { enum class BoxOrigin; }
 // Forward declaration of `HybridOcrSpec` to properly resolve imports.
 namespace margelo::nitro::onnx::vision { class HybridOcrSpec; }
 // Forward declaration of `HybridSegmenterSpec` to properly resolve imports.
 namespace margelo::nitro::onnx::vision { class HybridSegmenterSpec; }
 // Forward declaration of `HybridImageSpec` to properly resolve imports.
 namespace margelo::nitro::onnx::vision { class HybridImageSpec; }
-// Forward declaration of `Quad` to properly resolve imports.
-namespace margelo::nitro::onnx::vision { struct Quad; }
 // Forward declaration of `RectifyOptions` to properly resolve imports.
 namespace margelo::nitro::onnx::vision { struct RectifyOptions; }
 
 #include <string>
 #include <memory>
 #include "HybridDetectorSpec.hpp"
+#include "HybridQuadSpec.hpp"
+#include "Point.hpp"
+#include <vector>
+#include "Box.hpp"
+#include "BoxOrigin.hpp"
+#include <optional>
 #include "HybridOcrSpec.hpp"
 #include "HybridSegmenterSpec.hpp"
 #include "HybridImageSpec.hpp"
 #include <NitroModules/Promise.hpp>
-#include "Quad.hpp"
 #include "RectifyOptions.hpp"
-#include <optional>
 #include <NitroModules/ArrayBuffer.hpp>
 
 namespace margelo::nitro::onnx::vision {
@@ -70,9 +80,11 @@ namespace margelo::nitro::onnx::vision {
     public:
       // Methods
       virtual std::shared_ptr<HybridDetectorSpec> createDetector() = 0;
+      virtual std::shared_ptr<HybridQuadSpec> createQuad(const std::vector<Point>& points) = 0;
+      virtual std::shared_ptr<HybridQuadSpec> createQuadFromBox(const Box& box, std::optional<BoxOrigin> origin) = 0;
       virtual std::shared_ptr<HybridOcrSpec> createOcr() = 0;
       virtual std::shared_ptr<HybridSegmenterSpec> createSegmenter() = 0;
-      virtual std::shared_ptr<Promise<std::shared_ptr<HybridImageSpec>>> rectifyDocument(const std::shared_ptr<HybridImageSpec>& image, const Quad& quad, const std::optional<RectifyOptions>& options) = 0;
+      virtual std::shared_ptr<Promise<std::shared_ptr<HybridImageSpec>>> rectifyDocument(const std::shared_ptr<HybridImageSpec>& image, const std::shared_ptr<HybridQuadSpec>& quad, const std::optional<RectifyOptions>& options) = 0;
       virtual std::shared_ptr<Promise<std::shared_ptr<HybridImageSpec>>> decodeFromFile(const std::string& path) = 0;
       virtual std::shared_ptr<Promise<std::shared_ptr<HybridImageSpec>>> decodeFromBytes(const std::shared_ptr<ArrayBuffer>& bytes) = 0;
 

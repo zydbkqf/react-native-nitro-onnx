@@ -1,5 +1,7 @@
 #include "DetectorObject.hpp"
 
+#include "QuadObject.hpp"
+
 #include <NitroModules/ArrayBuffer.hpp>
 #include <NitroModules/Promise.hpp>
 
@@ -329,6 +331,26 @@ std::shared_ptr<Promise<void>> DetectorObject::load(std::vector<std::uint8_t> by
       static_cast<float>(unitInterval(effective.iouThreshold, 0.45, "iouThreshold"));
   const std::int32_t maxDetections = detectionCap(effective.maxDetections, 300);
   const bool endToEnd = effective.endToEnd.value_or(false);
+  nitro_onnx::models::DocumentMaskOptions maskOptions;
+  if (effective.documentMask.has_value()) {
+    const DocumentMaskConfig& mask = *effective.documentMask;
+    maskOptions.threshold = static_cast<float>(
+        unitInterval(mask.threshold, 0.5, "documentMask.threshold"));
+    switch (mask.activation.value_or(DocumentMaskActivation::AUTO)) {
+      case DocumentMaskActivation::NONE:
+        maskOptions.activation = nitro_onnx::models::DocumentMaskActivation::None;
+        break;
+      case DocumentMaskActivation::SIGMOID:
+        maskOptions.activation = nitro_onnx::models::DocumentMaskActivation::Sigmoid;
+        break;
+      default:
+        maskOptions.activation = nitro_onnx::models::DocumentMaskActivation::Auto;
+        break;
+    }
+    maskOptions.region = mask.region.value_or(DocumentMaskRegion::ALL) == DocumentMaskRegion::LARGEST
+                             ? nitro_onnx::models::DocumentMaskRegion::Largest
+                             : nitro_onnx::models::DocumentMaskRegion::All;
+  }
 
   const auto state = state_;
   std::uint64_t generation = 0;
@@ -345,7 +367,7 @@ std::shared_ptr<Promise<void>> DetectorObject::load(std::vector<std::uint8_t> by
   return Promise<void>::async([bytes = std::move(bytes), path = std::move(path),
                                sessionOptions = std::move(sessionOptions), effective, inputName,
                                outputName, scoreThreshold, iouThreshold, maxDetections,
-                               type, endToEnd, generation, state]() {
+                               type, endToEnd, maskOptions, generation, state]() {
     try {
       std::shared_ptr<core::Session> session;
       if (!bytes.empty()) {
@@ -385,6 +407,7 @@ std::shared_ptr<Promise<void>> DetectorObject::load(std::vector<std::uint8_t> by
       loaded->inputName = inputName;
       loaded->normalizedCoordinates =
           !effective.coordinates.has_value() || *effective.coordinates == CoordinateSpace::NORMALIZED;
+      loaded->documentMask = maskOptions;
       loaded->scoreThreshold = scoreThreshold;
       loaded->iouThreshold = iouThreshold;
       loaded->maxDetections = maxDetections;
@@ -406,8 +429,11 @@ std::shared_ptr<Promise<void>> DetectorObject::load(std::vector<std::uint8_t> by
       if (declared == nullptr) {
         throw reject("model has no input named '" + inputName + "'");
       }
-      if (declared->dtype != core::DType::Float32) {
-        throw reject("model input '" + declared->name + "' is not float32");
+      if (declared->dtype != core::DType::Float32 && declared->dtype != core::DType::UInt8 &&
+          declared->dtype != core::DType::Int32) {
+        throw reject("model input '" + declared->name +
+                     "' must be float32, uint8 or int32; image tensors are converted after the "
+                     "preprocess pass");
       }
       const TensorShape shape = inferShape(*declared, effective.input, type);
       loaded->preprocess =
@@ -507,6 +533,7 @@ std::vector<Detection> DetectorObject::runDetect(
   native.dbDetection.scoreThreshold = params.scoreThreshold;
   native.dbDetection.maxDetections = params.maxDetections;
   native.documentQuad.normalized = loaded->normalizedCoordinates;
+  native.documentMask = loaded->documentMask;
   native.movenet.normalized = loaded->normalizedCoordinates;
   native.blazeface.scoreThreshold = params.scoreThreshold;
   native.blazeface.iouThreshold = params.iouThreshold;
@@ -548,13 +575,11 @@ std::vector<Detection> DetectorObject::runDetect(
   for (const models::Detection& box : decodedBoxes) {
     const std::size_t index = static_cast<std::size_t>(box.classId);
     const std::string label = index < loaded->labels.size() ? loaded->labels[index] : "";
-    std::optional<Quad> quad;
+    std::optional<std::shared_ptr<HybridQuadSpec>> quad;
     if (box.quad.has_value()) {
       const models::Quad& q = *box.quad;
-      quad = Quad{static_cast<double>(q.p0.x), static_cast<double>(q.p0.y),
-                  static_cast<double>(q.p1.x), static_cast<double>(q.p1.y),
-                  static_cast<double>(q.p2.x), static_cast<double>(q.p2.y),
-                  static_cast<double>(q.p3.x), static_cast<double>(q.p3.y)};
+      quad = std::make_shared<QuadObject>(
+          std::array<nitro_onnx::vision::PointF, 4>{q.p0, q.p1, q.p2, q.p3});
     }
     std::optional<std::vector<Keypoint>> keypoints;
     if (box.keypoints.has_value()) {

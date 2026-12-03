@@ -46,6 +46,7 @@ Pod::Spec.new do |s|
     "cpp/Decoder.cpp",
     "cpp/NativeBridge.cpp",
     "cpp/DetectorObject.cpp",
+    "cpp/QuadObject.cpp",
     "cpp/SegmenterObject.cpp",
     "cpp/OcrObject.cpp",
     "cpp/VisionDecode.cpp",

@@ -28,13 +28,14 @@
 #error NitroModules cannot be found! Are you sure you installed NitroModules properly?
 #endif
 
-// Forward declaration of `Quad` to properly resolve imports.
-namespace margelo::nitro::onnx::vision { struct Quad; }
+// Forward declaration of `HybridQuadSpec` to properly resolve imports.
+namespace margelo::nitro::onnx::vision { class HybridQuadSpec; }
 // Forward declaration of `Keypoint` to properly resolve imports.
 namespace margelo::nitro::onnx::vision { struct Keypoint; }
 
 #include <string>
-#include "Quad.hpp"
+#include <memory>
+#include "HybridQuadSpec.hpp"
 #include <optional>
 #include "Keypoint.hpp"
 #include <vector>
@@ -53,12 +54,12 @@ namespace margelo::nitro::onnx::vision {
     double y0     SWIFT_PRIVATE;
     double x1     SWIFT_PRIVATE;
     double y1     SWIFT_PRIVATE;
-    std::optional<Quad> quad     SWIFT_PRIVATE;
+    std::optional<std::shared_ptr<HybridQuadSpec>> quad     SWIFT_PRIVATE;
     std::optional<std::vector<Keypoint>> keypoints     SWIFT_PRIVATE;
 
   public:
     Detection() = default;
-    explicit Detection(double classId, std::string label, double score, double x0, double y0, double x1, double y1, std::optional<Quad> quad, std::optional<std::vector<Keypoint>> keypoints): classId(classId), label(label), score(score), x0(x0), y0(y0), x1(x1), y1(y1), quad(quad), keypoints(keypoints) {}
+    explicit Detection(double classId, std::string label, double score, double x0, double y0, double x1, double y1, std::optional<std::shared_ptr<HybridQuadSpec>> quad, std::optional<std::vector<Keypoint>> keypoints): classId(classId), label(label), score(score), x0(x0), y0(y0), x1(x1), y1(y1), quad(quad), keypoints(keypoints) {}
 
   public:
     friend bool operator==(const Detection& lhs, const Detection& rhs) = default;
@@ -81,7 +82,7 @@ namespace margelo::nitro {
         JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "y0"))),
         JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "x1"))),
         JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "y1"))),
-        JSIConverter<std::optional<margelo::nitro::onnx::vision::Quad>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "quad"))),
+        JSIConverter<std::optional<std::shared_ptr<margelo::nitro::onnx::vision::HybridQuadSpec>>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "quad"))),
         JSIConverter<std::optional<std::vector<margelo::nitro::onnx::vision::Keypoint>>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "keypoints")))
       );
     }
@@ -94,7 +95,7 @@ namespace margelo::nitro {
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "y0"), JSIConverter<double>::toJSI(runtime, arg.y0));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "x1"), JSIConverter<double>::toJSI(runtime, arg.x1));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "y1"), JSIConverter<double>::toJSI(runtime, arg.y1));
-      obj.setProperty(runtime, PropNameIDCache::get(runtime, "quad"), JSIConverter<std::optional<margelo::nitro::onnx::vision::Quad>>::toJSI(runtime, arg.quad));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "quad"), JSIConverter<std::optional<std::shared_ptr<margelo::nitro::onnx::vision::HybridQuadSpec>>>::toJSI(runtime, arg.quad));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "keypoints"), JSIConverter<std::optional<std::vector<margelo::nitro::onnx::vision::Keypoint>>>::toJSI(runtime, arg.keypoints));
       return obj;
     }
@@ -113,7 +114,7 @@ namespace margelo::nitro {
       if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "y0")))) return false;
       if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "x1")))) return false;
       if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "y1")))) return false;
-      if (!JSIConverter<std::optional<margelo::nitro::onnx::vision::Quad>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "quad")))) return false;
+      if (!JSIConverter<std::optional<std::shared_ptr<margelo::nitro::onnx::vision::HybridQuadSpec>>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "quad")))) return false;
       if (!JSIConverter<std::optional<std::vector<margelo::nitro::onnx::vision::Keypoint>>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "keypoints")))) return false;
       return true;
     }

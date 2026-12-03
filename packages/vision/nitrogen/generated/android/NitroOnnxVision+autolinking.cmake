@@ -39,6 +39,7 @@ target_sources(
   ../nitrogen/generated/shared/c++/HybridImageSpec.cpp
   ../nitrogen/generated/shared/c++/HybridImagePipelineSpec.cpp
   ../nitrogen/generated/shared/c++/HybridImageCodecSpec.cpp
+  ../nitrogen/generated/shared/c++/HybridQuadSpec.cpp
   ../nitrogen/generated/shared/c++/HybridDetectorSpec.cpp
   ../nitrogen/generated/shared/c++/HybridOcrSpec.cpp
   ../nitrogen/generated/shared/c++/HybridSegmenterSpec.cpp

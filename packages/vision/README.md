@@ -102,6 +102,24 @@ for (const d of detections) {
 }
 ```
 
+A `quad` that comes back from a detector or OCR is a native `Quad`, not a
+plain object. Build one with either factory and convert it to a box in the
+origin you need:
+
+```ts
+const quad = vision.createQuad([{ x: 10, y: 20 }, { x: 110, y: 20 },
+                                { x: 110, y: 70 }, { x: 10, y: 70 }]);
+quad.toBox();          // { x: 10, y: 20, width: 100, height: 50 }
+quad.toBox("center");  // { x: 60, y: 45, width: 100, height: 50 }
+
+vision.createQuadFromBox({ x: 10, y: 20, width: 100, height: 50 });
+vision.createQuadFromBox({ x: 60, y: 45, width: 100, height: 50 }, "center");
+```
+
+`createQuad` requires exactly four finite points with non-zero area; corners
+are stored in the caller's order. `toBox` takes the axis-aligned bounds, so a
+perspective quad still produces the correct enclosing box.
+
 `createDetector()` and `createOcr()` are the factories; each object owns its
 ORT session, preprocessing plan and labels/charset. `decodeFromFile` /
 `decodeFromBytes` return an `Image` handle whose pixels stay native, so a
@@ -145,12 +163,36 @@ upside-down text); synthetic rectangles remain the unit-level regression only.
 `[4,2]`, `[1,4,2]` or `[1,1,4,2]`). Corners are normalized to the model input
 by default and stretched back to the source frame; `coordinates: "pixels"` switches
 the output contract to input pixels. `document-mask` thresholds a foreground
-probability map (`[1,1,H,W]` or `[1,H,W]`), takes the largest 8-connected
-component and extracts the four boundary extremes (`min(x+y)`, `max(x+y)`,
-`max(x-y)`, `min(x-y)`). Both return one detection and keep a perspective `quad`;
-they do not reduce the page to an axis-aligned rectangle. Document types default
-to 512×512 and stretch (not letterbox or centre-crop) so normalized corners stay
-source-relative.
+map (`[H,W]`, `[1,H,W]`, `[1,1,H,W]` or `[1,C,H,W]`, channel 0) and extracts
+four extremes (`min(x+y)`, `max(x+y)`, `max(x-y)`, `min(x-y)`). Both return one
+detection and keep a perspective `quad`; they do not reduce the page to an axis-
+aligned rectangle. Document types default to 512×512 and stretch (not letterbox
+or centre-crop) so normalized corners stay source-relative; pass
+`input.resizeMode` when a model was trained on padded frames.
+
+DocTR / DB detection exports emit raw logits, not probabilities. The decoder
+defaults to `documentMask: { activation: "auto", region: "all" }`: sigmoid is
+applied when values leave 0..1, and all foreground regions are merged. That
+makes a real DB export work without an external Sigmoid node, but DB detects
+text regions, so the resulting quad is the page's **content bounds**, not the
+physical paper edge. Use `region: "largest"` for a page-shaped mask and
+`activation: "none"` for a model that already ends in sigmoid.
+
+```ts
+await detector.loadFromFile(dbPath, {
+  type: "document-mask",
+  input: {
+    width: 1024,
+    height: 1024,
+    resizeMode: "stretch",
+    normalize: {
+      meanNormalized: [0.798, 0.785, 0.772],
+      stdNormalized: [0.264, 0.2749, 0.287],
+    },
+  },
+  documentMask: { threshold: 0.5, activation: "auto", region: "all" },
+});
+```
 
 ```ts
 const doc = await vision.rectifyDocument(image, detection.quad!, {
@@ -168,9 +210,11 @@ bilinear kernel as the OCR quad crop.
 `regressors [1,896,16]` and `classificators [1,896,1]`, returning six
 landmarks (eyes, nose, mouth, ears). `movenet` decodes `[1,1,17,3]` or
 `[1,17,3]` as `(y,x,score)`, returns at most one person and names the 17 COCO
-joints; its default input is 192×192, centre-cropped (`fill`), with raw 0–255 pixels. Both
-models must expose a Float32 image input; an INT32 MoveNet export needs a Cast
-adapter before loading (the test fixture uses one).
+joints; its default input is 192×192, centre-cropped (`fill`), with raw 0–255 pixels.
+`detectImage` accepts models whose image input is Float32, Uint8 or Int32: the
+fused preprocess still writes Float32, then the tensor is rounded and clamped
+(0–255 for Uint8, int32 range for Int32) before `session.run`. The original INT32
+MoveNet export therefore loads directly; no Cast wrapper is needed.
 
 `Segmenter` is the instance-segmentation counterpart to `Detector`. It decodes a
 YOLOv8/v11-seg prediction head (`[1,4+C+32,N]` or its transpose) plus a
@@ -191,11 +235,12 @@ for (const s of instances) {
 }
 ```
 
-Real-model coverage: BlazeFace (MediaPipe short-range), MoveNet Lightning,
-YOLOv8n-seg and YOLO11n-seg were exercised end to end on Android and iOS. The document paths are
-pinned by synthetic ONNX contracts plus a perspective page fixture; no public
-direct-corner document model has been validated yet, and a DB/StraightText
-adapter would need to emit that contract rather than reuse `paddle-db`.
+Real-model coverage: BlazeFace (MediaPipe short-range), the original INT32
+MoveNet Lightning export, YOLOv8n-seg and DocTR / DB (`db_mobilenet_v3_large`,
+1024×1024, raw logits) were exercised end to end on Android and iOS. YOLO11n-seg
+was not validated: the downloaded export was a truncated protobuf. The
+document-quad path still relies on a synthetic contract; `document-mask` has
+both synthetic coverage and the real DocTR / DB model above.
 
 `Ocr` is recognition-only: it consumes caller-supplied boxes and never guesses
 whether a model has a text-detection head. A `TextRegion` may carry a `quad`;

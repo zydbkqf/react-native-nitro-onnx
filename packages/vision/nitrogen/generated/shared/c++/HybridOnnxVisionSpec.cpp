@@ -16,6 +16,8 @@ namespace margelo::nitro::onnx::vision {
     registerHybrids(this, [](Prototype& prototype) {
       prototype.registerHybridGetter("version", &HybridOnnxVisionSpec::getVersion);
       prototype.registerHybridMethod("createDetector", &HybridOnnxVisionSpec::createDetector);
+      prototype.registerHybridMethod("createQuad", &HybridOnnxVisionSpec::createQuad);
+      prototype.registerHybridMethod("createQuadFromBox", &HybridOnnxVisionSpec::createQuadFromBox);
       prototype.registerHybridMethod("createOcr", &HybridOnnxVisionSpec::createOcr);
       prototype.registerHybridMethod("createSegmenter", &HybridOnnxVisionSpec::createSegmenter);
       prototype.registerHybridMethod("rectifyDocument", &HybridOnnxVisionSpec::rectifyDocument);

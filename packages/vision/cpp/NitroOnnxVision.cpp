@@ -14,6 +14,7 @@
 
 #include "DetectorObject.hpp"
 #include "OcrObject.hpp"
+#include "QuadObject.hpp"
 #include "SegmenterObject.hpp"
 #include "VisionDecode.hpp"
 #include "VisionIo.hpp"
@@ -42,13 +43,57 @@ std::shared_ptr<HybridOcrSpec> NitroOnnxVision::createOcr() {
   return std::shared_ptr<HybridOcrSpec>(ocr);
 }
 
+std::shared_ptr<HybridQuadSpec> NitroOnnxVision::createQuad(const std::vector<Point>& points) {
+  if (points.size() != 4) {
+    throw std::invalid_argument("createQuad: exactly four points are required");
+  }
+  std::array<nv::PointF, 4> quad{};
+  for (std::size_t i = 0; i < points.size(); ++i) {
+    if (!std::isfinite(points[i].x) || !std::isfinite(points[i].y)) {
+      throw std::invalid_argument("createQuad: point carries a non-finite coordinate");
+    }
+    quad[i] = {static_cast<float>(points[i].x), static_cast<float>(points[i].y)};
+  }
+  double twiceArea = 0.0;
+  for (std::size_t i = 0; i < 4; ++i) {
+    const auto& a = quad[i];
+    const auto& b = quad[(i + 1) % 4];
+    twiceArea += static_cast<double>(a.x) * b.y - static_cast<double>(b.x) * a.y;
+  }
+  if (std::abs(twiceArea) < 1e-4) {
+    throw std::invalid_argument("createQuad: the four points enclose no area");
+  }
+  return std::make_shared<QuadObject>(quad);
+}
+
+std::shared_ptr<HybridQuadSpec> NitroOnnxVision::createQuadFromBox(
+    const Box& box, std::optional<BoxOrigin> origin) {
+  if (!std::isfinite(box.x) || !std::isfinite(box.y) || !std::isfinite(box.width) ||
+      !std::isfinite(box.height) || box.width <= 0.0 || box.height <= 0.0) {
+    throw std::invalid_argument("createQuadFromBox: x/y and a positive width/height are required");
+  }
+  const bool centred = origin.value_or(BoxOrigin::TOP_LEFT) == BoxOrigin::CENTER;
+  const double left = centred ? box.x - box.width * 0.5 : box.x;
+  const double top = centred ? box.y - box.height * 0.5 : box.y;
+  const double right = left + box.width;
+  const double bottom = top + box.height;
+  std::array<nv::PointF, 4> quad = {
+      nv::PointF{static_cast<float>(left), static_cast<float>(top)},
+      nv::PointF{static_cast<float>(right), static_cast<float>(top)},
+      nv::PointF{static_cast<float>(right), static_cast<float>(bottom)},
+      nv::PointF{static_cast<float>(left), static_cast<float>(bottom)},
+  };
+  return std::make_shared<QuadObject>(quad);
+}
+
 std::shared_ptr<HybridSegmenterSpec> NitroOnnxVision::createSegmenter() {
   auto segmenter = std::make_shared<SegmenterObject>();
   return std::shared_ptr<HybridSegmenterSpec>(segmenter);
 }
 
 std::shared_ptr<Promise<std::shared_ptr<HybridImageSpec>>> NitroOnnxVision::rectifyDocument(
-    const std::shared_ptr<HybridImageSpec>& image, const Quad& quad,
+    const std::shared_ptr<HybridImageSpec>& image,
+    const std::shared_ptr<HybridQuadSpec>& quad,
     const std::optional<RectifyOptions>& options) {
   if (image == nullptr) {
     return Promise<std::shared_ptr<HybridImageSpec>>::rejected(
@@ -59,15 +104,19 @@ std::shared_ptr<Promise<std::shared_ptr<HybridImageSpec>>> NitroOnnxVision::rect
     return Promise<std::shared_ptr<HybridImageSpec>>::rejected(std::make_exception_ptr(
         std::invalid_argument("rectifyDocument: image was not created by this module")));
   }
+  const auto quadObject = std::dynamic_pointer_cast<QuadObject>(quad);
+  if (quadObject == nullptr) {
+    return Promise<std::shared_ptr<HybridImageSpec>>::rejected(std::make_exception_ptr(
+        std::invalid_argument("rectifyDocument: quad was not created by this module")));
+  }
   nitro_onnx::vision::Quad nativeQuad{};
-  double values[8] = {quad.x0, quad.y0, quad.x1, quad.y1,
-                      quad.x2, quad.y2, quad.x3, quad.y3};
+  const auto& points = quadObject->points();
   for (int i = 0; i < 4; ++i) {
-    if (!std::isfinite(values[i * 2]) || !std::isfinite(values[i * 2 + 1])) {
+    if (!std::isfinite(points[i].x) || !std::isfinite(points[i].y)) {
       return Promise<std::shared_ptr<HybridImageSpec>>::rejected(std::make_exception_ptr(
           std::invalid_argument("rectifyDocument: quad carries a non-finite corner")));
     }
-    nativeQuad[i] = {static_cast<float>(values[i * 2]), static_cast<float>(values[i * 2 + 1])};
+    nativeQuad[i] = points[i];
   }
 
   const auto extent = [](const std::optional<double>& value, double fallback,

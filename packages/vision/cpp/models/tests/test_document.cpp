@@ -69,6 +69,23 @@ int main() {
         "document mask extrema span the rectangle");
   check(maskResult->box.x1 - maskResult->box.x0 >= 5.0f, "document mask box covers the component");
 
+  // DocTR / DB exports raw logits, and a multi-channel head must read channel 0.
+  TensorBuffer logits = TensorBuffer::alloc({1, 2, 10, 10}, DType::Float32);
+  float* raw = static_cast<float*>(logits.mutableData());
+  for (int i = 0; i < 200; ++i) {
+    raw[i] = -8.0f;
+  }
+  for (int y = 2; y < 8; ++y) {
+    for (int x = 3; x < 9; ++x) {
+      raw[y * 10 + x] = 8.0f;
+    }
+  }
+  const auto logitsResult = detectDocumentMask(
+      viewOf(logits), geometry(10, 10), DocumentMaskOptions{0.5f, 1});
+  check(logitsResult.has_value(), "sigmoid logits produce a quad");
+  check(logitsResult->quad->p0.x < 4.0f && logitsResult->quad->p1.x > 8.0f,
+        "logits quad spans the foreground rectangle");
+
   TensorBuffer empty = TensorBuffer::alloc({1, 1, 10, 10}, DType::Float32);
   const auto emptyResult =
       detectDocumentMask(viewOf(empty), geometry(10, 10), DocumentMaskOptions{0.5f, 1});
