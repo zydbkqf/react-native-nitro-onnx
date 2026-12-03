@@ -127,6 +127,12 @@ input and Paddle's ImageNet mean/std; a fixed export uses its declared extents.
 This is deliberately not auto-detected: a DB map `[1,1,H,W]` and a YOLO tensor
 `[1,N,4+C]` can look alike at low N, and wrong decoding fails far from the cause.
 
+YOLO decoding accepts `[1,4+C,N]` and `[1,N,4+C]` tensors without objectness
+(YOLOv8/v11) and `[1,N,6]` end-to-end rows when `endToEnd: true` is set
+(YOLOv10). YOLOv5/v7 raw outputs put objectness at channel 4 and are not decoded;
+their scores would be read as class probabilities. Pass `endToEnd` explicitly
+rather than guessing from the tensor shape.
+
 The DB post-processing is a dependency-free approximation, not a line-for-line
 port of PaddleOCR's `DBPostProcess`: it thresholds connected components, takes a
 convex hull and minimum-area rectangle, unclips that rectangle, and uses the
@@ -144,7 +150,10 @@ class wins; the chosen rotation is returned on `TextLine.rotation`.
 
 The PaddleOCR rec input defaults to RGB, 48-pixel height, x/255 and mean/std
 0.5; `charset` excludes the CTC blank and `blankIndex` defaults to 0. PP-OCRv5's
-dictionary needs the ASCII space appended before the blank class. A dynamic-width
+dictionary needs the ASCII space appended before the blank class. PP-OCRv4 and
+RapidOCR's mobile pack use the same path with a smaller dictionary: PP-OCRv4's
+`ppocr_keys_v1` has 6623 entries, so its charset is 6624 after the appended
+space. A dynamic-width
 model gets a width derived from each crop's aspect ratio, rounded up with
 PaddleOCR's 320-pixel minimum and capped at 4096 pixels by default
 (`input.maxWidth`, minimum 320, raises the cap). This cap only applies to dynamic

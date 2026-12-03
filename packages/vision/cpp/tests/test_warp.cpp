@@ -80,7 +80,7 @@ int main() {
                     PointF{6.0f, 8.0f}};
   auto perspective = warpQuadToTensor(view, trapezoid, options);
   check(near(at(perspective, 0, 1, 3, 1), 0.0f, 0.02f), "perspective quad samples the right half");
-  check(near(at(perspective, 0, 1, 3, 1), 0.0f, 0.02f), "perspective quad samples the right half");
+  check(near(at(perspective, 0, 2, 3, 1), 0.0f, 0.02f), "perspective bottom row stays left");
   check(near(at(perspective, 2, 1, 3, 1), 1.0f, 0.02f), "perspective blue channel");
 
   // A quad extending past the image edge is clamped, not rejected or read out
