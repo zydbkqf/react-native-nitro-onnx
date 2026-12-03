@@ -2,7 +2,9 @@
 
 #include <NitroModules/ArrayBuffer.hpp>
 
+#include <cmath>
 #include <cstring>
+#include <limits>
 #include <utility>
 
 #include "SessionObject.hpp"
@@ -38,11 +40,14 @@ Optimization toCoreOptimization(OptimizationLevel level) {
 }
 
 int toThreadCount(double value, const char* name) {
-  const int count = static_cast<int>(value);
-  if (count < 0) {
-    throw std::invalid_argument(std::string(name) + " must not be negative");
+  // A JS number is an IEEE double, so it can be NaN, infinite, fractional or
+  // outside int's range; none of those may reach static_cast<int>.
+  if (!std::isfinite(value) || value < 0.0 ||
+      value > static_cast<double>(std::numeric_limits<int>::max()) ||
+      value != std::trunc(value)) {
+    throw std::invalid_argument(std::string(name) + " must be a non-negative integer");
   }
-  return count;
+  return static_cast<int>(value);
 }
 
 SessionOptions toCoreOptions(const std::optional<SessionConfig>& config) {
