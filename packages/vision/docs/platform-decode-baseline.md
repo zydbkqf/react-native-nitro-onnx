@@ -65,11 +65,13 @@ Android uses AndroidX `ExifInterface`; the platform API only handles JPEG/RAW
 and would silently drop PNG eXIf. `Bitmap.createBitmap` is not used: its Canvas
 rejects the non-premultiplied bitmaps required for straight alpha.
 
-Both platform decoders currently ignore `DecodeOptions::targetFormat` and
-`Orientation::Ignore`: `decodePlatform()` always returns straight RGBA8888 with
-EXIF applied. This is a documented boundary of the platform entry point, not a
-property of the decoding baseline; `decode()` honours both options. Detector
-uses the platform path and preprocessing accepts RGBA.
+Both platform decoders honour `DecodeOptions::targetFormat` and
+`Orientation::Ignore`. ImageIO/BitmapFactory produce straight RGBA8888, then the
+native layer converts once to the requested single-plane 8-bit format;
+`Ignore` skips EXIF, so Android probes the stored extent and iOS takes the
+source image without `WithTransform`. `scaleDenomHint` is rejected when not 1:
+JPEG-only sampling has no platform equivalent. Detector asks for RGBA and
+preprocessing accepts either layout.
 
 ## Scope
 

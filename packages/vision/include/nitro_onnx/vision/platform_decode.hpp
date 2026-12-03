@@ -15,11 +15,12 @@ namespace nitro_onnx::vision {
 // API 30 reports false instead of failing to link.
 NITRO_ONNX_VISION_API bool platformDecodeAvailable() noexcept;
 
-// Decodes one still image through the platform codec. The result is always
-// straight RGBA8888 and EXIF orientation is always applied: this path currently
-// ignores DecodeOptions::targetFormat and Orientation::Ignore. decode() is the
-// contract-complete entry point; the narrower platform path exists because
-// ImageIO/BitmapFactory expose no equivalent format or transform control.
+// Decodes one still image through the platform codec. Both platform codecs
+// produce straight RGBA8888 internally; targetFormat is then reached in one
+// native pass, and Orientation::Ignore skips the EXIF transform instead of
+// returning the rotated extent. scaleDenomHint is JPEG-specific and has no
+// platform equivalent, so a value other than 1 is rejected rather than
+// silently ignored.
 // Throws Error::UnsupportedOperation when the platform cannot decode this
 // container.
 NITRO_ONNX_VISION_API ImageBuffer decodePlatform(const std::uint8_t* bytes, std::size_t size,

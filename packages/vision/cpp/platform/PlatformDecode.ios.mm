@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <string>
 
+#include "internal/format_convert.hpp"
 #include "nitro_onnx/vision/error.hpp"
 
 namespace nitro_onnx::vision {
@@ -20,6 +21,15 @@ ImageBuffer decodePlatform(const std::uint8_t* bytes, std::size_t size,
   @autoreleasepool {
     if (bytes == nullptr || size == 0) {
       throw Error(Error::Code::InvalidArgument, "decode: empty input");
+    }
+    if (options.scaleDenomHint != 1) {
+      throw Error(Error::Code::UnsupportedOperation,
+                  "platform decode: scaleDenomHint is not supported");
+    }
+    const PixelFormatInfo targetInfo = describe(options.targetFormat);
+    if (targetInfo.planeCount != 1 || targetInfo.planes[0].bytesPerComponent != 1) {
+      throw Error(Error::Code::UnsupportedFormat,
+                  "platform decode: targetFormat must be a single-plane 8-bit format");
     }
 
     NSData* data = [NSData dataWithBytes:bytes length:size];
@@ -33,6 +43,7 @@ ImageBuffer decodePlatform(const std::uint8_t* bytes, std::size_t size,
     CFDictionaryRef properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nullptr);
     std::int32_t declaredWidth = 0;
     std::int32_t declaredHeight = 0;
+    std::int32_t exifOrientation = 1;
     if (properties != nullptr) {
       CFNumberRef width = static_cast<CFNumberRef>(
           CFDictionaryGetValue(properties, kCGImagePropertyPixelWidth));
@@ -44,34 +55,53 @@ ImageBuffer decodePlatform(const std::uint8_t* bytes, std::size_t size,
       if (height != nullptr) {
         CFNumberGetValue(height, kCFNumberIntType, &declaredHeight);
       }
+      CFNumberRef orientation = static_cast<CFNumberRef>(
+          CFDictionaryGetValue(properties, kCGImagePropertyOrientation));
+      if (orientation != nullptr) {
+        CFNumberGetValue(orientation, kCFNumberIntType, &exifOrientation);
+      }
       CFRelease(properties);
     }
     if (declaredWidth <= 0 || declaredHeight <= 0) {
       CFRelease(source);
       throw Error(Error::Code::DecodeFailed, "platform decode: image has no extent");
     }
-    if (declaredWidth > options.maxWidth || declaredHeight > options.maxHeight) {
+    // Limits apply to the extent the caller asked for: orientation 5-8 swaps
+    // axes, so rejecting a 4000x3000 image under maxWidth 3500 would be wrong
+    // when the rotated result is 3000x4000.
+    const bool swapsAxes = exifOrientation >= 5 && exifOrientation <= 8;
+    const std::int32_t outputWidth =
+        options.orientation == Orientation::Apply && swapsAxes ? declaredHeight : declaredWidth;
+    const std::int32_t outputHeight =
+        options.orientation == Orientation::Apply && swapsAxes ? declaredWidth : declaredHeight;
+    if (outputWidth > options.maxWidth || outputHeight > options.maxHeight) {
       CFRelease(source);
       throw Error(Error::Code::DecodeFailed,
                   "platform decode: image exceeds maxWidth/maxHeight");
     }
     const std::size_t decodedBytes =
-        static_cast<std::size_t>(declaredWidth) * static_cast<std::size_t>(declaredHeight) * 4;
+        static_cast<std::size_t>(outputWidth) * static_cast<std::size_t>(outputHeight) * 4;
     if (decodedBytes > options.maxDecodedBytes) {
       CFRelease(source);
       throw Error(Error::Code::DecodeFailed,
                   "platform decode: image exceeds maxDecodedBytes");
     }
 
-    // Creating a thumbnail with WithTransform is the cheapest way to get EXIF
-    // orientation applied without a second full-size pass.
-    const int maxPixelSize = std::max(declaredWidth, declaredHeight);
-    CFDictionaryRef thumbnailOptions = (__bridge CFDictionaryRef)@{
-      (NSString*)kCGImageSourceCreateThumbnailFromImageAlways : @YES,
-      (NSString*)kCGImageSourceCreateThumbnailWithTransform : @YES,
-      (NSString*)kCGImageSourceThumbnailMaxPixelSize : @(maxPixelSize),
-    };
-    CGImageRef image = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbnailOptions);
+    // Apply uses a thumbnail with WithTransform so EXIF orientation is folded
+    // into the draw. Ignore takes the source image directly: the caller asked
+    // for the stored layout, and the rotated extent must not be substituted.
+    CGImageRef image = nullptr;
+    if (options.orientation == Orientation::Apply) {
+      const int maxPixelSize = std::max(declaredWidth, declaredHeight);
+      CFDictionaryRef thumbnailOptions = (__bridge CFDictionaryRef)@{
+        (NSString*)kCGImageSourceCreateThumbnailFromImageAlways : @YES,
+        (NSString*)kCGImageSourceCreateThumbnailWithTransform : @YES,
+        (NSString*)kCGImageSourceThumbnailMaxPixelSize : @(maxPixelSize),
+      };
+      image = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbnailOptions);
+    } else {
+      image = CGImageSourceCreateImageAtIndex(source, 0, nullptr);
+    }
     CFRelease(source);
     if (image == nullptr) {
       throw Error(Error::Code::DecodeFailed, "platform decode: CGImage creation failed");
@@ -133,9 +163,9 @@ ImageBuffer decodePlatform(const std::uint8_t* bytes, std::size_t size,
       }
     }
 
-    // Target format is deliberately ignored: ImageIO only draws into 32-bit
-    // contexts here, and preprocessing accepts RGBA8888.
-    return buffer;
+    // ImageIO only draws into a 32-bit premultiplied context, so every image
+    // arrives as RGBA and targetFormat is a single native conversion pass.
+    return internal::convertFromRgba(std::move(buffer), options.targetFormat);
   }
 }
 

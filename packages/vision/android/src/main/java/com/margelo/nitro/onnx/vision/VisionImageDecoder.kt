@@ -18,7 +18,13 @@ import java.nio.ByteBuffer
  */
 object VisionImageDecoder {
   @JvmStatic
-  fun probe(bytes: ByteArray, maxWidth: Int, maxHeight: Int, maxDecodedBytes: Long): IntArray {
+  fun probe(
+    bytes: ByteArray,
+    maxWidth: Int,
+    maxHeight: Int,
+    maxDecodedBytes: Long,
+    applyOrientation: Boolean,
+  ): IntArray {
     // Bounds-only pass: a header claiming a huge extent must be rejected before
     // BitmapFactory allocates the pixels.
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -35,7 +41,11 @@ object VisionImageDecoder {
       throw IllegalArgumentException("platform decode: image exceeds maxDecodedBytes")
     }
 
-    val orientation = readOrientation(bytes)
+    val orientation = if (applyOrientation) {
+      readOrientation(bytes)
+    } else {
+      ExifInterface.ORIENTATION_NORMAL
+    }
     val outputWidth = if (swapsAxes(orientation)) height else width
     val outputHeight = if (swapsAxes(orientation)) width else height
     if (outputWidth > maxWidth || outputHeight > maxHeight ||

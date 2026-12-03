@@ -1,3 +1,4 @@
+#include "internal/format_convert.hpp"
 #include "nitro_onnx/vision/vision.hpp"
 
 #include <cmath>
@@ -35,6 +36,40 @@ bool throwsCode(Fn&& fn, Error::Code code) {
 }
 
 bool near(float a, float b, float tolerance) { return std::fabs(a - b) <= tolerance; }
+
+void testFormatConversion() {
+  const std::uint8_t pixels[3][4] = {{10, 20, 30, 40}, {100, 150, 200, 250}, {5, 6, 7, 0}};
+  auto makeRgba = [&pixels]() {
+    ImageBuffer rgba = ImageBuffer::alloc(3, 1, PixelFormat::RGBA8888);
+    MutableImageView view = rgba.mutableView();
+    for (int x = 0; x < 3; ++x) {
+      for (int channel = 0; channel < 4; ++channel) {
+        view.planes[0].data[static_cast<std::size_t>(x) * 4 + channel] = pixels[x][channel];
+      }
+    }
+    return rgba;
+  };
+
+  ImageBuffer same = internal::convertFromRgba(makeRgba(), PixelFormat::RGBA8888);
+  check(same.format() == PixelFormat::RGBA8888, "RGBA target returns without conversion");
+
+  ImageBuffer bgra = internal::convertFromRgba(makeRgba(), PixelFormat::BGRA8888);
+  ImageView bgraView = bgra.view();
+  check(bgraView.planes[0].data[0] == 30 && bgraView.planes[0].data[1] == 20 &&
+            bgraView.planes[0].data[2] == 10 && bgraView.planes[0].data[3] == 40,
+        "BGRA swaps red and blue");
+
+  ImageBuffer rgb = internal::convertFromRgba(makeRgba(), PixelFormat::RGB888);
+  ImageView rgbView = rgb.view();
+  check(rgbView.planes[0].data[3] == 100 && rgbView.planes[0].data[4] == 150 &&
+            rgbView.planes[0].data[5] == 200,
+        "RGB drops alpha and keeps channel order");
+
+  ImageBuffer gray = internal::convertFromRgba(makeRgba(), PixelFormat::Gray8);
+  ImageView grayView = gray.view();
+  check(grayView.planes[0].data[1] == ((76 * 100 + 150 * 150 + 30 * 200) >> 8),
+        "Gray uses BT.601 weights");
+}
 
 std::size_t alignUpRef(std::size_t value, std::size_t alignment) {
   return (value + alignment - 1) / alignment * alignment;
@@ -347,6 +382,7 @@ int main() {
   testPixelFormatDescription();
   testPlaneExtent();
   testViewValidation();
+  testFormatConversion();
   testAlloc();
   testAdopt();
   testGeometry();

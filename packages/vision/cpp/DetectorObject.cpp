@@ -229,7 +229,10 @@ nv::PreprocessOptions toPreprocess(const DetectorInput& input, const TensorShape
 // (the host tests, for instance).
 nv::ImageBuffer decodeImage(const std::vector<std::uint8_t>& bytes) {
   nv::DecodeOptions options;
-  options.targetFormat = nv::PixelFormat::RGB888;
+  // The platform path always decodes to RGBA; asking for RGB888 there would
+  // allocate an RGBA buffer and then convert it, for no downstream benefit.
+  // Preprocessing accepts either layout.
+  options.targetFormat = nv::PixelFormat::RGBA8888;
   options.orientation = nv::Orientation::Apply;
   if (nv::platformDecodeAvailable()) {
     try {

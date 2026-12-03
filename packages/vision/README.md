@@ -32,12 +32,13 @@ half of core, published as its own pod / SwiftPM product — and must not includ
 leaks into its link or include interface. Errors are `vision::Error`, not
 `core::Error`.
 
-**The platform decoder is narrower than `decode()`.** `decodePlatform()`
-always returns straight RGBA8888 and always applies EXIF orientation; it does
-not honour `DecodeOptions::targetFormat` or `Orientation::Ignore`. The vendored
-`decode()` honours both. The Detector uses the platform path and accepts RGBA
-because preprocessing handles either format; aligning the native option surface
-is a separate API cleanup, not a decoding-correctness fix.
+**The platform decoder honours the decode contract.** `decodePlatform()`
+returns straight RGBA8888 from ImageIO/BitmapFactory, then converts once to the
+requested single-plane 8-bit `targetFormat`; `Orientation::Ignore` returns the
+stored layout instead of the rotated extent. `scaleDenomHint` has no platform
+equivalent, so values other than 1 are rejected instead of silently ignored.
+The Detector asks for RGBA to skip the conversion pass; preprocessing accepts
+either layout.
 
 **Views borrow, buffers own.** `ImageView` never owns memory. Nothing returns a
 view into a temporary. `TensorBuffer` handed to `core::Tensor::fromData` must

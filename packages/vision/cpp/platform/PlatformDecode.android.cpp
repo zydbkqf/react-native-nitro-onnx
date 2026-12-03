@@ -12,6 +12,7 @@
 #include <memory>
 #include <string>
 
+#include "internal/format_convert.hpp"
 #include "nitro_onnx/vision/error.hpp"
 
 namespace nitro_onnx::vision {
@@ -125,7 +126,7 @@ extern "C" void nitroVisionCacheAndroidDecoder(JNIEnv* env) {
   if (gDecoderClass == nullptr) {
     return;
   }
-  gProbe = env->GetStaticMethodID(gDecoderClass, "probe", "([BIIJ)[I");
+  gProbe = env->GetStaticMethodID(gDecoderClass, "probe", "([BIIJZ)[I");
   gDecodeInto = env->GetStaticMethodID(
       gDecoderClass, "decodeInto",
       "([BLjava/nio/ByteBuffer;IIIIJ)Ljava/nio/ByteBuffer;");
@@ -153,6 +154,15 @@ ImageBuffer decodePlatform(const std::uint8_t* bytes, std::size_t size,
   if (size > static_cast<std::size_t>(0x7FFFFFFF)) {
     throw Error(Error::Code::InvalidArgument, "decode: input is too large");
   }
+  if (options.scaleDenomHint != 1) {
+    throw Error(Error::Code::UnsupportedOperation,
+                "platform decode: scaleDenomHint is not supported");
+  }
+  const PixelFormatInfo targetInfo = describe(options.targetFormat);
+  if (targetInfo.planeCount != 1 || targetInfo.planes[0].bytesPerComponent != 1) {
+    throw Error(Error::Code::UnsupportedFormat,
+                "platform decode: targetFormat must be a single-plane 8-bit format");
+  }
 
   ThreadAttachment thread{gVm, nullptr, false};
   if (!thread.attach()) {
@@ -172,10 +182,12 @@ ImageBuffer decodePlatform(const std::uint8_t* bytes, std::size_t size,
                           reinterpret_cast<const jbyte*>(bytes));
 
   LocalRef bounds(
-      env, env->CallStaticObjectMethod(gDecoderClass, gProbe, input.get(),
-                                       static_cast<jint>(options.maxWidth),
-                                       static_cast<jint>(options.maxHeight),
-                                       static_cast<jlong>(options.maxDecodedBytes)));
+      env, env->CallStaticObjectMethod(
+               gDecoderClass, gProbe, input.get(),
+               static_cast<jint>(options.maxWidth),
+               static_cast<jint>(options.maxHeight),
+               static_cast<jlong>(options.maxDecodedBytes),
+               options.orientation == Orientation::Apply ? JNI_TRUE : JNI_FALSE));
   if (env->ExceptionCheck()) {
     throw Error(Error::Code::DecodeFailed, takeJavaException(env));
   }
@@ -267,7 +279,7 @@ ImageBuffer decodePlatform(const std::uint8_t* bytes, std::size_t size,
       }
     }
   }
-  return buffer;
+  return internal::convertFromRgba(std::move(buffer), options.targetFormat);
 }
 
 }  // namespace nitro_onnx::vision
