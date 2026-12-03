@@ -55,9 +55,78 @@ double cosine(const std::vector<float>& a, const std::vector<float>& b) {
   return dot / std::sqrt(na * nb);
 }
 
+// The load-time contract does not need a model file: dtype is checked against
+// the session metadata, but channel/default-format consistency is decided here.
+void checkPreprocessContract() {
+  using namespace margelo::nitro::onnx::vision;
+  namespace core = nitro_onnx::core;
+  namespace nv = nitro_onnx::vision;
+
+  core::TensorInfo input;
+  input.name = "input";
+  input.dtype = core::DType::Float32;
+  input.shape = {1, 3, 112, 112};
+
+  const nv::PreprocessOptions defaults = embeddingPreprocess(input, std::nullopt, 224);
+  if (defaults.outputFormat != nv::PixelFormat::RGB888 || defaults.outputWidth != 112 ||
+      defaults.outputHeight != 112) {
+    throw std::runtime_error("three-channel model did not default to RGB888 at 112x112");
+  }
+
+  DetectorInput rgb;
+  rgb.width = 112;
+  rgb.height = 112;
+  rgb.format = PixelFormat::RGB888;
+  const nv::PreprocessOptions configured = embeddingPreprocess(input, rgb, 224);
+  if (configured.outputFormat != nv::PixelFormat::RGB888) {
+    throw std::runtime_error("explicit RGB888 was not accepted for a three-channel model");
+  }
+
+  DetectorInput rgba;
+  rgba.width = 112;
+  rgba.height = 112;
+  rgba.format = PixelFormat::RGBA8888;
+  try {
+    embeddingPreprocess(input, rgba, 224);
+    throw std::runtime_error("RGBA8888 was accepted for a three-channel model");
+  } catch (const std::runtime_error& error) {
+    if (std::string(error.what()).find("channels") == std::string::npos) {
+      throw;
+    }
+  }
+
+  core::TensorInfo gray;
+  gray.name = "input";
+  gray.dtype = core::DType::Float32;
+  gray.shape = {1, 1, 112, 112};
+  if (embeddingPreprocess(gray, std::nullopt, 224).outputFormat != nv::PixelFormat::Gray8) {
+    throw std::runtime_error("one-channel model did not default to Gray8");
+  }
+
+  core::TensorInfo two;
+  two.name = "input";
+  two.dtype = core::DType::Float32;
+  two.shape = {1, 2, 112, 112};
+  try {
+    embeddingPreprocess(two, std::nullopt, 224);
+    throw std::runtime_error("two-channel model was accepted");
+  } catch (const std::runtime_error& error) {
+    if (std::string(error.what()).find("1, 3 or 4") == std::string::npos) {
+      throw;
+    }
+  }
+}
+
 }  // namespace
 
 int main() {
+  try {
+    checkPreprocessContract();
+  } catch (const std::exception& error) {
+    std::printf("FAIL: %s\n", error.what());
+    return 1;
+  }
+
   const char* model = std::getenv("NITRO_ONNX_TEST_FACE_MODEL");
   const char* images = std::getenv("NITRO_ONNX_TEST_FACE_IMAGES");
   if (model == nullptr || model[0] == '\0' || images == nullptr || images[0] == '\0') {

@@ -75,11 +75,14 @@ nv::PreprocessOptions embeddingPreprocess(const core::TensorInfo& input,
   nv::TensorLayout layout = nv::TensorLayout::NCHW;
   std::int64_t expectedWidth = 0;
   std::int64_t expectedHeight = 0;
+  std::int64_t modelChannels = 0;
   if (validChannels(input.shape[1])) {
+    modelChannels = input.shape[1];
     expectedWidth = input.shape[3];
     expectedHeight = input.shape[2];
   } else if (validChannels(input.shape[3])) {
     layout = nv::TensorLayout::NHWC;
+    modelChannels = input.shape[3];
     expectedWidth = input.shape[2];
     expectedHeight = input.shape[1];
   } else {
@@ -94,8 +97,30 @@ nv::PreprocessOptions embeddingPreprocess(const core::TensorInfo& input,
     if (!validChannels(channelAxis)) {
       throw reject("input layout disagrees with model input '" + input.name + "'");
     }
+    modelChannels = channelAxis;
     expectedWidth = layout == nv::TensorLayout::NCHW ? input.shape[3] : input.shape[2];
     expectedHeight = layout == nv::TensorLayout::NCHW ? input.shape[2] : input.shape[1];
+  }
+
+  // The fused preprocess writes one channel per source component, so the
+  // configured pixel format has to match the model's channel count. Two-channel
+  // image inputs have no PixelFormat equivalent and are rejected here rather
+  // than failing in ORT on the first frame.
+  nv::PixelFormat defaultFormat = nv::PixelFormat::Unknown;
+  switch (modelChannels) {
+    case 1:
+      defaultFormat = nv::PixelFormat::Gray8;
+      break;
+    case 3:
+      defaultFormat = nv::PixelFormat::RGB888;
+      break;
+    case 4:
+      defaultFormat = nv::PixelFormat::RGBA8888;
+      break;
+    default:
+      throw reject("model input '" + input.name + "' declares " +
+                   std::to_string(modelChannels) +
+                   " channels; embedding inputs support 1, 3 or 4");
   }
 
   nv::PreprocessOptions options;
@@ -106,7 +131,7 @@ nv::PreprocessOptions embeddingPreprocess(const core::TensorInfo& input,
                                               : fallbackExtent;
   options.resizeMode = nv::ResizeMode::Stretch;
   options.padValue = 0;
-  options.outputFormat = nv::PixelFormat::RGB888;
+  options.outputFormat = defaultFormat;
   options.normalize.scale = 1.0f / 255.0f;
 
   if (config.has_value()) {
@@ -121,6 +146,12 @@ nv::PreprocessOptions embeddingPreprocess(const core::TensorInfo& input,
     options.outputHeight = height;
     if (config->format.has_value()) {
       options.outputFormat = toNativePixelFormat(*config->format);
+      const std::uint8_t configured = nv::describe(options.outputFormat).channels;
+      if (configured != static_cast<std::uint8_t>(modelChannels)) {
+        throw reject("input format '" + std::string(nv::toString(options.outputFormat)) +
+                     "' has " + std::to_string(configured) + " channels but model input '" +
+                     input.name + "' declares " + std::to_string(modelChannels));
+      }
     }
     if (config->resizeMode.has_value()) {
       options.resizeMode = toNativeResizeMode(*config->resizeMode);
@@ -198,9 +229,11 @@ std::shared_ptr<EmbeddingEngine> EmbeddingEngine::load(
   if (input == nullptr) {
     throw reject("model has no input named '" + options.inputName + "'");
   }
-  if (input->dtype != core::DType::Float32 && input->dtype != core::DType::UInt8 &&
-      input->dtype != core::DType::Int32) {
-    throw reject("model input '" + input->name + "' must be float32, uint8 or int32");
+  // PreprocessPlan::applyToTensor writes Float32 only. Accepting Uint8 or Int32
+  // here would pass load and fail at the first session.run with a dtype
+  // mismatch, so keep the surface honest until a conversion pass exists.
+  if (input->dtype != core::DType::Float32) {
+    throw reject("embedding image input '" + input->name + "' must be float32");
   }
   options.inputName = input->name;
   options.preprocess = embeddingPreprocess(*input, options.input, 224);

@@ -114,7 +114,9 @@ Android emulator (`nitro-test`, `com.visionconsumer`) and iOS simulator
 - FaceRecognizer on the same model: 512 dimensions, aligned cosine 0.982 for
   the same identity versus 0.290 iOS / 0.251 Android; box fallback returns a
   512-value vector (0.635 iOS / 0.646 Android against its landmark-aligned
-  counterpart).
+  counterpart, a consistency score rather than accuracy). The same-identity
+  fixture is a brightness variant of one photo, so cross-pose, cross-lighting
+  and cross-device recognition remain unverified.
 - DocTR / DB: 1 quad at `111,156 / 568,1045` on the 900×1200 page, both
   platforms.
 - document-quad: corners `72,120 / 828,72 / 810,1128 / 90,1080`; rectified

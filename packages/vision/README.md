@@ -260,9 +260,13 @@ sequence. Preprocessing reuses `DetectorInput`, so extent, resize mode and
 normalisation are configured once; the output side takes `outputName`,
 `pooling` (`"none"`, `"mean"` for spatial or token average, `"cls"` for token 0),
 `layout` for 4-D mean pooling and an optional `dimensions` for dynamic shapes.
-Export is Float32 and L2-normalised by default. Batch other than 1, non-float32
-output, NaN/Inf and a zero norm are rejected. Cosine similarity, thresholds and
-any gallery stay in JavaScript; this layer returns vectors only.
+Input must be a Float32 image tensor: the fused preprocess writes Float32 and
+there is no Uint8/Int32 conversion pass yet. A 1-, 3- or 4-channel model selects
+Gray8, RGB888 or RGBA8888 automatically; an explicit `input.format` with a
+different channel count is rejected at load instead of failing on the first
+frame. Export is Float32 and L2-normalised by default. Batch other than 1,
+non-float32 output, NaN/Inf and a zero norm are rejected. Cosine similarity,
+thresholds and any gallery stay in JavaScript; this layer returns vectors only.
 
 ```ts
 const embedder = vision.createImageEmbedder();
@@ -291,8 +295,14 @@ Real-model coverage: InsightFace MobileFaceNet (`w600k_mbf`, 112×112 in, 512-d
 out) was exercised through the embedding engine and as a face recogniser on
 both platforms: a near-duplicate pair scored 0.987–0.992 versus 0.102–0.110 for
 a different identity, and aligned recognition scored 0.982–0.992 versus
-0.251–0.290. That weight is normally released for non-commercial research; it is
-not shipped and the caller supplies a model with a suitable licence.
+0.251–0.290. Those pairs are the same photo with a brightness change, not two
+captures across pose, lighting or device, so they prove the pipeline and the
+ranking, not real-world recognition accuracy. The box-fallback scores
+(0.635/0.646) compare a box embedding with the landmark-aligned embedding of the
+same image; they are a consistency check, not an accuracy figure or a threshold.
+
+That weight is normally released for non-commercial research; it is not shipped
+and the caller supplies a model with a suitable licence.
 
 `Ocr` is recognition-only: it consumes caller-supplied boxes and never guesses
 whether a model has a text-detection head. A `TextRegion` may carry a `quad`;
