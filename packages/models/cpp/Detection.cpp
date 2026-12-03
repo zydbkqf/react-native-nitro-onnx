@@ -73,11 +73,17 @@ vision::BoxF clipToSource(const vision::BoxF& box, const vision::ImageGeometry& 
   return clipped;
 }
 
+// `limit` counts detections that survive mapping, not input candidates: a box that
+// collapses inside the letterbox padding is not a detection and must not eat
+// someone else's slot.
 std::vector<Detection> toDetections(std::vector<Candidate> candidates,
-                                    const vision::ImageGeometry& geometry) {
+                                    const vision::ImageGeometry& geometry, std::size_t limit) {
   std::vector<Detection> detections;
-  detections.reserve(candidates.size());
+  detections.reserve(std::min(candidates.size(), limit));
   for (const Candidate& candidate : candidates) {
+    if (detections.size() >= limit) {
+      break;
+    }
     const vision::BoxF mapped = clipToSource(geometry.mapBoxToSource(candidate.box), geometry);
     // Mapping through a letterbox can only shrink a box, but a degenerate one
     // after clipping is not a detection and would confuse every consumer.
@@ -149,9 +155,12 @@ std::vector<Detection> decodeEndToEnd(const core::TensorView& output,
     const float classIdFloat = values[5];
     // Upper bound included: a finite float outside int32_t converts with
     // undefined behaviour, which on arm64 silently saturates and would hand a
-    // plausible-looking class id to every consumer downstream.
+    // plausible-looking class id to every consumer downstream. The comparison
+    // goes through double because INT32_MAX rounds up to 2147483648.0f as a
+    // float, so 2147483648.0f itself would slip past a float-typed bound.
     if (!std::isfinite(classIdFloat) || classIdFloat < 0.0f ||
-        classIdFloat > static_cast<float>(std::numeric_limits<std::int32_t>::max()) ||
+        static_cast<double>(classIdFloat) >
+            static_cast<double>(std::numeric_limits<std::int32_t>::max()) ||
         classIdFloat != std::trunc(classIdFloat)) {
       throw Error(Error::Code::UnsupportedOutput,
                   "detectYolo: an end-to-end row carries an invalid class id");
@@ -177,10 +186,11 @@ std::vector<Detection> decodeEndToEnd(const core::TensorView& output,
   std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) {
     return a.score > b.score;
   });
-  if (static_cast<std::int32_t>(candidates.size()) > options.maxDetections) {
-    candidates.resize(static_cast<std::size_t>(options.maxDetections));
-  }
-  return toDetections(std::move(candidates), geometry);
+  // The cap applies to mapped, non-degenerate detections: capping the candidate
+  // list first would let a high-scoring box in the padding band consume the only
+  // slot and leave the caller with nothing.
+  return toDetections(std::move(candidates), geometry,
+                      static_cast<std::size_t>(options.maxDetections));
 }
 
 std::vector<Detection> decodeRaw(const core::TensorView& output,
@@ -260,7 +270,12 @@ std::vector<Detection> decodeRaw(const core::TensorView& output,
 
   const std::vector<Candidate> kept = suppress(std::move(candidates), options.iouThreshold,
                                                options.maxDetections);
-  return toDetections(std::move(kept), geometry);
+  // suppress() already stopped at maxDetections, so the limit here only keeps the
+  // two paths sharing one mapping stage; making the raw cap skip degenerate boxes
+  // as well would mean moving suppression after mapping and is left for the next
+  // change.
+  return toDetections(std::move(kept), geometry,
+                      static_cast<std::size_t>(options.maxDetections));
 }
 
 }  // namespace

@@ -212,6 +212,27 @@ int main() {
           "the cap keeps the best rows, not the first rows");
   }
 
+  // ---- the cap counts mapped detections, not raw candidates ----------------
+  {
+    // 1:1 into a 100x100 model with a 6.5px top pad band: model y 1..5 maps to
+    // source y -5.5..-1.5, i.e. outside the frame, and clips to nothing.
+    const nitro_onnx::vision::ImageGeometry geometry =
+        nitro_onnx::vision::ImageGeometry::fromAffine(100, 113, 100, 100, 1.0f, 1.0f, 0.0f, 6.5f);
+    std::vector<float> rows = {
+        // The best box sits entirely in the padding band.
+        20.0f, 1.0f, 60.0f, 5.0f, 0.95f, 7.0f,
+        // The runner-up is a real box and must take the single slot.
+        20.0f, 40.0f, 60.0f, 80.0f, 0.80f, 7.0f,
+    };
+    DetectionOptions options;
+    options.endToEnd = true;
+    options.maxDetections = 1;
+    const auto detections = detectYolo(viewOf(rows, {1, 2, 6}), geometry, options);
+    check(detections.size() == 1, "a degenerate best box does not consume the only slot");
+    check(detections[0].classId == 7 && near(detections[0].score, 0.80f),
+          "the first real box fills the slot");
+  }
+
   // ---- rejections ---------------------------------------------------------
   {
     const nitro_onnx::vision::ImageGeometry geometry = identity(100, 100);
@@ -256,6 +277,18 @@ int main() {
     check(throwsCode([&] { detectYolo(viewOf(rows, {1, 1, 6}), identity(100, 100), options); },
                      nitro_onnx::models::Error::Code::UnsupportedOutput),
           "a class id outside int32_t is rejected");
+  }
+  {
+    // The exact float above the bound: 2^31 is representable (float rounds
+    // INT32_MAX up to it), so a float-typed bound would let this through.
+    std::vector<float> rows = {
+        10.0f, 10.0f, 50.0f, 50.0f, 0.9f, 2147483648.0f,
+    };
+    DetectionOptions options;
+    options.endToEnd = true;
+    check(throwsCode([&] { detectYolo(viewOf(rows, {1, 1, 6}), identity(100, 100), options); },
+                     nitro_onnx::models::Error::Code::UnsupportedOutput),
+          "class id 2^31 is rejected");
   }
   {
     // Non-finite class score in a raw output.
