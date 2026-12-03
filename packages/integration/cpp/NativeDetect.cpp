@@ -59,14 +59,28 @@ NativeResult<std::vector<models::Detection>> runOnImageDetectImpl(
     return NativeError{Error::Code::UnsupportedType, "decode: the model produced no output"};
   }
 
+  // The returned tensors follow the *requested* order, not the metadata order:
+  // Session::run returns a named subset in the order the names were given. So
+  // the index has to be resolved against the same list runOnImage used.
   std::size_t index = 0;
   if (!options.outputName.empty()) {
-    // runOnImage already validates the name it was given, so a mismatch here
-    // means the caller asked to decode an output it did not request.
-    const std::vector<core::TensorInfo>& declared = session.outputs();
+    std::vector<std::string_view> requested;
+    if (!options.run.outputNames.empty()) {
+      requested.reserve(options.run.outputNames.size());
+      for (const std::string& name : options.run.outputNames) {
+        requested.push_back(name);
+      }
+    } else {
+      const std::vector<core::TensorInfo>& declared = session.outputs();
+      requested.reserve(declared.size());
+      for (const core::TensorInfo& info : declared) {
+        requested.push_back(info.name);
+      }
+    }
+
     bool found = false;
-    for (std::size_t i = 0; i < outputs.size(); ++i) {
-      if (declared.at(i).name == options.outputName) {
+    for (std::size_t i = 0; i < requested.size(); ++i) {
+      if (requested[i] == options.outputName) {
         index = i;
         found = true;
         break;
@@ -76,6 +90,11 @@ NativeResult<std::vector<models::Detection>> runOnImageDetectImpl(
       return NativeError{Error::Code::InvalidArgument,
                          "decode: output \"" + std::string(options.outputName) +
                              "\" was not requested from the session"};
+    }
+    if (index >= outputs.size()) {
+      return NativeError{Error::Code::InternalError,
+                         "decode: the session returned " + std::to_string(outputs.size()) +
+                             " tensors for " + std::to_string(requested.size()) + " names"};
     }
   }
 

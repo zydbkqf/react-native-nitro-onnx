@@ -218,9 +218,13 @@ int main() {
     // The padded rows carry score 0, so they must be gone; 300 is the cap, not
     // the count.
     check(detections.size() < 300, "the padded tail is filtered out");
-    const float best = detections.empty() ? 0.0f : detections.front().score;
-    check(detections.empty() || std::fabs(best - detections.front().score) < 1e-6f,
-          "the best row is first");
+    // Every kept row beats every dropped one: the decoder sorts, so the list is
+    // monotonic regardless of the exporter's row order.
+    bool monotonic = true;
+    for (std::size_t i = 1; i < detections.size(); ++i) {
+      monotonic = monotonic && detections[i].score <= detections[i - 1].score;
+    }
+    check(monotonic, "the end-to-end list is sorted by score");
     if (!detections.empty()) {
       std::printf("  %zu rows, best score %.5f class %d box %.1f,%.1f,%.1f,%.1f\n",
                   detections.size(), detections.front().score, detections.front().classId,
@@ -228,6 +232,10 @@ int main() {
                   detections.front().box.x1, detections.front().box.y1);
       check(detections.front().classId >= 0 && detections.front().classId < 80,
             "the exported class id is a COCO index");
+      // Values recorded from ONNX Runtime's own output for this model and frame.
+      check(std::fabs(detections.front().score - 0.00071f) < 2e-5f,
+            "the best score matches the model output");
+      check(detections.front().classId == 62, "the best class matches the model output");
       // Same pinning as above, taken from ONNX Runtime's own [1, 300, 6] values.
       check(std::fabs(detections.front().box.x0 - 197.9f) < 0.5f &&
                 std::fabs(detections.front().box.y0 - 197.4f) < 0.5f &&

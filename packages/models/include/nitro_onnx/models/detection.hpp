@@ -24,9 +24,14 @@ struct DetectionOptions {
   float iouThreshold = 0.45f;
   std::int32_t maxDetections = 300;
 
-  // true when the graph already ran NMS and emits [1, N, 6] rows of
-  // (x0, y0, x1, y1, score, classId). Those rows must not be suppressed again:
-  // a second pass would drop boxes the model deliberately kept.
+  // true when the graph emits final detections as [1, N, 6] rows of
+  // (x0, y0, x1, y1, score, classId). Such rows are never suppressed again
+  // (a second pass would drop boxes the model deliberately kept), but they are
+  // still sorted by score and capped at maxDetections.
+  //
+  // "Final" is the contract, not "ran NMS internally": NMS-free heads
+  // (YOLOv10) and heads that do suppress produce the same shape, and only the
+  // latter could be described as having applied a traditional NMS pass.
   bool endToEnd = false;
 };
 
@@ -36,8 +41,11 @@ struct DetectionOptions {
 // arrive in one of two layouts:
 //   [1, 4 + classes, anchors]  channel-first (Ultralytics default)
 //   [1, anchors, 4 + classes]  candidate-first (transposed exports)
-// The channel axis is the smaller one; an output where both axes are equal has
-// no defensible interpretation and is rejected rather than guessed at.
+// Layout is detected by taking the smaller axis as the channel axis. That is
+// reliable only while anchors outnumber channels (84 vs 8400 at 640 input); a
+// 32x32 input would put ~21 anchors against 84 channels and be read backwards.
+// Equal axes are rejected rather than guessed at, and callers with unusual input
+// sizes should not rely on this heuristic.
 //
 // Boxes are xywh (centre) in the model's input space, thresholded on the best
 // class score, suppressed per class by IoU, mapped back through `geometry`, and

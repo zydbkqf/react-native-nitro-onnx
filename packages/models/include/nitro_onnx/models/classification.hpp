@@ -19,9 +19,14 @@ struct Classification {
 
 struct ClassifyOptions {
   // Classifier exports disagree: torchvision writes logits, some wrappers bake
-  // the softmax into the graph. Treating logits as probabilities gives a
-  // plausible-looking answer that is wrong, so this is explicit rather than
-  // guessed from the output range.
+  // the softmax into the graph. Treating either as the other gives a
+  // plausible-looking answer that is wrong, so the choice is explicit rather
+  // than inferred from the output range.
+  //
+  // The default is "logits", i.e. the more common export. That is a default,
+  // not a claim: a caller with a softmax-baked model must pass false, and the
+  // long-term home for this bit is the model descriptor next to the labels,
+  // not an option the caller has to remember.
   bool softmax = true;
   // Rows kept, best first. 1 is "the label", which is what most callers want.
   std::int32_t topK = 1;

@@ -162,8 +162,8 @@ int main() {
     const std::vector<models::Detection>& detections = std::get<std::vector<models::Detection>>(result);
     check(detections.size() == 3, "three rows pass the threshold");
     if (detections.size() == 3) {
-      // Two overlapping rows of the same class must both survive: the export
-      // already ran NMS and a second pass would silently delete one.
+      // Two overlapping rows of the same class must both survive: the graph's
+      // rows are final and a second pass would silently delete one.
       int classThree = 0;
       for (const auto& detection : detections) {
         classThree += detection.classId == 3 ? 1 : 0;
@@ -174,6 +174,76 @@ int main() {
       check(near(detections[0].box.x0, 300.0f) && near(detections[0].box.y0, 0.0f),
             "the e2e corner maps back to the source");
     }
+  }
+
+  // ---- outputName resolves against the requested order, not metadata ------
+  {
+    Harness harness;
+    check(makeHarness(root + "/yolo_two_output_synthetic.onnx", harness, true, 640, 640),
+          "two-output harness builds");
+    check(harness.session->outputs().size() == 2, "the model declares two outputs");
+    check(harness.session->outputs()[0].name == "output0", "output0 is declared first");
+
+    // Request the pair in reverse order and decode the one declared first.
+    // Matching against metadata order would pick outputs[0], i.e. "aux".
+    NativeDetectOptions reversed;
+    reversed.run.outputNames = {"aux", "output0"};
+    reversed.outputName = "output0";
+    reversed.detection.endToEnd = true;
+    reversed.detection.scoreThreshold = 0.2f;
+    const auto reversedResult = runOnImageDetect(*harness.pipeline, *harness.native,
+                                                 harness.scratch, *harness.session, reversed);
+    if (const core::NativeError* error = std::get_if<core::NativeError>(&reversedResult)) {
+      std::fprintf(stderr, "FAIL: reversed-order decode failed: %s\n", error->message.c_str());
+      return 1;
+    }
+    const std::vector<models::Detection>& reversedDetections =
+        std::get<std::vector<models::Detection>>(reversedResult);
+    check(reversedDetections.size() == 1, "the reversed request decodes one box");
+    if (reversedDetections.size() == 1) {
+      // output0's row is (10,200)-(50,240) in model space, i.e. (30,180)-(150,300)
+      // after the 1/3 letterbox; aux's row starts at (180,480).
+      check(near(reversedDetections.front().box.x0, 30.0f) &&
+                near(reversedDetections.front().box.y0, 180.0f) &&
+                reversedDetections.front().classId == 1,
+            "the requested name decides which tensor is decoded");
+    }
+
+    // Request only the second declared output: its metadata index is 1, which
+    // is out of range in a one-element result, so this is the case that used to
+    // fail with InternalError.
+    NativeDetectOptions single;
+    single.run.outputNames = {"aux"};
+    single.outputName = "aux";
+    single.detection.endToEnd = true;
+    single.detection.scoreThreshold = 0.2f;
+    const auto singleResult = runOnImageDetect(*harness.pipeline, *harness.native,
+                                               harness.scratch, *harness.session, single);
+    if (const core::NativeError* error = std::get_if<core::NativeError>(&singleResult)) {
+      std::fprintf(stderr, "FAIL: single non-first output decode failed: %s\n",
+                   error->message.c_str());
+      return 1;
+    }
+    const std::vector<models::Detection>& singleDetections =
+        std::get<std::vector<models::Detection>>(singleResult);
+    check(singleDetections.size() == 1, "the single request decodes one box");
+    if (singleDetections.size() == 1) {
+      check(near(singleDetections.front().box.x0, 180.0f) &&
+                near(singleDetections.front().box.y0, 480.0f) &&
+                singleDetections.front().classId == 2,
+            "the second declared output decodes as itself");
+    }
+
+    // Asking to decode an output that was not requested is a caller error.
+    NativeDetectOptions mismatch;
+    mismatch.run.outputNames = {"aux"};
+    mismatch.outputName = "output0";
+    const auto mismatchResult = runOnImageDetect(*harness.pipeline, *harness.native,
+                                                 harness.scratch, *harness.session, mismatch);
+    const core::NativeError* mismatchError = std::get_if<core::NativeError>(&mismatchResult);
+    check(mismatchError != nullptr &&
+              mismatchError->code == core::Error::Code::InvalidArgument,
+          "decoding an unrequested output is InvalidArgument");
   }
 
   // ---- classification over the same chain ---------------------------------

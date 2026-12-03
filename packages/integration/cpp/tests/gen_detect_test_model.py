@@ -84,6 +84,53 @@ def build_end_to_end_yolo(path):
     _save(path, graph)
 
 
+def build_two_output_yolo(path):
+    """Two decodable outputs, declared output0 first, aux second.
+
+    The point is the name->index mapping in runOnImageDetect: the session returns
+    tensors in *requested* order, so decoding the right one means matching against
+    the request list, not against the metadata order.
+    """
+    rows_a = np.array(
+        [
+            # Inside the letterboxed image area (y >= 140), so the mapped box
+            # in source pixels is still a real box rather than a clipped sliver.
+            [10.0, 200.0, 50.0, 240.0, 0.90, 1.0],
+            [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        ],
+        dtype=np.float32,
+    ).reshape(1, 2, 6)
+    rows_b = np.array(
+        [
+            [60.0, 300.0, 100.0, 340.0, 0.85, 2.0],
+            [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        ],
+        dtype=np.float32,
+    ).reshape(1, 2, 6)
+    nodes = [
+        _image_to_scalar("images", None),
+        helper.make_node("Mul", ["scalar", "zero"], ["zeroed"], name="two_mul"),
+        helper.make_node("Add", ["payload_a", "zeroed"], ["output0"], name="two_add_a"),
+        helper.make_node("Add", ["payload_b", "zeroed"], ["aux"], name="two_add_b"),
+    ]
+    inits = [
+        numpy_helper.from_array(np.array(0.0, dtype=np.float32), "zero"),
+        numpy_helper.from_array(rows_a, "payload_a"),
+        numpy_helper.from_array(rows_b, "payload_b"),
+    ]
+    graph = helper.make_graph(
+        nodes,
+        "two_output_yolo",
+        [helper.make_tensor_value_info("images", TensorProto.FLOAT, IMAGE)],
+        [
+            helper.make_tensor_value_info("output0", TensorProto.FLOAT, [1, 2, 6]),
+            helper.make_tensor_value_info("aux", TensorProto.FLOAT, [1, 2, 6]),
+        ],
+        inits,
+    )
+    _save(path, graph)
+
+
 def build_classifier(path):
     """[1, 10] logits for a 224 input, so classify() has something to softmax."""
     logits = np.array([[0.5, 2.5, -1.0, 0.0, 1.0, -0.5, 3.0, 0.25, 0.75, -2.0]],
@@ -115,6 +162,7 @@ def main():
     os.makedirs(out_dir, exist_ok=True)
     build_raw_yolo(os.path.join(out_dir, "yolo_raw_synthetic.onnx"))
     build_end_to_end_yolo(os.path.join(out_dir, "yolo_e2e_synthetic.onnx"))
+    build_two_output_yolo(os.path.join(out_dir, "yolo_two_output_synthetic.onnx"))
     build_classifier(os.path.join(out_dir, "classifier_synthetic.onnx"))
 
 

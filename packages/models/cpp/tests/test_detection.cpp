@@ -183,6 +183,35 @@ int main() {
     check(detections[0].classId == 1 && near(detections[0].score, 0.9f), "the best row comes first");
   }
 
+  // ---- end-to-end rows are sorted and capped by us, not by the exporter ----
+  {
+    std::vector<float> rows = {
+        // x0, y0, x1, y1, score, classId — deliberately worst first.
+        10.0f, 10.0f, 50.0f, 50.0f, 0.30f, 2.0f,
+        30.0f, 30.0f, 70.0f, 70.0f, 0.95f, 4.0f,
+        50.0f, 50.0f, 90.0f, 90.0f, 0.60f, 1.0f,
+    };
+    DetectionOptions options;
+    options.endToEnd = true;
+    options.scoreThreshold = 0.2f;
+    const auto detections = detectYolo(viewOf(rows, {1, 3, 6}), identity(100, 100), options);
+    check(detections.size() == 3, "all three rows survive the threshold");
+    check(detections[0].classId == 4 && near(detections[0].score, 0.95f),
+          "an unsorted export is reordered best first");
+    check(detections[1].classId == 1 && near(detections[1].score, 0.60f),
+          "the middle row follows");
+    check(detections[2].classId == 2 && near(detections[2].score, 0.30f),
+          "the worst row ends the list");
+
+    // The cap applies after sorting: keeping the first N rows would keep the
+    // two worst ones here.
+    options.maxDetections = 2;
+    const auto capped = detectYolo(viewOf(rows, {1, 3, 6}), identity(100, 100), options);
+    check(capped.size() == 2, "maxDetections caps the end-to-end list");
+    check(capped[0].classId == 4 && capped[1].classId == 1,
+          "the cap keeps the best rows, not the first rows");
+  }
+
   // ---- rejections ---------------------------------------------------------
   {
     const nitro_onnx::vision::ImageGeometry geometry = identity(100, 100);
@@ -215,6 +244,18 @@ int main() {
               [&] { detectYolo(viewOf(data, {1, 6, 10}), identity(100, 100), options); },
               nitro_onnx::models::Error::Code::InvalidArgument),
           "an out-of-range IoU threshold is rejected");
+  }
+  {
+    // A class id beyond int32_t: the float is finite and integral, so only the
+    // range check stands between it and an undefined conversion.
+    std::vector<float> rows = {
+        10.0f, 10.0f, 50.0f, 50.0f, 0.9f, 3.0e9f,
+    };
+    DetectionOptions options;
+    options.endToEnd = true;
+    check(throwsCode([&] { detectYolo(viewOf(rows, {1, 1, 6}), identity(100, 100), options); },
+                     nitro_onnx::models::Error::Code::UnsupportedOutput),
+          "a class id outside int32_t is rejected");
   }
   {
     // Non-finite class score in a raw output.

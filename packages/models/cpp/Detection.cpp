@@ -125,7 +125,9 @@ void validateOutput(const core::TensorView& output) {
   }
 }
 
-// [1, N, 6]: x0, y0, x1, y1, score, classId — the graph already ran NMS.
+// [1, N, 6]: x0, y0, x1, y1, score, classId — the graph's final detections.
+// NMS-free heads such as YOLOv10 emit exactly this; "final" is the contract, not
+// "ran NMS inside", so nothing here re-suppresses.
 std::vector<Detection> decodeEndToEnd(const core::TensorView& output,
                                       const vision::ImageGeometry& geometry,
                                       const DetectionOptions& options) {
@@ -145,7 +147,11 @@ std::vector<Detection> decodeEndToEnd(const core::TensorView& output,
       continue;
     }
     const float classIdFloat = values[5];
+    // Upper bound included: a finite float outside int32_t converts with
+    // undefined behaviour, which on arm64 silently saturates and would hand a
+    // plausible-looking class id to every consumer downstream.
     if (!std::isfinite(classIdFloat) || classIdFloat < 0.0f ||
+        classIdFloat > static_cast<float>(std::numeric_limits<std::int32_t>::max()) ||
         classIdFloat != std::trunc(classIdFloat)) {
       throw Error(Error::Code::UnsupportedOutput,
                   "detectYolo: an end-to-end row carries an invalid class id");
@@ -163,11 +169,17 @@ std::vector<Detection> decodeEndToEnd(const core::TensorView& output,
       continue;
     }
     candidates.push_back(candidate);
-    if (static_cast<std::int32_t>(candidates.size()) >= options.maxDetections) {
-      break;
-    }
   }
-  // No suppression: the graph's rows are already final.
+  // No suppression, but still a sort and a cap: exporters are free to emit rows
+  // in any order (YOLOv10 happens to sort by score, other NMS-free heads do not),
+  // and the public contract says best first, so it is the decoder's promise to
+  // keep rather than the exporter's.
+  std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) {
+    return a.score > b.score;
+  });
+  if (static_cast<std::int32_t>(candidates.size()) > options.maxDetections) {
+    candidates.resize(static_cast<std::size_t>(options.maxDetections));
+  }
   return toDetections(std::move(candidates), geometry);
 }
 
@@ -183,8 +195,12 @@ std::vector<Detection> decodeRaw(const core::TensorView& output,
                     ", so the channel axis cannot be told apart");
   }
 
-  // The channel axis is the smaller one: 4 + classes (84 for COCO) never exceeds
-  // the anchor count (8400 at 640 input), in either export direction.
+  // Heuristic, and only a heuristic: the smaller axis is taken as the channel
+  // axis. That holds whenever anchors outnumber channels (84 vs 8400 at 640
+  // input, either export direction) and breaks below that — a 32x32 input has
+  // ~21 anchors, so [1, 84, 21] would be read backwards. Refusing to guess on
+  // equal axes is the one case the heuristic can detect itself; the rest is
+  // documented, not silently assumed.
   const bool channelFirst = first < second;
   const std::int64_t channels = channelFirst ? first : second;
   const std::int64_t anchors = channelFirst ? second : first;

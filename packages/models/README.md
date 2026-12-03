@@ -42,17 +42,20 @@ That is the whole statement a model makes about pixels; the tensor shape is
 derived from the extent and layout instead of being written down twice.
 
 `padValue` is carried through to both `PreprocessOptions` and the fused kernel's
-pad pixel, so a letterboxed model sees 114 rather than 0. The value is model
-knowledge, which is why it defaults to 0 here and to 114 in a detection config:
-Vision has no business assuming a training convention.
+pad pixel, so a letterboxed model sees 114 rather than 0. `ModelPreprocess`
+defaults to 114 because that is the Ultralytics convention this layer exists to
+serve; `PreprocessOptions` keeps 0, since Vision has no business assuming a
+training convention.
 
 `classify(output, labels)` — softmax (explicit, because exports disagree about
 whether they baked it in), `topK`, stable ties. `detectYolo(output, geometry,
 options)` — Float32 rank-3 `[1, C, A]` raw output or `[1, A, C]` transposed, and
-end-to-end `[1, N, 6]` output. Raw outputs are decoded with max-class scoring
+end-to-end `[1, N, 6]` output. Raw layout is detected by taking the smaller axis
+as the channel axis, which only holds while anchors outnumber channels (fine at
+640 input, wrong at 32); equal axes are rejected instead of guessed. Raw outputs are decoded with max-class scoring
 (no objectness), thresholded, suppressed per class, mapped back through the
-geometry and clipped to the source. End-to-end outputs are not suppressed again:
-the export already ran NMS and a second pass would delete real boxes. Both return
+geometry and clipped to the source. End-to-end outputs are not suppressed again
+(a second pass would delete real boxes); they are still sorted by score and capped. Both paths return
 at most `maxDetections`, best score first.
 
 Decoder outputs take a `core::TensorView` you build from whatever you have — a
