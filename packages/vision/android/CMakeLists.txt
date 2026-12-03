@@ -1,0 +1,115 @@
+project(NitroOnnxVision)
+cmake_minimum_required(VERSION 3.18.1)
+set(CMAKE_CXX_STANDARD 20)
+
+set(CMAKE_VERBOSE_MAKEFILE ON)
+
+# The package root, two levels up from android/.
+set(NITRO_ONNX_VISION_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/..")
+set(NITRO_ONNX_CORE_COMMON_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../core-common")
+set(NITRO_ONNX_CORE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../core")
+
+# One shared library for the whole package: the Nitro binding, the image and
+# model layers, and the inference layers compiled straight from the core/core-common
+# sources. Gradle builds one .so per ABI, so splitting them into prefab modules
+# would only add indirection.
+add_library(
+  NitroOnnxVision SHARED
+  # JNI entry point
+  src/main/cpp/cpp-adapter.cpp
+  # Image pipeline
+  ${NITRO_ONNX_VISION_ROOT}/cpp/Error.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/ImageBuffer.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/ImageGeometry.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/PixelFormat.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/PreprocessPlan.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/TensorBuffer.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/internal/allocation_probe.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/internal/fused_kernel.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/internal/resample.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/internal/yuv.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/internal/yuv_color.cpp
+  # Nitro binding
+  ${NITRO_ONNX_VISION_ROOT}/cpp/NativeAccess.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/Decoder.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/NativeBridge.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/ImageObject.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/PipelineObject.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/CodecObject.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/NitroOnnxVision.cpp
+  # Model task layer
+  ${NITRO_ONNX_VISION_ROOT}/cpp/models/Error.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/models/ModelPreprocess.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/models/Classification.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/models/Detection.cpp
+  # Session
+  ${NITRO_ONNX_VISION_ROOT}/cpp/session/CoreBackedSession.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/session/SessionObject.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/session/NativeSession.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/session/NitroOnnxSession.cpp
+  # Integration
+  ${NITRO_ONNX_VISION_ROOT}/cpp/integration/ImageInput.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/integration/RunOnImage.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/integration/NativeRunOnImage.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/integration/NativeDetect.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/integration/NitroOnnxIntegration.cpp
+  # ORT-free core half
+  ${NITRO_ONNX_CORE_COMMON_ROOT}/cpp/DtypeNames.cpp
+  ${NITRO_ONNX_CORE_COMMON_ROOT}/cpp/Error.cpp
+  ${NITRO_ONNX_CORE_COMMON_ROOT}/cpp/NativeVersion.cpp
+  ${NITRO_ONNX_CORE_COMMON_ROOT}/cpp/Parallel.cpp
+  ${NITRO_ONNX_CORE_COMMON_ROOT}/cpp/TensorView.cpp
+  # Inference core
+  ${NITRO_ONNX_CORE_ROOT}/cpp/Api.cpp
+  ${NITRO_ONNX_CORE_ROOT}/cpp/Dtype.cpp
+  ${NITRO_ONNX_CORE_ROOT}/cpp/Environment.cpp
+  ${NITRO_ONNX_CORE_ROOT}/cpp/EpRegistry.cpp
+  ${NITRO_ONNX_CORE_ROOT}/cpp/Metadata.cpp
+  ${NITRO_ONNX_CORE_ROOT}/cpp/Session.cpp
+  ${NITRO_ONNX_CORE_ROOT}/cpp/Tensor.cpp
+)
+
+include(${CMAKE_CURRENT_SOURCE_DIR}/../nitrogen/generated/android/NitroOnnxVision+autolinking.cmake)
+
+include_directories(
+  ${NITRO_ONNX_VISION_ROOT}/include
+  ${NITRO_ONNX_VISION_ROOT}/cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/session
+  ${NITRO_ONNX_VISION_ROOT}/cpp/integration
+  ${NITRO_ONNX_VISION_ROOT}/cpp/models
+  ${NITRO_ONNX_VISION_ROOT}
+  ${NITRO_ONNX_CORE_COMMON_ROOT}/include
+  ${NITRO_ONNX_CORE_ROOT}/include
+  ${NITRO_ONNX_CORE_ROOT}/cpp
+)
+
+# The onnxruntime-android AAR has no prefab package, so Gradle unpacks it and
+# points CMake at the headers plus the per-ABI shared libraries.
+if(NOT DEFINED ONNX_RUNTIME_AAR_DIR)
+  message(FATAL_ERROR "ONNX_RUNTIME_AAR_DIR is not set; the Gradle module unpacks the AAR and passes it")
+endif()
+include_directories(${ONNX_RUNTIME_AAR_DIR}/headers)
+
+add_library(onnxruntime SHARED IMPORTED)
+set_target_properties(onnxruntime PROPERTIES
+  IMPORTED_LOCATION "${ONNX_RUNTIME_AAR_DIR}/jni/${ANDROID_ABI}/libonnxruntime.so")
+
+target_compile_definitions(
+  NitroOnnxVision PRIVATE
+  NITRO_ONNX_VISION_BUILD=1
+  NITRO_ONNX_SESSION_BUILD=1
+  NITRO_ONNX_INTEGRATION_BUILD=1
+  NITRO_ONNX_MODELS_BUILD=1
+  NITRO_ONNX_CORE_COMMON_BUILD=1
+  NITRO_ONNX_CORE_BUILD=1
+  NITRO_ONNX_VISION_VERSION="0.3.16"
+  NITRO_ONNX_NATIVE_API_VERSION="0.3.16"
+)
+
+find_library(LOG_LIB log)
+target_link_libraries(
+  NitroOnnxVision
+  ${LOG_LIB}
+  android
+  onnxruntime
+)
