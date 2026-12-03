@@ -147,6 +147,11 @@ android {
 
   sourceSets {
     main {
+      // Ship the runtime's shared libraries in this AAR: autolinking only walks
+      // the app's direct dependencies, so a nested runtime-android package would
+      // otherwise never reach the APK. runtime-android remains the standalone
+      // package for apps that want the runtime without vision.
+      jniLibs.srcDirs += ortSharedDir
       if (isNewArchitectureEnabled()) {
         java.srcDirs += [
           "${project.buildDir}/generated/source/codegen/java"
