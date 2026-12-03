@@ -58,7 +58,13 @@ export type {
   OnnxSession,
 } from "./specs/OnnxSession.nitro.js";
 
-export type { OnnxIntegration, RunOutput, RunOnImageResult } from "./specs/OnnxIntegration.nitro.js";
+export type {
+  DetectOptions,
+  Detection,
+  OnnxIntegration,
+  RunOutput,
+  RunOnImageResult,
+} from "./specs/OnnxIntegration.nitro.js";
 
 /** The shared image module: codec and pipelines hang off it. */
 export function getOnnxVision(): OnnxVision {

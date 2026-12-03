@@ -15,6 +15,7 @@ namespace margelo::nitro::onnx::vision {
     // load custom methods/properties
     registerHybrids(this, [](Prototype& prototype) {
       prototype.registerHybridMethod("run", &HybridOnnxIntegrationSpec::run);
+      prototype.registerHybridMethod("detectYolo", &HybridOnnxIntegrationSpec::detectYolo);
     });
   }
 

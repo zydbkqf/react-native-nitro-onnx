@@ -21,6 +21,12 @@ class NitroOnnxIntegration final : public HybridOnnxIntegrationSpec {
       const std::shared_ptr<margelo::nitro::onnx::vision::HybridImagePipelineSpec>& pipeline,
       const std::shared_ptr<margelo::nitro::onnx::vision::HybridImageSpec>& image,
       const std::string& inputName, const std::vector<std::string>& outputNames) override;
+
+  std::shared_ptr<Promise<std::vector<Detection>>> detectYolo(
+      const std::shared_ptr<margelo::nitro::onnx::vision::HybridSessionSpec>& session,
+      const std::shared_ptr<margelo::nitro::onnx::vision::HybridImagePipelineSpec>& pipeline,
+      const std::shared_ptr<margelo::nitro::onnx::vision::HybridImageSpec>& image,
+      const DetectOptions& options) override;
 };
 
 }  // namespace margelo::nitro::onnx::vision
