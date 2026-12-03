@@ -117,7 +117,10 @@ vision.createQuadFromBox({ x: 60, y: 45, width: 100, height: 50 }, "center");
 ```
 
 `createQuad` requires exactly four finite points with non-zero area; corners
-are stored in the caller's order. `toBox` takes the axis-aligned bounds, so a
+are stored in the caller's order. `createQuadFromBox` applies the same area
+check after the float cast, so a box whose corners collapse at large
+coordinates or whose positive width underflows to zero is rejected rather
+than producing a degenerate quad. `toBox` takes the axis-aligned bounds, so a
 perspective quad still produces the correct enclosing box.
 
 Loads are generation-guarded. Every `load*` call and every `unload()` bumps a

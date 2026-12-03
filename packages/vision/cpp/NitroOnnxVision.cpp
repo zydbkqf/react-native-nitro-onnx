@@ -33,6 +33,20 @@ bool finiteFloat(double value) {
   return std::isfinite(value) && std::abs(value) <= static_cast<double>(FLT_MAX);
 }
 
+// Shared by both quad factories so a box that collapses or underflows after the
+// float cast cannot produce a degenerate quad.
+void requireQuadArea(const std::array<nv::PointF, 4>& quad, const std::string& error) {
+  double twiceArea = 0.0;
+  for (std::size_t i = 0; i < 4; ++i) {
+    const auto& a = quad[i];
+    const auto& b = quad[(i + 1) % 4];
+    twiceArea += static_cast<double>(a.x) * b.y - static_cast<double>(b.x) * a.y;
+  }
+  if (!(std::abs(twiceArea) >= 1e-4)) {
+    throw std::invalid_argument(error);
+  }
+}
+
 }  // namespace
 
 std::string NitroOnnxVision::getVersion() {
@@ -64,15 +78,7 @@ std::shared_ptr<HybridQuadSpec> NitroOnnxVision::createQuad(const std::vector<Po
     }
     quad[i] = {static_cast<float>(points[i].x), static_cast<float>(points[i].y)};
   }
-  double twiceArea = 0.0;
-  for (std::size_t i = 0; i < 4; ++i) {
-    const auto& a = quad[i];
-    const auto& b = quad[(i + 1) % 4];
-    twiceArea += static_cast<double>(a.x) * b.y - static_cast<double>(b.x) * a.y;
-  }
-  if (std::abs(twiceArea) < 1e-4) {
-    throw std::invalid_argument("createQuad: the four points enclose no area");
-  }
+  requireQuadArea(quad, "createQuad: the four points enclose no area");
   return std::make_shared<QuadObject>(quad);
 }
 
@@ -98,6 +104,8 @@ std::shared_ptr<HybridQuadSpec> NitroOnnxVision::createQuadFromBox(
       nv::PointF{static_cast<float>(right), static_cast<float>(bottom)},
       nv::PointF{static_cast<float>(left), static_cast<float>(bottom)},
   };
+  requireQuadArea(
+      quad, "createQuadFromBox: the box encloses no area after conversion to float");
   return std::make_shared<QuadObject>(quad);
 }
 
