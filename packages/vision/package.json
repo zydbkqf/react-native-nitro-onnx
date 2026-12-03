@@ -34,7 +34,7 @@
     "!cpp/tests",
     "!cpp/build*",
     "nitrogen",
-    "react-native.config.js",
+    "react-native.config.cjs",
     "nitro.json",
     "CMakeLists.txt",
     "android",
