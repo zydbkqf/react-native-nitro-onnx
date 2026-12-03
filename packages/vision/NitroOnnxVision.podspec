@@ -44,6 +44,10 @@ Pod::Spec.new do |s|
     # vision::decode for CodecObject and reports the format as unsupported.
     "cpp/Decoder.cpp",
     "cpp/NativeBridge.cpp",
+    "cpp/DetectorObject.cpp",
+    # Platform decoder: ImageIO handles everything the pod does not vendor,
+    # including HEIC and, on iOS 14+, WebP.
+    "cpp/platform/PlatformDecode.ios.mm",
     "cpp/ImageObject.cpp",
     "cpp/PipelineObject.cpp",
     "cpp/CodecObject.cpp",
@@ -70,7 +74,11 @@ Pod::Spec.new do |s|
     "include/nitro_onnx/models/*.hpp"
   ]
   s.exclude_files = [
-    "cpp/internal/scalar_reference.*"
+    "cpp/internal/scalar_reference.*",
+    # One platform decoder per platform: the pod is iOS-only, so the host stub
+    # and the Android implementation must not be linked in.
+    "cpp/platform/PlatformDecode.none.cpp",
+    "cpp/platform/PlatformDecode.android.cpp"
   ]
   s.public_header_files = [
     "include/nitro_onnx/vision/*.hpp",
@@ -84,6 +92,7 @@ Pod::Spec.new do |s|
   # `include/nitro_onnx/...`; our own sources get the plain include dir below.
   s.header_mappings_dir = "."
 
+  s.frameworks = "ImageIO", "CoreGraphics", "Foundation"
   s.requires_arc = true
   s.libraries = "c++"
 

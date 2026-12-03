@@ -9,6 +9,10 @@ set(NITRO_ONNX_VISION_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/..")
 set(NITRO_ONNX_CORE_COMMON_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../core-common")
 set(NITRO_ONNX_CORE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../core")
 
+# Vendored JPEG/PNG/WebP decoders. Always built on Android: the detector is
+# expected to accept encoded bytes, and hand-rolled decoding is not an option.
+add_subdirectory(${NITRO_ONNX_VISION_ROOT}/thirdparty ${CMAKE_CURRENT_BINARY_DIR}/thirdparty)
+
 # One shared library for the whole package: the Nitro binding, the image and
 # model layers, and the inference layers compiled straight from the core/core-common
 # sources. Gradle builds one .so per ABI, so splitting them into prefab modules
@@ -36,6 +40,8 @@ add_library(
   ${NITRO_ONNX_VISION_ROOT}/cpp/ImageObject.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/PipelineObject.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/CodecObject.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/DetectorObject.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/platform/PlatformDecode.android.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/NitroOnnxVision.cpp
   # Model task layer
   ${NITRO_ONNX_VISION_ROOT}/cpp/models/Error.cpp
@@ -81,6 +87,11 @@ include_directories(
   ${NITRO_ONNX_CORE_COMMON_ROOT}/include
   ${NITRO_ONNX_CORE_ROOT}/include
   ${NITRO_ONNX_CORE_ROOT}/cpp
+  ${NITRO_ONNX_VISION_ROOT}/thirdparty/libjpeg-turbo/src
+  ${CMAKE_CURRENT_BINARY_DIR}/thirdparty/libjpeg-turbo
+  ${NITRO_ONNX_VISION_ROOT}/thirdparty/libpng
+  ${CMAKE_CURRENT_BINARY_DIR}/thirdparty/libpng
+  ${NITRO_ONNX_VISION_ROOT}/thirdparty/libwebp/src
 )
 
 # Records layout is declared once, in core: this target compiles the same
@@ -107,12 +118,21 @@ target_compile_definitions(
   NITRO_ONNX_CORE_BUILD=1
   NITRO_ONNX_VISION_VERSION="0.3.16"
   NITRO_ONNX_NATIVE_API_VERSION="0.3.16"
+  NITRO_ONNX_VISION_HAVE_JPEG=1
+  NITRO_ONNX_VISION_HAVE_PNG=1
+  NITRO_ONNX_VISION_HAVE_WEBP=1
 )
 
 find_library(LOG_LIB log)
+find_library(Z_LIB z)
 target_link_libraries(
   NitroOnnxVision
   ${LOG_LIB}
+  ${Z_LIB}
   android
   onnxruntime
+  jpeg-static
+  png_static
+  webp
+  ${CMAKE_DL_LIBS}
 )

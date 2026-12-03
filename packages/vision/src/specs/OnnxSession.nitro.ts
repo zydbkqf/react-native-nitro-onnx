@@ -15,6 +15,12 @@
 
 import type { HybridObject } from "react-native-nitro-modules";
 import type { TensorDType } from "./OnnxVision.nitro";
+import type {
+  ProviderOption,
+  EpPreference,
+  OptimizationLevel,
+  SessionConfig,
+} from "./OnnxVision.nitro";
 
 /** Both platforms implement session objects in C++. */
 export type SessionPlatforms = { ios: "c++"; android: "c++" };
@@ -47,33 +53,13 @@ export interface TensorData {
   data: ArrayBuffer;
 }
 
-/** A provider option forwarded verbatim to ONNX Runtime, e.g. QNN's "backend_path". */
-export interface ProviderOption {
-  key: string;
-  value: string;
-}
-
-/**
- * Preference order, first entry wins. CPU is appended last when the list does
- * not name it, so an unavailable accelerator degrades instead of failing.
- * `required` covers availability and initialization only; ONNX Runtime may
- * still place nodes it cannot run on CPU.
- */
-export interface EpPreference {
-  name: string;
-  required?: boolean;
-  options?: ProviderOption[];
-}
-
-export type OptimizationLevel = "disabled" | "basic" | "extended" | "all";
-
-export interface SessionConfig {
-  /** 0 keeps the ONNX Runtime default. Negative values are rejected. */
-  intraOpThreads?: number;
-  interOpThreads?: number;
-  optimization?: OptimizationLevel;
-  executionProviders?: EpPreference[];
-}
+/** Session configuration lives in the vision spec so a detector config can carry it. */
+export type {
+  ProviderOption,
+  EpPreference,
+  OptimizationLevel,
+  SessionConfig,
+} from "./OnnxVision.nitro";
 
 /** A provider as the runtime reports it right now, not merely as compiled in. */
 export interface ProviderInfo {

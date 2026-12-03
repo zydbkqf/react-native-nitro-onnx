@@ -52,6 +52,8 @@ let package = Package(
         "CMakeLists.txt",
         "NitroOnnxVision.podspec",
         "thirdparty",
+        "cpp/platform/PlatformDecode.none.cpp",
+        "cpp/platform/PlatformDecode.android.cpp",
         "dev",
         "Package.swift",
         "README.md",
@@ -86,7 +88,10 @@ let package = Package(
         .unsafeFlags(["-std=c++20"])
       ],
       linkerSettings: [
-        .linkedLibrary("c++")
+        .linkedLibrary("c++"),
+        .linkedFramework("ImageIO"),
+        .linkedFramework("CoreGraphics"),
+        .linkedFramework("Foundation")
       ]
     ),
     .target(

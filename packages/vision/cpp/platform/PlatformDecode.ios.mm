@@ -1,0 +1,113 @@
+#include "nitro_onnx/vision/platform_decode.hpp"
+
+#import <CoreGraphics/CoreGraphics.h>
+#import <Foundation/Foundation.h>
+#import <ImageIO/ImageIO.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+
+#include "nitro_onnx/vision/error.hpp"
+
+namespace nitro_onnx::vision {
+
+bool platformDecodeAvailable() noexcept { return true; }
+
+ImageBuffer decodePlatform(const std::uint8_t* bytes, std::size_t size,
+                           const DecodeOptions& options) {
+  @autoreleasepool {
+    if (bytes == nullptr || size == 0) {
+      throw Error(Error::Code::InvalidArgument, "decode: empty input");
+    }
+
+    NSData* data = [NSData dataWithBytes:bytes length:size];
+    CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)data, nullptr);
+    if (source == nullptr) {
+      throw Error(Error::Code::DecodeFailed, "platform decode: unrecognised image data");
+    }
+
+    // The declared extent is checked before any pixels are allocated: a header
+    // claiming 100k x 100k must not reach a CGContext.
+    CFDictionaryRef properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nullptr);
+    std::int32_t declaredWidth = 0;
+    std::int32_t declaredHeight = 0;
+    if (properties != nullptr) {
+      CFNumberRef width = static_cast<CFNumberRef>(
+          CFDictionaryGetValue(properties, kCGImagePropertyPixelWidth));
+      CFNumberRef height = static_cast<CFNumberRef>(
+          CFDictionaryGetValue(properties, kCGImagePropertyPixelHeight));
+      if (width != nullptr) {
+        CFNumberGetValue(width, kCFNumberIntType, &declaredWidth);
+      }
+      if (height != nullptr) {
+        CFNumberGetValue(height, kCFNumberIntType, &declaredHeight);
+      }
+      CFRelease(properties);
+    }
+    if (declaredWidth <= 0 || declaredHeight <= 0) {
+      CFRelease(source);
+      throw Error(Error::Code::DecodeFailed, "platform decode: image has no extent");
+    }
+    if (declaredWidth > options.maxWidth || declaredHeight > options.maxHeight) {
+      CFRelease(source);
+      throw Error(Error::Code::DecodeFailed,
+                  "platform decode: image exceeds maxWidth/maxHeight");
+    }
+    const std::size_t decodedBytes =
+        static_cast<std::size_t>(declaredWidth) * static_cast<std::size_t>(declaredHeight) * 4;
+    if (decodedBytes > options.maxDecodedBytes) {
+      CFRelease(source);
+      throw Error(Error::Code::DecodeFailed,
+                  "platform decode: image exceeds maxDecodedBytes");
+    }
+
+    // Creating a thumbnail with WithTransform is the cheapest way to get EXIF
+    // orientation applied without a second full-size pass.
+    const int maxPixelSize = std::max(declaredWidth, declaredHeight);
+    CFDictionaryRef thumbnailOptions = (__bridge CFDictionaryRef)@{
+      (NSString*)kCGImageSourceCreateThumbnailFromImageAlways : @YES,
+      (NSString*)kCGImageSourceCreateThumbnailWithTransform : @YES,
+      (NSString*)kCGImageSourceThumbnailMaxPixelSize : @(maxPixelSize),
+    };
+    CGImageRef image = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbnailOptions);
+    CFRelease(source);
+    if (image == nullptr) {
+      throw Error(Error::Code::DecodeFailed, "platform decode: CGImage creation failed");
+    }
+
+    const std::int32_t width = static_cast<std::int32_t>(CGImageGetWidth(image));
+    const std::int32_t height = static_cast<std::int32_t>(CGImageGetHeight(image));
+    ImageBuffer buffer;
+    try {
+      buffer = ImageBuffer::alloc(width, height, PixelFormat::RGBA8888);
+      MutableImageView view = buffer.mutableView();
+      const std::size_t rowBytes = view.planes[0].rowStride;
+
+      CGColorSpaceRef colorSpace = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+      CGContextRef context = CGBitmapContextCreate(
+          view.planes[0].data, static_cast<size_t>(width), static_cast<size_t>(height), 8, rowBytes,
+          colorSpace, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrderDefault);
+      CGColorSpaceRelease(colorSpace);
+      if (context == nullptr) {
+        throw Error(Error::Code::Internal, "platform decode: CGBitmapContext creation failed");
+      }
+
+      // CGBitmapContext memory already starts at the top scanline, matching the
+      // ImageBuffer; flipping the CTM here would store the image upside down.
+      CGContextDrawImage(context, CGRectMake(0, 0, width, height), image);
+      CGContextRelease(context);
+      CGImageRelease(image);
+    } catch (...) {
+      CGImageRelease(image);
+      throw;
+    }
+
+    // Target format is deliberately ignored: ImageIO only draws into 32-bit
+    // contexts here, and preprocessing accepts RGBA8888.
+    return buffer;
+  }
+}
+
+}  // namespace nitro_onnx::vision

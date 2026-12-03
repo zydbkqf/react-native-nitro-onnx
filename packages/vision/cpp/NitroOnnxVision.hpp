@@ -13,10 +13,7 @@ class NitroOnnxVision final : public HybridOnnxVisionSpec {
   NitroOnnxVision() : HybridObject(TAG) {}
 
   std::string getVersion() override;
-  std::shared_ptr<HybridImageCodecSpec> createImageCodec() override;
-  std::shared_ptr<HybridImagePipelineSpec> createImagePipeline() override;
-  std::shared_ptr<HybridImageSpec> createImage(const ImageSpec& spec,
-                                               const std::shared_ptr<ArrayBuffer>& pixels) override;
+  std::shared_ptr<HybridDetectorSpec> createDetector() override;
 };
 
 }  // namespace margelo::nitro::onnx::vision

@@ -15,9 +15,7 @@ namespace margelo::nitro::onnx::vision {
     // load custom methods/properties
     registerHybrids(this, [](Prototype& prototype) {
       prototype.registerHybridGetter("version", &HybridOnnxVisionSpec::getVersion);
-      prototype.registerHybridMethod("createImageCodec", &HybridOnnxVisionSpec::createImageCodec);
-      prototype.registerHybridMethod("createImagePipeline", &HybridOnnxVisionSpec::createImagePipeline);
-      prototype.registerHybridMethod("createImage", &HybridOnnxVisionSpec::createImage);
+      prototype.registerHybridMethod("createDetector", &HybridOnnxVisionSpec::createDetector);
     });
   }
 

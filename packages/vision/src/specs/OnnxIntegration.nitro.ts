@@ -15,6 +15,8 @@ import type { HybridObject } from "react-native-nitro-modules";
 import type { Session } from "./OnnxSession.nitro";
 import type { TensorDType } from "./OnnxVision.nitro";
 import type { Image, ImagePipeline } from "./OnnxVision.nitro";
+import type { Detection, DetectOptions } from "./OnnxVision.nitro";
+export type { Detection, DetectOptions } from "./OnnxVision.nitro";
 
 /** Both platforms implement this in C++. */
 export type IntegrationPlatforms = { ios: "c++"; android: "c++" };
@@ -31,32 +33,6 @@ export interface RunOutput {
 
 export interface RunOnImageResult {
   outputs: RunOutput[];
-}
-
-/** One decoded box, in the coordinate space of the image handed in. */
-export interface Detection {
-  /** Class index in the model's own order; -1 never reaches JavaScript. */
-  classId: number;
-  score: number;
-  /** xyxy, already mapped back through the pipeline's crop and letterbox. */
-  x0: number;
-  y0: number;
-  x1: number;
-  y1: number;
-}
-
-export interface DetectOptions {
-  /** Empty means the model's first input. */
-  inputName?: string;
-  /** Empty means every output in metadata order. */
-  outputNames?: string[];
-  /** Output carrying the detections; empty means the first one. */
-  outputName?: string;
-  scoreThreshold?: number;
-  iouThreshold?: number;
-  maxDetections?: number;
-  /** Set when the graph already emits [1, N, 6] rows (YOLOv10-style). */
-  endToEnd?: boolean;
 }
 
 export interface OnnxIntegration extends HybridObject<IntegrationPlatforms> {

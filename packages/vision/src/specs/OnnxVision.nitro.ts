@@ -236,20 +236,131 @@ export interface ImageCodec extends HybridObject<VisionPlatforms> {
 }
 
 // ------------------------------------------------------------------------------
+// Detector: the public task facade
+// ------------------------------------------------------------------------------
+
+/** One decoded box, in the coordinate space of the image handed in. */
+export interface Detection {
+  /** Class index in the model's own order; -1 never reaches JavaScript. */
+  classId: number;
+  /** `labels[classId]` when `labels` was loaded, otherwise an empty string. */
+  label: string;
+  score: number;
+  /** xyxy, already mapped back through the plan's crop and letterbox. */
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+export interface DetectOptions {
+  /** Model input name; empty means the model's first input. */
+  inputName?: string;
+  /** Output names to run; empty means every output in metadata order. */
+  outputNames?: string[];
+  /** Output carrying the detections; empty means the first output. */
+  outputName?: string;
+  scoreThreshold?: number;
+  iouThreshold?: number;
+  maxDetections?: number;
+  /** Set when the graph already emits [1, N, 6] rows (YOLOv10-style). */
+  endToEnd?: boolean;
+}
+
+export type DetectorState = "idle" | "loading" | "ready" | "failed";
+
+// Session configuration is part of the detector config; it is defined here rather
+// than imported so the vision spec has no back-reference to the session spec.
+export type OptimizationLevel = "disabled" | "basic" | "extended" | "all";
+
+/** A provider option forwarded verbatim to ONNX Runtime, e.g. QNN's "backend_path". */
+export interface ProviderOption {
+  key: string;
+  value: string;
+}
+
+/**
+ * Preference order, first entry wins. CPU is appended last when the list does
+ * not name it, so an unavailable accelerator degrades instead of failing.
+ */
+export interface EpPreference {
+  name: string;
+  required?: boolean;
+  options?: ProviderOption[];
+}
+
+export interface SessionConfig {
+  /** 0 keeps the ONNX Runtime default. Negative values are rejected. */
+  intraOpThreads?: number;
+  interOpThreads?: number;
+  optimization?: OptimizationLevel;
+  executionProviders?: EpPreference[];
+}
+
+/**
+ * The preprocessing half of a detection model. Dimensions and layout default to
+ * the model's own input metadata; anything supplied here overrides it.
+ */
+export interface DetectorInput {
+  width: number;
+  height: number;
+  /** Default "rgb888": what YOLO exports expect. */
+  format?: PixelFormat;
+  /** Default: inferred from the model input shape. */
+  layout?: TensorLayout;
+  /** Default "fit": letterbox, so the aspect ratio survives. */
+  resizeMode?: ResizeMode;
+  interpolation?: Interpolation;
+  crop?: CropBox;
+  colorMatrix?: ColorMatrix;
+  alphaAssociation?: AlphaAssociation;
+  alphaMode?: AlphaMode;
+  normalize?: NormalizeConfig;
+  /** Letterbox fill value in source pixels. Default 114, Ultralytics' convention. */
+  padValue?: number;
+}
+
+export interface DetectorConfig {
+  /** Class names in model order; `Detection.label` reads from this. */
+  labels?: string[];
+  input?: DetectorInput;
+  session?: SessionConfig;
+  /** Model input name; empty means the model's first input. */
+  inputName?: string;
+  /** Detection output name; empty means the first output. */
+  outputName?: string;
+  /** Defaults for every `detect*` call. */
+  scoreThreshold?: number;
+  iouThreshold?: number;
+  maxDetections?: number;
+  endToEnd?: boolean;
+}
+
+/**
+ * One model, one preprocessing plan, one owner.
+ *
+ * `load*` parses the model and compiles the plan off the JS thread; a detector
+ * that has not loaded rejects `detect*` instead of allocating scratch for a
+ * model that cannot run. Calling `load*` again swaps the model atomically: a
+ * `detect*` already running keeps the session it started with.
+ */
+export interface Detector extends HybridObject<VisionPlatforms> {
+  loadFromFile(path: string, config?: DetectorConfig): Promise<void>;
+  loadFromBytes(bytes: ArrayBuffer, config?: DetectorConfig): Promise<void>;
+  readonly state: DetectorState;
+  readonly labels: string[];
+  detectFromFile(path: string, options?: DetectOptions): Promise<Detection[]>;
+  detectFromBytes(bytes: ArrayBuffer, options?: DetectOptions): Promise<Detection[]>;
+}
+
+// ------------------------------------------------------------------------------
 // Module
 // ------------------------------------------------------------------------------
 
 /** Shared Nitro module, created with `getOnnxVision()`. */
 export interface OnnxVision extends HybridObject<VisionPlatforms> {
-  /** Stateless decoder for JPEG / PNG / WebP. */
-  createImageCodec(): ImageCodec;
-  /** Compile a preprocessing plan and apply it to frames. */
-  createImagePipeline(): ImagePipeline;
-  /**
-   * Wrap already-decoded pixels — the HEIC platform path, or any buffer another
-   * module produced. Copies into aligned native storage.
-   */
-  createImage(spec: ImageSpec, pixels: ArrayBuffer): Image;
+  /** A detector that owns its session, plan and label table. */
+  createDetector(): Detector;
   /** Native library version. */
   readonly version: string;
 }

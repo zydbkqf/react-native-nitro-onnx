@@ -30,7 +30,7 @@
 
 
 
-
+#include <string>
 
 namespace margelo::nitro::onnx::vision {
 
@@ -40,6 +40,7 @@ namespace margelo::nitro::onnx::vision {
   struct Detection final {
   public:
     double classId     SWIFT_PRIVATE;
+    std::string label     SWIFT_PRIVATE;
     double score     SWIFT_PRIVATE;
     double x0     SWIFT_PRIVATE;
     double y0     SWIFT_PRIVATE;
@@ -48,7 +49,7 @@ namespace margelo::nitro::onnx::vision {
 
   public:
     Detection() = default;
-    explicit Detection(double classId, double score, double x0, double y0, double x1, double y1): classId(classId), score(score), x0(x0), y0(y0), x1(x1), y1(y1) {}
+    explicit Detection(double classId, std::string label, double score, double x0, double y0, double x1, double y1): classId(classId), label(label), score(score), x0(x0), y0(y0), x1(x1), y1(y1) {}
 
   public:
     friend bool operator==(const Detection& lhs, const Detection& rhs) = default;
@@ -65,6 +66,7 @@ namespace margelo::nitro {
       jsi::Object obj = arg.asObject(runtime);
       return margelo::nitro::onnx::vision::Detection(
         JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "classId"))),
+        JSIConverter<std::string>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "label"))),
         JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "score"))),
         JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "x0"))),
         JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "y0"))),
@@ -75,6 +77,7 @@ namespace margelo::nitro {
     static inline jsi::Value toJSI(jsi::Runtime& runtime, const margelo::nitro::onnx::vision::Detection& arg) {
       jsi::Object obj(runtime);
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "classId"), JSIConverter<double>::toJSI(runtime, arg.classId));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "label"), JSIConverter<std::string>::toJSI(runtime, arg.label));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "score"), JSIConverter<double>::toJSI(runtime, arg.score));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "x0"), JSIConverter<double>::toJSI(runtime, arg.x0));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "y0"), JSIConverter<double>::toJSI(runtime, arg.y0));
@@ -91,6 +94,7 @@ namespace margelo::nitro {
         return false;
       }
       if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "classId")))) return false;
+      if (!JSIConverter<std::string>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "label")))) return false;
       if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "score")))) return false;
       if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "x0")))) return false;
       if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "y0")))) return false;

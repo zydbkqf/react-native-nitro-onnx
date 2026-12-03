@@ -13,22 +13,12 @@
 #error NitroModules cannot be found! Are you sure you installed NitroModules properly?
 #endif
 
-// Forward declaration of `HybridImageCodecSpec` to properly resolve imports.
-namespace margelo::nitro::onnx::vision { class HybridImageCodecSpec; }
-// Forward declaration of `HybridImagePipelineSpec` to properly resolve imports.
-namespace margelo::nitro::onnx::vision { class HybridImagePipelineSpec; }
-// Forward declaration of `HybridImageSpec` to properly resolve imports.
-namespace margelo::nitro::onnx::vision { class HybridImageSpec; }
-// Forward declaration of `ImageSpec` to properly resolve imports.
-namespace margelo::nitro::onnx::vision { struct ImageSpec; }
+// Forward declaration of `HybridDetectorSpec` to properly resolve imports.
+namespace margelo::nitro::onnx::vision { class HybridDetectorSpec; }
 
 #include <string>
 #include <memory>
-#include "HybridImageCodecSpec.hpp"
-#include "HybridImagePipelineSpec.hpp"
-#include "HybridImageSpec.hpp"
-#include "ImageSpec.hpp"
-#include <NitroModules/ArrayBuffer.hpp>
+#include "HybridDetectorSpec.hpp"
 
 namespace margelo::nitro::onnx::vision {
 
@@ -61,9 +51,7 @@ namespace margelo::nitro::onnx::vision {
 
     public:
       // Methods
-      virtual std::shared_ptr<HybridImageCodecSpec> createImageCodec() = 0;
-      virtual std::shared_ptr<HybridImagePipelineSpec> createImagePipeline() = 0;
-      virtual std::shared_ptr<HybridImageSpec> createImage(const ImageSpec& spec, const std::shared_ptr<ArrayBuffer>& pixels) = 0;
+      virtual std::shared_ptr<HybridDetectorSpec> createDetector() = 0;
 
     protected:
       // Hybrid Setup

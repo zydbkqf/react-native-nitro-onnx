@@ -2,7 +2,9 @@ cmake_minimum_required(VERSION 3.16)
 project(NitroOnnxVision LANGUAGES C CXX)
 
 option(NITRO_ONNX_VISION_BUILD_TESTS "Build the standalone vision tests" OFF)
-option(NITRO_ONNX_VISION_BUILD_CODECS "Build the vendored JPEG/PNG/WebP decoders" OFF)
+# Vendored decoders are part of the library, not an option: one install decodes
+# JPEG/PNG/WebP on every CMake platform. iOS/SPM builds fall back to ImageIO
+# because building libjpeg-turbo's SIMD assembly inside a pod is not viable.
 option(NITRO_ONNX_VISION_BUILD_BENCH "Build the preprocessing benchmark harness" OFF)
 
 # ------------------------------------------------------------------------------
@@ -64,9 +66,7 @@ foreach(_flag_var CMAKE_CXX_FLAGS CMAKE_CXX_FLAGS_RELEASE CMAKE_CXX_FLAGS_RELWIT
   endif()
 endforeach()
 
-if(NITRO_ONNX_VISION_BUILD_CODECS)
-  add_subdirectory(thirdparty)
-endif()
+add_subdirectory(thirdparty)
 
 set(VISION_SOURCES
   cpp/Error.cpp
@@ -81,10 +81,13 @@ set(VISION_SOURCES
   cpp/internal/yuv.cpp
   cpp/internal/yuv_color.cpp
   cpp/NativeAccess.cpp
+  cpp/Decoder.cpp
 )
 
-if(NITRO_ONNX_VISION_BUILD_CODECS)
-  list(APPEND VISION_SOURCES cpp/Decoder.cpp)
+if(ANDROID)
+  list(APPEND VISION_SOURCES cpp/platform/PlatformDecode.android.cpp)
+else()
+  list(APPEND VISION_SOURCES cpp/platform/PlatformDecode.none.cpp)
 endif()
 
 # Vision owns pixels; it needs core's ORT-free half only — dtype, parallelFor and
@@ -103,11 +106,10 @@ add_library(nitro_onnx_vision STATIC ${VISION_SOURCES})
 # detail. nitro_onnx_core_common is ORT-free, which is the whole point.
 target_link_libraries(nitro_onnx_vision PUBLIC nitro_onnx_core_common)
 
-if(NITRO_ONNX_VISION_BUILD_CODECS)
-  target_compile_definitions(nitro_onnx_vision PRIVATE NITRO_ONNX_VISION_HAVE_JPEG=1
-                                                         NITRO_ONNX_VISION_HAVE_PNG=1
-                                                         NITRO_ONNX_VISION_HAVE_WEBP=1)
-  target_link_libraries(nitro_onnx_vision PRIVATE jpeg-static png_static webp)
+target_compile_definitions(nitro_onnx_vision PUBLIC NITRO_ONNX_VISION_HAVE_JPEG=1
+                                                       NITRO_ONNX_VISION_HAVE_PNG=1
+                                                       NITRO_ONNX_VISION_HAVE_WEBP=1)
+target_link_libraries(nitro_onnx_vision PRIVATE jpeg-static png_static webp ${CMAKE_DL_LIBS})
   # The upstream build systems configure their headers through directory scope
   # rather than exported target properties, so the include paths are spelled out
   # here: source tree for the public headers, binary tree for the generated
@@ -120,7 +122,6 @@ if(NITRO_ONNX_VISION_BUILD_CODECS)
     ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/libwebp/src
   )
   target_include_directories(nitro_onnx_vision PRIVATE ${VISION_CODEC_INCLUDE_DIRS})
-endif()
 
 target_include_directories(nitro_onnx_vision
   PUBLIC
@@ -213,27 +214,19 @@ if(NITRO_ONNX_VISION_BUILD_TESTS)
   add_executable(nitro_onnx_vision_tests cpp/tests/test_vision.cpp)
   target_link_libraries(nitro_onnx_vision_tests PRIVATE nitro_onnx_vision)
   target_include_directories(nitro_onnx_vision_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cpp)
-  if(NITRO_ONNX_VISION_BUILD_CODECS)
-    # The decoder tests encode with the same vendored libraries, so they need
-    # the codec headers and the matching feature macros.
-    target_compile_definitions(nitro_onnx_vision_tests PRIVATE NITRO_ONNX_VISION_HAVE_JPEG=1
-                                                                NITRO_ONNX_VISION_HAVE_PNG=1
-                                                                NITRO_ONNX_VISION_HAVE_WEBP=1)
-    target_include_directories(nitro_onnx_vision_tests PRIVATE ${VISION_CODEC_INCLUDE_DIRS})
-    target_link_libraries(nitro_onnx_vision_tests PRIVATE jpeg-static png_static webp)
+  # The decoder tests encode with the same vendored libraries, so they need the
+  # codec headers; the feature macros come from the library's PUBLIC definitions.
+  target_include_directories(nitro_onnx_vision_tests PRIVATE ${VISION_CODEC_INCLUDE_DIRS})
+  target_link_libraries(nitro_onnx_vision_tests PRIVATE jpeg-static png_static webp)
 
-    add_executable(nitro_onnx_vision_codec_tests cpp/tests/test_decode.cpp)
-    target_link_libraries(nitro_onnx_vision_codec_tests PRIVATE nitro_onnx_vision jpeg-static
-                                                               png_static webp)
-    target_compile_definitions(nitro_onnx_vision_codec_tests PRIVATE NITRO_ONNX_VISION_HAVE_JPEG=1
-                                                                      NITRO_ONNX_VISION_HAVE_PNG=1
-                                                                      NITRO_ONNX_VISION_HAVE_WEBP=1)
-    target_include_directories(nitro_onnx_vision_codec_tests PRIVATE ${VISION_CODEC_INCLUDE_DIRS})
-    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-      target_compile_options(nitro_onnx_vision_codec_tests PRIVATE -Wall -Wextra)
-    endif()
-    add_test(NAME nitro_onnx_vision_codec_tests COMMAND nitro_onnx_vision_codec_tests)
+  add_executable(nitro_onnx_vision_codec_tests cpp/tests/test_decode.cpp)
+  target_link_libraries(nitro_onnx_vision_codec_tests PRIVATE nitro_onnx_vision jpeg-static
+                                                             png_static webp)
+  target_include_directories(nitro_onnx_vision_codec_tests PRIVATE ${VISION_CODEC_INCLUDE_DIRS})
+  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(nitro_onnx_vision_codec_tests PRIVATE -Wall -Wextra)
   endif()
+  add_test(NAME nitro_onnx_vision_codec_tests COMMAND nitro_onnx_vision_codec_tests)
 
   add_executable(nitro_onnx_vision_preprocess_tests cpp/tests/test_preprocess.cpp)
   target_link_libraries(nitro_onnx_vision_preprocess_tests PRIVATE nitro_onnx_vision)
@@ -302,6 +295,7 @@ add_library(NitroOnnxVision STATIC
   cpp/ImageObject.cpp
   cpp/PipelineObject.cpp
   cpp/CodecObject.cpp
+  cpp/DetectorObject.cpp
   cpp/NitroOnnxVision.cpp
   cpp/NativeBridge.cpp
 )
@@ -328,6 +322,7 @@ if(NITRO_ONNX_VISION_HAS_BINDINGS)
     nitrogen/generated/shared/c++/HybridImageSpec.cpp
     nitrogen/generated/shared/c++/HybridImagePipelineSpec.cpp
     nitrogen/generated/shared/c++/HybridImageCodecSpec.cpp
+    nitrogen/generated/shared/c++/HybridDetectorSpec.cpp
     nitrogen/generated/shared/c++/HybridOnnxVisionSpec.cpp
   )
   # Headers are included as <NitroModules/...>, which is how pods and Gradle

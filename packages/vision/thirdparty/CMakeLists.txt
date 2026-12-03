@@ -13,7 +13,13 @@ set(WITH_TOOLS     FALSE CACHE BOOL "" FORCE)
 set(WITH_DOC       FALSE CACHE BOOL "" FORCE)
 set(WITH_JAVA      FALSE CACHE BOOL "" FORCE)
 set(WITH_12BIT     FALSE CACHE BOOL "" FORCE)
-set(WITH_SIMD      TRUE  CACHE BOOL "" FORCE)
+# Android's x86 ABI would need NASM to assemble libjpeg-turbo's SIMD kernels, and
+# NDK builds do not ship it. The C paths are bit-identical, only slower.
+if(ANDROID)
+  set(WITH_SIMD FALSE CACHE BOOL "" FORCE)
+else()
+  set(WITH_SIMD TRUE CACHE BOOL "" FORCE)
+endif()
 set(REQUIRE_SIMD   FALSE CACHE BOOL "" FORCE)
 # Opt in to the one-line downstream modification documented at the upstream
 # guard: build the vendored copy as a subdirectory instead of via

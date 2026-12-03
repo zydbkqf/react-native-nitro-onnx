@@ -19,18 +19,6 @@
         "language": "c++",
         "implementationClassName": "NitroOnnxVision"
       }
-    },
-    "OnnxSession": {
-      "all": {
-        "language": "c++",
-        "implementationClassName": "NitroOnnxSession"
-      }
-    },
-    "OnnxIntegration": {
-      "all": {
-        "language": "c++",
-        "implementationClassName": "NitroOnnxIntegration"
-      }
     }
   },
   "ignorePaths": [

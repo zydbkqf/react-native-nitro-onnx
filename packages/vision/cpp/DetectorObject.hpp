@@ -1,0 +1,72 @@
+#pragma once
+
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "HybridDetectorSpec.hpp"
+
+#include "nitro_onnx/session/native_session.hpp"
+#include "nitro_onnx/vision/native_access.hpp"
+#include "nitro_onnx/vision/preprocess.hpp"
+
+namespace margelo::nitro::onnx::vision {
+
+class DetectorObject final : public HybridDetectorSpec {
+ public:
+  DetectorObject();
+
+  std::shared_ptr<Promise<void>> loadFromFile(const std::string& path,
+                                              const std::optional<DetectorConfig>& config) override;
+  std::shared_ptr<Promise<void>> loadFromBytes(const std::shared_ptr<ArrayBuffer>& bytes,
+                                               const std::optional<DetectorConfig>& config) override;
+
+  DetectorState getState() override;
+  std::vector<std::string> getLabels() override;
+
+  std::shared_ptr<Promise<std::vector<Detection>>> detectFromFile(
+      const std::string& path, const std::optional<DetectOptions>& options) override;
+  std::shared_ptr<Promise<std::vector<Detection>>> detectFromBytes(
+      const std::shared_ptr<ArrayBuffer>& bytes,
+      const std::optional<DetectOptions>& options) override;
+
+ private:
+  // Everything a frame needs, snapshotted at load time. A reload replaces this
+  // wholesale, so a detect already in flight keeps the model it started with.
+  struct Loaded {
+    std::shared_ptr<nitro_onnx::session::NativeSession> session;
+    std::vector<std::string> labels;
+    nitro_onnx::vision::PreprocessOptions preprocess;
+    std::string inputName;
+    std::string outputName;
+    float scoreThreshold = 0.25f;
+    float iouThreshold = 0.45f;
+    std::int32_t maxDetections = 300;
+    bool endToEnd = false;
+
+    // The plan depends on the source extent, which is unknown until the first
+    // frame unless the caller declared it. Compilation is the only mutable step.
+    std::mutex compileMutex;
+    nitro_onnx::vision::PreprocessPlan plan;
+    std::shared_ptr<nitro_onnx::vision::NativePipeline> pipeline;
+    bool sourceKnown = false;
+    std::int32_t sourceWidth = 0;
+    std::int32_t sourceHeight = 0;
+    nitro_onnx::vision::PixelFormat sourceFormat = nitro_onnx::vision::PixelFormat::Unknown;
+  };
+
+  std::shared_ptr<Promise<void>> load(std::vector<std::uint8_t> bytes, std::string path,
+                                      const std::optional<DetectorConfig>& config);
+
+  std::shared_ptr<Promise<std::vector<Detection>>> detect(
+      std::vector<std::uint8_t> bytes, std::string path,
+      const std::optional<DetectOptions>& options);
+
+  std::mutex stateMutex_;
+  DetectorState state_ = DetectorState::IDLE;
+  std::shared_ptr<Loaded> loaded_;
+};
+
+}  // namespace margelo::nitro::onnx::vision

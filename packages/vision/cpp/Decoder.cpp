@@ -745,7 +745,7 @@ ImageBuffer decode(const std::uint8_t* bytes, std::size_t size, const DecodeOpti
       image = decodeJpeg(bytes, size, options.targetFormat, options.scaleDenomHint, options);
 #else
       throw Error(Error::Code::UnsupportedFormat,
-                  "decode: this build has no JPEG decoder (NITRO_ONNX_VISION_BUILD_CODECS)");
+                  "decode: this build has no JPEG decoder");
 #endif
       break;
     case ImageContainer::Png:
@@ -756,7 +756,7 @@ ImageBuffer decode(const std::uint8_t* bytes, std::size_t size, const DecodeOpti
       image = decodePng(bytes, size, options.targetFormat, options);
 #else
       throw Error(Error::Code::UnsupportedFormat,
-                  "decode: this build has no PNG decoder (NITRO_ONNX_VISION_BUILD_CODECS)");
+                  "decode: this build has no PNG decoder");
 #endif
       break;
     case ImageContainer::Webp:
@@ -767,13 +767,13 @@ ImageBuffer decode(const std::uint8_t* bytes, std::size_t size, const DecodeOpti
       image = decodeWebp(bytes, size, options.targetFormat, options);
 #else
       throw Error(Error::Code::UnsupportedFormat,
-                  "decode: this build has no WebP decoder (NITRO_ONNX_VISION_BUILD_CODECS)");
+                  "decode: this build has no WebP decoder");
 #endif
       break;
     case ImageContainer::Heic:
       throw Error(Error::Code::UnsupportedOperation,
                   "decode: HEIC is decoded by the platform layer (iOS ImageIO, Android "
-                  "ImageDecoder API 28+); hand the result to ImageBuffer::adopt()");
+                  "ImageDecoder); hand the result to decodePlatform()");
     case ImageContainer::Unknown:
       throw Error(Error::Code::UnsupportedFormat, "decode: unrecognised container");
   }

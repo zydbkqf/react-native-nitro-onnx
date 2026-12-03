@@ -217,8 +217,8 @@ std::shared_ptr<Promise<std::vector<Detection>>> NitroOnnxIntegration::detectYol
         std::vector<Detection> detections;
         detections.reserve(decoded.size());
         for (const nitro_onnx::models::Detection& box : decoded) {
-          detections.emplace_back(box.classId, box.score, box.box.x0, box.box.y0, box.box.x1,
-                                  box.box.y1);
+          detections.emplace_back(box.classId, std::string{}, box.score, box.box.x0, box.box.y0,
+                                  box.box.x1, box.box.y1);
         }
         return detections;
       });
