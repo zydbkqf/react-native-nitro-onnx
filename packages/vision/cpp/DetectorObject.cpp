@@ -95,7 +95,8 @@ struct TensorShape {
   nv::TensorLayout layout = nv::TensorLayout::NCHW;
 };
 
-TensorShape inferShape(const core::TensorInfo& input, const std::optional<DetectorInput>& config) {
+TensorShape inferShape(const core::TensorInfo& input, const std::optional<DetectorInput>& config,
+                       DetectorType type) {
   if (input.shape.size() != 4) {
     throw reject("model input '" + input.name + "' is not a 4-D image tensor");
   }
@@ -149,10 +150,12 @@ TensorShape inferShape(const core::TensorInfo& input, const std::optional<Detect
     shape.width = width;
     shape.height = height;
   } else {
-    // 640 is the size Ultralytics trains and exports at; only the dynamic axes
-    // fall back to it, so a fixed 512 height stays 512.
-    shape.width = widthFixed ? static_cast<std::int32_t>(expectedWidth) : 640;
-    shape.height = heightFixed ? static_cast<std::int32_t>(expectedHeight) : 640;
+    // 640 is the size Ultralytics trains and exports at, while PP-OCRv5's
+    // detector is exported fully dynamic and commonly runs at 960. Only the
+    // dynamic axes fall back, so a fixed extent stays as declared.
+    const std::int32_t fallback = type == DetectorType::PADDLE_DB ? 960 : 640;
+    shape.width = widthFixed ? static_cast<std::int32_t>(expectedWidth) : fallback;
+    shape.height = heightFixed ? static_cast<std::int32_t>(expectedHeight) : fallback;
   }
 
   if (shape.width <= 0 || shape.height <= 0) {
@@ -161,7 +164,8 @@ TensorShape inferShape(const core::TensorInfo& input, const std::optional<Detect
   return shape;
 }
 
-nv::PreprocessOptions toPreprocess(const DetectorInput& input, const TensorShape& shape) {
+nv::PreprocessOptions toPreprocess(const DetectorInput& input, const TensorShape& shape,
+                                   DetectorType type) {
   nv::PreprocessOptions options;
   options.outputWidth = shape.width;
   options.outputHeight = shape.height;
@@ -171,7 +175,7 @@ nv::PreprocessOptions toPreprocess(const DetectorInput& input, const TensorShape
   // Detection is letterboxed, not stretched: a stretched frame changes the
   // aspect ratio every box is expressed in.
   options.resizeMode = nv::ResizeMode::Fit;
-  options.padValue = 114;
+  options.padValue = type == DetectorType::PADDLE_DB ? 0 : 114;
   if (input.resizeMode.has_value()) {
     options.resizeMode = toNativeResizeMode(*input.resizeMode);
   }
@@ -200,6 +204,11 @@ nv::PreprocessOptions toPreprocess(const DetectorInput& input, const TensorShape
     options.alphaMode = toNativeAlphaMode(*input.alphaMode);
   }
   options.normalize.scale = 1.0f / 255.0f;
+  if (type == DetectorType::PADDLE_DB) {
+    // PaddleOCR detection: ImageNet mean/std after x/255.
+    options.normalize.meanNormalized = {0.485f, 0.456f, 0.406f};
+    options.normalize.stdNormalized = {0.229f, 0.224f, 0.225f};
+  }
   if (input.normalize.has_value()) {
     const NormalizeConfig& normalize = *input.normalize;
     if (normalize.scale.has_value()) {
@@ -269,11 +278,18 @@ std::shared_ptr<Promise<void>> DetectorObject::load(std::vector<std::uint8_t> by
   // rejects instead of loading a 10 MB model first.
   core::SessionOptions sessionOptions = toCoreOptions(config.has_value() ? config->session
                                                                         : std::nullopt);
-  DetectorConfig effective = config.value_or(DetectorConfig{});
+  if (!config.has_value()) {
+    return Promise<void>::rejected(std::make_exception_ptr(
+        reject("DetectorConfig.type is required: use \"yolo\" or \"paddle-db\"")));
+  }
+  DetectorConfig effective = *config;
+  const DetectorType type = effective.type;
+  const float defaultScoreThreshold = type == DetectorType::PADDLE_DB ? 0.3f : 0.25f;
   const std::string inputName = effective.inputName.value_or(std::string{});
   const std::string outputName = effective.outputName.value_or(std::string{});
   const float scoreThreshold =
-      static_cast<float>(unitInterval(effective.scoreThreshold, 0.25, "scoreThreshold"));
+      static_cast<float>(unitInterval(effective.scoreThreshold, defaultScoreThreshold,
+                                     "scoreThreshold"));
   const float iouThreshold =
       static_cast<float>(unitInterval(effective.iouThreshold, 0.45, "iouThreshold"));
   const std::int32_t maxDetections = detectionCap(effective.maxDetections, 300);
@@ -294,7 +310,7 @@ std::shared_ptr<Promise<void>> DetectorObject::load(std::vector<std::uint8_t> by
   return Promise<void>::async([bytes = std::move(bytes), path = std::move(path),
                                sessionOptions = std::move(sessionOptions), effective, inputName,
                                outputName, scoreThreshold, iouThreshold, maxDetections,
-                               endToEnd, generation, state]() {
+                               type, endToEnd, generation, state]() {
     try {
       std::shared_ptr<core::Session> session;
       if (!bytes.empty()) {
@@ -305,6 +321,7 @@ std::shared_ptr<Promise<void>> DetectorObject::load(std::vector<std::uint8_t> by
       }
 
       auto loaded = std::make_shared<Loaded>();
+      loaded->type = type;
       loaded->session = std::make_shared<ns::CoreBackedSession>(std::move(session));
       loaded->labels = effective.labels.value_or(std::vector<std::string>{});
       loaded->inputName = inputName;
@@ -333,8 +350,9 @@ std::shared_ptr<Promise<void>> DetectorObject::load(std::vector<std::uint8_t> by
       if (declared->dtype != core::DType::Float32) {
         throw reject("model input '" + declared->name + "' is not float32");
       }
-      const TensorShape shape = inferShape(*declared, effective.input);
-      loaded->preprocess = toPreprocess(effective.input.value_or(DetectorInput{}), shape);
+      const TensorShape shape = inferShape(*declared, effective.input, type);
+      loaded->preprocess =
+          toPreprocess(effective.input.value_or(DetectorInput{}), shape, type);
 
       {
         std::lock_guard<std::mutex> guard(state->mutex);
@@ -389,6 +407,7 @@ DetectorObject::DetectParams DetectorObject::resolveParams(
   params.maxDetections = detectionCap(effective.maxDetections, loaded.maxDetections);
   params.outputName = effective.outputName.value_or(loaded.outputName);
   params.endToEnd = effective.endToEnd.value_or(loaded.endToEnd);
+  params.paddleDb = loaded.type == DetectorType::PADDLE_DB;
   return params;
 }
 
@@ -426,6 +445,9 @@ std::vector<Detection> DetectorObject::runDetect(
   native.detection.iouThreshold = params.iouThreshold;
   native.detection.maxDetections = params.maxDetections;
   native.detection.endToEnd = params.endToEnd;
+  native.paddleDb = params.paddleDb;
+  native.dbDetection.scoreThreshold = params.scoreThreshold;
+  native.dbDetection.maxDetections = params.maxDetections;
 
   auto result = ni::runOnImageDetect(*pipeline, *image, scratch, *loaded->session, native);
   if (const core::NativeError* error = std::get_if<core::NativeError>(&result)) {
@@ -439,10 +461,18 @@ std::vector<Detection> DetectorObject::runDetect(
   for (const models::Detection& box : decodedBoxes) {
     const std::size_t index = static_cast<std::size_t>(box.classId);
     const std::string label = index < loaded->labels.size() ? loaded->labels[index] : "";
+    std::optional<Quad> quad;
+    if (box.quad.has_value()) {
+      const models::Quad& q = *box.quad;
+      quad = Quad{static_cast<double>(q.p0.x), static_cast<double>(q.p0.y),
+                  static_cast<double>(q.p1.x), static_cast<double>(q.p1.y),
+                  static_cast<double>(q.p2.x), static_cast<double>(q.p2.y),
+                  static_cast<double>(q.p3.x), static_cast<double>(q.p3.y)};
+    }
     detections.emplace_back(static_cast<double>(box.classId), label,
                             static_cast<double>(box.score), static_cast<double>(box.box.x0),
                             static_cast<double>(box.box.y0), static_cast<double>(box.box.x1),
-                            static_cast<double>(box.box.y1));
+                            static_cast<double>(box.box.y1), quad);
   }
   return detections;
 }

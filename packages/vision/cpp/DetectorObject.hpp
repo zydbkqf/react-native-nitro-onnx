@@ -40,6 +40,7 @@ class DetectorObject final : public HybridDetectorSpec {
   // Everything a frame needs, snapshotted at load time. A reload replaces this
   // wholesale, so a detect already in flight keeps the model it started with.
   struct Loaded {
+    DetectorType type = DetectorType::YOLO;
     std::shared_ptr<nitro_onnx::session::NativeSession> session;
     std::vector<std::string> labels;
     nitro_onnx::vision::PreprocessOptions preprocess;
@@ -70,6 +71,7 @@ class DetectorObject final : public HybridDetectorSpec {
     std::int32_t maxDetections = 300;
     std::string outputName;
     bool endToEnd = false;
+    bool paddleDb = false;
   };
 
   static DetectParams resolveParams(const Loaded& loaded,

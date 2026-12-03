@@ -28,11 +28,14 @@
 #error NitroModules cannot be found! Are you sure you installed NitroModules properly?
 #endif
 
+// Forward declaration of `DetectorType` to properly resolve imports.
+namespace margelo::nitro::onnx::vision { enum class DetectorType; }
 // Forward declaration of `DetectorInput` to properly resolve imports.
 namespace margelo::nitro::onnx::vision { struct DetectorInput; }
 // Forward declaration of `SessionConfig` to properly resolve imports.
 namespace margelo::nitro::onnx::vision { struct SessionConfig; }
 
+#include "DetectorType.hpp"
 #include <string>
 #include <vector>
 #include <optional>
@@ -46,6 +49,7 @@ namespace margelo::nitro::onnx::vision {
    */
   struct DetectorConfig final {
   public:
+    DetectorType type     SWIFT_PRIVATE;
     std::optional<std::vector<std::string>> labels     SWIFT_PRIVATE;
     std::optional<DetectorInput> input     SWIFT_PRIVATE;
     std::optional<SessionConfig> session     SWIFT_PRIVATE;
@@ -58,7 +62,7 @@ namespace margelo::nitro::onnx::vision {
 
   public:
     DetectorConfig() = default;
-    explicit DetectorConfig(std::optional<std::vector<std::string>> labels, std::optional<DetectorInput> input, std::optional<SessionConfig> session, std::optional<std::string> inputName, std::optional<std::string> outputName, std::optional<double> scoreThreshold, std::optional<double> iouThreshold, std::optional<double> maxDetections, std::optional<bool> endToEnd): labels(labels), input(input), session(session), inputName(inputName), outputName(outputName), scoreThreshold(scoreThreshold), iouThreshold(iouThreshold), maxDetections(maxDetections), endToEnd(endToEnd) {}
+    explicit DetectorConfig(DetectorType type, std::optional<std::vector<std::string>> labels, std::optional<DetectorInput> input, std::optional<SessionConfig> session, std::optional<std::string> inputName, std::optional<std::string> outputName, std::optional<double> scoreThreshold, std::optional<double> iouThreshold, std::optional<double> maxDetections, std::optional<bool> endToEnd): type(type), labels(labels), input(input), session(session), inputName(inputName), outputName(outputName), scoreThreshold(scoreThreshold), iouThreshold(iouThreshold), maxDetections(maxDetections), endToEnd(endToEnd) {}
 
   public:
     friend bool operator==(const DetectorConfig& lhs, const DetectorConfig& rhs) = default;
@@ -74,6 +78,7 @@ namespace margelo::nitro {
     static inline margelo::nitro::onnx::vision::DetectorConfig fromJSI(jsi::Runtime& runtime, const jsi::Value& arg) {
       jsi::Object obj = arg.asObject(runtime);
       return margelo::nitro::onnx::vision::DetectorConfig(
+        JSIConverter<margelo::nitro::onnx::vision::DetectorType>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "type"))),
         JSIConverter<std::optional<std::vector<std::string>>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "labels"))),
         JSIConverter<std::optional<margelo::nitro::onnx::vision::DetectorInput>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "input"))),
         JSIConverter<std::optional<margelo::nitro::onnx::vision::SessionConfig>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "session"))),
@@ -87,6 +92,7 @@ namespace margelo::nitro {
     }
     static inline jsi::Value toJSI(jsi::Runtime& runtime, const margelo::nitro::onnx::vision::DetectorConfig& arg) {
       jsi::Object obj(runtime);
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "type"), JSIConverter<margelo::nitro::onnx::vision::DetectorType>::toJSI(runtime, arg.type));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "labels"), JSIConverter<std::optional<std::vector<std::string>>>::toJSI(runtime, arg.labels));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "input"), JSIConverter<std::optional<margelo::nitro::onnx::vision::DetectorInput>>::toJSI(runtime, arg.input));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "session"), JSIConverter<std::optional<margelo::nitro::onnx::vision::SessionConfig>>::toJSI(runtime, arg.session));
@@ -106,6 +112,7 @@ namespace margelo::nitro {
       if (!nitro::isPlainObject(runtime, obj)) {
         return false;
       }
+      if (!JSIConverter<margelo::nitro::onnx::vision::DetectorType>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "type")))) return false;
       if (!JSIConverter<std::optional<std::vector<std::string>>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "labels")))) return false;
       if (!JSIConverter<std::optional<margelo::nitro::onnx::vision::DetectorInput>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "input")))) return false;
       if (!JSIConverter<std::optional<margelo::nitro::onnx::vision::SessionConfig>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "session")))) return false;

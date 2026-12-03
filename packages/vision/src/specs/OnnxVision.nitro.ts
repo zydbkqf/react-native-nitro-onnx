@@ -239,6 +239,18 @@ export interface ImageCodec extends HybridObject<VisionPlatforms> {
 // Detector: the public task facade
 // ------------------------------------------------------------------------------
 
+/** Four corners in source pixels, ordered top-left, top-right, bottom-right, bottom-left. */
+export interface Quad {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  x3: number;
+  y3: number;
+}
+
 /** One decoded box, in the coordinate space of the image handed in. */
 export interface Detection {
   /** Class index in the model's own order; -1 never reaches JavaScript. */
@@ -251,6 +263,8 @@ export interface Detection {
   y0: number;
   x1: number;
   y1: number;
+  /** Present for a `paddle-db` detector; absent for YOLO. */
+  quad?: Quad;
 }
 
 export interface DetectOptions {
@@ -264,6 +278,7 @@ export interface DetectOptions {
 }
 
 export type DetectorState = "idle" | "loading" | "ready" | "failed";
+export type DetectorType = "yolo" | "paddle-db";
 
 // Session configuration is part of the detector config; it is defined here rather
 // than imported so the vision spec has no back-reference to the session spec.
@@ -317,6 +332,8 @@ export interface DetectorInput {
 }
 
 export interface DetectorConfig {
+  /** Model family. Required so a YOLO export is never fed to a DB decoder. */
+  type: DetectorType;
   /** Class names in model order; `Detection.label` reads from this. */
   labels?: string[];
   input?: DetectorInput;
@@ -361,6 +378,12 @@ export interface TextRegion {
   y0: number;
   x1: number;
   y1: number;
+  /**
+   * Optional four-corner crop. When present, recognition warps this quad instead
+   * of the axis-aligned box, which removes the background a rotated line carries
+   * into the bounding rectangle.
+   */
+  quad?: Quad;
 }
 
 /** One recognized line, in the coordinate space of the image handed in. */
@@ -369,6 +392,8 @@ export interface TextLine {
   /** Mean CTC confidence over the kept tokens; 0 for an empty line. */
   score: number;
   box: TextRegion;
+  /** Rotation applied before recognition: 0, or 180 when the classifier fired. */
+  rotation: number;
 }
 
 /**
@@ -392,6 +417,19 @@ export interface OcrInput {
   normalize?: NormalizeConfig;
 }
 
+export interface OcrClassifierConfig {
+  session?: SessionConfig;
+  /** Classifier input; defaults to 192x48 RGB with 0.5/0.5 normalisation. */
+  input?: OcrInput;
+  inputName?: string;
+  outputName?: string;
+  /**
+   * Two labels in model order. Default ["0", "180"], PaddleOCR's class order.
+   * The second class turns the crop 180 degrees before recognition.
+   */
+  labels?: string[];
+}
+
 export interface OcrConfig {
   /** Dictionary characters in model order, excluding CTC blank. */
   charset: string[];
@@ -413,8 +451,16 @@ export interface OcrConfig {
 export interface Ocr extends HybridObject<VisionPlatforms> {
   loadFromFile(path: string, config?: OcrConfig): Promise<void>;
   loadFromBytes(bytes: ArrayBuffer, config?: OcrConfig): Promise<void>;
+  /**
+   * Optional 0/180 classifier, applied per crop before recognition. It is
+   * separate from the recogniser so a recogniser reload does not drop it.
+   */
+  loadClassifierFromFile(path: string, config?: OcrClassifierConfig): Promise<void>;
+  loadClassifierFromBytes(bytes: ArrayBuffer, config?: OcrClassifierConfig): Promise<void>;
   readonly state: DetectorState;
+  readonly classifierState: DetectorState;
   readonly charset: string[];
+  readonly classifierLabels: string[];
   recognizeImage(image: Image, boxes: TextRegion[]): Promise<TextLine[]>;
 }
 

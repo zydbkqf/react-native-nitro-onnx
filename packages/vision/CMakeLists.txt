@@ -75,6 +75,7 @@ set(VISION_SOURCES
   cpp/PixelFormat.cpp
   cpp/PreprocessPlan.cpp
   cpp/TensorBuffer.cpp
+  cpp/Warp.cpp
   cpp/internal/allocation_probe.cpp
   cpp/internal/fused_kernel.cpp
   cpp/internal/resample.cpp
@@ -235,6 +236,14 @@ if(NITRO_ONNX_VISION_BUILD_TESTS)
     target_compile_options(nitro_onnx_vision_preprocess_tests PRIVATE -Wall -Wextra)
   endif()
   add_test(NAME nitro_onnx_vision_preprocess_tests COMMAND nitro_onnx_vision_preprocess_tests)
+
+  add_executable(nitro_onnx_vision_warp_tests cpp/tests/test_warp.cpp)
+  target_link_libraries(nitro_onnx_vision_warp_tests PRIVATE nitro_onnx_vision)
+  target_include_directories(nitro_onnx_vision_warp_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cpp)
+  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(nitro_onnx_vision_warp_tests PRIVATE -Wall -Wextra)
+  endif()
+  add_test(NAME nitro_onnx_vision_warp_tests COMMAND nitro_onnx_vision_warp_tests)
   if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(nitro_onnx_vision_tests PRIVATE -Wall -Wextra)
   endif()

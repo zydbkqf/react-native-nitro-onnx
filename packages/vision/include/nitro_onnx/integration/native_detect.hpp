@@ -6,6 +6,7 @@
 #include "nitro_onnx/core/native_result.hpp"
 #include "nitro_onnx/integration/export.hpp"
 #include "nitro_onnx/integration/native_run_on_image.hpp"
+#include "nitro_onnx/models/db_detection.hpp"
 #include "nitro_onnx/models/detection.hpp"
 #include "nitro_onnx/vision/native_access.hpp"
 #include "nitro_onnx/vision/tensor_buffer.hpp"
@@ -30,7 +31,12 @@ struct NativeDetectOptions {
   // what single-head YOLO exports produce.
   std::string_view outputName;
 
+  // False decodes a YOLO tensor; true decodes a DB probability map and returns
+  // a quad on every detection.
+  bool paddleDb = false;
+
   models::DetectionOptions detection;
+  models::DbDetectionOptions dbDetection;
 };
 
 // Same threading and buffer rules as `runOnImage`: synchronous on the calling

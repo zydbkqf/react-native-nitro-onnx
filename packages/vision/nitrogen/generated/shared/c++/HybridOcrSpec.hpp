@@ -17,6 +17,8 @@
 namespace margelo::nitro::onnx::vision { enum class DetectorState; }
 // Forward declaration of `OcrConfig` to properly resolve imports.
 namespace margelo::nitro::onnx::vision { struct OcrConfig; }
+// Forward declaration of `OcrClassifierConfig` to properly resolve imports.
+namespace margelo::nitro::onnx::vision { struct OcrClassifierConfig; }
 // Forward declaration of `TextLine` to properly resolve imports.
 namespace margelo::nitro::onnx::vision { struct TextLine; }
 // Forward declaration of `HybridImageSpec` to properly resolve imports.
@@ -31,6 +33,7 @@ namespace margelo::nitro::onnx::vision { struct TextRegion; }
 #include "OcrConfig.hpp"
 #include <optional>
 #include <NitroModules/ArrayBuffer.hpp>
+#include "OcrClassifierConfig.hpp"
 #include "TextLine.hpp"
 #include <memory>
 #include "HybridImageSpec.hpp"
@@ -64,12 +67,16 @@ namespace margelo::nitro::onnx::vision {
     public:
       // Properties
       virtual DetectorState getState() = 0;
+      virtual DetectorState getClassifierState() = 0;
       virtual std::vector<std::string> getCharset() = 0;
+      virtual std::vector<std::string> getClassifierLabels() = 0;
 
     public:
       // Methods
       virtual std::shared_ptr<Promise<void>> loadFromFile(const std::string& path, const std::optional<OcrConfig>& config) = 0;
       virtual std::shared_ptr<Promise<void>> loadFromBytes(const std::shared_ptr<ArrayBuffer>& bytes, const std::optional<OcrConfig>& config) = 0;
+      virtual std::shared_ptr<Promise<void>> loadClassifierFromFile(const std::string& path, const std::optional<OcrClassifierConfig>& config) = 0;
+      virtual std::shared_ptr<Promise<void>> loadClassifierFromBytes(const std::shared_ptr<ArrayBuffer>& bytes, const std::optional<OcrClassifierConfig>& config) = 0;
       virtual std::shared_ptr<Promise<std::vector<TextLine>>> recognizeImage(const std::shared_ptr<HybridImageSpec>& image, const std::vector<TextRegion>& boxes) = 0;
 
     protected:

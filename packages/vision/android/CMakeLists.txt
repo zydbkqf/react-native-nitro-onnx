@@ -28,6 +28,7 @@ add_library(
   ${NITRO_ONNX_VISION_ROOT}/cpp/PixelFormat.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/PreprocessPlan.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/TensorBuffer.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/Warp.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/internal/allocation_probe.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/internal/fused_kernel.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/internal/resample.cpp
@@ -50,6 +51,7 @@ add_library(
   ${NITRO_ONNX_VISION_ROOT}/cpp/models/ModelPreprocess.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/models/Classification.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/models/Detection.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/models/DbDetection.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/models/Recognition.cpp
   # Session
   ${NITRO_ONNX_VISION_ROOT}/cpp/session/CoreBackedSession.cpp

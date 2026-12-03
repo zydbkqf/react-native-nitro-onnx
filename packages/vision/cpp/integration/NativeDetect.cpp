@@ -99,6 +99,10 @@ NativeResult<std::vector<models::Detection>> runOnImageDetectImpl(
   }
 
   try {
+    if (options.paddleDb) {
+      return models::detectPaddleDb(borrow(outputs.at(index)), pipeline.geometry(),
+                                    options.dbDetection);
+    }
     return models::detectYolo(borrow(outputs.at(index)), pipeline.geometry(), options.detection);
   } catch (const models::Error& error) {
     return NativeError{toCoreCode(error.code()), error.what()};

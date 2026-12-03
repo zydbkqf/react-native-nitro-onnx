@@ -44,10 +44,11 @@ namespace margelo::nitro::onnx::vision {
     std::string text     SWIFT_PRIVATE;
     double score     SWIFT_PRIVATE;
     TextRegion box     SWIFT_PRIVATE;
+    double rotation     SWIFT_PRIVATE;
 
   public:
     TextLine() = default;
-    explicit TextLine(std::string text, double score, TextRegion box): text(text), score(score), box(box) {}
+    explicit TextLine(std::string text, double score, TextRegion box, double rotation): text(text), score(score), box(box), rotation(rotation) {}
 
   public:
     friend bool operator==(const TextLine& lhs, const TextLine& rhs) = default;
@@ -65,7 +66,8 @@ namespace margelo::nitro {
       return margelo::nitro::onnx::vision::TextLine(
         JSIConverter<std::string>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "text"))),
         JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "score"))),
-        JSIConverter<margelo::nitro::onnx::vision::TextRegion>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "box")))
+        JSIConverter<margelo::nitro::onnx::vision::TextRegion>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "box"))),
+        JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "rotation")))
       );
     }
     static inline jsi::Value toJSI(jsi::Runtime& runtime, const margelo::nitro::onnx::vision::TextLine& arg) {
@@ -73,6 +75,7 @@ namespace margelo::nitro {
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "text"), JSIConverter<std::string>::toJSI(runtime, arg.text));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "score"), JSIConverter<double>::toJSI(runtime, arg.score));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "box"), JSIConverter<margelo::nitro::onnx::vision::TextRegion>::toJSI(runtime, arg.box));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "rotation"), JSIConverter<double>::toJSI(runtime, arg.rotation));
       return obj;
     }
     static inline bool canConvert(jsi::Runtime& runtime, const jsi::Value& value) {
@@ -86,6 +89,7 @@ namespace margelo::nitro {
       if (!JSIConverter<std::string>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "text")))) return false;
       if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "score")))) return false;
       if (!JSIConverter<margelo::nitro::onnx::vision::TextRegion>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "box")))) return false;
+      if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "rotation")))) return false;
       return true;
     }
   };

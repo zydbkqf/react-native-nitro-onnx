@@ -15,9 +15,13 @@ namespace margelo::nitro::onnx::vision {
     // load custom methods/properties
     registerHybrids(this, [](Prototype& prototype) {
       prototype.registerHybridGetter("state", &HybridOcrSpec::getState);
+      prototype.registerHybridGetter("classifierState", &HybridOcrSpec::getClassifierState);
       prototype.registerHybridGetter("charset", &HybridOcrSpec::getCharset);
+      prototype.registerHybridGetter("classifierLabels", &HybridOcrSpec::getClassifierLabels);
       prototype.registerHybridMethod("loadFromFile", &HybridOcrSpec::loadFromFile);
       prototype.registerHybridMethod("loadFromBytes", &HybridOcrSpec::loadFromBytes);
+      prototype.registerHybridMethod("loadClassifierFromFile", &HybridOcrSpec::loadClassifierFromFile);
+      prototype.registerHybridMethod("loadClassifierFromBytes", &HybridOcrSpec::loadClassifierFromBytes);
       prototype.registerHybridMethod("recognizeImage", &HybridOcrSpec::recognizeImage);
     });
   }

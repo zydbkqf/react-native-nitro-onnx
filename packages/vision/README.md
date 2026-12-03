@@ -90,6 +90,7 @@ const vision = getOnnxVision();
 const detector = vision.createDetector();
 
 await detector.loadFromFile(modelPath, {
+  type: "yolo", // required: "yolo" or "paddle-db"
   labels: ["person", "bicycle", /* ... */],
   input: { width: 640, height: 640 }, // only needed for static-shape overrides
   scoreThreshold: 0.25,
@@ -97,7 +98,7 @@ await detector.loadFromFile(modelPath, {
 
 const detections = await detector.detectFromFile(imagePath);
 for (const d of detections) {
-  console.log(d.label, d.score, d.x0, d.y0, d.x1, d.y1);
+  console.log(d.label, d.score, d.x0, d.y0, d.x1, d.y1, d.quad);
 }
 ```
 
@@ -112,24 +113,42 @@ const detections = await detector.detectImage(image);
 
 const ocr = vision.createOcr();
 await ocr.loadFromFile(recModelPath, { charset: ["a", "b", "c", /* ... */] });
-const lines = await ocr.recognizeImage(image, [{ x0, y0, x1, y1 }]);
+const lines = await ocr.recognizeImage(image, [{ x0, y0, x1, y1, quad }]);
+
+// Optional PaddleOCR 0/180 classifier; the second label means "rotate 180°".
+await ocr.loadClassifierFromFile(clsModelPath);
 ```
 
-Detection returns boxes in the source coordinate space. `Ocr` is
-recognition-only: it consumes caller-supplied boxes and never guesses whether a
-model has a text-detection head. The PaddleOCR rec input defaults to RGB,
-48-pixel height, x/255 and mean/std 0.5; `charset` excludes the CTC blank and
-`blankIndex` defaults to 0. A dynamic-width model gets a width derived from each
-crop's aspect ratio, rounded up with PaddleOCR's 320-pixel minimum and capped at
-4096 pixels by default (`input.maxWidth`, minimum 320, raises the cap). This cap
-only applies to dynamic widths: a fixed-width export, even one wider than 4096,
-loads as declared. The input batch must be 1; a fixed batch of 2 is rejected at
-load rather than at the first crop.
+`DetectorConfig.type` is required. `"yolo"` decodes a YOLO detection tensor;
+`"paddle-db"` decodes a PaddleOCR DB probability map into one detection per
+text line, with no class label and a `quad` in top-left → top-right →
+bottom-right → bottom-left order. `"paddle-db"` defaults to a 960×960 dynamic
+input and Paddle's ImageNet mean/std; a fixed export uses its declared extents.
+This is deliberately not auto-detected: a DB map `[1,1,H,W]` and a YOLO tensor
+`[1,N,4+C]` can look alike at low N, and wrong decoding fails far from the cause.
+
+`Ocr` is recognition-only: it consumes caller-supplied boxes and never guesses
+whether a model has a text-detection head. A `TextRegion` may carry a `quad`;
+when present, recognition warps that quad instead of the axis-aligned box, so a
+rotated line does not carry its background into the recogniser. The optional
+classifier runs first on the same quad and rotates the crop 180° when its second
+class wins; the chosen rotation is returned on `TextLine.rotation`.
+
+The PaddleOCR rec input defaults to RGB, 48-pixel height, x/255 and mean/std
+0.5; `charset` excludes the CTC blank and `blankIndex` defaults to 0. PP-OCRv5's
+dictionary needs the ASCII space appended before the blank class. A dynamic-width
+model gets a width derived from each crop's aspect ratio, rounded up with
+PaddleOCR's 320-pixel minimum and capped at 4096 pixels by default
+(`input.maxWidth`, minimum 320, raises the cap). This cap only applies to dynamic
+widths: a fixed-width export, even one wider than 4096, loads as declared. The
+input batch must be 1; a fixed batch of 2 is rejected at load rather than at the
+first crop.
 
 Bytes that originate in JS are copied on the JS thread before the worker
 decodes them; a path is read on the worker. The detector plan is compiled lazily
-from the first frame and recompiled when the source extent or format changes;
-OCR compiles one lightweight plan per box, without materialising a crop.
+from the first frame and recompiled when the source extent or format changes.
+OCR samples its quad straight into the Float32 tensor with one projective
+mapping, so the crop is never materialised as an intermediate image.
 
 ## iOS packaging
 

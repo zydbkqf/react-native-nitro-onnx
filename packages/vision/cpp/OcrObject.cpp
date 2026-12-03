@@ -23,19 +23,19 @@
 
 #include "nitro_onnx/core/native_result.hpp"
 #include "nitro_onnx/core/tensor.hpp"
-#include "nitro_onnx/integration/native_run_on_image.hpp"
+#include "nitro_onnx/core/tensor_view.hpp"
+#include "nitro_onnx/models/classification.hpp"
 #include "nitro_onnx/models/ocr.hpp"
 #include "nitro_onnx/session/native_session.hpp"
 #include "nitro_onnx/vision/error.hpp"
-#include "nitro_onnx/vision/preprocess.hpp"
 #include "nitro_onnx/vision/tensor_buffer.hpp"
+#include "nitro_onnx/vision/warp.hpp"
 
 namespace margelo::nitro::onnx::vision {
 
 namespace core = nitro_onnx::core;
 namespace nv = nitro_onnx::vision;
 namespace ns = nitro_onnx::session;
-namespace ni = nitro_onnx::integration;
 namespace models = nitro_onnx::models;
 
 namespace {
@@ -181,12 +181,81 @@ void applyNormalize(const std::optional<NormalizeConfig>& config, nv::NormalizeO
 }
 
 TextRegion clippedRegion(const TextRegion& box, std::int32_t width, std::int32_t height) {
-  TextRegion result;
+  TextRegion result = box;
   result.x0 = std::max(box.x0, 0.0);
   result.y0 = std::max(box.y0, 0.0);
   result.x1 = std::min(box.x1, static_cast<double>(width));
   result.y1 = std::min(box.y1, static_cast<double>(height));
   return result;
+}
+
+nv::Quad boxQuad(const TextRegion& box) {
+  return {nv::PointF{.x = static_cast<float>(box.x0), .y = static_cast<float>(box.y0)},
+          nv::PointF{.x = static_cast<float>(box.x1), .y = static_cast<float>(box.y0)},
+          nv::PointF{.x = static_cast<float>(box.x1), .y = static_cast<float>(box.y1)},
+          nv::PointF{.x = static_cast<float>(box.x0), .y = static_cast<float>(box.y1)}};
+}
+
+nv::Quad quadOf(const TextRegion& box) {
+  if (!box.quad.has_value()) {
+    return boxQuad(box);
+  }
+  const Quad& q = *box.quad;
+  return {nv::PointF{.x = static_cast<float>(q.x0), .y = static_cast<float>(q.y0)},
+          nv::PointF{.x = static_cast<float>(q.x1), .y = static_cast<float>(q.y1)},
+          nv::PointF{.x = static_cast<float>(q.x2), .y = static_cast<float>(q.y2)},
+          nv::PointF{.x = static_cast<float>(q.x3), .y = static_cast<float>(q.y3)}};
+}
+
+nv::Quad clippedQuad(nv::Quad quad, std::int32_t width, std::int32_t height) {
+  for (nv::PointF& p : quad) {
+    p.x = std::clamp(p.x, 0.0f, static_cast<float>(width));
+    p.y = std::clamp(p.y, 0.0f, static_cast<float>(height));
+  }
+  return quad;
+}
+
+double edgeLength(nv::PointF a, nv::PointF b) {
+  const double dx = static_cast<double>(a.x) - b.x;
+  const double dy = static_cast<double>(a.y) - b.y;
+  return std::sqrt(dx * dx + dy * dy);
+}
+
+// Average of the two opposite sides: a quad is not necessarily a rectangle,
+// and averaging keeps one distorted corner from deciding the whole width.
+std::pair<double, double> quadExtent(const nv::Quad& quad) {
+  return {0.5 * (edgeLength(quad[0], quad[1]) + edgeLength(quad[3], quad[2])),
+          0.5 * (edgeLength(quad[0], quad[3]) + edgeLength(quad[1], quad[2]))};
+}
+
+nv::Quad rotate180(nv::Quad quad) {
+  return {quad[2], quad[3], quad[0], quad[1]};
+}
+
+core::Tensor runModel(const ns::NativeSession& session, const std::string& inputName,
+                      const std::string& outputName, const nv::TensorBuffer& input) {
+  core::TensorView view;
+  view.data = input.data();
+  view.bytes = input.byteSize();
+  view.shape = input.shape();
+  view.dtype = input.dtype();
+  const std::vector<std::string> outputNames =
+      outputName.empty() ? std::vector<std::string>{} : std::vector<std::string>{outputName};
+  auto result = session.run({inputName}, {view}, outputNames);
+  if (const core::NativeError* error = std::get_if<core::NativeError>(&result)) {
+    throw reject(error->message);
+  }
+  std::vector<core::Tensor>& outputs = std::get<std::vector<core::Tensor>>(result);
+  if (outputs.empty()) {
+    throw reject("model produced no output");
+  }
+  return std::move(outputs.front());
+}
+
+bool validQuad(const Quad& quad) {
+  return std::isfinite(quad.x0) && std::isfinite(quad.y0) && std::isfinite(quad.x1) &&
+         std::isfinite(quad.y1) && std::isfinite(quad.x2) && std::isfinite(quad.y2) &&
+         std::isfinite(quad.x3) && std::isfinite(quad.y3);
 }
 
 }  // namespace
@@ -199,10 +268,23 @@ DetectorState OcrObject::getState() {
   return state->state;
 }
 
+DetectorState OcrObject::getClassifierState() {
+  const auto state = state_;
+  std::lock_guard<std::mutex> guard(state->mutex);
+  return state->classifierState;
+}
+
 std::vector<std::string> OcrObject::getCharset() {
   const auto state = state_;
   std::lock_guard<std::mutex> guard(state->mutex);
   return state->loaded == nullptr ? std::vector<std::string>{} : state->loaded->charset;
+}
+
+std::vector<std::string> OcrObject::getClassifierLabels() {
+  const auto state = state_;
+  std::lock_guard<std::mutex> guard(state->mutex);
+  return state->classifier == nullptr ? std::vector<std::string>{}
+                                      : state->classifier->labels;
 }
 
 std::shared_ptr<Promise<void>> OcrObject::loadFromFile(
@@ -286,6 +368,10 @@ std::shared_ptr<Promise<void>> OcrObject::load(std::vector<std::uint8_t> bytes, 
       if (input->dtype != core::DType::Float32) {
         throw reject("model input '" + input->name + "' is not float32");
       }
+      loaded->inputName = input->name;
+      if (outputName.empty() && !loaded->session->outputs().empty()) {
+        loaded->outputName = loaded->session->outputs().front().name;
+      }
 
       const ModelInput shape = readModelInput(*input, declared.input);
       loaded->input.height = shape.height;
@@ -336,6 +422,146 @@ std::shared_ptr<Promise<void>> OcrObject::load(std::vector<std::uint8_t> bytes, 
   });
 }
 
+std::shared_ptr<Promise<void>> OcrObject::loadClassifierFromFile(
+    const std::string& path, const std::optional<OcrClassifierConfig>& config) {
+  if (path.empty()) {
+    return Promise<void>::rejected(
+        std::make_exception_ptr(std::invalid_argument("loadClassifierFromFile: path is empty")));
+  }
+  return loadClassifier({}, path, config);
+}
+
+std::shared_ptr<Promise<void>> OcrObject::loadClassifierFromBytes(
+    const std::shared_ptr<ArrayBuffer>& bytes,
+    const std::optional<OcrClassifierConfig>& config) {
+  if (bytes == nullptr || bytes->size() == 0) {
+    return Promise<void>::rejected(
+        std::make_exception_ptr(std::invalid_argument("loadClassifierFromBytes: bytes are empty")));
+  }
+  std::vector<std::uint8_t> staged(bytes->size());
+  std::memcpy(staged.data(), bytes->data(), staged.size());
+  return loadClassifier(std::move(staged), {}, config);
+}
+
+std::shared_ptr<Promise<void>> OcrObject::loadClassifier(
+    std::vector<std::uint8_t> bytes, std::string path,
+    const std::optional<OcrClassifierConfig>& config) {
+  OcrClassifierConfig declared = config.value_or(OcrClassifierConfig{});
+  const std::string inputName = declared.inputName.value_or(std::string{});
+  const std::string outputName = declared.outputName.value_or(std::string{});
+  std::vector<std::string> labels = declared.labels.value_or(std::vector<std::string>{"0", "180"});
+  if (labels.size() != 2) {
+    return Promise<void>::rejected(std::make_exception_ptr(
+        reject("classifier labels must have exactly two entries (0 and 180)")));
+  }
+  // The classifier is deliberately separate from the recogniser: a rec reload
+  // must not drop it, and a failed classifier load must not poison an OCR that
+  // is already serving.
+  OcrInput input = declared.input.value_or(OcrInput{});
+  if (!input.height.has_value()) {
+    input.height = 48.0;
+  }
+  if (!input.width.has_value()) {
+    input.width = 192.0;
+  }
+  declared.input = input;
+
+  core::SessionOptions sessionOptions = toCoreOptions(declared.session);
+
+  const auto state = state_;
+  std::uint64_t generation = 0;
+  {
+    std::lock_guard<std::mutex> guard(state->mutex);
+    generation = ++state->classifierGeneration;
+    if (state->classifier == nullptr) {
+      state->classifierState = DetectorState::LOADING;
+    }
+  }
+
+  return Promise<void>::async([bytes = std::move(bytes), path = std::move(path),
+                               sessionOptions = std::move(sessionOptions), declared, inputName,
+                               outputName, labels, generation, state]() {
+    try {
+      std::shared_ptr<core::Session> session;
+      if (!bytes.empty()) {
+        session = std::make_shared<core::Session>(bytes.data(), bytes.size(), sessionOptions);
+      } else {
+        std::vector<std::uint8_t> model = readFileBytes(path);
+        session = std::make_shared<core::Session>(model.data(), model.size(), sessionOptions);
+      }
+
+      auto loaded = std::make_shared<ClassifierLoaded>();
+      loaded->session = std::make_shared<ns::CoreBackedSession>(std::move(session));
+      loaded->labels = labels;
+      loaded->inputName = inputName;
+      loaded->outputName = outputName;
+
+      const std::vector<core::TensorInfo>& inputs = loaded->session->inputs();
+      if (inputs.empty()) {
+        throw reject("classifier model declares no input");
+      }
+      const core::TensorInfo* input = nullptr;
+      for (const core::TensorInfo& info : inputs) {
+        if (inputName.empty() || info.name == inputName) {
+          input = &info;
+          break;
+        }
+      }
+      if (input == nullptr) {
+        throw reject("classifier model has no input named '" + inputName + "'");
+      }
+      if (input->dtype != core::DType::Float32) {
+        throw reject("classifier input '" + input->name + "' is not float32");
+      }
+      loaded->inputName = input->name;
+      if (loaded->outputName.empty() && !loaded->session->outputs().empty()) {
+        loaded->outputName = loaded->session->outputs().front().name;
+      }
+
+      const ModelInput shape = readModelInput(*input, declared.input);
+      loaded->input.height = shape.height;
+      loaded->input.width = shape.width;
+      loaded->input.layout = shape.layout;
+      applyNormalize(declared.input.has_value() ? declared.input->normalize : std::nullopt,
+                     loaded->input.normalize);
+
+      if (!loaded->outputName.empty()) {
+        bool found = false;
+        for (const core::TensorInfo& output : loaded->session->outputs()) {
+          if (output.name != loaded->outputName) {
+            continue;
+          }
+          found = true;
+          if (!output.shape.empty() && output.shape.back() >= 0 &&
+              output.shape.back() != 2) {
+            throw reject("classifier output '" + output.name + "' must have two classes");
+          }
+          break;
+        }
+        if (!found) {
+          throw reject("classifier model has no output named '" + loaded->outputName + "'");
+        }
+      }
+
+      {
+        std::lock_guard<std::mutex> guard(state->mutex);
+        if (generation != state->classifierGeneration) {
+          throw reject("classifier load superseded by a newer request");
+        }
+        state->classifier = std::move(loaded);
+        state->classifierState = DetectorState::READY;
+      }
+    } catch (...) {
+      std::lock_guard<std::mutex> guard(state->mutex);
+      if (generation == state->classifierGeneration) {
+        state->classifierState =
+            state->classifier != nullptr ? DetectorState::READY : DetectorState::FAILED;
+      }
+      throw;
+    }
+  });
+}
+
 std::shared_ptr<Promise<std::vector<TextLine>>> OcrObject::recognizeImage(
     const std::shared_ptr<HybridImageSpec>& image, const std::vector<TextRegion>& boxes) {
   if (image == nullptr) {
@@ -367,15 +593,33 @@ std::shared_ptr<Promise<std::vector<TextLine>>> OcrObject::recognizeImage(
       return Promise<std::vector<TextLine>>::rejected(std::make_exception_ptr(
           reject("boxes must be finite, non-empty source-pixel rectangles")));
     }
+    if (box.quad.has_value() && !validQuad(*box.quad)) {
+      return Promise<std::vector<TextLine>>::rejected(std::make_exception_ptr(
+          reject("quad corners must be finite source-pixel points")));
+    }
+  }
+
+  std::shared_ptr<ClassifierLoaded> classifier;
+  {
+    const auto state = state_;
+    std::lock_guard<std::mutex> guard(state->mutex);
+    if (state->classifierState != DetectorState::IDLE &&
+        state->classifierState != DetectorState::READY) {
+      return Promise<std::vector<TextLine>>::rejected(std::make_exception_ptr(
+          reject("classifier is not ready; fix the classifier load or remove it")));
+    }
+    classifier = state->classifier;
   }
 
   const std::shared_ptr<nv::NativeImage> native = concrete->nativeImage();
   return Promise<std::vector<TextLine>>::async(
-      [loaded, native, boxes]() { return recognize(loaded, native, boxes); });
+      [loaded, classifier, native, boxes]() { return recognize(loaded, classifier, native, boxes); });
 }
 
 std::vector<TextLine> OcrObject::recognize(
-    const std::shared_ptr<Loaded>& loaded, const std::shared_ptr<nv::NativeImage>& image,
+    const std::shared_ptr<Loaded>& loaded,
+    const std::shared_ptr<ClassifierLoaded>& classifier,
+    const std::shared_ptr<nv::NativeImage>& image,
     const std::vector<TextRegion>& boxes) {
   if (boxes.empty()) {
     return {};
@@ -385,21 +629,26 @@ std::vector<TextLine> OcrObject::recognize(
   lines.reserve(boxes.size());
 
   for (const TextRegion& input : boxes) {
-    const TextRegion box = clippedRegion(input, view.width, view.height);
+    TextRegion box = clippedRegion(input, view.width, view.height);
     if (!(box.x1 > box.x0) || !(box.y1 > box.y0)) {
       throw reject("a box lies entirely outside the image");
     }
 
-    const double boxWidth = box.x1 - box.x0;
-    const double boxHeight = box.y1 - box.y0;
+    nv::Quad quad = clippedQuad(quadOf(input), view.width, view.height);
+    const auto extent = quadExtent(quad);
+    const double boxWidth = extent.first;
+    const double boxHeight = extent.second;
+    if (!(boxWidth > 0.0) || !(boxHeight > 0.0)) {
+      throw reject("quad has no usable extent");
+    }
+
     // PaddleOCR feeds one line at a time and derives the width from the aspect
     // ratio, with 320 as the minimum. Do the arithmetic in double and check the
-    // result before narrowing: a tall, thin box can otherwise overflow int32 or
+    // result before narrowing: a tall, thin quad can otherwise overflow int32 or
     // ask for a tensor far larger than the model needs.
     std::int32_t width = loaded->input.width;
     if (width == 0) {
-      const double target =
-          static_cast<double>(loaded->input.height) * (boxWidth / boxHeight);
+      const double target = static_cast<double>(loaded->input.height) * (boxWidth / boxHeight);
       if (!std::isfinite(target) || target <= 0.0) {
         throw reject("crop has an invalid aspect ratio");
       }
@@ -412,53 +661,57 @@ std::vector<TextLine> OcrObject::recognize(
       width = static_cast<std::int32_t>(rounded);
     }
 
-    nv::PreprocessOptions options;
-    options.outputWidth = width;
-    options.outputHeight = loaded->input.height;
-    options.layout = loaded->input.layout;
-    options.outputFormat = nv::PixelFormat::RGB888;
-    options.resizeMode = nv::ResizeMode::Stretch;
-    options.interpolation = nv::Interpolation::Bilinear;
-    options.normalize = loaded->input.normalize;
-    options.crop = nv::BoxF{.x0 = static_cast<float>(box.x0),
-                            .y0 = static_cast<float>(box.y0),
-                            .x1 = static_cast<float>(box.x1),
-                            .y1 = static_cast<float>(box.y1)};
-
-    nv::PreprocessPlan plan = nv::PreprocessPlan::compile(view, options);
-    auto pipeline = nv::nativePipeline(plan);
-    const nv::ImageOutputSpec& output = pipeline->output();
-    nv::TensorBuffer scratch = nv::TensorBuffer::alloc(output.shape, output.dtype);
-
-    ni::NativeRunOnImageOptions run;
-    run.inputName = loaded->inputName;
-    if (!loaded->outputName.empty()) {
-      run.outputNames = {loaded->outputName};
+    int rotation = 0;
+    if (classifier != nullptr) {
+      nv::WarpOptions cls;
+      cls.width = classifier->input.width;
+      cls.height = classifier->input.height;
+      cls.layout = classifier->input.layout;
+      cls.normalize = classifier->input.normalize;
+      if (!(cls.width > 0) || !(cls.height > 0)) {
+        throw reject("classifier input has no usable extent");
+      }
+      nv::TensorBuffer tensor = nv::warpQuadToTensor(view, quad, cls);
+      const core::Tensor output =
+          runModel(*classifier->session, classifier->inputName, classifier->outputName, tensor);
+      core::TensorView outputView;
+      outputView.data = output.data();
+      outputView.bytes = output.byteSize();
+      outputView.shape = output.shape();
+      outputView.dtype = output.dtype();
+      const auto ranked = models::classify(
+          outputView, classifier->labels,
+          models::ClassifyOptions{.softmax = false, .topK = 1});
+      if (!ranked.empty() && ranked.front().index == 1) {
+        rotation = 180;
+        quad = rotate180(quad);
+      }
     }
 
-    auto result = ni::runOnImage(*pipeline, *image, scratch, *loaded->session, run);
-    if (const core::NativeError* error = std::get_if<core::NativeError>(&result)) {
-      throw reject(error->message);
-    }
-    const std::vector<core::Tensor>& outputs = std::get<std::vector<core::Tensor>>(result);
-    if (outputs.empty()) {
-      throw reject("recognition model produced no output");
-    }
-    const core::Tensor& tensor = outputs.front();
-    core::TensorView tensorView;
-    tensorView.data = tensor.data();
-    tensorView.bytes = tensor.byteSize();
-    tensorView.shape = tensor.shape();
-    tensorView.dtype = tensor.dtype();
+    nv::WarpOptions rec;
+    rec.width = width;
+    rec.height = loaded->input.height;
+    rec.layout = loaded->input.layout;
+    rec.normalize = loaded->input.normalize;
+    nv::TensorBuffer tensor = nv::warpQuadToTensor(view, quad, rec);
+    const core::Tensor output =
+        runModel(*loaded->session, loaded->inputName, loaded->outputName, tensor);
+
+    core::TensorView outputView;
+    outputView.data = output.data();
+    outputView.bytes = output.byteSize();
+    outputView.shape = output.shape();
+    outputView.dtype = output.dtype();
 
     const models::Recognition decoded = models::decodeCtc(
-        tensorView, loaded->charset,
+        outputView, loaded->charset,
         models::RecognitionOptions{.blankIndex = loaded->blankIndex, .softmax = loaded->softmax});
 
     TextLine line;
     line.text = decoded.text;
     line.score = static_cast<double>(decoded.score);
-    line.box = input;
+    line.box = box;
+    line.rotation = rotation;
     lines.push_back(std::move(line));
   }
   return lines;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 #include "nitro_onnx/core/tensor_view.hpp"
@@ -13,10 +14,19 @@ namespace nitro_onnx::models {
 // after ImageGeometry::mapBoxToSource() undid the plan's crop and letterbox.
 // EXIF orientation is not undone here: the caller may have rotated the pixels
 // itself, or handed us a camera frame in the first place.
+struct Quad {
+  vision::PointF p0;  // top-left
+  vision::PointF p1;  // top-right
+  vision::PointF p2;  // bottom-right
+  vision::PointF p3;  // bottom-left
+};
+
 struct Detection {
   std::int32_t classId = -1;
   float score = 0.0f;
   vision::BoxF box;  // xyxy
+  // Set by the Paddle DB decoder, absent for YOLO.
+  std::optional<Quad> quad;
 };
 
 struct DetectionOptions {
