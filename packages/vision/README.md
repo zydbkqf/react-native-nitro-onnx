@@ -54,6 +54,8 @@ documented limitation, not a stride or interpolation bug.
 
 **HEIC.** `identify()` recognises the ISO-BMFF brands; `decode()` does not implement it and throws `UnsupportedOperation` pointing at the platform decoder. The detector path always tries the platform decoder first for every format, HEIC included, so all formats share one pixel pipeline; the vendored codecs are only the fallback when no platform decoder exists (the host test suite). On Android the platform decoder is a small Kotlin `BitmapFactory` bridge resolved during `JNI_OnLoad`, because `AImageDecoder` is not exported to the app linker namespace on every ROM. `BitmapFactory` covers JPEG/PNG/WebP on every supported `minSdk`, and HEIC on API 28+; on older devices HEIC still fails because there is no vendored implementation. Its class and JNI entry points are kept from R8 by `android/consumer-rules.pro`; decoded RGBA is written straight into the native `ImageBuffer` (with a tight scratch only when the 64-byte row alignment needs padding).
 
+Cross-platform decoder precision and the per-alpha RGB tolerances are pinned in [docs/platform-decode-baseline.md](docs/platform-decode-baseline.md).
+
 **`apply()` vs `applyToTensor()`.** `apply(src, dst)` writes an 8-bit
 `ImageBuffer`; `applyToTensor(src, dst)` writes Float32 in the model's layout and
 normalisation. They share one plan and one geometry, but not one code path:
