@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "nitro_onnx/core/tensor_view.hpp"
@@ -19,14 +20,29 @@ struct Quad {
   vision::PointF p1;  // top-right
   vision::PointF p2;  // bottom-right
   vision::PointF p3;  // bottom-left
+
+  vision::PointF& operator[](std::size_t index) {
+    return index == 0 ? p0 : index == 1 ? p1 : index == 2 ? p2 : p3;
+  }
+  const vision::PointF& operator[](std::size_t index) const {
+    return index == 0 ? p0 : index == 1 ? p1 : index == 2 ? p2 : p3;
+  }
+};
+
+struct Keypoint {
+  vision::PointF point;
+  float score = 0.0f;
+  std::string name;
 };
 
 struct Detection {
   std::int32_t classId = -1;
   float score = 0.0f;
   vision::BoxF box;  // xyxy
-  // Set by the Paddle DB decoder, absent for YOLO.
+  // Set by the Paddle DB and document decoders, absent for plain YOLO.
   std::optional<Quad> quad;
+  // Set by face (6 landmarks) and pose (17 COCO joints) decoders.
+  std::optional<std::vector<Keypoint>> keypoints;
 };
 
 struct DetectionOptions {

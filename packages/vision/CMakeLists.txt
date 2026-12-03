@@ -305,6 +305,7 @@ add_library(NitroOnnxVision STATIC
   cpp/PipelineObject.cpp
   cpp/CodecObject.cpp
   cpp/DetectorObject.cpp
+  cpp/SegmenterObject.cpp
   cpp/OcrObject.cpp
   cpp/VisionDecode.cpp
   cpp/NitroOnnxVision.cpp

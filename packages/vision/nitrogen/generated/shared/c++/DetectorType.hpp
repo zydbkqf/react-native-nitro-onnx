@@ -31,6 +31,10 @@ namespace margelo::nitro::onnx::vision {
   enum class DetectorType {
     YOLO      SWIFT_NAME(yolo) = 0,
     PADDLE_DB      SWIFT_NAME(paddleDb) = 1,
+    DOCUMENT_QUAD      SWIFT_NAME(documentQuad) = 2,
+    DOCUMENT_MASK      SWIFT_NAME(documentMask) = 3,
+    BLAZEFACE      SWIFT_NAME(blazeface) = 4,
+    MOVENET      SWIFT_NAME(movenet) = 5,
   } CLOSED_ENUM;
 
 } // namespace margelo::nitro::onnx::vision
@@ -45,6 +49,10 @@ namespace margelo::nitro {
       switch (hashString(unionValue.c_str(), unionValue.size())) {
         case hashString("yolo"): return margelo::nitro::onnx::vision::DetectorType::YOLO;
         case hashString("paddle-db"): return margelo::nitro::onnx::vision::DetectorType::PADDLE_DB;
+        case hashString("document-quad"): return margelo::nitro::onnx::vision::DetectorType::DOCUMENT_QUAD;
+        case hashString("document-mask"): return margelo::nitro::onnx::vision::DetectorType::DOCUMENT_MASK;
+        case hashString("blazeface"): return margelo::nitro::onnx::vision::DetectorType::BLAZEFACE;
+        case hashString("movenet"): return margelo::nitro::onnx::vision::DetectorType::MOVENET;
         default: [[unlikely]]
           throw std::invalid_argument("Cannot convert \"" + unionValue + "\" to enum DetectorType - invalid value!");
       }
@@ -53,6 +61,10 @@ namespace margelo::nitro {
       switch (arg) {
         case margelo::nitro::onnx::vision::DetectorType::YOLO: return JSIConverter<std::string>::toJSI(runtime, "yolo");
         case margelo::nitro::onnx::vision::DetectorType::PADDLE_DB: return JSIConverter<std::string>::toJSI(runtime, "paddle-db");
+        case margelo::nitro::onnx::vision::DetectorType::DOCUMENT_QUAD: return JSIConverter<std::string>::toJSI(runtime, "document-quad");
+        case margelo::nitro::onnx::vision::DetectorType::DOCUMENT_MASK: return JSIConverter<std::string>::toJSI(runtime, "document-mask");
+        case margelo::nitro::onnx::vision::DetectorType::BLAZEFACE: return JSIConverter<std::string>::toJSI(runtime, "blazeface");
+        case margelo::nitro::onnx::vision::DetectorType::MOVENET: return JSIConverter<std::string>::toJSI(runtime, "movenet");
         default: [[unlikely]]
           throw std::invalid_argument("Cannot convert DetectorType to JS - invalid value: "
                                     + std::to_string(static_cast<int>(arg)) + "!");
@@ -66,6 +78,10 @@ namespace margelo::nitro {
       switch (hashString(unionValue.c_str(), unionValue.size())) {
         case hashString("yolo"):
         case hashString("paddle-db"):
+        case hashString("document-quad"):
+        case hashString("document-mask"):
+        case hashString("blazeface"):
+        case hashString("movenet"):
           return true;
         default:
           return false;

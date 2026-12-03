@@ -30,10 +30,14 @@
 
 // Forward declaration of `Quad` to properly resolve imports.
 namespace margelo::nitro::onnx::vision { struct Quad; }
+// Forward declaration of `Keypoint` to properly resolve imports.
+namespace margelo::nitro::onnx::vision { struct Keypoint; }
 
 #include <string>
 #include "Quad.hpp"
 #include <optional>
+#include "Keypoint.hpp"
+#include <vector>
 
 namespace margelo::nitro::onnx::vision {
 
@@ -50,10 +54,11 @@ namespace margelo::nitro::onnx::vision {
     double x1     SWIFT_PRIVATE;
     double y1     SWIFT_PRIVATE;
     std::optional<Quad> quad     SWIFT_PRIVATE;
+    std::optional<std::vector<Keypoint>> keypoints     SWIFT_PRIVATE;
 
   public:
     Detection() = default;
-    explicit Detection(double classId, std::string label, double score, double x0, double y0, double x1, double y1, std::optional<Quad> quad): classId(classId), label(label), score(score), x0(x0), y0(y0), x1(x1), y1(y1), quad(quad) {}
+    explicit Detection(double classId, std::string label, double score, double x0, double y0, double x1, double y1, std::optional<Quad> quad, std::optional<std::vector<Keypoint>> keypoints): classId(classId), label(label), score(score), x0(x0), y0(y0), x1(x1), y1(y1), quad(quad), keypoints(keypoints) {}
 
   public:
     friend bool operator==(const Detection& lhs, const Detection& rhs) = default;
@@ -76,7 +81,8 @@ namespace margelo::nitro {
         JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "y0"))),
         JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "x1"))),
         JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "y1"))),
-        JSIConverter<std::optional<margelo::nitro::onnx::vision::Quad>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "quad")))
+        JSIConverter<std::optional<margelo::nitro::onnx::vision::Quad>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "quad"))),
+        JSIConverter<std::optional<std::vector<margelo::nitro::onnx::vision::Keypoint>>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "keypoints")))
       );
     }
     static inline jsi::Value toJSI(jsi::Runtime& runtime, const margelo::nitro::onnx::vision::Detection& arg) {
@@ -89,6 +95,7 @@ namespace margelo::nitro {
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "x1"), JSIConverter<double>::toJSI(runtime, arg.x1));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "y1"), JSIConverter<double>::toJSI(runtime, arg.y1));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "quad"), JSIConverter<std::optional<margelo::nitro::onnx::vision::Quad>>::toJSI(runtime, arg.quad));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "keypoints"), JSIConverter<std::optional<std::vector<margelo::nitro::onnx::vision::Keypoint>>>::toJSI(runtime, arg.keypoints));
       return obj;
     }
     static inline bool canConvert(jsi::Runtime& runtime, const jsi::Value& value) {
@@ -107,6 +114,7 @@ namespace margelo::nitro {
       if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "x1")))) return false;
       if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "y1")))) return false;
       if (!JSIConverter<std::optional<margelo::nitro::onnx::vision::Quad>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "quad")))) return false;
+      if (!JSIConverter<std::optional<std::vector<margelo::nitro::onnx::vision::Keypoint>>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "keypoints")))) return false;
       return true;
     }
   };

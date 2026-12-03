@@ -251,6 +251,14 @@ export interface Quad {
   y3: number;
 }
 
+export interface Keypoint {
+  x: number;
+  y: number;
+  score: number;
+  /** COCO or BlazeFace landmark name, e.g. "left_shoulder". */
+  name: string;
+}
+
 /** One decoded box, in the coordinate space of the image handed in. */
 export interface Detection {
   /** Class index in the model's own order; -1 never reaches JavaScript. */
@@ -263,8 +271,10 @@ export interface Detection {
   y0: number;
   x1: number;
   y1: number;
-  /** Present for a `paddle-db` detector; absent for YOLO. */
+  /** Present for `paddle-db`, `document-quad` and `document-mask`. */
   quad?: Quad;
+  /** Six landmarks for `blazeface`; seventeen COCO joints for `movenet`. */
+  keypoints?: Keypoint[];
 }
 
 export interface DetectOptions {
@@ -278,7 +288,14 @@ export interface DetectOptions {
 }
 
 export type DetectorState = "idle" | "loading" | "ready" | "failed";
-export type DetectorType = "yolo" | "paddle-db";
+export type CoordinateSpace = "normalized" | "pixels";
+export type DetectorType =
+  | "yolo"
+  | "paddle-db"
+  | "document-quad"
+  | "document-mask"
+  | "blazeface"
+  | "movenet";
 
 // Session configuration is part of the detector config; it is defined here rather
 // than imported so the vision spec has no back-reference to the session spec.
@@ -347,6 +364,10 @@ export interface DetectorConfig {
   iouThreshold?: number;
   maxDetections?: number;
   endToEnd?: boolean;
+  /** "normalized" (default) for [0,1] document corners and MoveNet joints. */
+  coordinates?: CoordinateSpace;
+  /** Second output name for a two-head graph. BlazeFace: classificators. */
+  auxOutputName?: string;
 }
 
 /**
@@ -464,6 +485,62 @@ export interface Ocr extends HybridObject<VisionPlatforms> {
   recognizeImage(image: Image, boxes: TextRegion[]): Promise<TextLine[]>;
 }
 
+export interface Segmentation {
+  classId: number;
+  label: string;
+  score: number;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  /** Cropped instance mask, one byte per pixel: 255 inside, 0 outside. */
+  maskWidth: number;
+  maskHeight: number;
+  mask: ArrayBuffer;
+}
+
+export interface SegmenterConfig {
+  labels?: string[];
+  input?: DetectorInput;
+  session?: SessionConfig;
+  inputName?: string;
+  /** Prediction head; empty means the first output. */
+  outputName?: string;
+  /** Prototype head; empty means the second output. */
+  protoOutputName?: string;
+  scoreThreshold?: number;
+  iouThreshold?: number;
+  maskThreshold?: number;
+  maxDetections?: number;
+  maxMaskExtent?: number;
+}
+
+export interface SegmentOptions {
+  scoreThreshold?: number;
+  iouThreshold?: number;
+  maskThreshold?: number;
+  maxDetections?: number;
+  maxMaskExtent?: number;
+}
+
+/** YOLOv8-seg: boxes plus per-instance cropped masks. */
+export interface Segmenter extends HybridObject<VisionPlatforms> {
+  readonly state: DetectorState;
+  loadFromFile(path: string, config?: SegmenterConfig): Promise<void>;
+  loadFromBytes(bytes: ArrayBuffer, config?: SegmenterConfig): Promise<void>;
+  unload(): void;
+  segmentImage(image: Image, options?: SegmentOptions): Promise<Segmentation[]>;
+  segmentFromFile(path: string, options?: SegmentOptions): Promise<Segmentation[]>;
+  segmentFromBytes(bytes: ArrayBuffer, options?: SegmentOptions): Promise<Segmentation[]>;
+}
+
+export interface RectifyOptions {
+  /** Defaults to the quad's longer horizontal edge, floored to 1. */
+  width?: number;
+  /** Defaults to the quad's longer vertical edge, floored to 1. */
+  height?: number;
+}
+
 // ------------------------------------------------------------------------------
 // Module
 // ------------------------------------------------------------------------------
@@ -474,6 +551,13 @@ export interface OnnxVision extends HybridObject<VisionPlatforms> {
   createDetector(): Detector;
   /** Recognition-only OCR that owns its session, plan and charset. */
   createOcr(): Ocr;
+  /** YOLOv8-seg mask segmenter. */
+  createSegmenter(): Segmenter;
+  /**
+   * Project the document quad to a rectified RGB888 image. The output format is
+   * fixed; convert elsewhere if the caller needs another layout.
+   */
+  rectifyDocument(image: Image, quad: Quad, options?: RectifyOptions): Promise<Image>;
   /** Decode once; the returned Image handle keeps the pixels native. */
   decodeFromFile(path: string): Promise<Image>;
   decodeFromBytes(bytes: ArrayBuffer): Promise<Image>;

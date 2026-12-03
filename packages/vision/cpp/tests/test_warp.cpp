@@ -113,6 +113,25 @@ int main() {
   } catch (const nitro_onnx::vision::Error&) {
   }
 
+  // The image form of the same warp must write pixels, not a normalized tensor.
+  nitro_onnx::vision::WarpImageOptions imageOptions;
+  imageOptions.width = 3;
+  imageOptions.height = 3;
+  auto corrected = nitro_onnx::vision::warpQuadToImage(view, left, imageOptions);
+  check(corrected.width() == 3 && corrected.height() == 3, "rectified image has requested extent");
+  auto correctedView = corrected.view();
+  bool allRed = true;
+  for (int y = 0; y < 3; ++y) {
+    const std::uint8_t* row = correctedView.planes[0].data + y * correctedView.planes[0].rowStride;
+    for (int x = 0; x < 3; ++x) {
+      const std::uint8_t* pixel = row + x * correctedView.planes[0].pixelStride;
+      if (!(pixel[0] > 250 && pixel[1] < 5 && pixel[2] < 5)) {
+        allRed = false;
+      }
+    }
+  }
+  check(allRed, "rectified image samples the quad's red half");
+
   // A degenerate quad is a caller error, not a blank tensor.
   try {
     Quad degenerate = {PointF{0.0f, 0.0f}, PointF{0.0f, 0.0f}, PointF{0.0f, 0.0f},

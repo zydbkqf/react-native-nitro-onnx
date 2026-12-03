@@ -42,6 +42,7 @@ add_library(
   ${NITRO_ONNX_VISION_ROOT}/cpp/PipelineObject.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/CodecObject.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/DetectorObject.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/SegmenterObject.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/OcrObject.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/VisionDecode.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/platform/PlatformDecode.android.cpp
@@ -53,6 +54,10 @@ add_library(
   ${NITRO_ONNX_VISION_ROOT}/cpp/models/Detection.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/models/DbDetection.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/models/Recognition.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/models/Document.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/models/BlazeFace.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/models/MoveNet.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/models/Segmentation.cpp
   # Session
   ${NITRO_ONNX_VISION_ROOT}/cpp/session/CoreBackedSession.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/session/SessionObject.cpp

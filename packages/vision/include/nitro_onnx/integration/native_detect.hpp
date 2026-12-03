@@ -6,8 +6,12 @@
 #include "nitro_onnx/core/native_result.hpp"
 #include "nitro_onnx/integration/export.hpp"
 #include "nitro_onnx/integration/native_run_on_image.hpp"
+#include "nitro_onnx/models/blazeface.hpp"
 #include "nitro_onnx/models/db_detection.hpp"
 #include "nitro_onnx/models/detection.hpp"
+#include "nitro_onnx/models/document.hpp"
+#include "nitro_onnx/models/movenet.hpp"
+#include "nitro_onnx/models/segmentation.hpp"
 #include "nitro_onnx/vision/native_access.hpp"
 #include "nitro_onnx/vision/tensor_buffer.hpp"
 
@@ -27,16 +31,27 @@ struct NativeDetectOptions {
   // Input selection and extra outputs behave exactly as in runOnImage.
   NativeRunOnImageOptions run;
 
-  // Which output carries the detections. Empty means the first output, which is
-  // what single-head YOLO exports produce.
-  std::string_view outputName;
+  enum class Mode {
+    Yolo,
+    PaddleDb,
+    DocumentQuad,
+    DocumentMask,
+    BlazeFace,
+    MoveNet,
+  };
+  Mode mode = Mode::Yolo;
 
-  // False decodes a YOLO tensor; true decodes a DB probability map and returns
-  // a quad on every detection.
-  bool paddleDb = false;
+  // Which output carries the detections. Empty means the first output, which is
+  // what single-head YOLO exports produce. BlazeFace uses [0] regressors and [1]
+  // classificators, so both names must be requested in `run.outputNames`.
+  std::string_view outputName;
 
   models::DetectionOptions detection;
   models::DbDetectionOptions dbDetection;
+  models::DocumentQuadOptions documentQuad;
+  models::DocumentMaskOptions documentMask;
+  models::BlazeFaceOptions blazeface;
+  models::MoveNetOptions movenet;
 };
 
 // Same threading and buffer rules as `runOnImage`: synchronous on the calling
@@ -50,5 +65,18 @@ NITRO_ONNX_INTEGRATION_API core::NativeResult<std::vector<models::Detection>> ru
     const vision::NativePipeline& pipeline, const vision::NativeImage& image,
     vision::TensorBuffer& scratch, const session::NativeSession& session,
     const NativeDetectOptions& options = {});
+
+struct NativeSegmentOptions {
+  NativeRunOnImageOptions run;
+  models::SegmentationOptions segmentation;
+};
+
+// YOLOv8-seg path: `run.outputNames` must name the prediction head and prototype
+// head in that order. Masks come back cropped to each instance box, in source
+// pixels.
+NITRO_ONNX_INTEGRATION_API core::NativeResult<std::vector<models::Segmentation>> runOnImageSegment(
+    const vision::NativePipeline& pipeline, const vision::NativeImage& image,
+    vision::TensorBuffer& scratch, const session::NativeSession& session,
+    const NativeSegmentOptions& options = {});
 
 }  // namespace nitro_onnx::integration

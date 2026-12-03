@@ -90,7 +90,7 @@ const vision = getOnnxVision();
 const detector = vision.createDetector();
 
 await detector.loadFromFile(modelPath, {
-  type: "yolo", // required: "yolo" or "paddle-db"
+  type: "yolo", // required: yolo | paddle-db | document-quad | document-mask | blazeface | movenet
   labels: ["person", "bicycle", /* ... */],
   input: { width: 640, height: 640 }, // only needed for static-shape overrides
   scoreThreshold: 0.25,
@@ -140,6 +140,62 @@ same threshold for pixel and box scores. Paddle's contour offsetting and
 separate box-score cutoff can differ on noisy backgrounds. The path has been
 validated against the real PP-OCRv5 `det`/`cls`/`rec` ONNX exports (including
 upside-down text); synthetic rectangles remain the unit-level regression only.
+
+`document-quad` reads a direct four-corner regression (`[8]`, `[1,8]`,
+`[4,2]`, `[1,4,2]` or `[1,1,4,2]`). Corners are normalized to the model input
+by default and stretched back to the source frame; `coordinates: "pixels"` switches
+the output contract to input pixels. `document-mask` thresholds a foreground
+probability map (`[1,1,H,W]` or `[1,H,W]`), takes the largest 8-connected
+component and extracts the four boundary extremes (`min(x+y)`, `max(x+y)`,
+`max(x-y)`, `min(x-y)`). Both return one detection and keep a perspective `quad`;
+they do not reduce the page to an axis-aligned rectangle. Document types default
+to 512×512 and stretch (not letterbox or centre-crop) so normalized corners stay
+source-relative.
+
+```ts
+const doc = await vision.rectifyDocument(image, detection.quad!, {
+  width: 1240, // optional; defaults to the quad's longer horizontal edge
+  height: 1754,
+});
+```
+
+`rectifyDocument` accepts a single-plane RGB888, RGBA8888 or Gray8 image and
+returns RGB888. Width and height must be positive finite integers; YUV input is
+rejected rather than guessed. The sampler reuses the same homography and
+bilinear kernel as the OCR quad crop.
+
+`blazeface` decodes MediaPipe short-range 896 anchors from
+`regressors [1,896,16]` and `classificators [1,896,1]`, returning six
+landmarks (eyes, nose, mouth, ears). `movenet` decodes `[1,1,17,3]` or
+`[1,17,3]` as `(y,x,score)`, returns at most one person and names the 17 COCO
+joints; its default input is 192×192, centre-cropped (`fill`), with raw 0–255 pixels. Both
+models must expose a Float32 image input; an INT32 MoveNet export needs a Cast
+adapter before loading (the test fixture uses one).
+
+`Segmenter` is the instance-segmentation counterpart to `Detector`. It decodes a
+YOLOv8/v11-seg prediction head (`[1,4+C+32,N]` or its transpose) plus a
+prototype head (`[1,32,H,W]` or `[1,H,W,32]`), does per-class NMS and returns
+`Segmentation[]` with `classId`, `score`, `xyxy` and a bbox-local uint8 mask
+(255 inside, 0 outside). The mask origin is the box top-left; `maskWidth` and
+`maskHeight` are the sampled extent, capped by `maxMaskExtent` (512 by default),
+so scale mask pixels by `box.width / maskWidth` when overlaying. Labels are optional
+metadata; class ids stay the model's raw ids.
+
+```ts
+const segmenter = vision.createSegmenter();
+await segmenter.loadFromFile(segModelPath); // first output = predictions, second = prototypes
+const instances = await segmenter.segmentImage(image);
+for (const s of instances) {
+  const mask = new Uint8Array(s.mask);
+  // mask is s.maskWidth * s.maskHeight bytes, local to (s.x0, s.y0)
+}
+```
+
+Real-model coverage: BlazeFace (MediaPipe short-range), MoveNet Lightning,
+YOLOv8n-seg and YOLO11n-seg were exercised end to end on Android and iOS. The document paths are
+pinned by synthetic ONNX contracts plus a perspective page fixture; no public
+direct-corner document model has been validated yet, and a DB/StraightText
+adapter would need to emit that contract rather than reuse `paddle-db`.
 
 `Ocr` is recognition-only: it consumes caller-supplied boxes and never guesses
 whether a model has a text-detection head. A `TextRegion` may carry a `quad`;

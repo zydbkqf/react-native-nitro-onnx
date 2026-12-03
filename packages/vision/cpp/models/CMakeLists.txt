@@ -25,6 +25,10 @@ set(MODELS_SOURCES
   Detection.cpp
   DbDetection.cpp
   Recognition.cpp
+  Document.cpp
+  BlazeFace.cpp
+  MoveNet.cpp
+  Segmentation.cpp
 )
 
 add_library(nitro_onnx_models STATIC ${MODELS_SOURCES})
@@ -50,7 +54,7 @@ endif()
 
 if(NITRO_ONNX_MODELS_BUILD_TESTS)
   enable_testing()
-  foreach(_test model_preprocess classification detection db_detection recognition)
+  foreach(_test model_preprocess classification detection db_detection recognition document blazeface movenet segmentation)
     add_executable(nitro_onnx_models_${_test}_tests "tests/test_${_test}.cpp")
     target_link_libraries(nitro_onnx_models_${_test}_tests PRIVATE nitro_onnx_models)
     if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")

@@ -264,4 +264,75 @@ TensorBuffer warpQuadToTensor(const ImageView& source, const Quad& quad,
   return output;
 }
 
+ImageBuffer warpQuadToImage(const ImageView& source, const Quad& quad,
+                            const WarpImageOptions& options) {
+  const ViewCheck check = checkView(source);
+  if (!check.ok()) {
+    throw Error(Error::Code::InvalidArgument,
+                "warpQuadToImage: " + std::string(toString(check.issue)));
+  }
+  if (source.planeCount != 1) {
+    throw Error(Error::Code::UnsupportedFormat,
+                "warpQuadToImage: a quad crop needs a single-plane image");
+  }
+  if (options.width <= 0 || options.height <= 0) {
+    throw Error(Error::Code::InvalidArgument,
+                "warpQuadToImage: output extents must be positive");
+  }
+  if (options.format != PixelFormat::RGB888 && options.format != PixelFormat::RGBA8888 &&
+      options.format != PixelFormat::Gray8) {
+    throw Error(Error::Code::UnsupportedFormat,
+                "warpQuadToImage: destination must be rgb888, rgba8888 or gray8");
+  }
+  for (const PointF& p : quad) {
+    if (!std::isfinite(p.x) || !std::isfinite(p.y)) {
+      throw Error(Error::Code::InvalidArgument, "warpQuadToImage: quad has a non-finite point");
+    }
+  }
+  const double area = 0.5 * std::abs(
+      (quad[0].x * quad[1].y - quad[1].x * quad[0].y) +
+      (quad[1].x * quad[2].y - quad[2].x * quad[1].y) +
+      (quad[2].x * quad[3].y - quad[3].x * quad[2].y) +
+      (quad[3].x * quad[0].y - quad[0].x * quad[3].y));
+  if (!(area > 1e-3)) {
+    throw Error(Error::Code::InvalidArgument, "warpQuadToImage: quad has no area");
+  }
+
+  const auto project = homography(quad);
+  ImageBuffer output = ImageBuffer::alloc(options.width, options.height, options.format);
+  MutableImageView view = output.mutableView();
+  std::uint8_t* pixels = view.planes[0].data;
+  const std::size_t pixelStride = view.planes[0].pixelStride;
+  const std::size_t rowStride = view.planes[0].rowStride;
+
+  for (std::int32_t y = 0; y < options.height; ++y) {
+    const double v = (static_cast<double>(y) + 0.5) / options.height;
+    std::uint8_t* row = pixels + static_cast<std::size_t>(y) * rowStride;
+    for (std::int32_t x = 0; x < options.width; ++x) {
+      const double u = (static_cast<double>(x) + 0.5) / options.width;
+      const double denominator = project[6] * u + project[7] * v + project[8];
+      if (!(std::abs(denominator) > 1e-12)) {
+        throw Error(Error::Code::InvalidArgument,
+                    "warpQuadToImage: a destination pixel maps to infinity");
+      }
+      const double sx = (project[0] * u + project[1] * v + project[2]) / denominator;
+      const double sy = (project[3] * u + project[4] * v + project[5]) / denominator;
+      const Rgb rgb = sample(source, sx, sy);
+      std::uint8_t* pixel = row + static_cast<std::size_t>(x) * pixelStride;
+      if (options.format == PixelFormat::Gray8) {
+        pixel[0] = static_cast<std::uint8_t>(std::clamp(
+            std::lround((rgb.r * 0.299 + rgb.g * 0.587 + rgb.b * 0.114)), 0L, 255L));
+      } else {
+        pixel[0] = static_cast<std::uint8_t>(std::lround(rgb.r));
+        pixel[1] = static_cast<std::uint8_t>(std::lround(rgb.g));
+        pixel[2] = static_cast<std::uint8_t>(std::lround(rgb.b));
+        if (options.format == PixelFormat::RGBA8888) {
+          pixel[3] = 255;
+        }
+      }
+    }
+  }
+  return output;
+}
+
 }  // namespace nitro_onnx::vision

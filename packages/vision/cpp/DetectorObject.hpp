@@ -46,6 +46,8 @@ class DetectorObject final : public HybridDetectorSpec {
     nitro_onnx::vision::PreprocessOptions preprocess;
     std::string inputName;
     std::string outputName;
+    std::string auxOutputName;
+    bool normalizedCoordinates = true;
     float scoreThreshold = 0.25f;
     float iouThreshold = 0.45f;
     std::int32_t maxDetections = 300;

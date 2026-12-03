@@ -99,11 +99,41 @@ NativeResult<std::vector<models::Detection>> runOnImageDetectImpl(
   }
 
   try {
-    if (options.paddleDb) {
-      return models::detectPaddleDb(borrow(outputs.at(index)), pipeline.geometry(),
-                                    options.dbDetection);
+    switch (options.mode) {
+      case NativeDetectOptions::Mode::PaddleDb:
+        return models::detectPaddleDb(borrow(outputs.at(index)), pipeline.geometry(),
+                                      options.dbDetection);
+      case NativeDetectOptions::Mode::DocumentQuad: {
+        const auto quad = models::detectDocumentQuad(borrow(outputs.at(index)),
+                                                     pipeline.geometry(), options.documentQuad);
+        if (!quad.has_value()) {
+          return std::vector<models::Detection>{};
+        }
+        return std::vector<models::Detection>{*quad};
+      }
+      case NativeDetectOptions::Mode::DocumentMask: {
+        const auto quad = models::detectDocumentMask(borrow(outputs.at(index)),
+                                                     pipeline.geometry(), options.documentMask);
+        if (!quad.has_value()) {
+          return std::vector<models::Detection>{};
+        }
+        return std::vector<models::Detection>{*quad};
+      }
+      case NativeDetectOptions::Mode::BlazeFace: {
+        if (outputs.size() < 2) {
+          return NativeError{Error::Code::InvalidArgument,
+                             "decode: BlazeFace needs regressor and classificator outputs"};
+        }
+        return models::detectBlazeFace(borrow(outputs.at(0)), borrow(outputs.at(1)),
+                                       pipeline.geometry(), options.blazeface);
+      }
+      case NativeDetectOptions::Mode::MoveNet:
+        return models::detectMoveNet(borrow(outputs.at(index)), pipeline.geometry(),
+                                     options.movenet);
+      case NativeDetectOptions::Mode::Yolo:
+        return models::detectYolo(borrow(outputs.at(index)), pipeline.geometry(),
+                                  options.detection);
     }
-    return models::detectYolo(borrow(outputs.at(index)), pipeline.geometry(), options.detection);
   } catch (const models::Error& error) {
     return NativeError{toCoreCode(error.code()), error.what()};
   } catch (const std::exception& error) {
@@ -112,6 +142,29 @@ NativeResult<std::vector<models::Detection>> runOnImageDetectImpl(
 }
 
 }  // namespace
+
+NativeResult<std::vector<models::Segmentation>> runOnImageSegment(
+    const vision::NativePipeline& pipeline, const vision::NativeImage& image,
+    vision::TensorBuffer& scratch, const session::NativeSession& session,
+    const NativeSegmentOptions& options) {
+  try {
+    auto ran = runOnImage(pipeline, image, scratch, session, options.run);
+    if (const NativeError* error = std::get_if<NativeError>(&ran)) {
+      return *error;
+    }
+    std::vector<Tensor>& outputs = std::get<std::vector<Tensor>>(ran);
+    if (outputs.size() < 2) {
+      return NativeError{Error::Code::InvalidArgument,
+                         "segment: predictions and prototypes were not both requested"};
+    }
+    return models::segmentYolo(borrow(outputs.at(0)), borrow(outputs.at(1)), pipeline.geometry(),
+                               options.segmentation);
+  } catch (const models::Error& error) {
+    return NativeError{toCoreCode(error.code()), error.what()};
+  } catch (const std::exception& error) {
+    return NativeError{Error::Code::InternalError, error.what()};
+  }
+}
 
 NativeResult<std::vector<models::Detection>> runOnImageDetect(
     const vision::NativePipeline& pipeline, const vision::NativeImage& image,

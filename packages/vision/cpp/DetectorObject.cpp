@@ -153,7 +153,24 @@ TensorShape inferShape(const core::TensorInfo& input, const std::optional<Detect
     // 640 is the size Ultralytics trains and exports at, while PP-OCRv5's
     // detector is exported fully dynamic and commonly runs at 960. Only the
     // dynamic axes fall back, so a fixed extent stays as declared.
-    const std::int32_t fallback = type == DetectorType::PADDLE_DB ? 960 : 640;
+    std::int32_t fallback = 640;
+    switch (type) {
+      case DetectorType::PADDLE_DB:
+        fallback = 960;
+        break;
+      case DetectorType::DOCUMENT_QUAD:
+      case DetectorType::DOCUMENT_MASK:
+        fallback = 512;
+        break;
+      case DetectorType::BLAZEFACE:
+        fallback = 128;
+        break;
+      case DetectorType::MOVENET:
+        fallback = 192;
+        break;
+      case DetectorType::YOLO:
+        break;
+    }
     shape.width = widthFixed ? static_cast<std::int32_t>(expectedWidth) : fallback;
     shape.height = heightFixed ? static_cast<std::int32_t>(expectedHeight) : fallback;
   }
@@ -172,10 +189,15 @@ nv::PreprocessOptions toPreprocess(const DetectorInput& input, const TensorShape
   options.layout = shape.layout;
   options.outputFormat =
       input.format.has_value() ? toNativePixelFormat(*input.format) : nv::PixelFormat::RGB888;
-  // Detection is letterboxed, not stretched: a stretched frame changes the
-  // aspect ratio every box is expressed in.
+  // Box detectors are letterboxed: a stretched frame changes the aspect ratio
+  // every box is expressed in. Document and pose types override this below.
   options.resizeMode = nv::ResizeMode::Fit;
-  options.padValue = type == DetectorType::PADDLE_DB ? 0 : 114;
+  options.padValue = type == DetectorType::YOLO ? 114 : 0;
+  if (type == DetectorType::DOCUMENT_QUAD || type == DetectorType::DOCUMENT_MASK) {
+    // Direct quad and mask models regress against the whole frame, not a
+    // letterbox or a centre crop; stretching keeps their corners source-relative.
+    options.resizeMode = nv::ResizeMode::Stretch;
+  }
   if (input.resizeMode.has_value()) {
     options.resizeMode = toNativeResizeMode(*input.resizeMode);
   }
@@ -208,6 +230,15 @@ nv::PreprocessOptions toPreprocess(const DetectorInput& input, const TensorShape
     // PaddleOCR detection: ImageNet mean/std after x/255.
     options.normalize.meanNormalized = {0.485f, 0.456f, 0.406f};
     options.normalize.stdNormalized = {0.229f, 0.224f, 0.225f};
+  } else if (type == DetectorType::BLAZEFACE) {
+    // MediaPipe BlazeFace expects [-1, 1]: 2 * x / 255 - 1.
+    options.normalize.scale = 2.0f / 255.0f;
+    options.normalize.meanNormalized = {1.0f, 1.0f, 1.0f};
+    options.normalize.stdNormalized = {1.0f, 1.0f, 1.0f};
+  } else if (type == DetectorType::MOVENET) {
+    // MoveNet takes raw 0..255 pixels; its ONNX exports may cast to int32 internally.
+    options.normalize.scale = 1.0f;
+    options.resizeMode = nv::ResizeMode::Fill;
   }
   if (input.normalize.has_value()) {
     const NormalizeConfig& normalize = *input.normalize;
@@ -280,11 +311,15 @@ std::shared_ptr<Promise<void>> DetectorObject::load(std::vector<std::uint8_t> by
                                                                         : std::nullopt);
   if (!config.has_value()) {
     return Promise<void>::rejected(std::make_exception_ptr(
-        reject("DetectorConfig.type is required: use \"yolo\" or \"paddle-db\"")));
+        reject("DetectorConfig.type is required")));
   }
   DetectorConfig effective = *config;
   const DetectorType type = effective.type;
-  const float defaultScoreThreshold = type == DetectorType::PADDLE_DB ? 0.3f : 0.25f;
+  const float defaultScoreThreshold =
+      type == DetectorType::PADDLE_DB ? 0.3f
+      : type == DetectorType::BLAZEFACE ? 0.5f
+      : type == DetectorType::DOCUMENT_QUAD || type == DetectorType::DOCUMENT_MASK ? 0.9f
+                                                                                    : 0.25f;
   const std::string inputName = effective.inputName.value_or(std::string{});
   const std::string outputName = effective.outputName.value_or(std::string{});
   const float scoreThreshold =
@@ -323,9 +358,33 @@ std::shared_ptr<Promise<void>> DetectorObject::load(std::vector<std::uint8_t> by
       auto loaded = std::make_shared<Loaded>();
       loaded->type = type;
       loaded->session = std::make_shared<ns::CoreBackedSession>(std::move(session));
-      loaded->labels = effective.labels.value_or(std::vector<std::string>{});
-      loaded->inputName = inputName;
       loaded->outputName = outputName;
+      loaded->auxOutputName = effective.auxOutputName.value_or(std::string{});
+      if (type == DetectorType::BLAZEFACE) {
+        const std::vector<core::TensorInfo>& outputs = loaded->session->outputs();
+        if (outputs.size() < 2) {
+          throw reject("blazeface model needs regressor and classificator outputs");
+        }
+        if (loaded->outputName.empty()) {
+          loaded->outputName = outputs[0].name;
+        }
+        if (loaded->auxOutputName.empty()) {
+          loaded->auxOutputName = outputs[1].name;
+        }
+      }
+      loaded->labels = effective.labels.value_or(std::vector<std::string>{});
+      if (loaded->labels.empty()) {
+        if (type == DetectorType::BLAZEFACE) {
+          loaded->labels = {"face"};
+        } else if (type == DetectorType::MOVENET) {
+          loaded->labels = {"person"};
+        } else if (type == DetectorType::DOCUMENT_QUAD || type == DetectorType::DOCUMENT_MASK) {
+          loaded->labels = {"document"};
+        }
+      }
+      loaded->inputName = inputName;
+      loaded->normalizedCoordinates =
+          !effective.coordinates.has_value() || *effective.coordinates == CoordinateSpace::NORMALIZED;
       loaded->scoreThreshold = scoreThreshold;
       loaded->iouThreshold = iouThreshold;
       loaded->maxDetections = maxDetections;
@@ -445,9 +504,37 @@ std::vector<Detection> DetectorObject::runDetect(
   native.detection.iouThreshold = params.iouThreshold;
   native.detection.maxDetections = params.maxDetections;
   native.detection.endToEnd = params.endToEnd;
-  native.paddleDb = params.paddleDb;
   native.dbDetection.scoreThreshold = params.scoreThreshold;
   native.dbDetection.maxDetections = params.maxDetections;
+  native.documentQuad.normalized = loaded->normalizedCoordinates;
+  native.movenet.normalized = loaded->normalizedCoordinates;
+  native.blazeface.scoreThreshold = params.scoreThreshold;
+  native.blazeface.iouThreshold = params.iouThreshold;
+  native.blazeface.maxDetections = params.maxDetections;
+  switch (loaded->type) {
+    case DetectorType::PADDLE_DB:
+      native.mode = ni::NativeDetectOptions::Mode::PaddleDb;
+      break;
+    case DetectorType::DOCUMENT_QUAD:
+      native.mode = ni::NativeDetectOptions::Mode::DocumentQuad;
+      break;
+    case DetectorType::DOCUMENT_MASK:
+      native.mode = ni::NativeDetectOptions::Mode::DocumentMask;
+      break;
+    case DetectorType::BLAZEFACE:
+      native.mode = ni::NativeDetectOptions::Mode::BlazeFace;
+      if (loaded->outputName.empty() || loaded->auxOutputName.empty()) {
+        throw reject("blazeface needs outputName and auxOutputName");
+      }
+      native.run.outputNames = {loaded->outputName, loaded->auxOutputName};
+      break;
+    case DetectorType::MOVENET:
+      native.mode = ni::NativeDetectOptions::Mode::MoveNet;
+      break;
+    case DetectorType::YOLO:
+      native.mode = ni::NativeDetectOptions::Mode::Yolo;
+      break;
+  }
 
   auto result = ni::runOnImageDetect(*pipeline, *image, scratch, *loaded->session, native);
   if (const core::NativeError* error = std::get_if<core::NativeError>(&result)) {
@@ -469,10 +556,20 @@ std::vector<Detection> DetectorObject::runDetect(
                   static_cast<double>(q.p2.x), static_cast<double>(q.p2.y),
                   static_cast<double>(q.p3.x), static_cast<double>(q.p3.y)};
     }
+    std::optional<std::vector<Keypoint>> keypoints;
+    if (box.keypoints.has_value()) {
+      std::vector<Keypoint> points;
+      points.reserve(box.keypoints->size());
+      for (const models::Keypoint& point : *box.keypoints) {
+        points.emplace_back(static_cast<double>(point.point.x), static_cast<double>(point.point.y),
+                            static_cast<double>(point.score), point.name);
+      }
+      keypoints = std::move(points);
+    }
     detections.emplace_back(static_cast<double>(box.classId), label,
                             static_cast<double>(box.score), static_cast<double>(box.box.x0),
                             static_cast<double>(box.box.y0), static_cast<double>(box.box.x1),
-                            static_cast<double>(box.box.y1), quad);
+                            static_cast<double>(box.box.y1), quad, keypoints);
   }
   return detections;
 }
