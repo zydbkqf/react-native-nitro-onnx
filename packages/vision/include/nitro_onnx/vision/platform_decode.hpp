@@ -15,9 +15,13 @@ namespace nitro_onnx::vision {
 // API 30 reports false instead of failing to link.
 NITRO_ONNX_VISION_API bool platformDecodeAvailable() noexcept;
 
-// Decodes one still image through the platform codec. The result is RGBA8888
-// unless the target format is single-channel; orientation is applied. Throws
-// Error::UnsupportedOperation when the platform cannot decode this container.
+// Decodes one still image through the platform codec. The result is always
+// straight RGBA8888 and EXIF orientation is always applied: this path currently
+// ignores DecodeOptions::targetFormat and Orientation::Ignore. decode() is the
+// contract-complete entry point; the narrower platform path exists because
+// ImageIO/BitmapFactory expose no equivalent format or transform control.
+// Throws Error::UnsupportedOperation when the platform cannot decode this
+// container.
 NITRO_ONNX_VISION_API ImageBuffer decodePlatform(const std::uint8_t* bytes, std::size_t size,
                                                  const DecodeOptions& options);
 

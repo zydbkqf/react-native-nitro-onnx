@@ -65,6 +65,12 @@ Android uses AndroidX `ExifInterface`; the platform API only handles JPEG/RAW
 and would silently drop PNG eXIf. `Bitmap.createBitmap` is not used: its Canvas
 rejects the non-premultiplied bitmaps required for straight alpha.
 
+Both platform decoders currently ignore `DecodeOptions::targetFormat` and
+`Orientation::Ignore`: `decodePlatform()` always returns straight RGBA8888 with
+EXIF applied. This is a documented boundary of the platform entry point, not a
+property of the decoding baseline; `decode()` honours both options. Detector
+uses the platform path and preprocessing accepts RGBA.
+
 ## Scope
 
 These tolerances apply to **lossless PNG** only. JPEG, WebP and HEIC involve
