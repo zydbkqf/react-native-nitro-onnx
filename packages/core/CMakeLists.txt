@@ -6,14 +6,13 @@ option(NITRO_ONNX_CORE_BUILD_TESTS "Build the standalone core tests" OFF)
 set(NITRO_ONNX_ORT_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/onnxruntime/include"
     CACHE PATH "ONNX Runtime C API headers")
 
-# The ORT-free half lives in its own package (packages/core-common): dtype
-# definitions, the error type, parallel utilities and the package-to-package
-# tensor description. Vision links that instead of the full core, so an image
-# build never sees ONNX Runtime. This project needs it either way, and builds it
-# from the sibling directory when the parent has not already added it.
+# The ORT-free half lives in common/ and is always built: dtype definitions,
+# the error type, parallel utilities and the package-to-package tensor
+# description. Packages that never run a model configure common/CMakeLists.txt
+# directly, so their build never needs ONNX Runtime.
 if(NOT TARGET nitro_onnx_core_common)
-  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../core-common"
-                   "${CMAKE_CURRENT_BINARY_DIR}/core-common")
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/common"
+                   "${CMAKE_CURRENT_BINARY_DIR}/common")
 endif()
 
 add_library(nitro_onnx_core STATIC

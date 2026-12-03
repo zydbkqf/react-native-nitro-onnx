@@ -6,7 +6,7 @@ set(CMAKE_VERBOSE_MAKEFILE ON)
 
 # The package root, two levels up from android/.
 set(NITRO_ONNX_VISION_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/..")
-set(NITRO_ONNX_CORE_COMMON_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../core-common")
+set(NITRO_ONNX_CORE_COMMON_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../core")
 set(NITRO_ONNX_CORE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../core")
 
 # Vendored JPEG/PNG/WebP decoders. Always built on Android: the detector is
@@ -14,7 +14,7 @@ set(NITRO_ONNX_CORE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../core")
 add_subdirectory(${NITRO_ONNX_VISION_ROOT}/thirdparty ${CMAKE_CURRENT_BINARY_DIR}/thirdparty)
 
 # One shared library for the whole package: the Nitro binding, the image and
-# model layers, and the inference layers compiled straight from the core/core-common
+# model layers, and the inference layers compiled straight from the core sources
 # sources. Gradle builds one .so per ABI, so splitting them into prefab modules
 # would only add indirection.
 add_library(
@@ -71,11 +71,11 @@ add_library(
   ${NITRO_ONNX_VISION_ROOT}/cpp/integration/NativeDetect.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/integration/NitroOnnxIntegration.cpp
   # ORT-free core half
-  ${NITRO_ONNX_CORE_COMMON_ROOT}/cpp/DtypeNames.cpp
-  ${NITRO_ONNX_CORE_COMMON_ROOT}/cpp/Error.cpp
-  ${NITRO_ONNX_CORE_COMMON_ROOT}/cpp/NativeVersion.cpp
-  ${NITRO_ONNX_CORE_COMMON_ROOT}/cpp/Parallel.cpp
-  ${NITRO_ONNX_CORE_COMMON_ROOT}/cpp/TensorView.cpp
+  ${NITRO_ONNX_CORE_COMMON_ROOT}/cpp/common/DtypeNames.cpp
+  ${NITRO_ONNX_CORE_COMMON_ROOT}/cpp/common/Error.cpp
+  ${NITRO_ONNX_CORE_COMMON_ROOT}/cpp/common/NativeVersion.cpp
+  ${NITRO_ONNX_CORE_COMMON_ROOT}/cpp/common/Parallel.cpp
+  ${NITRO_ONNX_CORE_COMMON_ROOT}/cpp/common/TensorView.cpp
   # Inference core
   ${NITRO_ONNX_CORE_ROOT}/cpp/Api.cpp
   ${NITRO_ONNX_CORE_ROOT}/cpp/Dtype.cpp

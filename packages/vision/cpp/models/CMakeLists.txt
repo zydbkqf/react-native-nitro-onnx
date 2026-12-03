@@ -10,8 +10,8 @@ option(NITRO_ONNX_MODELS_BUILD_TESTS "Build the standalone model-layer checks" O
 # other way round; declaring integration here would point the dependency back at
 # this package and make its own unit tests need an ONNX Runtime install.
 if(NOT TARGET nitro_onnx_core_common)
-  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../../core-common"
-                   "${CMAKE_CURRENT_BINARY_DIR}/core-common")
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../../core/common"
+                       "${CMAKE_CURRENT_BINARY_DIR}/core-common")
 endif()
 if(NOT TARGET nitro_onnx_vision)
   add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../.."

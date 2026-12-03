@@ -86,8 +86,8 @@ target_include_directories(NitroOnnxSession
   PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/../../include"
     # The public headers speak in core's types (TensorView, DType), so a consumer
-    # compiling them needs core-common on its include path too.
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../../core-common/include"
+    # compiling them needs core on its include path too.
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../../core/include"
   PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}"
 )
 target_link_libraries(NitroOnnxSession PUBLIC nitro_onnx_core)

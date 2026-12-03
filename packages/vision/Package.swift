@@ -19,8 +19,7 @@ let package = Package(
     // and core pulls in runtime-ios for the ONNX Runtime binary. Both path
     // dependencies assume the node_modules/@react-native-nitro-onnx/ layout,
     // the same one CocoaPods sees.
-    .package(path: "../core"),
-    .package(path: "../core-common")
+    .package(path: "../core")
   ],
   targets: [
     // Swift Package Manager cannot mix Swift and C++ in one target, so the C++/ObjC++
@@ -30,8 +29,7 @@ let package = Package(
       name: "NitroOnnxVisionCxx",
       dependencies: [
         .product(name: "NitroModules", package: "react-native-nitro-modules"),
-        .product(name: "NitroOnnxCore", package: "core"),
-        .product(name: "NitroOnnxCoreCommon", package: "core-common")
+        .product(name: "NitroOnnxCore", package: "core")
       ],
       path: ".",
       // `cpp/tests` and `cpp/bench` carry their own main() and test-only shims,

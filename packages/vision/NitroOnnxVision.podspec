@@ -107,12 +107,11 @@ Pod::Spec.new do |s|
   s.requires_arc = true
   s.libraries = "c++"
 
-  # Core brings ONNX Runtime and CoreML with it; core-common is the ORT-free
+  # Core brings ONNX Runtime and CoreML with it; its CMake target keeps the ORT-free
   # half. The dependency closure grew when the package absorbed the inference
   # layers — an image-only app now links a runtime it does not call. The ORT-free
   # target itself did not grow: it is still nitro_onnx_vision + core_common, and
   # NITRO_ONNX_VISION_WITH_INFERENCE=OFF builds exactly that.
-  s.dependency "RNNitroOnnxCoreCommon"
   s.dependency "RNNitroOnnxCore"
 
   s.pod_target_xcconfig = {

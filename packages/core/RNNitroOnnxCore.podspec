@@ -16,12 +16,12 @@ Pod::Spec.new do |s|
   # This pod is its own target on purpose. If every consumer compiled the
   # sources into its own static library, the app would link two copies of
   # core::Session and the ONNX Runtime environment singleton would be duplicated.
-  # Only the part that touches ONNX Runtime: the ORT-free half (dtype, errors,
-  # parallel helpers, tensor views) is the RNNitroOnnxCoreCommon pod, so vision
-  # can depend on it without pulling the runtime along.
+  # The ORT-free half (dtype, errors, parallel helpers, tensor views) is built as
+  # a separate CMake target inside this package, not as another pod.
   s.source_files = [
     "include/nitro_onnx/core/*.hpp",
     "cpp/*.{hpp,cpp}",
+    "cpp/common/*.cpp",
     "cpp/internal/*.hpp"
   ]
   s.public_header_files = "include/nitro_onnx/core/*.hpp"
@@ -34,7 +34,6 @@ Pod::Spec.new do |s|
   s.frameworks = "Accelerate", "CoreML"
   s.libraries = "c++"
 
-  s.dependency "RNNitroOnnxCoreCommon"
   s.dependency "RNNitroOnnxRuntimeIos"
 
   s.pod_target_xcconfig = {
@@ -42,6 +41,9 @@ Pod::Spec.new do |s|
     "CLANG_CXX_LANGUAGE_STANDARD" => "c++20",
     "CLANG_CXX_LIBRARY" => "libc++",
     "DEFINES_MODULE" => "YES",
-    "GCC_PREPROCESSOR_DEFINITIONS" => "$(inherited) NITRO_ONNX_CORE_BUILD=1"
+    "GCC_PREPROCESSOR_DEFINITIONS" => "$(inherited) NITRO_ONNX_CORE_BUILD=1",
+    # xcconfig strips plain quotes from macros; the version has to reach the
+    # compiler as an escaped C literal.
+    "OTHER_CFLAGS" => "$(inherited) -DNITRO_ONNX_NATIVE_API_VERSION=\\\"#{package['version']}\\\""
   }
 end

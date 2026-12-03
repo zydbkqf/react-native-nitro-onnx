@@ -18,6 +18,7 @@
     "cpp",
     "!cpp/tests",
     "thirdparty/onnxruntime/include",
+    "cmake",
     "CMakeLists.txt",
     "RNNitroOnnxCore.podspec",
     "Package.swift",
@@ -29,7 +30,6 @@
     "access": "public"
   },
   "dependencies": {
-    "@react-native-nitro-onnx/core-common": "0.3.16",
     "@react-native-nitro-onnx/runtime-ios": "0.3.16"
   }
 }

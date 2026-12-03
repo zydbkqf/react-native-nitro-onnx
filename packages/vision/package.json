@@ -15,7 +15,6 @@
   },
   "dependencies": {
     "@react-native-nitro-onnx/core": "0.3.16",
-    "@react-native-nitro-onnx/core-common": "0.3.16",
     "@react-native-nitro-onnx/runtime-android": "0.3.16",
     "@react-native-nitro-onnx/runtime-ios": "0.3.16"
   },

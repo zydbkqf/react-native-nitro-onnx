@@ -92,12 +92,12 @@ else()
 endif()
 
 # Vision owns pixels; it needs core's ORT-free half only — dtype, parallelFor and
-# the package-to-package tensor description. That half is its own package now, so
-# a standalone image build simply builds it, and nothing here can reach ONNX
-# Runtime through a target or an include path.
+# the package-to-package tensor description. That half is a separate CMake entry
+# point inside core, so a standalone image build simply builds it, and nothing
+# here can reach ONNX Runtime through a target or an include path.
 if(NOT TARGET nitro_onnx_core_common)
-  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../core-common"
-                   "${CMAKE_CURRENT_BINARY_DIR}/core-common")
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../core/common"
+                       "${CMAKE_CURRENT_BINARY_DIR}/core-common")
 endif()
 
 add_library(nitro_onnx_vision STATIC ${VISION_SOURCES})
@@ -186,7 +186,7 @@ if(NITRO_ONNX_VISION_BUILD_TESTS)
   target_include_directories(nitro_onnx_vision_reference PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${CMAKE_CURRENT_SOURCE_DIR}/cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/../core-common/include)
+    ${CMAKE_CURRENT_SOURCE_DIR}/../core/include)
   if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(nitro_onnx_vision_reference PRIVATE
       -ffp-contract=off -fno-fast-math -Wall -Wextra)
@@ -316,7 +316,6 @@ target_include_directories(NitroOnnxVision
   PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
   PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../core-common/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/../core/include"
 )
 target_link_libraries(NitroOnnxVision PUBLIC nitro_onnx_vision)

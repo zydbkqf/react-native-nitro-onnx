@@ -6,10 +6,10 @@ provider selection. It has no JavaScript entry point and no Nitro objects: text 
 integration code link it from their own C++ code.
 
 The part that never touches ONNX Runtime — dtype definitions, `Error`, parallel
-helpers, `TensorView` / `NativeResult` and the native API version — lives in
-`@react-native-nitro-onnx/core-common` (`packages/core-common`) and is re-exported
-here. Vision links the common half only, so an image-only build never resolves the
-runtime pod or binary.
+helpers, `TensorView` / `NativeResult` and the native API version — is built as the
+`nitro_onnx_core_common` target in `common/`. Packages that never run a model add
+that subdirectory directly, so an image-only CMake build never resolves ONNX
+Runtime.
 
 ## P0 scope
 
@@ -177,7 +177,17 @@ ABI contract for that switch: same NDK/Clang, libc++, C++20, exceptions and RTTI
 
 ## Building and testing
 
-The CMake project builds standalone on a host with an ONNX Runtime archive. Linkage is
+The ORT-free half has its own configure entry point, so the contract tests run on a
+machine with no ONNX Runtime:
+
+```bash
+cmake -S packages/core/common -B /tmp/core-common-build \
+  -DNITRO_ONNX_CORE_COMMON_BUILD_TESTS=ON
+cmake --build /tmp/core-common-build
+ctest --test-dir /tmp/core-common-build
+```
+
+The full CMake project builds standalone on a host with an ONNX Runtime archive. Linkage is
 mandatory: configuring without `NITRO_ONNX_ORT_TARGET`, `NITRO_ONNX_ORT_LIBRARY` or
 `NITRO_ONNX_ORT_SHARED_DIR` fails at configure time instead of at link time.
 
