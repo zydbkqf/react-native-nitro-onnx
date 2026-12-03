@@ -161,7 +161,7 @@ std::shared_ptr<Promise<std::vector<Detection>>> NitroOnnxIntegration::detectYol
     const std::shared_ptr<margelo::nitro::onnx::vision::HybridSessionSpec>& session,
     const std::shared_ptr<margelo::nitro::onnx::vision::HybridImagePipelineSpec>& pipeline,
     const std::shared_ptr<margelo::nitro::onnx::vision::HybridImageSpec>& image,
-    const DetectOptions& options) {
+    const IntegrationDetectOptions& options) {
   FrameHandles frame;
   // The native options hold a string_view over inputName/outputName, so the
   // strings have to outlive the worker: keep them here and capture them by value.
@@ -175,10 +175,8 @@ std::shared_ptr<Promise<std::vector<Detection>>> NitroOnnxIntegration::detectYol
 
     // Defaults mirror DetectionOptions: undefined means the decoder's own
     // default, and only a value it cannot use is rejected.
-    // DetectOptions no longer carries input/output selection; this legacy
-    // object keeps the model defaults.
-    inputName.clear();
-    outputNames.clear();
+    inputName = options.inputName.value_or(std::string{});
+    outputNames = options.outputNames.value_or(std::vector<std::string>{});
     outputName = options.outputName.value_or(std::string{});
     detection.scoreThreshold =
         static_cast<float>(unitInterval(options.scoreThreshold, 0.25, "scoreThreshold"));

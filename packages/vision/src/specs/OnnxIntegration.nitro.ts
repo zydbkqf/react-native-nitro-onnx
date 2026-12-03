@@ -15,8 +15,30 @@ import type { HybridObject } from "react-native-nitro-modules";
 import type { Session } from "./OnnxSession.nitro";
 import type { TensorDType } from "./OnnxVision.nitro";
 import type { Image, ImagePipeline } from "./OnnxVision.nitro";
-import type { Detection, DetectOptions } from "./OnnxVision.nitro";
-export type { Detection, DetectOptions } from "./OnnxVision.nitro";
+import type { Detection } from "./OnnxVision.nitro";
+export type { Detection } from "./OnnxVision.nitro";
+
+/**
+ * Legacy Integration options. It keeps the per-call input/output selection the
+ * Detector facade deliberately moved to DetectorConfig; the two shapes are
+ * split so tightening Detector options does not silently change this API.
+ *
+ * @deprecated Integration is not registered for JS autolinking any more; the
+ * Detector facade is the supported surface.
+ */
+export interface IntegrationDetectOptions {
+  /** Model input name; empty means the model's first input. */
+  inputName?: string;
+  /** Output names to run; empty means every output in metadata order. */
+  outputNames?: string[];
+  /** Output carrying the detections; empty means the first output. */
+  outputName?: string;
+  scoreThreshold?: number;
+  iouThreshold?: number;
+  maxDetections?: number;
+  /** Set when the graph already emits [1, N, 6] rows (YOLOv10-style). */
+  endToEnd?: boolean;
+}
 
 /** Both platforms implement this in C++. */
 export type IntegrationPlatforms = { ios: "c++"; android: "c++" };
@@ -66,6 +88,6 @@ export interface OnnxIntegration extends HybridObject<IntegrationPlatforms> {
     session: Session,
     pipeline: ImagePipeline,
     image: Image,
-    options: DetectOptions,
+    options: IntegrationDetectOptions,
   ): Promise<Detection[]>;
 }

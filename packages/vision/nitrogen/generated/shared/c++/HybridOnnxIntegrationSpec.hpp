@@ -23,8 +23,8 @@ namespace margelo::nitro::onnx::vision { class HybridImagePipelineSpec; }
 namespace margelo::nitro::onnx::vision { class HybridImageSpec; }
 // Forward declaration of `Detection` to properly resolve imports.
 namespace margelo::nitro::onnx::vision { struct Detection; }
-// Forward declaration of `DetectOptions` to properly resolve imports.
-namespace margelo::nitro::onnx::vision { struct DetectOptions; }
+// Forward declaration of `IntegrationDetectOptions` to properly resolve imports.
+namespace margelo::nitro::onnx::vision { struct IntegrationDetectOptions; }
 
 #include "RunOnImageResult.hpp"
 #include <NitroModules/Promise.hpp>
@@ -35,7 +35,7 @@ namespace margelo::nitro::onnx::vision { struct DetectOptions; }
 #include <string>
 #include <vector>
 #include "Detection.hpp"
-#include "DetectOptions.hpp"
+#include "IntegrationDetectOptions.hpp"
 
 namespace margelo::nitro::onnx::vision {
 
@@ -69,7 +69,7 @@ namespace margelo::nitro::onnx::vision {
     public:
       // Methods
       virtual std::shared_ptr<Promise<RunOnImageResult>> run(const std::shared_ptr<HybridSessionSpec>& session, const std::shared_ptr<HybridImagePipelineSpec>& pipeline, const std::shared_ptr<HybridImageSpec>& image, const std::string& inputName, const std::vector<std::string>& outputNames) = 0;
-      virtual std::shared_ptr<Promise<std::vector<Detection>>> detectYolo(const std::shared_ptr<HybridSessionSpec>& session, const std::shared_ptr<HybridImagePipelineSpec>& pipeline, const std::shared_ptr<HybridImageSpec>& image, const DetectOptions& options) = 0;
+      virtual std::shared_ptr<Promise<std::vector<Detection>>> detectYolo(const std::shared_ptr<HybridSessionSpec>& session, const std::shared_ptr<HybridImagePipelineSpec>& pipeline, const std::shared_ptr<HybridImageSpec>& image, const IntegrationDetectOptions& options) = 0;
 
     protected:
       // Hybrid Setup
