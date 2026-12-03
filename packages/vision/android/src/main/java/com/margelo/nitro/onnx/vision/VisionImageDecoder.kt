@@ -2,8 +2,7 @@ package com.margelo.nitro.onnx.vision
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Matrix
-import android.media.ExifInterface
+import androidx.exifinterface.media.ExifInterface
 import java.io.ByteArrayInputStream
 import java.nio.ByteBuffer
 
@@ -29,9 +28,9 @@ object VisionImageDecoder {
     if (width <= 0 || height <= 0) {
       throw IllegalArgumentException("platform decode: image has no extent")
     }
-    if (width > maxWidth || height > maxHeight) {
-      throw IllegalArgumentException("platform decode: image exceeds maxWidth/maxHeight")
-    }
+    // Axis limits are applied to the oriented extent below. A 4000x3000 image
+    // with EXIF Rotate 90 becomes 3000x4000, so rejecting the raw axes here
+    // would refuse an image that fits. Pixel count is orientation-invariant.
     if (width.toLong() * height.toLong() * 4L > maxDecodedBytes) {
       throw IllegalArgumentException("platform decode: image exceeds maxDecodedBytes")
     }
@@ -44,19 +43,24 @@ object VisionImageDecoder {
     ) {
       throw IllegalArgumentException("platform decode: oriented image exceeds limits")
     }
-    return intArrayOf(outputWidth, outputHeight)
+    return intArrayOf(outputWidth, outputHeight, orientation)
   }
 
   /**
    * Decodes [bytes] and writes straight RGBA8888 into [target], whose row pitch
-   * is [targetRowStride]. Returns null when the write was direct, or a tight
-   * direct buffer that the caller must copy row by row.
+   * is [targetRowStride]. [orientation] is the EXIF value from [probe].
+   *
+   * Returns null when the write was direct, or a tight direct buffer of raw,
+   * un-oriented pixels. The native side rotates/mirrors that scratch into the
+   * destination: Bitmap.createBitmap draws through a Canvas, and a Canvas
+   * rejects the non-premultiplied bitmaps this decoder needs for straight alpha.
    */
   @JvmStatic
   fun decodeInto(
     bytes: ByteArray,
     target: ByteBuffer,
     targetRowStride: Int,
+    orientation: Int,
     maxWidth: Int,
     maxHeight: Int,
     maxDecodedBytes: Long,
@@ -69,33 +73,48 @@ object VisionImageDecoder {
     val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
       ?: throw IllegalArgumentException("platform decode: unrecognised image data")
 
-    val oriented = applyOrientation(decoded, readOrientation(bytes))
     try {
-      val outputWidth = oriented.width
-      val outputHeight = oriented.height
+      val swaps = swapsAxes(orientation)
+      val outputWidth = if (swaps) decoded.height else decoded.width
+      val outputHeight = if (swaps) decoded.width else decoded.height
       if (outputWidth > maxWidth || outputHeight > maxHeight ||
         outputWidth.toLong() * outputHeight.toLong() * 4L > maxDecodedBytes
       ) {
         throw IllegalArgumentException("platform decode: oriented image exceeds limits")
       }
 
+      if (orientation != ExifInterface.ORIENTATION_NORMAL) {
+        // Raw pixels, still in source order. C++ applies the EXIF transform.
+        val scratchBytes = decoded.width.toLong() * decoded.height * 4L
+        if (scratchBytes > Int.MAX_VALUE) {
+          throw IllegalArgumentException("platform decode: scratch exceeds buffer capacity")
+        }
+        val scratch = ByteBuffer.allocateDirect(scratchBytes.toInt())
+        decoded.copyPixelsToBuffer(scratch)
+        return scratch
+      }
+
+      if (outputWidth > Int.MAX_VALUE / 4) {
+        throw IllegalArgumentException("platform decode: image row is too large")
+      }
       val pixelBytes = outputWidth * 4
       if (targetRowStride == pixelBytes) {
         target.position(0)
-        oriented.copyPixelsToBuffer(target)
+        decoded.copyPixelsToBuffer(target)
         return null
       }
 
       // The native buffer pads rows to its 64-byte alignment. copyPixelsToBuffer
       // cannot insert that padding, so hand back one tight scratch and let C++
       // memcpy each row into the padded destination.
-      val scratch = ByteBuffer.allocateDirect(outputWidth * outputHeight * 4)
-      oriented.copyPixelsToBuffer(scratch)
+      val scratchBytes = outputWidth.toLong() * outputHeight * 4L
+      if (scratchBytes > Int.MAX_VALUE) {
+        throw IllegalArgumentException("platform decode: scratch exceeds buffer capacity")
+      }
+      val scratch = ByteBuffer.allocateDirect(scratchBytes.toInt())
+      decoded.copyPixelsToBuffer(scratch)
       return scratch
     } finally {
-      if (oriented !== decoded) {
-        oriented.recycle()
-      }
       decoded.recycle()
     }
   }
@@ -109,37 +128,19 @@ object VisionImageDecoder {
   }
 
   private fun readOrientation(bytes: ByteArray): Int = try {
-    ExifInterface(ByteArrayInputStream(bytes)).getAttributeInt(
+    val orientation = ExifInterface(ByteArrayInputStream(bytes)).getAttributeInt(
       ExifInterface.TAG_ORIENTATION,
       ExifInterface.ORIENTATION_NORMAL,
     )
+    // AndroidX reports UNDEFINED (0) for a PNG with no eXIf chunk; that is a
+    // normal image, not a transform.
+    if (orientation == ExifInterface.ORIENTATION_UNDEFINED) {
+      ExifInterface.ORIENTATION_NORMAL
+    } else {
+      orientation
+    }
   } catch (_: Exception) {
     ExifInterface.ORIENTATION_NORMAL
   }
 
-  // BitmapFactory ignores EXIF orientation, so the transform is applied here to
-  // match the vendored decoder's Orientation::Apply behaviour.
-  private fun applyOrientation(source: Bitmap, orientation: Int): Bitmap {
-    val matrix = Matrix()
-    when (orientation) {
-      ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.setScale(-1f, 1f)
-      ExifInterface.ORIENTATION_ROTATE_180 -> matrix.setRotate(180f)
-      ExifInterface.ORIENTATION_FLIP_VERTICAL -> {
-        matrix.setRotate(180f)
-        matrix.postScale(-1f, 1f)
-      }
-      ExifInterface.ORIENTATION_TRANSPOSE -> {
-        matrix.setRotate(90f)
-        matrix.postScale(-1f, 1f)
-      }
-      ExifInterface.ORIENTATION_ROTATE_90 -> matrix.setRotate(90f)
-      ExifInterface.ORIENTATION_TRANSVERSE -> {
-        matrix.setRotate(-90f)
-        matrix.postScale(-1f, 1f)
-      }
-      ExifInterface.ORIENTATION_ROTATE_270 -> matrix.setRotate(-90f)
-      else -> return source
-    }
-    return Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
-  }
 }

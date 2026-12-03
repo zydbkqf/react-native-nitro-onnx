@@ -128,7 +128,7 @@ extern "C" void nitroVisionCacheAndroidDecoder(JNIEnv* env) {
   gProbe = env->GetStaticMethodID(gDecoderClass, "probe", "([BIIJ)[I");
   gDecodeInto = env->GetStaticMethodID(
       gDecoderClass, "decodeInto",
-      "([BLjava/nio/ByteBuffer;IIIJ)Ljava/nio/ByteBuffer;");
+      "([BLjava/nio/ByteBuffer;IIIIJ)Ljava/nio/ByteBuffer;");
   if (gProbe == nullptr || gDecodeInto == nullptr) {
     env->ExceptionClear();
     __android_log_print(ANDROID_LOG_ERROR, "VISION",
@@ -183,10 +183,11 @@ ImageBuffer decodePlatform(const std::uint8_t* bytes, std::size_t size,
   if (boundsArray == nullptr) {
     throw Error(Error::Code::DecodeFailed, "platform decode: no bounds");
   }
-  jint extent[2];
-  env->GetIntArrayRegion(boundsArray, 0, 2, extent);
+  jint extent[3];
+  env->GetIntArrayRegion(boundsArray, 0, 3, extent);
   const std::int32_t width = static_cast<std::int32_t>(extent[0]);
   const std::int32_t height = static_cast<std::int32_t>(extent[1]);
+  const std::int32_t orientation = static_cast<std::int32_t>(extent[2]);
   if (width <= 0 || height <= 0) {
     throw Error(Error::Code::DecodeFailed, "platform decode: image has no extent");
   }
@@ -195,6 +196,9 @@ ImageBuffer decodePlatform(const std::uint8_t* bytes, std::size_t size,
   MutableImageView view = buffer.mutableView();
   const std::int32_t rowStride = static_cast<std::int32_t>(view.planes[0].rowStride);
   const std::size_t pixelBytes = static_cast<std::size_t>(width) * 4;
+  const bool swapsAxes = orientation >= 5 && orientation <= 8;
+  const std::int32_t rawWidth = swapsAxes ? height : width;
+  const std::int32_t rawHeight = swapsAxes ? width : height;
 
   LocalRef target(
       env, env->NewDirectByteBuffer(view.planes[0].data,
@@ -208,6 +212,7 @@ ImageBuffer decodePlatform(const std::uint8_t* bytes, std::size_t size,
   LocalRef scratch(env,
                    env->CallStaticObjectMethod(gDecoderClass, gDecodeInto,
                                                input.get(), target.get(), rowStride,
+                                               orientation,
                                                static_cast<jint>(options.maxWidth),
                                                static_cast<jint>(options.maxHeight),
                                                static_cast<jlong>(options.maxDecodedBytes)));
@@ -215,19 +220,51 @@ ImageBuffer decodePlatform(const std::uint8_t* bytes, std::size_t size,
     throw Error(Error::Code::DecodeFailed, takeJavaException(env));
   }
 
-  // A non-null scratch means the native row pitch has padding and Java could
-  // not write the tight bitmap directly; fold it into the destination here.
-  if (jobject scratchBuffer = scratch.get(); scratchBuffer != nullptr) {
+  jobject scratchBuffer = scratch.get();
+  if (orientation != 1 && scratchBuffer == nullptr) {
+    throw Error(Error::Code::Internal,
+                "platform decode: oriented image was written without a scratch");
+  }
+  if (scratchBuffer != nullptr) {
     std::uint8_t* source =
         static_cast<std::uint8_t*>(env->GetDirectBufferAddress(scratchBuffer));
     if (source == nullptr) {
       throw Error(Error::Code::Internal,
                   "platform decode: scratch is not a direct buffer");
     }
+    const std::size_t rawBytes =
+        static_cast<std::size_t>(rawWidth) * static_cast<std::size_t>(rawHeight) * 4;
+    if (env->GetDirectBufferCapacity(scratchBuffer) <
+        static_cast<jlong>(rawBytes)) {
+      throw Error(Error::Code::Internal,
+                  "platform decode: scratch is smaller than the image");
+    }
+
     std::uint8_t* destination = view.planes[0].data;
     for (std::int32_t y = 0; y < height; ++y) {
-      std::memcpy(destination + static_cast<std::size_t>(y) * rowStride,
-                  source + static_cast<std::size_t>(y) * pixelBytes, pixelBytes);
+      std::uint8_t* row = destination + static_cast<std::size_t>(y) * rowStride;
+      if (orientation == 1) {
+        std::memcpy(row, source + static_cast<std::size_t>(y) * pixelBytes,
+                    pixelBytes);
+        continue;
+      }
+      for (std::int32_t x = 0; x < width; ++x) {
+        std::int32_t sx = x;
+        std::int32_t sy = y;
+        switch (orientation) {
+          case 2: sx = rawWidth - 1 - x; break;
+          case 3: sx = rawWidth - 1 - x; sy = rawHeight - 1 - y; break;
+          case 4: sy = rawHeight - 1 - y; break;
+          case 5: sx = y; sy = x; break;
+          case 6: sx = y; sy = rawHeight - 1 - x; break;
+          case 7: sx = rawWidth - 1 - y; sy = rawHeight - 1 - x; break;
+          case 8: sx = rawWidth - 1 - y; sy = x; break;
+          default: break;
+        }
+        const std::uint8_t* pixel =
+            source + (static_cast<std::size_t>(sy) * rawWidth + sx) * 4;
+        std::memcpy(row + static_cast<std::size_t>(x) * 4, pixel, 4);
+      }
     }
   }
   return buffer;

@@ -67,6 +67,8 @@ dependencies {
   //noinspection GradleDynamicVersion
   implementation "com.facebook.react:react-native:+"
   implementation project(":react-native-nitro-modules")
+  // Platform ExifInterface only reads JPEG/RAW; PNG eXIf and WebP need this one.
+  implementation "androidx.exifinterface:exifinterface:1.4.1"
 }
 
 android {

@@ -48,6 +48,23 @@ quantization of `CGBitmapContext`; it is not an unpremultiply bug. Do not
    RGB. Comparisons normalize alpha-0 RGB to 0. Preprocessing must not read
    colour from fully transparent pixels.
 
+## Orientation
+
+EXIF orientations 2–8 were tested with a synthetic 64×32 transparent PNG whose
+stored pixels are inverse-transformed, so applying the tag must reproduce the
+upright image:
+
+- Raw straight RGBA from `decodeInto` matches the stored PNG exactly for every
+  orientation.
+- C++ maps the orientation into the destination `ImageBuffer` by copying four
+  bytes per pixel; it does not touch RGB or alpha.
+- A 810×1080 bus fixture stored in each orientation produced the same five
+  detections (bus score 0.939–0.940) and the same upright box coordinates.
+
+Android uses AndroidX `ExifInterface`; the platform API only handles JPEG/RAW
+and would silently drop PNG eXIf. `Bitmap.createBitmap` is not used: its Canvas
+rejects the non-premultiplied bitmaps required for straight alpha.
+
 ## Scope
 
 These tolerances apply to **lossless PNG** only. JPEG, WebP and HEIC involve
