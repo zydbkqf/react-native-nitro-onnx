@@ -251,6 +251,38 @@ if(NITRO_ONNX_VISION_BUILD_TESTS)
 endif()
 
 # ------------------------------------------------------------------------------
+# The inference half of the package
+#
+# vision now ships three more libraries: the model task layer (ORT-free), the
+# session binding and the integration driver. The last two need ONNX Runtime, so
+# they are opt-in: a consumer that only preprocesses images enables nothing here
+# and still gets a pure ORT-free target, exactly as before the merge.
+#
+# `NITRO_ONNX_VISION_WITH_INFERENCE=OFF` keeps CI able to build and test the
+# ORT-free half on a machine with no runtime installed.
+# ------------------------------------------------------------------------------
+option(NITRO_ONNX_VISION_WITH_INFERENCE "Also build the session and integration layers" OFF)
+option(NITRO_ONNX_VISION_BUILD_MODEL_TESTS "Build the model-layer checks" OFF)
+option(NITRO_ONNX_VISION_BUILD_INFERENCE_TESTS "Build the session/integration checks" OFF)
+
+# The subprojects kept their own test switches when they lived in their own
+# packages; map the package-level switch onto them so one configure turns on
+# everything, and register their tests in this directory's test run.
+set(NITRO_ONNX_MODELS_BUILD_TESTS ${NITRO_ONNX_VISION_BUILD_MODEL_TESTS})
+set(NITRO_ONNX_SESSION_BUILD_TESTS ${NITRO_ONNX_VISION_BUILD_INFERENCE_TESTS})
+set(NITRO_ONNX_INTEGRATION_BUILD_TESTS ${NITRO_ONNX_VISION_BUILD_INFERENCE_TESTS})
+if(NITRO_ONNX_VISION_BUILD_MODEL_TESTS OR NITRO_ONNX_VISION_BUILD_INFERENCE_TESTS)
+  enable_testing()
+endif()
+
+add_subdirectory(cpp/models)
+
+if(NITRO_ONNX_VISION_WITH_INFERENCE)
+  add_subdirectory(cpp/session)
+  add_subdirectory(cpp/integration)
+endif()
+
+# ------------------------------------------------------------------------------
 # Nitro binding
 #
 # Named after nitro.json's androidCxxLibName so nitrogen's autolinking file can

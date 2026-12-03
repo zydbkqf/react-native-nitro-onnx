@@ -1,10 +1,16 @@
 {
-  "cxxNamespace": ["onnx", "vision"],
+  "cxxNamespace": [
+    "onnx",
+    "vision"
+  ],
   "ios": {
     "iosModuleName": "NitroOnnxVision"
   },
   "android": {
-    "androidNamespace": ["onnx", "vision"],
+    "androidNamespace": [
+      "onnx",
+      "vision"
+    ],
     "androidCxxLibName": "NitroOnnxVision"
   },
   "autolinking": {
@@ -13,7 +19,22 @@
         "language": "c++",
         "implementationClassName": "NitroOnnxVision"
       }
+    },
+    "NitroOnnxSession": {
+      "all": {
+        "language": "c++",
+        "implementationClassName": "NitroOnnxSession"
+      }
+    },
+    "NitroOnnxIntegration": {
+      "all": {
+        "language": "c++",
+        "implementationClassName": "NitroOnnxIntegration"
+      }
     }
   },
-  "ignorePaths": ["node_modules", "lib"]
+  "ignorePaths": [
+    "node_modules",
+    "lib"
+  ]
 }

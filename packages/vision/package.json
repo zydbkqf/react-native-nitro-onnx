@@ -1,7 +1,7 @@
 {
   "name": "@react-native-nitro-onnx/vision",
   "version": "0.3.16",
-  "description": "Image decode and preprocessing for react-native-nitro-onnx: JPEG/PNG/WebP in-process, HEIC via the platform, images to NCHW/NHWC tensors",
+  "description": "Image decode, preprocessing, ONNX Runtime sessions and the model task layer for react-native-nitro-onnx: one install for pixels-to-tensor and tensor-to-detections",
   "license": "MIT",
   "author": {
     "name": "Denis Cheung",
@@ -14,7 +14,9 @@
     "directory": "packages/vision"
   },
   "dependencies": {
-    "@react-native-nitro-onnx/core-common": "0.3.16"
+    "@react-native-nitro-onnx/core": "0.3.16",
+    "@react-native-nitro-onnx/core-common": "0.3.16",
+    "@react-native-nitro-onnx/runtime-ios": "0.3.16"
   },
   "publishConfig": {
     "access": "public"
@@ -43,11 +45,15 @@
   "scripts": {
     "build": "tsc",
     "specs": "nitrogen",
-    "test": "jest"
+    "test": "tsc -p tsconfig.test.json && node --test \"lib-test/test/*.test.js\""
   },
   "peerDependencies": {
     "react": "*",
     "react-native": ">=0.78.0",
     "react-native-nitro-modules": ">=0.35.8"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "typescript": "^5.7"
   }
 }

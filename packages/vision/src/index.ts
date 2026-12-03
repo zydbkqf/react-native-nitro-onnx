@@ -1,10 +1,25 @@
 // ------------------------------------------------------------------------------
 // Public entry point for @react-native-nitro-onnx/vision.
+//
+// One package, three Nitro modules and one JS surface: installing this package
+// is enough to decode an image, preprocess it, run a model through ONNX Runtime,
+// and go from pixels to detections in a single call. The C++ layers behind them
+// keep their own namespaces and headers; only the distribution was merged.
 // ------------------------------------------------------------------------------
 
 import { NitroModules } from "react-native-nitro-modules";
 import type { OnnxVision } from "./specs/OnnxVision.nitro.js";
+import type { OnnxSession } from "./specs/OnnxSession.nitro.js";
+import type { OnnxIntegration } from "./specs/OnnxIntegration.nitro.js";
 
+export { runOnImage } from "./runOnImage.js";
+export type { RunOnImageOptions } from "./runOnImage.js";
+export { runOnImageNative } from "./runOnImageNative.js";
+export type { NativeRunOnImageOptions } from "./runOnImageNative.js";
+export { checkModelInput, describeMismatch } from "./contract.js";
+export type { InputCheck, InputIssue, TensorLike } from "./contract.js";
+
+// TensorDType is exported once, from its single definition in the image spec.
 export type {
   VisionPlatforms,
   PixelFormat,
@@ -30,10 +45,32 @@ export type {
   OnnxVision,
 } from "./specs/OnnxVision.nitro.js";
 
-/**
- * Get the shared OnnxVision Nitro module instance. Codec and pipelines are
- * cheap to create; models live in other packages.
- */
+export type {
+  SessionPlatforms,
+  TensorInfo,
+  TensorData,
+  ProviderOption,
+  EpPreference,
+  OptimizationLevel,
+  SessionConfig,
+  ProviderInfo,
+  Session,
+  OnnxSession,
+} from "./specs/OnnxSession.nitro.js";
+
+export type { OnnxIntegration, RunOutput, RunOnImageResult } from "./specs/OnnxIntegration.nitro.js";
+
+/** The shared image module: codec and pipelines hang off it. */
 export function getOnnxVision(): OnnxVision {
   return NitroModules.createHybridObject<OnnxVision>("NitroOnnxVision");
+}
+
+/** Sessions are created here and owned by the caller; there is no session table. */
+export function getOnnxSession(): OnnxSession {
+  return NitroModules.createHybridObject<OnnxSession>("NitroOnnxSession");
+}
+
+/** The native chain that keeps the intermediate tensor out of JavaScript. */
+export function getOnnxIntegration(): OnnxIntegration {
+  return NitroModules.createHybridObject<OnnxIntegration>("NitroOnnxIntegration");
 }

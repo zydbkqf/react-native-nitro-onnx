@@ -16,6 +16,8 @@
 #include <NitroModules/HybridObjectRegistry.hpp>
 
 #include "NitroOnnxVision.hpp"
+#include "NitroOnnxSession.hpp"
+#include "NitroOnnxIntegration.hpp"
 
 namespace margelo::nitro::onnx::vision {
 
@@ -42,6 +44,24 @@ void registerAllNatives() {
                     "The HybridObject \"NitroOnnxVision\" is not default-constructible! "
                     "Create a public constructor that takes zero arguments to be able to autolink this HybridObject.");
       return std::make_shared<NitroOnnxVision>();
+    }
+  );
+  HybridObjectRegistry::registerHybridObjectConstructor(
+    "NitroOnnxSession",
+    []() -> std::shared_ptr<HybridObject> {
+      static_assert(std::is_default_constructible_v<NitroOnnxSession>,
+                    "The HybridObject \"NitroOnnxSession\" is not default-constructible! "
+                    "Create a public constructor that takes zero arguments to be able to autolink this HybridObject.");
+      return std::make_shared<NitroOnnxSession>();
+    }
+  );
+  HybridObjectRegistry::registerHybridObjectConstructor(
+    "NitroOnnxIntegration",
+    []() -> std::shared_ptr<HybridObject> {
+      static_assert(std::is_default_constructible_v<NitroOnnxIntegration>,
+                    "The HybridObject \"NitroOnnxIntegration\" is not default-constructible! "
+                    "Create a public constructor that takes zero arguments to be able to autolink this HybridObject.");
+      return std::make_shared<NitroOnnxIntegration>();
     }
   );
 }
