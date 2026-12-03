@@ -48,9 +48,11 @@ struct DetectionOptions {
 // sizes should not rely on this heuristic.
 //
 // Boxes are xywh (centre) in the model's input space, thresholded on the best
-// class score, suppressed per class by IoU, mapped back through `geometry`, and
-// clipped to the source extent. Results come back best first, at most
-// `maxDetections`.
+// class score, then mapped through `geometry` and clipped to the source extent.
+// Degenerate boxes are dropped before suppression: a box that exists only in
+// letterbox padding must not suppress a real detection. Suppression runs per
+// class on the clipped source boxes, so IoU matches the boxes the caller gets.
+// Results come back best first, at most `maxDetections`.
 NITRO_ONNX_MODELS_API std::vector<Detection> detectYolo(const core::TensorView& output,
                                                         const vision::ImageGeometry& geometry,
                                                         const DetectionOptions& options = {});

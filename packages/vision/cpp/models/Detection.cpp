@@ -11,7 +11,8 @@ namespace nitro_onnx::models {
 
 namespace {
 
-// Candidate in model-input space, before any geometry mapping or suppression.
+// Candidate in model-input coordinates until mapToSource(), then in clipped
+// source coordinates. Suppression always runs on the latter.
 struct Candidate {
   float score = 0.0f;
   std::int32_t classId = 0;
@@ -31,11 +32,13 @@ float iou(const vision::BoxF& a, const vision::BoxF& b) {
   return unionArea > 0.0f ? intersection / unionArea : 0.0f;
 }
 
-// Greedy per class: a box is dropped when it overlaps a kept box of the same
-// class above the threshold. Per class, because two objects of different classes
-// on top of each other is a real scene, not a duplicate. No cap here: the limit
-// counts detections that survive geometry mapping, and a high-scoring box inside
-// the letterbox padding must not consume a slot.
+// Greedy per class on already mapped, clipped boxes: a box is dropped when it
+// overlaps a kept box of the same class above the threshold. Per class, because
+// two objects of different classes on top of each other is a real scene, not a
+// duplicate. Suppression in source space means a box that only exists inside the
+// letterbox padding cannot suppress a real detection; IoU is measured on the
+// boxes the caller actually receives. No cap here: the limit is applied after
+// suppression.
 std::vector<Candidate> suppress(std::vector<Candidate> candidates, float iouThreshold) {
   std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) {
     return a.score > b.score;
@@ -71,27 +74,36 @@ vision::BoxF clipToSource(const vision::BoxF& box, const vision::ImageGeometry& 
   return clipped;
 }
 
-// `limit` counts detections that survive mapping, not input candidates: a box that
-// collapses inside the letterbox padding is not a detection and must not eat
-// someone else's slot.
-std::vector<Detection> toDetections(std::vector<Candidate> candidates,
-                                    const vision::ImageGeometry& geometry, std::size_t limit) {
+// Mapping, clipping and the degenerate check happen before suppression. A box
+// that collapses inside the letterbox padding is not a detection: it must not
+// take a slot, and it must not suppress a real box either.
+std::vector<Candidate> mapToSource(std::vector<Candidate> candidates,
+                                   const vision::ImageGeometry& geometry) {
+  std::vector<Candidate> mapped;
+  mapped.reserve(candidates.size());
+  for (Candidate& candidate : candidates) {
+    const vision::BoxF source = clipToSource(geometry.mapBoxToSource(candidate.box), geometry);
+    if (!(source.x1 > source.x0) || !(source.y1 > source.y0)) {
+      continue;
+    }
+    candidate.box = source;
+    mapped.push_back(candidate);
+  }
+  return mapped;
+}
+
+// `limit` counts detections that survive mapping, not input candidates.
+std::vector<Detection> toDetections(const std::vector<Candidate>& candidates, std::size_t limit) {
   std::vector<Detection> detections;
   detections.reserve(std::min(candidates.size(), limit));
   for (const Candidate& candidate : candidates) {
     if (detections.size() >= limit) {
       break;
     }
-    const vision::BoxF mapped = clipToSource(geometry.mapBoxToSource(candidate.box), geometry);
-    // Mapping through a letterbox can only shrink a box, but a degenerate one
-    // after clipping is not a detection and would confuse every consumer.
-    if (!(mapped.x1 > mapped.x0) || !(mapped.y1 > mapped.y0)) {
-      continue;
-    }
     Detection detection;
     detection.classId = candidate.classId;
     detection.score = candidate.score;
-    detection.box = mapped;
+    detection.box = candidate.box;
     detections.push_back(detection);
   }
   return detections;
@@ -181,14 +193,14 @@ std::vector<Detection> decodeEndToEnd(const core::TensorView& output,
   // in any order (YOLOv10 happens to sort by score, other NMS-free heads do not),
   // and the public contract says best first, so it is the decoder's promise to
   // keep rather than the exporter's.
-  std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) {
+  std::vector<Candidate> mapped = mapToSource(std::move(candidates), geometry);
+  std::sort(mapped.begin(), mapped.end(), [](const Candidate& a, const Candidate& b) {
     return a.score > b.score;
   });
   // The cap applies to mapped, non-degenerate detections: capping the candidate
   // list first would let a high-scoring box in the padding band consume the only
   // slot and leave the caller with nothing.
-  return toDetections(std::move(candidates), geometry,
-                      static_cast<std::size_t>(options.maxDetections));
+  return toDetections(mapped, static_cast<std::size_t>(options.maxDetections));
 }
 
 std::vector<Detection> decodeRaw(const core::TensorView& output,
@@ -266,9 +278,9 @@ std::vector<Detection> decodeRaw(const core::TensorView& output,
     candidates.push_back(candidate);
   }
 
-  const std::vector<Candidate> kept = suppress(std::move(candidates), options.iouThreshold);
-  return toDetections(std::move(kept), geometry,
-                      static_cast<std::size_t>(options.maxDetections));
+  std::vector<Candidate> mapped = mapToSource(std::move(candidates), geometry);
+  const std::vector<Candidate> kept = suppress(std::move(mapped), options.iouThreshold);
+  return toDetections(kept, static_cast<std::size_t>(options.maxDetections));
 }
 
 }  // namespace
