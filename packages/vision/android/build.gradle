@@ -36,25 +36,37 @@ def getExtOrIntegerDefault(name) {
   return rootProject.ext.has(name) ? rootProject.ext.get(name) : (project.properties["NitroOnnxVision_" + name]).toInteger()
 }
 
-configurations {
-  onnxRuntime
+// Environment: ONNX Runtime comes from the runtime-android package, the same
+// way runtime-ios supplies it on iOS. The package is a dependency of this one,
+// so autolinking already puts its .so in the APK; here we only need the directory
+// CMake links from. Resolved through Node so pnpm and nested node_modules layouts
+// work, with the monorepo layout as the fallback.
+def resolveSibling = { String pkg, String monorepoPath ->
+  try {
+    def out = providers.exec {
+      workingDir projectDir
+      commandLine "node", "-e",
+        "const p=require('path'),f=require('fs');" +
+        "const dirs=['${projectDir}',process.cwd()].map(d=>{try{return f.realpathSync(d)}catch(e){return d}});" +
+        "process.stdout.write(p.dirname(require.resolve('${pkg}/package.json',{paths:dirs})))"
+      ignoreExitValue = true
+    }
+    def text = out.standardOutput.asText.get().trim()
+    if (out.result.get().exitValue == 0 && text) {
+      return new File(text)
+    }
+  } catch (Exception ignored) {
+  }
+  return file(monorepoPath)
 }
+
+def runtimeAndroidDir = resolveSibling("@react-native-nitro-onnx/runtime-android", "../../runtime-android")
+def ortSharedDir = new File(runtimeAndroidDir, "android/src/main/jniLibs")
 
 dependencies {
   //noinspection GradleDynamicVersion
   implementation "com.facebook.react:react-native:+"
   implementation project(":react-native-nitro-modules")
-  implementation "com.microsoft.onnxruntime:onnxruntime-android:1.28.0"
-  // The AAR has no prefab package, so CMake gets its headers and per-ABI libs
-  // through an unpacked copy instead of find_package.
-  onnxRuntime "com.microsoft.onnxruntime:onnxruntime-android:1.28.0"
-}
-
-// Unpack onnxruntime-android once; CMake reads headers/ and jni/<abi>/ from here.
-def onnxRuntimeDir = layout.buildDirectory.dir("onnxruntime")
-tasks.register("extractOnnxRuntime", Copy) {
-  from zipTree(configurations.onnxRuntime.singleFile)
-  into onnxRuntimeDir
 }
 
 android {
@@ -71,7 +83,7 @@ android {
     externalNativeBuild {
       cmake {
         cppFlags "-frtti -fexceptions -Wall -Wextra -fstack-protector-all"
-        arguments "-DANDROID_STL=c++_shared", "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON", "-DONNX_RUNTIME_AAR_DIR=" + onnxRuntimeDir.get().asFile.absolutePath
+        arguments "-DANDROID_STL=c++_shared", "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON", "-DNITRO_ONNX_ORT_SHARED_DIR=" + ortSharedDir.absolutePath
         abiFilters (*reactNativeArchitectures())
 
         buildTypes {
@@ -118,12 +130,6 @@ android {
     prefab true
   }
 
-  sourceSets {
-    main {
-      jniLibs.srcDirs += onnxRuntimeDir.get().asFile.absolutePath + "/jni"
-    }
-  }
-
   buildTypes {
     release {
       minifyEnabled false
@@ -153,13 +159,4 @@ android {
 repositories {
   mavenCentral()
   google()
-}
-
-tasks.configureEach { task ->
-  if (task.name.startsWith("configure") && task.name.contains("CMake")) {
-    task.dependsOn("extractOnnxRuntime")
-  }
-  if (task.name.contains("JniLibFolders") || task.name.contains("MergeNativeLibs")) {
-    task.dependsOn("extractOnnxRuntime")
-  }
 }

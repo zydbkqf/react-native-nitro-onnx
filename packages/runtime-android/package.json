@@ -16,6 +16,7 @@
   "files": [
     "android/build.gradle",
     "android/src/main/jniLibs",
+    "react-native.config.js",
     "manifest.json",
     "README.md",
     "NOTICE",

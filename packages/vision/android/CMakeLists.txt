@@ -83,16 +83,19 @@ include_directories(
   ${NITRO_ONNX_CORE_ROOT}/cpp
 )
 
-# The onnxruntime-android AAR has no prefab package, so Gradle unpacks it and
-# points CMake at the headers plus the per-ABI shared libraries.
-if(NOT DEFINED ONNX_RUNTIME_AAR_DIR)
-  message(FATAL_ERROR "ONNX_RUNTIME_AAR_DIR is not set; the Gradle module unpacks the AAR and passes it")
-endif()
-include_directories(${ONNX_RUNTIME_AAR_DIR}/headers)
+# Records layout is declared once, in core: this target compiles the same
+# sources, so it borrows the headers from there and links the shared library
+# the runtime-android package ships. Nothing is unpacked or downloaded here.
+include_directories(${NITRO_ONNX_CORE_ROOT}/thirdparty/onnxruntime/include)
 
-add_library(onnxruntime SHARED IMPORTED)
-set_target_properties(onnxruntime PROPERTIES
-  IMPORTED_LOCATION "${ONNX_RUNTIME_AAR_DIR}/jni/${ANDROID_ABI}/libonnxruntime.so")
+if(NOT DEFINED NITRO_ONNX_ORT_SHARED_DIR)
+  message(FATAL_ERROR "NITRO_ONNX_ORT_SHARED_DIR is not set; the Gradle module points it at runtime-android's jniLibs")
+endif()
+
+# A plain -L/-l link instead of an IMPORTED target: CMake copies imported
+# shared libraries into the build output, which would put a second
+# libonnxruntime.so into this AAR next to the one runtime-android ships.
+target_link_directories(NitroOnnxVision PRIVATE "${NITRO_ONNX_ORT_SHARED_DIR}/${ANDROID_ABI}")
 
 target_compile_definitions(
   NitroOnnxVision PRIVATE
