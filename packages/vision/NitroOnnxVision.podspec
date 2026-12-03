@@ -104,12 +104,12 @@ Pod::Spec.new do |s|
     # xcconfig strips plain quotes from macros, so version strings have to travel
     # as an escaped C literal; in GCC_PREPROCESSOR_DEFINITIONS the compiler would
     # see 0.3.16 and reject it as a floating constant suffix.
+    # -I rather than HEADER_SEARCH_PATHS: CocoaPods owns that setting and drops
+    # ours, and the generated specs have to resolve before a sibling pod's copy.
     "OTHER_CFLAGS" =>
       "$(inherited) -DNITRO_ONNX_VISION_VERSION=\\\"#{package['version']}\\\"" \
       " -DNITRO_ONNX_SESSION_VERSION=\\\"#{package['version']}\\\"" \
       " -DNITRO_ONNX_INTEGRATION_VERSION=\\\"#{package['version']}\\\"" \
-      # -I rather than HEADER_SEARCH_PATHS: CocoaPods owns that setting and drops
-      # ours, and the generated specs have to resolve before a sibling pod's copy.
       " -I\\\"${PODS_TARGET_SRCROOT}/include\\\"" \
       " -I\\\"${PODS_TARGET_SRCROOT}/cpp\\\"" \
       " -I\\\"${PODS_TARGET_SRCROOT}/nitrogen/generated/shared/c++\\\"" \
