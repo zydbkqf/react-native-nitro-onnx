@@ -64,6 +64,16 @@ void validate(const ImageView& source, const Quad& quad, const WarpOptions& opti
     throw Error(Error::Code::InvalidArgument,
                 "warpQuadToTensor: stdNormalized must have three entries");
   }
+  if (!std::isfinite(options.normalize.scale)) {
+    throw Error(Error::Code::InvalidArgument,
+                "warpQuadToTensor: normalize.scale must be finite");
+  }
+  for (float mean : options.normalize.meanNormalized) {
+    if (!std::isfinite(mean)) {
+      throw Error(Error::Code::InvalidArgument,
+                  "warpQuadToTensor: meanNormalized entries must be finite");
+    }
+  }
   for (float std : options.normalize.stdNormalized) {
     if (!(std > 0.0f) || !std::isfinite(std)) {
       throw Error(Error::Code::InvalidArgument,

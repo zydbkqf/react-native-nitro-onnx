@@ -127,6 +127,14 @@ input and Paddle's ImageNet mean/std; a fixed export uses its declared extents.
 This is deliberately not auto-detected: a DB map `[1,1,H,W]` and a YOLO tensor
 `[1,N,4+C]` can look alike at low N, and wrong decoding fails far from the cause.
 
+The DB post-processing is a dependency-free approximation, not a line-for-line
+port of PaddleOCR's `DBPostProcess`: it thresholds connected components, takes a
+convex hull and minimum-area rectangle, unclips that rectangle, and uses the
+same threshold for pixel and box scores. Paddle's contour offsetting and
+separate box-score cutoff can differ on noisy backgrounds. The path has been
+validated against the real PP-OCRv5 `det`/`cls`/`rec` ONNX exports (including
+upside-down text); synthetic rectangles remain the unit-level regression only.
+
 `Ocr` is recognition-only: it consumes caller-supplied boxes and never guesses
 whether a model has a text-detection head. A `TextRegion` may carry a `quad`;
 when present, recognition warps that quad instead of the axis-aligned box, so a

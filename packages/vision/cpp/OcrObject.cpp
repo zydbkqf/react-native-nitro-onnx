@@ -120,15 +120,6 @@ ModelInput readModelInput(const core::TensorInfo& declared, const std::optional<
   if (config.has_value() && config->width.has_value()) {
     configuredWidth = toExtent(*config->width, "input.width");
   }
-  if (config.has_value() && config->maxWidth.has_value()) {
-    // toExtent already rejects 0/negative/NaN, so an explicit value cannot
-    // silently fall back to the default. It is only a dynamic-width bound, but
-    // a value below the 320 minimum is still a caller error.
-    input.maxWidth = toExtent(*config->maxWidth, "input.maxWidth");
-    if (input.maxWidth < 320) {
-      throw reject("input.maxWidth must be at least 320");
-    }
-  }
   if (configuredHeight > 0) {
     if (heightFixed && configuredHeight != declaredHeight) {
       throw reject("input height disagrees with model input '" + declared.name + "'");
@@ -149,11 +140,19 @@ ModelInput readModelInput(const core::TensorInfo& declared, const std::optional<
     input.width = 0;
   }
 
-  // maxWidth bounds per-crop dynamic widths only. A fixed-width model already
-  // got its width from its own input metadata or from `input.width`, and must
-  // be allowed to exceed the dynamic default (e.g. a 5120-wide export).
-  if (input.width == 0 && input.maxWidth < 320) {
-    throw reject("input.maxWidth must be at least 320 for a dynamic-width model");
+  // maxWidth bounds per-crop dynamic widths only. A fixed-width model ignores
+  // it entirely, including 0 or a value below 320: there is no per-crop width
+  // to bound, and a fixed export may legitimately be wider than the default.
+  if (input.width == 0) {
+    if (config.has_value() && config->maxWidth.has_value()) {
+      input.maxWidth = toExtent(*config->maxWidth, "input.maxWidth");
+      if (input.maxWidth < 320) {
+        throw reject("input.maxWidth must be at least 320 for a dynamic-width model");
+      }
+    }
+    if (input.maxWidth < 320) {
+      throw reject("input.maxWidth must be at least 320 for a dynamic-width model");
+    }
   }
   return input;
 }
@@ -635,6 +634,14 @@ std::vector<TextLine> OcrObject::recognize(
     }
 
     nv::Quad quad = clippedQuad(quadOf(input), view.width, view.height);
+    if (input.quad.has_value()) {
+      // The recogniser samples the clipped quad; return the same geometry so a
+      // caller cannot see an out-of-bounds corner that was never used.
+      box.quad = Quad{static_cast<double>(quad[0].x), static_cast<double>(quad[0].y),
+                      static_cast<double>(quad[1].x), static_cast<double>(quad[1].y),
+                      static_cast<double>(quad[2].x), static_cast<double>(quad[2].y),
+                      static_cast<double>(quad[3].x), static_cast<double>(quad[3].y)};
+    }
     const auto extent = quadExtent(quad);
     const double boxWidth = extent.first;
     const double boxHeight = extent.second;

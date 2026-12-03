@@ -1,4 +1,5 @@
 #include <cmath>
+#include <limits>
 #include <cstdio>
 #include <vector>
 
@@ -71,11 +72,46 @@ int main() {
   check(near(at(flipped, 0, 1, 4, 0), 0.0f, 0.02f), "180 rotation reads the opposite edge");
   check(near(at(flipped, 2, 1, 4, 0), 1.0f, 0.02f), "rotated crop reads the right half");
 
+  options.width = 3;
+  options.height = 3;
+  // A trapezoid with genuine perspective (the fourth corner is not the affine
+  // prediction) still samples the intended half.
+  Quad trapezoid = {PointF{4.0f, 0.0f}, PointF{8.0f, 0.0f}, PointF{8.0f, 8.0f},
+                    PointF{6.0f, 8.0f}};
+  auto perspective = warpQuadToTensor(view, trapezoid, options);
+  check(near(at(perspective, 0, 1, 3, 1), 0.0f, 0.02f), "perspective quad samples the right half");
+  check(near(at(perspective, 0, 1, 3, 1), 0.0f, 0.02f), "perspective quad samples the right half");
+  check(near(at(perspective, 2, 1, 3, 1), 1.0f, 0.02f), "perspective blue channel");
+
+  // A quad extending past the image edge is clamped, not rejected or read out
+  // of bounds.
+  Quad outside = {PointF{6.0f, 0.0f}, PointF{10.0f, 0.0f}, PointF{10.0f, 8.0f},
+                  PointF{6.0f, 8.0f}};
+  auto clipped = warpQuadToTensor(view, outside, options);
+  check(near(at(clipped, 2, 1, 3, 1), 1.0f, 0.02f), "out-of-bounds quad clamps to the image");
+
   // NHWC stores the channels in a different order but the same values.
   options.layout = nitro_onnx::vision::TensorLayout::NHWC;
   auto nhwc = warpQuadToTensor(view, left, options);
   const float* data = static_cast<const float*>(nhwc.data());
   check(near(data[(1 * 3 + 1) * 3 + 0], 1.0f, 0.02f), "NHWC channel order");
+
+  // Normalisation parameters are validated at the boundary so a bad tensor
+  // never reaches ONNX Runtime.
+  WarpOptions bad = options;
+  bad.normalize.scale = std::numeric_limits<float>::quiet_NaN();
+  try {
+    warpQuadToTensor(view, left, bad);
+    check(false, "NaN scale should throw");
+  } catch (const nitro_onnx::vision::Error&) {
+  }
+  bad = options;
+  bad.normalize.meanNormalized = {0.0f, std::numeric_limits<float>::infinity(), 0.0f};
+  try {
+    warpQuadToTensor(view, left, bad);
+    check(false, "infinite mean should throw");
+  } catch (const nitro_onnx::vision::Error&) {
+  }
 
   // A degenerate quad is a caller error, not a blank tensor.
   try {
