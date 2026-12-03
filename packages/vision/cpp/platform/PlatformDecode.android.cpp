@@ -2,14 +2,12 @@
 
 #if defined(__ANDROID__)
 
-#include <android/bitmap.h>
-#include <android/imagedecoder.h>
-#include <dlfcn.h>
+#include <android/log.h>
+#include <jni.h>
 
 #include <cstddef>
 #include <cstdint>
-#include <memory>
-#include <mutex>
+#include <exception>
 #include <string>
 
 #include "nitro_onnx/vision/error.hpp"
@@ -18,140 +16,185 @@ namespace nitro_onnx::vision {
 
 namespace {
 
-// AImageDecoder is API 30+, while the library ships to minSdk 23. Linking the
-// symbols directly would make the whole .so unloadable on older devices, so they
-// are resolved at runtime and a missing symbol simply means "no platform decoder".
-struct DecoderApi {
-  // Explicit signatures rather than decltype(&function): referring to an
-  // __INTRODUCED_IN(30) symbol is an availability error at build time even when
-  // the address is only taken, while a hand-written pointer is inert data.
-  using CreateFromBuffer = int (*)(const void*, size_t, AImageDecoder**);
-  using GetHeaderInfo = const AImageDecoderHeaderInfo* (*)(const AImageDecoder*);
-  using HeaderWidth = std::int32_t (*)(const AImageDecoderHeaderInfo*);
-  using HeaderHeight = std::int32_t (*)(const AImageDecoderHeaderInfo*);
-  using SetFormat = int (*)(AImageDecoder*, std::int32_t);
-  using SetUnpremultipliedRequired = int (*)(AImageDecoder*, bool);
-  using MinimumStride = std::size_t (*)(AImageDecoder*);
-  using DecodeImage = int (*)(AImageDecoder*, const void*, std::size_t, std::size_t);
-  using Delete = void (*)(AImageDecoder*);
+// The Java decoder lives in the app class loader, which is not visible from a
+// natively attached worker thread. JNI_OnLoad resolves it while the calling
+// class loader is still current and keeps a global reference.
+JavaVM* gVm = nullptr;
+jclass gDecoderClass = nullptr;
+jmethodID gDecode = nullptr;
 
-  CreateFromBuffer createFromBuffer = nullptr;
-  GetHeaderInfo getHeaderInfo = nullptr;
-  HeaderWidth headerWidth = nullptr;
-  HeaderHeight headerHeight = nullptr;
-  SetFormat setFormat = nullptr;
-  SetUnpremultipliedRequired setUnpremultipliedRequired = nullptr;
-  MinimumStride minimumStride = nullptr;
-  DecodeImage decodeImage = nullptr;
-  Delete destroy = nullptr;
-
-  bool complete() const {
-    return createFromBuffer != nullptr && getHeaderInfo != nullptr && headerWidth != nullptr &&
-           headerHeight != nullptr && setFormat != nullptr &&
-           setUnpremultipliedRequired != nullptr && minimumStride != nullptr &&
-           decodeImage != nullptr && destroy != nullptr;
+std::string javaMessage(JNIEnv* env, jthrowable throwable) {
+  jclass throwableClass = env->FindClass("java/lang/Throwable");
+  if (throwableClass == nullptr) {
+    env->ExceptionClear();
+    return "platform decode failed";
   }
-};
-
-const DecoderApi& decoderApi() {
-  static DecoderApi api;
-  static std::once_flag once;
-  std::call_once(once, []() {
-    void* library = dlopen("libandroid.so", RTLD_NOW | RTLD_LOCAL);
-    if (library == nullptr) {
-      return;
+  jmethodID toString = env->GetMethodID(throwableClass, "toString",
+                                        "()Ljava/lang/String;");
+  std::string message = "platform decode failed";
+  if (toString != nullptr) {
+    jstring text = static_cast<jstring>(env->CallObjectMethod(throwable, toString));
+    if (text != nullptr) {
+      const char* chars = env->GetStringUTFChars(text, nullptr);
+      if (chars != nullptr) {
+        message = chars;
+        env->ReleaseStringUTFChars(text, chars);
+      }
+      env->DeleteLocalRef(text);
     }
-    api.createFromBuffer = reinterpret_cast<DecoderApi::CreateFromBuffer>(
-        dlsym(library, "AImageDecoder_createFromBuffer"));
-    api.getHeaderInfo = reinterpret_cast<DecoderApi::GetHeaderInfo>(
-        dlsym(library, "AImageDecoder_getHeaderInfo"));
-    api.headerWidth = reinterpret_cast<DecoderApi::HeaderWidth>(
-        dlsym(library, "AImageDecoderHeaderInfo_getWidth"));
-    api.headerHeight = reinterpret_cast<DecoderApi::HeaderHeight>(
-        dlsym(library, "AImageDecoderHeaderInfo_getHeight"));
-    api.setFormat = reinterpret_cast<DecoderApi::SetFormat>(
-        dlsym(library, "AImageDecoder_setAndroidBitmapFormat"));
-    api.setUnpremultipliedRequired = reinterpret_cast<DecoderApi::SetUnpremultipliedRequired>(
-        dlsym(library, "AImageDecoder_setUnpremultipliedRequired"));
-    api.minimumStride = reinterpret_cast<DecoderApi::MinimumStride>(
-        dlsym(library, "AImageDecoder_getMinimumStride"));
-    api.decodeImage = reinterpret_cast<DecoderApi::DecodeImage>(
-        dlsym(library, "AImageDecoder_decodeImage"));
-    api.destroy = reinterpret_cast<DecoderApi::Delete>(dlsym(library, "AImageDecoder_delete"));
-  });
-  return api;
+  }
+  env->DeleteLocalRef(throwableClass);
+  return message;
 }
 
-struct DecoderDeleter {
-  void operator()(AImageDecoder* decoder) const {
-    const DecoderApi& api = decoderApi();
-    if (decoder != nullptr && api.destroy != nullptr) {
-      api.destroy(decoder);
-    }
+std::string takeJavaException(JNIEnv* env) {
+  jthrowable throwable = env->ExceptionOccurred();
+  env->ExceptionClear();
+  if (throwable == nullptr) {
+    return "platform decode failed";
   }
-};
+  std::string message = javaMessage(env, throwable);
+  env->DeleteLocalRef(throwable);
+  return message;
+}
+
+std::uint32_t readBigEndian32(const std::uint8_t* bytes) {
+  return (static_cast<std::uint32_t>(bytes[0]) << 24) |
+         (static_cast<std::uint32_t>(bytes[1]) << 16) |
+         (static_cast<std::uint32_t>(bytes[2]) << 8) |
+         static_cast<std::uint32_t>(bytes[3]);
+}
 
 }  // namespace
 
-bool platformDecodeAvailable() noexcept { return decoderApi().complete(); }
+// Called from JNI_OnLoad before the Nitro runtime starts.
+extern "C" void nitroVisionCacheAndroidDecoder(JNIEnv* env) {
+  if (gDecoderClass != nullptr) {
+    return;
+  }
+  env->GetJavaVM(&gVm);
+  jclass local =
+      env->FindClass("com/margelo/nitro/onnx/vision/VisionImageDecoder");
+  if (local == nullptr) {
+    env->ExceptionClear();
+    __android_log_print(ANDROID_LOG_ERROR, "VISION",
+                        "platform decoder class not found");
+    return;
+  }
+  gDecoderClass = static_cast<jclass>(env->NewGlobalRef(local));
+  env->DeleteLocalRef(local);
+  if (gDecoderClass == nullptr) {
+    return;
+  }
+  gDecode = env->GetStaticMethodID(gDecoderClass, "decode", "([BIIJ)[B");
+  if (gDecode == nullptr) {
+    env->ExceptionClear();
+    __android_log_print(ANDROID_LOG_ERROR, "VISION",
+                        "platform decoder method not found");
+  }
+}
+
+bool platformDecodeAvailable() noexcept {
+  return gVm != nullptr && gDecoderClass != nullptr && gDecode != nullptr;
+}
 
 ImageBuffer decodePlatform(const std::uint8_t* bytes, std::size_t size,
                            const DecodeOptions& options) {
-  const DecoderApi& api = decoderApi();
-  if (!api.complete()) {
+  if (!platformDecodeAvailable()) {
     throw Error(Error::Code::UnsupportedOperation,
-                "decode: ImageDecoder is unavailable on this Android version");
+                "decode: platform image decoder is unavailable");
   }
   if (bytes == nullptr || size == 0) {
     throw Error(Error::Code::InvalidArgument, "decode: empty input");
   }
-
-  AImageDecoder* raw = nullptr;
-  if (api.createFromBuffer(bytes, size, &raw) != ANDROID_IMAGE_DECODER_SUCCESS || raw == nullptr) {
-    throw Error(Error::Code::DecodeFailed, "platform decode: unrecognised image data");
+  if (size > static_cast<std::size_t>(0x7FFFFFFF)) {
+    throw Error(Error::Code::InvalidArgument, "decode: input is too large");
   }
-  std::unique_ptr<AImageDecoder, DecoderDeleter> decoder(raw);
 
-  const AImageDecoderHeaderInfo* header = api.getHeaderInfo(decoder.get());
-  const std::int32_t width = api.headerWidth(header);
-  const std::int32_t height = api.headerHeight(header);
+  JNIEnv* env = nullptr;
+  bool attached = false;
+  if (gVm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
+    if (gVm->AttachCurrentThread(&env, nullptr) != JNI_OK) {
+      throw Error(Error::Code::Internal,
+                  "platform decode: cannot attach the calling thread");
+    }
+    attached = true;
+  }
+
+  auto detach = [&]() {
+    if (attached) {
+      gVm->DetachCurrentThread();
+    }
+  };
+
+  jbyteArray input = env->NewByteArray(static_cast<jint>(size));
+  if (input == nullptr) {
+    env->ExceptionClear();
+    detach();
+    throw Error(Error::Code::Internal,
+                "platform decode: cannot allocate the input buffer");
+  }
+  env->SetByteArrayRegion(input, 0, static_cast<jint>(size),
+                          reinterpret_cast<const jbyte*>(bytes));
+
+  jbyteArray output = static_cast<jbyteArray>(env->CallStaticObjectMethod(
+      gDecoderClass, gDecode, input, static_cast<jint>(options.maxWidth),
+      static_cast<jint>(options.maxHeight),
+      static_cast<jlong>(options.maxDecodedBytes)));
+  env->DeleteLocalRef(input);
+
+  if (env->ExceptionCheck()) {
+    std::string message = takeJavaException(env);
+    if (output != nullptr) {
+      env->DeleteLocalRef(output);
+    }
+    detach();
+    throw Error(Error::Code::DecodeFailed, message);
+  }
+  if (output == nullptr) {
+    detach();
+    throw Error(Error::Code::DecodeFailed, "platform decode: no result");
+  }
+
+  const jsize length = env->GetArrayLength(output);
+  if (length < 8) {
+    env->DeleteLocalRef(output);
+    detach();
+    throw Error(Error::Code::DecodeFailed, "platform decode: short result");
+  }
+
+  std::uint8_t header[8];
+  env->GetByteArrayRegion(output, 0, 8, reinterpret_cast<jbyte*>(header));
+  const std::int32_t width = static_cast<std::int32_t>(readBigEndian32(header));
+  const std::int32_t height =
+      static_cast<std::int32_t>(readBigEndian32(header + 4));
   if (width <= 0 || height <= 0) {
+    env->DeleteLocalRef(output);
+    detach();
     throw Error(Error::Code::DecodeFailed, "platform decode: image has no extent");
   }
-  if (width > options.maxWidth || height > options.maxHeight) {
-    throw Error(Error::Code::DecodeFailed,
-                "platform decode: image exceeds maxWidth/maxHeight");
-  }
-  const std::size_t decodedBytes =
-      static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4;
-  if (decodedBytes > options.maxDecodedBytes) {
-    throw Error(Error::Code::DecodeFailed,
-                "platform decode: image exceeds maxDecodedBytes");
-  }
 
-  if (api.setFormat(decoder.get(), ANDROID_BITMAP_FORMAT_RGBA_8888) !=
-      ANDROID_IMAGE_DECODER_SUCCESS) {
-    throw Error(Error::Code::UnsupportedOperation,
-                "platform decode: RGBA8888 output is unsupported for this image");
+  const std::size_t pixelBytes =
+      static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4;
+  if (static_cast<std::size_t>(length) < 8 + pixelBytes) {
+    env->DeleteLocalRef(output);
+    detach();
+    throw Error(Error::Code::DecodeFailed, "platform decode: truncated result");
   }
-  // Vision stores straight alpha; Android's decoder premultiplies by default.
-  api.setUnpremultipliedRequired(decoder.get(), true);
 
   ImageBuffer buffer = ImageBuffer::alloc(width, height, PixelFormat::RGBA8888);
   MutableImageView view = buffer.mutableView();
-  const std::size_t rowBytes = view.planes[0].rowStride;
-  const std::size_t minimum = api.minimumStride(decoder.get());
-  if (rowBytes < minimum) {
-    throw Error(Error::Code::Internal, "platform decode: row stride is too small");
+  const std::size_t rowBytes = static_cast<std::size_t>(width) * 4;
+  std::uint8_t* target = view.planes[0].data;
+  for (std::int32_t y = 0; y < height; ++y) {
+    env->GetByteArrayRegion(
+        output, static_cast<jint>(8 + static_cast<std::size_t>(y) * rowBytes),
+        static_cast<jint>(rowBytes),
+        reinterpret_cast<jbyte*>(target + static_cast<std::size_t>(y) *
+                                              view.planes[0].rowStride));
   }
-  if (api.decodeImage(decoder.get(), view.planes[0].data, rowBytes, view.planes[0].size) !=
-      ANDROID_IMAGE_DECODER_SUCCESS) {
-    throw Error(Error::Code::DecodeFailed, "platform decode: ImageDecoder rejected the stream");
-  }
-
-  // AImageDecoder does not rotate by EXIF today; callers that need the stored
-  // orientation honoured should keep using the platform's own image pipeline.
-  (void)options.orientation;
+  env->DeleteLocalRef(output);
+  detach();
   return buffer;
 }
 

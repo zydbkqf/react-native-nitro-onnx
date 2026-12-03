@@ -218,25 +218,25 @@ nv::PreprocessOptions toPreprocess(const DetectorInput& input, const TensorShape
   return options;
 }
 
-// Vendored codecs handle JPEG/PNG/WebP; HEIC has no permissively licensed
-// implementation, so it goes through ImageIO / ImageDecoder. A build without the
-// vendored codecs (the pod) falls back to the platform for everything.
+// One decoder per platform, not one per format: ImageIO and BitmapFactory both
+// read JPEG/PNG/WebP/HEIC, so every format shares the same pixel pipeline. The
+// vendored codecs remain the fallback for builds without a platform decoder
+// (the host tests, for instance).
 nv::ImageBuffer decodeImage(const std::vector<std::uint8_t>& bytes) {
   nv::DecodeOptions options;
   options.targetFormat = nv::PixelFormat::RGB888;
   options.orientation = nv::Orientation::Apply;
-  try {
-    return nv::decode(bytes.data(), bytes.size(), options);
-  } catch (const nv::Error& error) {
-    if (error.code() != nv::Error::Code::UnsupportedOperation &&
-        error.code() != nv::Error::Code::UnsupportedFormat) {
-      throw;
+  if (nv::platformDecodeAvailable()) {
+    try {
+      return nv::decodePlatform(bytes.data(), bytes.size(), options);
+    } catch (const nv::Error& error) {
+      if (error.code() != nv::Error::Code::UnsupportedOperation &&
+          error.code() != nv::Error::Code::UnsupportedFormat) {
+        throw;
+      }
     }
-    if (!nv::platformDecodeAvailable()) {
-      throw;
-    }
-    return nv::decodePlatform(bytes.data(), bytes.size(), options);
   }
+  return nv::decode(bytes.data(), bytes.size(), options);
 }
 
 }  // namespace

@@ -20,7 +20,7 @@ without a JS round trip.
 | `ImageGeometry` | 2x3 scale+translation, source is always the image handed to `apply()` |
 | `PreprocessPlan` | Crop / Resize (Stretch, Fit, Fill) / Normalize / layout, single public entry |
 | `TensorBuffer` | Contiguous aligned Float32 storage, bridged by the caller |
-| Decoders | JPEG, PNG, WebP built in; HEIC identified here, decoded by the platform layer |
+| Decoders | JPEG, PNG, WebP, HEIC through the platform decoder (ImageIO / BitmapFactory); vendored JP/PNG/WebP as the fallback |
 | Not in P1 | GPU preprocessing, video, enhancement, rotation/shear/perspective, Lanczos, Area upscale, batch > 1 |
 
 ## Contracts
@@ -52,8 +52,7 @@ documented limitation, not a stride or interpolation bug.
 
 **YUV.** The colour matrix must be supplied explicitly (`ColorMatrix` has no default: camera metadata is often missing and a wrong guess shows as a colour shift, not an error). On the 8-bit path (`apply()`) I420 / NV12 / NV21 convert to RGB at full resolution before any resize, because resampling three planes with different extents would fold chroma subsampling into the interpolation weights; chroma is upsampled nearest-neighbour. `applyToTensor()` does not: the fused kernel samples luma and chroma at their own coordinates for each output pixel, with chroma left-aligned horizontally and sited half a chroma row lower (§8.3 of the P2 baseline), so no full-resolution RGB intermediate exists and Area interpolation over subsampled data stays on the two-stage path.
 
-**HEIC.** `identify()` recognises the ISO-BMFF brands, and `decode()` throws
-`UnsupportedOperation` pointing at ImageIO / ImageDecoder rather than pretending. The platform decoder's result comes back through `ImageBuffer::adopt`.
+**HEIC.** `identify()` recognises the ISO-BMFF brands; `decode()` does not implement it and throws `UnsupportedOperation` pointing at the platform decoder. The detector path always tries the platform decoder first for every format, HEIC included, so all formats share one pixel pipeline; the vendored codecs are only the fallback when no platform decoder exists (the host test suite). On Android the platform decoder is a small Kotlin `BitmapFactory` bridge resolved during `JNI_OnLoad`, because `AImageDecoder` is not exported to the app linker namespace on every ROM.
 
 **`apply()` vs `applyToTensor()`.** `apply(src, dst)` writes an 8-bit
 `ImageBuffer`; `applyToTensor(src, dst)` writes Float32 in the model's layout and
@@ -78,39 +77,31 @@ next.
 
 ```ts
 const vision = getOnnxVision();
-const pipeline = vision.createImagePipeline();
+const detector = vision.createDetector();
 
-await pipeline.initialize({
-  input: { width: 1920, height: 1080, format: "bgra8888" },
-  output: { width: 640, height: 640, format: "rgb888", layout: "nchw" },
-  resizeMode: "fit",
-  interpolation: "bilinear",
-  normalize: { meanNormalized: [0.485, 0.456, 0.406], stdNormalized: [0.229, 0.224, 0.225] },
+await detector.loadFromFile(modelPath, {
+  labels: ["person", "bicycle", /* ... */],
+  input: { width: 640, height: 640 }, // only needed for static-shape overrides
+  scoreThreshold: 0.25,
 });
 
-const tensor = await pipeline.process(image);
-session.run({ input: tensor });        // plain struct, no conversion
+const detections = await detector.detectFromFile(imagePath);
+for (const d of detections) {
+  console.log(d.label, d.score, d.x0, d.y0, d.x1, d.y1);
+}
 ```
 
-`initialize` is `PreprocessPlan::compile`: the plan is compiled once, so
-`process` only samples. `ImageTensor` is a plain object (`shape` / `dtype` / `data`) whose `ArrayBuffer`
-wraps the native 64-byte-aligned tensor buffer — no copy on the way out, and no
-copy when a core session takes it back (Nitro recognises the buffer's native
-state and returns the same pointer).
+`createDetector()` is the only factory; the detector owns the ORT session,
+preprocessing plan and label table, so JS never sees a raw session, tensor or
+`Image`. `loadFromFile` / `loadFromBytes` accept a `DetectorConfig`, and
+`detectFromFile` / `detectFromBytes` return boxes in the source image's
+coordinate space. If the model declares dynamic spatial dimensions and the
+config does not override `input`, the output extent defaults to 640×640.
 
-That only holds for buffers vision produced. A `JSArrayBuffer` handed in from
-JS is JS-thread-only: its `data()` throws on any other thread. So every byte
-that originates in JS is consumed or copied on the JS thread before work is
-dispatched — `decode(bytes)` and `createImage(pixels)` copy there, and
-`session.run` copies only inputs that are not native-backed.
-`process()` returns a buffer that wraps the preprocessed tensor memory, not a
-copy of it, so `session.run` borrows those bytes instead of staging them again.
-
-`processInto(image, dst)` splits on ownership: a `dst` from JS is JS-thread-only,
-so the frame is preprocessed on the JS thread and the call returns an
-already-resolved promise — writing into JS memory from a worker would be faster
-and wrong. A `dst` that came from an earlier `process()` is native, so the
-worker writes straight into it with no intermediate copy.
+Bytes that originate in JS are copied on the JS thread before the worker
+decodes them; a path is read on the worker. The preprocessing plan is compiled
+lazily from the first frame and recompiled when the source extent or format
+changes.
 
 ## iOS packaging
 
