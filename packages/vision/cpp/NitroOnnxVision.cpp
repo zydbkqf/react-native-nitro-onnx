@@ -3,6 +3,7 @@
 #include <NitroModules/ArrayBuffer.hpp>
 #include <NitroModules/Promise.hpp>
 
+#include <cfloat>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -25,6 +26,14 @@
 namespace margelo::nitro::onnx::vision {
 
 namespace nv = nitro_onnx::vision;
+
+namespace {
+
+bool finiteFloat(double value) {
+  return std::isfinite(value) && std::abs(value) <= static_cast<double>(FLT_MAX);
+}
+
+}  // namespace
 
 std::string NitroOnnxVision::getVersion() {
   // The packages are released together, so the core native API version and this
@@ -49,8 +58,9 @@ std::shared_ptr<HybridQuadSpec> NitroOnnxVision::createQuad(const std::vector<Po
   }
   std::array<nv::PointF, 4> quad{};
   for (std::size_t i = 0; i < points.size(); ++i) {
-    if (!std::isfinite(points[i].x) || !std::isfinite(points[i].y)) {
-      throw std::invalid_argument("createQuad: point carries a non-finite coordinate");
+    if (!finiteFloat(points[i].x) || !finiteFloat(points[i].y)) {
+      throw std::invalid_argument(
+          "createQuad: point coordinate is non-finite or outside the float range");
     }
     quad[i] = {static_cast<float>(points[i].x), static_cast<float>(points[i].y)};
   }
@@ -68,15 +78,20 @@ std::shared_ptr<HybridQuadSpec> NitroOnnxVision::createQuad(const std::vector<Po
 
 std::shared_ptr<HybridQuadSpec> NitroOnnxVision::createQuadFromBox(
     const Box& box, std::optional<BoxOrigin> origin) {
-  if (!std::isfinite(box.x) || !std::isfinite(box.y) || !std::isfinite(box.width) ||
-      !std::isfinite(box.height) || box.width <= 0.0 || box.height <= 0.0) {
-    throw std::invalid_argument("createQuadFromBox: x/y and a positive width/height are required");
+  if (!finiteFloat(box.x) || !finiteFloat(box.y) || !finiteFloat(box.width) ||
+      !finiteFloat(box.height) || box.width <= 0.0 || box.height <= 0.0) {
+    throw std::invalid_argument(
+        "createQuadFromBox: x/y, width and height must be finite and within the float range");
   }
   const bool centred = origin.value_or(BoxOrigin::TOP_LEFT) == BoxOrigin::CENTER;
   const double left = centred ? box.x - box.width * 0.5 : box.x;
   const double top = centred ? box.y - box.height * 0.5 : box.y;
   const double right = left + box.width;
   const double bottom = top + box.height;
+  if (!finiteFloat(left) || !finiteFloat(top) || !finiteFloat(right) || !finiteFloat(bottom)) {
+    throw std::invalid_argument(
+        "createQuadFromBox: a corner overflows the float range");
+  }
   std::array<nv::PointF, 4> quad = {
       nv::PointF{static_cast<float>(left), static_cast<float>(top)},
       nv::PointF{static_cast<float>(right), static_cast<float>(top)},

@@ -213,6 +213,7 @@ std::shared_ptr<Promise<void>> SegmenterObject::loadFromBytes(
 
 void SegmenterObject::unload() {
   std::lock_guard<std::mutex> guard(state_->mutex);
+  ++state_->generation;
   state_->loaded.reset();
   state_->state = DetectorState::IDLE;
 }
@@ -236,8 +237,10 @@ std::shared_ptr<Promise<void>> SegmenterObject::load(std::vector<std::uint8_t> b
   const std::optional<DetectorInput> input = effective.input;
   const std::vector<std::string> labels = effective.labels.value_or(std::vector<std::string>{});
 
+  std::uint64_t generation = 0;
   {
     std::lock_guard<std::mutex> guard(state_->mutex);
+    generation = ++state_->generation;
     if (state_->loaded == nullptr) {
       state_->state = DetectorState::LOADING;
     }
@@ -245,7 +248,7 @@ std::shared_ptr<Promise<void>> SegmenterObject::load(std::vector<std::uint8_t> b
 
   return Promise<void>::async(
       [bytes = std::move(bytes), path = std::move(path), sessionOptions, inputName,
-       predictionName, prototypeName, input, labels, params, state = state_]() {
+       predictionName, prototypeName, input, labels, params, generation, state = state_]() {
         try {
           std::shared_ptr<core::Session> session;
           if (!bytes.empty()) {
@@ -289,12 +292,20 @@ std::shared_ptr<Promise<void>> SegmenterObject::load(std::vector<std::uint8_t> b
 
           {
             std::lock_guard<std::mutex> guard(state->mutex);
+            if (generation != state->generation) {
+              throw reject("load superseded by a newer request");
+            }
             state->loaded = std::move(loaded);
             state->state = DetectorState::READY;
           }
         } catch (...) {
           std::lock_guard<std::mutex> guard(state->mutex);
-          state->state = state->loaded != nullptr ? DetectorState::READY : DetectorState::FAILED;
+          if (generation == state->generation) {
+            // A failed reload keeps the model that was already serving; only a
+            // failure with nothing loaded reports FAILED.
+            state->state =
+                state->loaded != nullptr ? DetectorState::READY : DetectorState::FAILED;
+          }
           throw;
         }
       });

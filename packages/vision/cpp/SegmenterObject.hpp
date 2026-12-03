@@ -67,6 +67,10 @@ class SegmenterObject final : public HybridSegmenterSpec {
     std::mutex mutex;
     DetectorState state = DetectorState::IDLE;
     std::shared_ptr<Loaded> loaded;
+    // Bumped by every load and unload. A worker only commits when its
+    // generation is still current, so a late load cannot overwrite a newer
+    // model or resurrect one after unload().
+    std::uint64_t generation = 0;
   };
 
   std::shared_ptr<Promise<void>> load(std::vector<std::uint8_t> bytes, std::string path,

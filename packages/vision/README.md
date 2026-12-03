@@ -120,6 +120,13 @@ vision.createQuadFromBox({ x: 60, y: 45, width: 100, height: 50 }, "center");
 are stored in the caller's order. `toBox` takes the axis-aligned bounds, so a
 perspective quad still produces the correct enclosing box.
 
+Loads are generation-guarded. Every `load*` call and every `unload()` bumps a
+generation counter, and a worker only commits if its generation is still current.
+Consequently, two overlapping loads cannot let the older one overwrite the newer
+one, and a load that is still parsing when `unload()` runs rejects with
+`load superseded by a newer request` instead of resurrecting the object. A failed
+reload keeps the previously serving model.
+
 `createDetector()` and `createOcr()` are the factories; each object owns its
 ORT session, preprocessing plan and labels/charset. `decodeFromFile` /
 `decodeFromBytes` return an `Image` handle whose pixels stay native, so a
@@ -240,7 +247,9 @@ MoveNet Lightning export, YOLOv8n-seg and DocTR / DB (`db_mobilenet_v3_large`,
 1024×1024, raw logits) were exercised end to end on Android and iOS. YOLO11n-seg
 was not validated: the downloaded export was a truncated protobuf. The
 document-quad path still relies on a synthetic contract; `document-mask` has
-both synthetic coverage and the real DocTR / DB model above.
+both synthetic coverage and the real DocTR / DB model above. The exact model
+files, hashes, preprocessing settings and recorded platform results live in
+[REAL_MODELS.md](./REAL_MODELS.md).
 
 `Ocr` is recognition-only: it consumes caller-supplied boxes and never guesses
 whether a model has a text-detection head. A `TextRegion` may carry a `quad`;

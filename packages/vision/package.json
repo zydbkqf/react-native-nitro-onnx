@@ -41,6 +41,7 @@
     "thirdparty",
     "NitroOnnxVision.podspec",
     "Package.swift",
+    "REAL_MODELS.md",
     "NOTICE",
     "README.md",
     "THIRD_PARTY_LICENSES"
