@@ -28,8 +28,8 @@
 #include "NormalizeConfig.hpp"
 #include "PipelineConfig.hpp"
 #include "PipelineOutputSpec.hpp"
-#include "PixelFormat.hpp"
-#include "ResizeMode.hpp"
+#include <nitrogen/generated/shared/c++/PixelFormat.hpp>
+#include <nitrogen/generated/shared/c++/ResizeMode.hpp>
 #include "TensorDType.hpp"
 #include "TensorLayout.hpp"
 

@@ -3,6 +3,14 @@ project(NitroOnnxCoreCommon LANGUAGES CXX)
 
 option(NITRO_ONNX_CORE_COMMON_BUILD_TESTS "Build the ORT-free contract tests" OFF)
 
+# The native API version is the npm package version, read here so a standalone
+# configure and a parent project agree. A caller may override it.
+if(NOT DEFINED NITRO_ONNX_NATIVE_API_VERSION)
+  file(READ "${CMAKE_CURRENT_SOURCE_DIR}/package.json" _core_common_package)
+  string(REGEX MATCH "\"version\":[[:space:]]*\"([^\"]+)\"" _version_match "${_core_common_package}")
+  set(NITRO_ONNX_NATIVE_API_VERSION "${CMAKE_MATCH_1}")
+endif()
+
 # The ORT-free half of core, as its own package. Vision links this instead of the
 # full core, so an image build never drags ONNX Runtime headers, libraries or the
 # runtime binary along — and it can be configured on a machine that has no ONNX

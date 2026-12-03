@@ -337,6 +337,9 @@ if(NITRO_ONNX_VISION_HAS_BINDINGS)
     "${NITRO_MODULES_STAGING}"
     "${NITRO_NITRO_MODULES_CPP_DIR}"
     "${NITRO_JSI_INCLUDE_DIR}"
+    # The binding sources include generated specs by their `nitrogen/...` path so
+    # the name cannot resolve to another Nitro pod's identically named header.
+    "${CMAKE_CURRENT_SOURCE_DIR}"
     "${CMAKE_CURRENT_SOURCE_DIR}/nitrogen/generated/shared/c++"
   )
 
@@ -346,6 +349,7 @@ if(NITRO_ONNX_VISION_HAS_BINDINGS)
     add_executable(nitro_onnx_vision_binding_tests cpp/tests/test_binding_conversions.cpp)
     target_include_directories(nitro_onnx_vision_binding_tests PRIVATE
       ${CMAKE_CURRENT_SOURCE_DIR}/cpp
+      ${CMAKE_CURRENT_SOURCE_DIR}
       ${CMAKE_CURRENT_SOURCE_DIR}/nitrogen/generated/shared/c++
       ${NITRO_MODULES_STAGING}
       ${NITRO_NITRO_MODULES_CPP_DIR}

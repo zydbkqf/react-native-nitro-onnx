@@ -78,7 +78,11 @@ Pod::Spec.new do |s|
     "include/nitro_onnx/integration/*.hpp",
     "include/nitro_onnx/models/*.hpp"
   ]
-  s.header_mappings_dir = "include"
+  # Nitrogen's generated headers live outside `include`, so the mapping has to
+  # cover the pod root: a narrower dir leaves them uncopied while the generated
+  # umbrella still imports them by relative path. Consumers therefore see
+  # `include/nitro_onnx/...`; our own sources get the plain include dir below.
+  s.header_mappings_dir = "."
 
   s.requires_arc = true
   s.libraries = "c++"
@@ -95,12 +99,33 @@ Pod::Spec.new do |s|
     "CLANG_CXX_LANGUAGE_STANDARD" => "c++20",
     "CLANG_CXX_LIBRARY" => "libc++",
     "GCC_PREPROCESSOR_DEFINITIONS" =>
-      "$(inherited) NITRO_ONNX_VISION_VERSION=\"#{package['version']}\"" \
-      " NITRO_ONNX_SESSION_BUILD=1 NITRO_ONNX_SESSION_VERSION=\"#{package['version']}\"" \
-      " NITRO_ONNX_INTEGRATION_BUILD=1 NITRO_ONNX_INTEGRATION_VERSION=\"#{package['version']}\"" \
-      " NITRO_ONNX_MODELS_BUILD=1"
+      "$(inherited) NITRO_ONNX_SESSION_BUILD=1 NITRO_ONNX_INTEGRATION_BUILD=1" \
+      " NITRO_ONNX_MODELS_BUILD=1",
+    # xcconfig strips plain quotes from macros, so version strings have to travel
+    # as an escaped C literal; in GCC_PREPROCESSOR_DEFINITIONS the compiler would
+    # see 0.3.16 and reject it as a floating constant suffix.
+    "OTHER_CFLAGS" =>
+      "$(inherited) -DNITRO_ONNX_VISION_VERSION=\\\"#{package['version']}\\\"" \
+      " -DNITRO_ONNX_SESSION_VERSION=\\\"#{package['version']}\\\"" \
+      " -DNITRO_ONNX_INTEGRATION_VERSION=\\\"#{package['version']}\\\"" \
+      # -I rather than HEADER_SEARCH_PATHS: CocoaPods owns that setting and drops
+      # ours, and the generated specs have to resolve before a sibling pod's copy.
+      " -I\\\"${PODS_TARGET_SRCROOT}/include\\\"" \
+      " -I\\\"${PODS_TARGET_SRCROOT}/cpp\\\"" \
+      " -I\\\"${PODS_TARGET_SRCROOT}/nitrogen/generated/shared/c++\\\"" \
+      " -I\\\"${PODS_TARGET_SRCROOT}/nitrogen/generated/ios\\\"",
+    # Our sources include "nitro_onnx/..." relative to `include`, and the generated
+    # bridge includes its sibling specs by bare file name. Those bare names must be
+    # searched before `$(inherited)`: another nitro pod in the app can ship its own
+    # HybridImageSpec.hpp, and the first match wins.
+    "HEADER_SEARCH_PATHS" =>
+      "\"${PODS_TARGET_SRCROOT}/include\" \"${PODS_TARGET_SRCROOT}/cpp\"" \
+      " \"${PODS_ROOT}/Headers/Public/NitroOnnxVision/nitrogen/generated/shared/c++\"" \
+      " \"${PODS_ROOT}/Headers/Public/NitroOnnxVision/nitrogen/generated/ios\"" \
+      " $(inherited)",
   }
 
   load 'nitrogen/generated/ios/NitroOnnxVision+autolinking.rb'
   add_nitrogen_files(s)
+
 end

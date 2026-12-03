@@ -2,7 +2,7 @@
 
 #include <memory>
 
-#include "HybridImageSpec.hpp"
+#include <nitrogen/generated/shared/c++/HybridImageSpec.hpp>
 
 #include "nitro_onnx/vision/image_buffer.hpp"
 #include "nitro_onnx/vision/native_access.hpp"

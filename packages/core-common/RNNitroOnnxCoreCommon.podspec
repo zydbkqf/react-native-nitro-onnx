@@ -30,6 +30,10 @@ Pod::Spec.new do |s|
     "HEADER_SEARCH_PATHS" => '"$(inherited) $(PODS_TARGET_SRCROOT)/include" "$(PODS_TARGET_SRCROOT)/cpp"',
     "CLANG_CXX_LANGUAGE_STANDARD" => "c++20",
     "CLANG_CXX_LIBRARY" => "libc++",
-    "GCC_PREPROCESSOR_DEFINITIONS" => "$(inherited) NITRO_ONNX_CORE_BUILD=1"
+    "DEFINES_MODULE" => "YES",
+    "GCC_PREPROCESSOR_DEFINITIONS" => "$(inherited) NITRO_ONNX_CORE_BUILD=1",
+    # xcconfig strips plain quotes, so the version string goes in as an escaped
+    # C string literal; GCC_PREPROCESSOR_DEFINITIONS would yield 0.3.16 unquoted.
+    "OTHER_CFLAGS" => "$(inherited) -DNITRO_ONNX_NATIVE_API_VERSION=\\\"#{package['version']}\\\"",
   }
 end
