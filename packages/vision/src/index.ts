@@ -55,6 +55,14 @@ export type {
   OcrConfig,
   OcrClassifierConfig,
   Ocr,
+  EmbeddingPooling,
+  EmbeddingOutputConfig,
+  EmbedderConfig,
+  Embedding,
+  ImageEmbedder,
+  FaceRegion,
+  FaceRecognizerConfig,
+  FaceRecognizer,
   OnnxVision,
 } from "./specs/OnnxVision.nitro.js";
 

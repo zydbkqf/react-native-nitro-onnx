@@ -45,6 +45,10 @@ add_library(
   ${NITRO_ONNX_VISION_ROOT}/cpp/QuadObject.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/SegmenterObject.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/OcrObject.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/ImageEmbedderObject.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/FaceRecognizerObject.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/EmbeddingEngine.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/FaceAlign.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/VisionDecode.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/platform/PlatformDecode.android.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/NitroOnnxVision.cpp

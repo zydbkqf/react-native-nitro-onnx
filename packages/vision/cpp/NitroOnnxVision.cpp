@@ -14,6 +14,8 @@
 #include <vector>
 
 #include "DetectorObject.hpp"
+#include "FaceRecognizerObject.hpp"
+#include "ImageEmbedderObject.hpp"
 #include "OcrObject.hpp"
 #include "QuadObject.hpp"
 #include "SegmenterObject.hpp"
@@ -112,6 +114,14 @@ std::shared_ptr<HybridQuadSpec> NitroOnnxVision::createQuadFromBox(
 std::shared_ptr<HybridSegmenterSpec> NitroOnnxVision::createSegmenter() {
   auto segmenter = std::make_shared<SegmenterObject>();
   return std::shared_ptr<HybridSegmenterSpec>(segmenter);
+}
+
+std::shared_ptr<HybridImageEmbedderSpec> NitroOnnxVision::createImageEmbedder() {
+  return std::make_shared<ImageEmbedderObject>();
+}
+
+std::shared_ptr<HybridFaceRecognizerSpec> NitroOnnxVision::createFaceRecognizer() {
+  return std::make_shared<FaceRecognizerObject>();
 }
 
 std::shared_ptr<Promise<std::shared_ptr<HybridImageSpec>>> NitroOnnxVision::rectifyDocument(

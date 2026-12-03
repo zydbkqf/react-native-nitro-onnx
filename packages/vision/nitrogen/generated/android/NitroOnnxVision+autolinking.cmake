@@ -40,6 +40,8 @@ target_sources(
   ../nitrogen/generated/shared/c++/HybridDetectorSpec.cpp
   ../nitrogen/generated/shared/c++/HybridOcrSpec.cpp
   ../nitrogen/generated/shared/c++/HybridSegmenterSpec.cpp
+  ../nitrogen/generated/shared/c++/HybridImageEmbedderSpec.cpp
+  ../nitrogen/generated/shared/c++/HybridFaceRecognizerSpec.cpp
   ../nitrogen/generated/shared/c++/HybridOnnxVisionSpec.cpp
   # Android-specific Nitrogen C++ sources
   

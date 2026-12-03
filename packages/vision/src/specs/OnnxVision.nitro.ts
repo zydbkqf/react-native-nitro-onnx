@@ -575,6 +575,100 @@ export interface Segmenter extends HybridObject<VisionPlatforms> {
   segmentFromBytes(bytes: ArrayBuffer, options?: SegmentOptions): Promise<Segmentation[]>;
 }
 
+// ------------------------------------------------------------------------------
+// Image embedding
+// ------------------------------------------------------------------------------
+
+/** How an embedding head's output is reduced to one vector. */
+export type EmbeddingPooling = "none" | "mean" | "cls";
+
+export interface EmbeddingOutputConfig {
+  /** Output carrying the embedding; empty means the model's first output. */
+  outputName?: string;
+  /**
+   * "none" (default) accepts a flat `[1, D]` / `[D]` tensor. "mean" averages
+   * the spatial axes of NCHW/NHWC, or the token axis of `[1, N, C]`. "cls"
+   * selects token 0 of `[1, N, C]`.
+   */
+  pooling?: EmbeddingPooling;
+  /** Channel order for "mean" on a 4-D output. Default "nchw". */
+  layout?: TensorLayout;
+  /** Expected vector length; a mismatch is rejected after the first run. */
+  dimensions?: number;
+  /** L2-normalize the result. Default true: cosine similarity is a dot product. */
+  normalize?: boolean;
+}
+
+export interface EmbedderConfig {
+  /** Embedding models resize rather than letterbox; default mode is "stretch". */
+  input?: DetectorInput;
+  session?: SessionConfig;
+  inputName?: string;
+  output?: EmbeddingOutputConfig;
+}
+
+/** One float32 vector. Never empty, never contains NaN or infinity. */
+export interface Embedding {
+  dimensions: number;
+  /** Float32, row-major, L2-normalized unless `output.normalize` is false. */
+  data: ArrayBuffer;
+}
+
+/**
+ * Generic image-to-vector model: ResNet, CLIP vision tower, ArcFace backbone.
+ * Cosine similarity, thresholds and galleries stay in JavaScript.
+ */
+export interface ImageEmbedder extends HybridObject<VisionPlatforms> {
+  loadFromFile(path: string, config?: EmbedderConfig): Promise<void>;
+  loadFromBytes(bytes: ArrayBuffer, config?: EmbedderConfig): Promise<void>;
+  readonly state: DetectorState;
+  /** Drops the loaded model; a later load starts from idle. */
+  unload(): void;
+  readonly dimensions: number;
+  embedImage(image: Image): Promise<Embedding>;
+  embedFromFile(path: string): Promise<Embedding>;
+  embedFromBytes(bytes: ArrayBuffer): Promise<Embedding>;
+}
+
+// ------------------------------------------------------------------------------
+// Face recognition
+// ------------------------------------------------------------------------------
+
+/**
+ * One face to embed. With five landmarks the crop is similarity-aligned to the
+ * ArcFace template; with a box only, the box is scaled to the model input.
+ * Landmarks: left eye, right eye, nose, left mouth corner, right mouth corner.
+ */
+export interface FaceRegion {
+  landmarks?: Point[];
+  /** Axis-aligned fallback; used when `landmarks` is absent or not length 5. */
+  box?: Box;
+}
+
+export interface FaceRecognizerConfig {
+  /** Defaults: model input extent, "stretch", RGB, mean/std 0.5 after x/255. */
+  input?: DetectorInput;
+  session?: SessionConfig;
+  inputName?: string;
+  output?: EmbeddingOutputConfig;
+}
+
+/**
+ * Face embedding built on ImageEmbedder. Alignment and the model live here;
+ * matching, thresholds and the face gallery are caller-side.
+ */
+export interface FaceRecognizer extends HybridObject<VisionPlatforms> {
+  loadFromFile(path: string, config?: FaceRecognizerConfig): Promise<void>;
+  loadFromBytes(bytes: ArrayBuffer, config?: FaceRecognizerConfig): Promise<void>;
+  readonly state: DetectorState;
+  /** Drops the loaded model; a later load starts from idle. */
+  unload(): void;
+  readonly dimensions: number;
+  recognizeImage(image: Image, faces: FaceRegion[]): Promise<Embedding[]>;
+  recognizeFromFile(path: string, faces: FaceRegion[]): Promise<Embedding[]>;
+  recognizeFromBytes(bytes: ArrayBuffer, faces: FaceRegion[]): Promise<Embedding[]>;
+}
+
 export interface RectifyOptions {
   /** Defaults to the quad's longer horizontal edge, floored to 1. */
   width?: number;
@@ -598,6 +692,10 @@ export interface OnnxVision extends HybridObject<VisionPlatforms> {
   createOcr(): Ocr;
   /** YOLOv8-seg mask segmenter. */
   createSegmenter(): Segmenter;
+  /** Generic image-to-vector model; owns its session and preprocessing plan. */
+  createImageEmbedder(): ImageEmbedder;
+  /** ArcFace-style face embedder with five-point alignment and box fallback. */
+  createFaceRecognizer(): FaceRecognizer;
   /**
    * Project the document quad to a rectified RGB888 image. The output format is
    * fixed; convert elsewhere if the caller needs another layout.

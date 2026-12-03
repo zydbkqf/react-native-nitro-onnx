@@ -48,6 +48,10 @@ Pod::Spec.new do |s|
     "cpp/QuadObject.cpp",
     "cpp/SegmenterObject.cpp",
     "cpp/OcrObject.cpp",
+    "cpp/ImageEmbedderObject.cpp",
+    "cpp/FaceRecognizerObject.cpp",
+    "cpp/EmbeddingEngine.cpp",
+    "cpp/FaceAlign.cpp",
     "cpp/VisionDecode.cpp",
     # Platform decoder: ImageIO handles everything the pod does not vendor,
     # including HEIC and, on iOS 14+, WebP.

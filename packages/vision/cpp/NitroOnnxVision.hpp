@@ -21,6 +21,8 @@ class NitroOnnxVision final : public HybridOnnxVisionSpec {
                                                     std::optional<BoxOrigin> origin) override;
   std::shared_ptr<HybridOcrSpec> createOcr() override;
   std::shared_ptr<HybridSegmenterSpec> createSegmenter() override;
+  std::shared_ptr<HybridImageEmbedderSpec> createImageEmbedder() override;
+  std::shared_ptr<HybridFaceRecognizerSpec> createFaceRecognizer() override;
   std::shared_ptr<Promise<std::shared_ptr<HybridImageSpec>>> rectifyDocument(
       const std::shared_ptr<HybridImageSpec>& image,
       const std::shared_ptr<HybridQuadSpec>& quad,

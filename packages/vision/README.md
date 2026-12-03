@@ -254,6 +254,46 @@ both synthetic coverage and the real DocTR / DB model above. The exact model
 files, hashes, preprocessing settings and recorded platform results live in
 [REAL_MODELS.md](./REAL_MODELS.md).
 
+`ImageEmbedder` is the generic image-to-vector layer: any single-input ONNX
+model whose output is a flat `[1, D]` tensor, an NCHW/NHWC map, or a token
+sequence. Preprocessing reuses `DetectorInput`, so extent, resize mode and
+normalisation are configured once; the output side takes `outputName`,
+`pooling` (`"none"`, `"mean"` for spatial or token average, `"cls"` for token 0),
+`layout` for 4-D mean pooling and an optional `dimensions` for dynamic shapes.
+Export is Float32 and L2-normalised by default. Batch other than 1, non-float32
+output, NaN/Inf and a zero norm are rejected. Cosine similarity, thresholds and
+any gallery stay in JavaScript; this layer returns vectors only.
+
+```ts
+const embedder = vision.createImageEmbedder();
+await embedder.loadFromFile(modelPath, {
+  output: { pooling: 'mean', layout: 'nchw' },
+});
+const vector = await embedder.embedFromFile(imagePath); // { dimensions, data: Float32Array }
+```
+
+`FaceRecognizer` builds on the same engine. Give each face five landmarks (left
+eye, right eye, nose, left mouth corner, right mouth corner) and the source is
+similarity-aligned to the ArcFace template at the model's input extent before
+the embedding runs. With only a box, five points are derived from fixed
+proportions inside the box; that removes the aspect mismatch but cannot undo
+in-plane rotation the way landmarks do. The default face normalisation is
+`x/255`, mean/std `0.5`; override it through `input.normalize` for a model with a
+different convention.
+
+```ts
+const recognizer = vision.createFaceRecognizer();
+await recognizer.loadFromFile(arcFacePath);
+const [vector] = await recognizer.recognizeImage(image, [{ landmarks: fivePoints }]);
+```
+
+Real-model coverage: InsightFace MobileFaceNet (`w600k_mbf`, 112×112 in, 512-d
+out) was exercised through the embedding engine and as a face recogniser on
+both platforms: a near-duplicate pair scored 0.987–0.992 versus 0.102–0.110 for
+a different identity, and aligned recognition scored 0.982–0.992 versus
+0.251–0.290. That weight is normally released for non-commercial research; it is
+not shipped and the caller supplies a model with a suitable licence.
+
 `Ocr` is recognition-only: it consumes caller-supplied boxes and never guesses
 whether a model has a text-detection head. A `TextRegion` may carry a `quad`;
 when present, recognition warps that quad instead of the axis-aligned box, so a
@@ -311,7 +351,7 @@ both into a shipping build.
 ## Models and licenses
 
 This package ships **no models or weights** — no `.onnx` files, quantized fragments or test
-checkpoints. `Detector`, `Ocr` and `Segmenter` only decode images, preprocess pixels, run a
+checkpoints. `Detector`, `Ocr`, `Segmenter`, `ImageEmbedder` and `FaceRecognizer` only decode images, preprocess pixels, run a
 caller-supplied model through ONNX Runtime and map tensors to results, so nothing here is a model
 distribution or a derivative work of one.
 

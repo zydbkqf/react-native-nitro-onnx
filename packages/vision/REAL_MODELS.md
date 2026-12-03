@@ -17,6 +17,8 @@ the exact files used for this record.
 | MoveNet Lightning, INT32 | `[1,192,192,3]` INT32 | `type: "movenet"`, `scoreThreshold: 0.3` | verified | verified |
 | YOLOv8n-seg | dynamic `[1,3,H,W]` | `Segmenter` defaults | verified | verified |
 | DocTR / DB `db_mobilenet_v3_large` | `[1,3,1024,1024]`, raw logits | `document-mask`, see below | verified | verified |
+| InsightFace `w600k_mbf` | `[1,3,112,112]` float32 | `ImageEmbedder`, vector only | verified | verified |
+| InsightFace `w600k_mbf` | `[1,3,112,112]` float32 | `FaceRecognizer`, 5-point or box | verified | verified |
 | document-quad | synthetic `[1,3,512,512]` → `[1,4,2]` | `type: "document-quad"` | contract only | contract only |
 | YOLO11n-seg | n/a | n/a | **not verified** | **not verified** |
 
@@ -106,6 +108,13 @@ Android emulator (`nitro-test`, `com.visionconsumer`) and iOS simulator
   `failed`. Both platforms.
 - YOLOv8n-seg: 6 instances; bus `classId 5`, score 0.862, mask 512×508,
   168091 foreground pixels Android / 167932 iOS.
+- ImageEmbedder on MobileFaceNet `w600k_mbf`: 112×112 input, 512 dimensions;
+  same-identity near-duplicate cosine 0.987 iOS / 0.992 Android, different
+  identity 0.110 / 0.102.
+- FaceRecognizer on the same model: 512 dimensions, aligned cosine 0.982 for
+  the same identity versus 0.290 iOS / 0.251 Android; box fallback returns a
+  512-value vector (0.635 iOS / 0.646 Android against its landmark-aligned
+  counterpart).
 - DocTR / DB: 1 quad at `111,156 / 568,1045` on the 900×1200 page, both
   platforms.
 - document-quad: corners `72,120 / 828,72 / 810,1128 / 90,1080`; rectified

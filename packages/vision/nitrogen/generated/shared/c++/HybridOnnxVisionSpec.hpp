@@ -27,6 +27,10 @@ namespace margelo::nitro::onnx::vision { enum class BoxOrigin; }
 namespace margelo::nitro::onnx::vision { class HybridOcrSpec; }
 // Forward declaration of `HybridSegmenterSpec` to properly resolve imports.
 namespace margelo::nitro::onnx::vision { class HybridSegmenterSpec; }
+// Forward declaration of `HybridImageEmbedderSpec` to properly resolve imports.
+namespace margelo::nitro::onnx::vision { class HybridImageEmbedderSpec; }
+// Forward declaration of `HybridFaceRecognizerSpec` to properly resolve imports.
+namespace margelo::nitro::onnx::vision { class HybridFaceRecognizerSpec; }
 // Forward declaration of `HybridImageSpec` to properly resolve imports.
 namespace margelo::nitro::onnx::vision { class HybridImageSpec; }
 // Forward declaration of `RectifyOptions` to properly resolve imports.
@@ -43,6 +47,8 @@ namespace margelo::nitro::onnx::vision { struct RectifyOptions; }
 #include <optional>
 #include "HybridOcrSpec.hpp"
 #include "HybridSegmenterSpec.hpp"
+#include "HybridImageEmbedderSpec.hpp"
+#include "HybridFaceRecognizerSpec.hpp"
 #include "HybridImageSpec.hpp"
 #include <NitroModules/Promise.hpp>
 #include "RectifyOptions.hpp"
@@ -84,6 +90,8 @@ namespace margelo::nitro::onnx::vision {
       virtual std::shared_ptr<HybridQuadSpec> createQuadFromBox(const Box& box, std::optional<BoxOrigin> origin) = 0;
       virtual std::shared_ptr<HybridOcrSpec> createOcr() = 0;
       virtual std::shared_ptr<HybridSegmenterSpec> createSegmenter() = 0;
+      virtual std::shared_ptr<HybridImageEmbedderSpec> createImageEmbedder() = 0;
+      virtual std::shared_ptr<HybridFaceRecognizerSpec> createFaceRecognizer() = 0;
       virtual std::shared_ptr<Promise<std::shared_ptr<HybridImageSpec>>> rectifyDocument(const std::shared_ptr<HybridImageSpec>& image, const std::shared_ptr<HybridQuadSpec>& quad, const std::optional<RectifyOptions>& options) = 0;
       virtual std::shared_ptr<Promise<std::shared_ptr<HybridImageSpec>>> decodeFromFile(const std::string& path) = 0;
       virtual std::shared_ptr<Promise<std::shared_ptr<HybridImageSpec>>> decodeFromBytes(const std::shared_ptr<ArrayBuffer>& bytes) = 0;

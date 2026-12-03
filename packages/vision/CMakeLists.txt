@@ -237,6 +237,24 @@ if(NITRO_ONNX_VISION_BUILD_TESTS)
   endif()
   add_test(NAME nitro_onnx_vision_preprocess_tests COMMAND nitro_onnx_vision_preprocess_tests)
 
+  # Needs the ORT-backed session through NitroOnnxVision, so an image-only
+  # configure cannot build it.
+  if(NITRO_ONNX_VISION_WITH_INFERENCE)
+    add_executable(nitro_onnx_vision_embedding_tests cpp/tests/test_embedding_engine.cpp)
+    target_link_libraries(nitro_onnx_vision_embedding_tests PRIVATE NitroOnnxVision)
+    target_include_directories(nitro_onnx_vision_embedding_tests PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/cpp
+      ${CMAKE_CURRENT_SOURCE_DIR}
+      ${CMAKE_CURRENT_SOURCE_DIR}/nitrogen/generated/shared/c++
+      ${NITRO_MODULES_STAGING}
+      ${NITRO_NITRO_MODULES_CPP_DIR}
+      ${NITRO_JSI_INCLUDE_DIR})
+    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+      target_compile_options(nitro_onnx_vision_embedding_tests PRIVATE -Wall -Wextra)
+    endif()
+    add_test(NAME nitro_onnx_vision_embedding_tests COMMAND nitro_onnx_vision_embedding_tests)
+  endif()
+
   add_executable(nitro_onnx_vision_warp_tests cpp/tests/test_warp.cpp)
   target_link_libraries(nitro_onnx_vision_warp_tests PRIVATE nitro_onnx_vision)
   target_include_directories(nitro_onnx_vision_warp_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cpp)
@@ -306,6 +324,10 @@ add_library(NitroOnnxVision STATIC
   cpp/QuadObject.cpp
   cpp/SegmenterObject.cpp
   cpp/OcrObject.cpp
+  cpp/ImageEmbedderObject.cpp
+  cpp/FaceRecognizerObject.cpp
+  cpp/EmbeddingEngine.cpp
+  cpp/FaceAlign.cpp
   cpp/VisionDecode.cpp
   cpp/NitroOnnxVision.cpp
   cpp/NativeBridge.cpp
@@ -317,6 +339,11 @@ target_include_directories(NitroOnnxVision
     "${CMAKE_CURRENT_SOURCE_DIR}/../core/include"
 )
 target_link_libraries(NitroOnnxVision PUBLIC nitro_onnx_vision)
+# The binding objects own a native session, so they need core when it is built
+# standalone; inside an app the pod/Gradle wiring supplies the same library.
+if(TARGET nitro_onnx_core)
+  target_link_libraries(NitroOnnxVision PUBLIC nitro_onnx_core)
+endif()
 target_compile_features(NitroOnnxVision PUBLIC cxx_std_20)
 target_compile_definitions(NitroOnnxVision PRIVATE NITRO_ONNX_VISION_VERSION="0.3.16")
 set_target_properties(NitroOnnxVision PROPERTIES

@@ -20,6 +20,8 @@ namespace margelo::nitro::onnx::vision {
       prototype.registerHybridMethod("createQuadFromBox", &HybridOnnxVisionSpec::createQuadFromBox);
       prototype.registerHybridMethod("createOcr", &HybridOnnxVisionSpec::createOcr);
       prototype.registerHybridMethod("createSegmenter", &HybridOnnxVisionSpec::createSegmenter);
+      prototype.registerHybridMethod("createImageEmbedder", &HybridOnnxVisionSpec::createImageEmbedder);
+      prototype.registerHybridMethod("createFaceRecognizer", &HybridOnnxVisionSpec::createFaceRecognizer);
       prototype.registerHybridMethod("rectifyDocument", &HybridOnnxVisionSpec::rectifyDocument);
       prototype.registerHybridMethod("decodeFromFile", &HybridOnnxVisionSpec::decodeFromFile);
       prototype.registerHybridMethod("decodeFromBytes", &HybridOnnxVisionSpec::decodeFromBytes);
