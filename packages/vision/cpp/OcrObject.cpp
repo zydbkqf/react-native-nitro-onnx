@@ -60,12 +60,18 @@ std::int32_t integerWithin(const std::optional<double>& value, std::int32_t fall
 struct ModelInput {
   std::int32_t height = 48;
   std::int32_t width = 0;
+  // PaddleOCR's dynamic width is derived from the crop, so an unbounded aspect
+  // ratio must not be allowed to allocate an arbitrarily wide tensor.
+  std::int32_t maxWidth = 4096;
   nv::TensorLayout layout = nv::TensorLayout::NCHW;
 };
 
 ModelInput readModelInput(const core::TensorInfo& declared, const std::optional<OcrInput>& config) {
   if (declared.shape.size() != 4) {
     throw reject("model input '" + declared.name + "' is not a 4-D image tensor");
+  }
+  if (declared.shape[0] != 1 && declared.shape[0] != -1) {
+    throw reject("model input '" + declared.name + "' must have a batch of 1");
   }
   if (declared.shape[1] == 3) {
     // NCHW
@@ -95,6 +101,11 @@ ModelInput readModelInput(const core::TensorInfo& declared, const std::optional<
   if (declaredHeight == 0 || declaredWidth == 0) {
     throw reject("model input '" + declared.name + "' has a zero extent");
   }
+  if (declaredHeight < -1 || declaredWidth < -1 ||
+      declaredHeight > std::numeric_limits<std::int32_t>::max() ||
+      declaredWidth > std::numeric_limits<std::int32_t>::max()) {
+    throw reject("model input '" + declared.name + "' has an out-of-range extent");
+  }
   const bool heightFixed = declaredHeight > 0;
   const bool widthFixed = declaredWidth > 0;
 
@@ -103,11 +114,18 @@ ModelInput readModelInput(const core::TensorInfo& declared, const std::optional<
   // crop" rather than "fall back to a square".
   std::int32_t configuredHeight = 0;
   std::int32_t configuredWidth = 0;
+  std::int32_t configuredMaxWidth = 0;
   if (config.has_value() && config->height.has_value()) {
     configuredHeight = toExtent(*config->height, "input.height");
   }
   if (config.has_value() && config->width.has_value()) {
     configuredWidth = toExtent(*config->width, "input.width");
+  }
+  if (config.has_value() && config->maxWidth.has_value()) {
+    configuredMaxWidth = toExtent(*config->maxWidth, "input.maxWidth");
+  }
+  if (configuredMaxWidth > 0) {
+    input.maxWidth = configuredMaxWidth;
   }
   if (configuredHeight > 0) {
     if (heightFixed && configuredHeight != declaredHeight) {
@@ -127,6 +145,14 @@ ModelInput readModelInput(const core::TensorInfo& declared, const std::optional<
     input.width = static_cast<std::int32_t>(declaredWidth);
   } else {
     input.width = 0;
+  }
+
+  if (input.width > input.maxWidth) {
+    throw reject("input width " + std::to_string(input.width) +
+                 " exceeds input.maxWidth " + std::to_string(input.maxWidth));
+  }
+  if (input.width == 0 && input.maxWidth < 320) {
+    throw reject("input.maxWidth must be at least 320 for a dynamic-width model");
   }
   return input;
 }
@@ -167,13 +193,15 @@ TextRegion clippedRegion(const TextRegion& box, std::int32_t width, std::int32_t
 OcrObject::OcrObject() : HybridObject(TAG) {}
 
 DetectorState OcrObject::getState() {
-  std::lock_guard<std::mutex> guard(stateMutex_);
-  return state_;
+  const auto state = state_;
+  std::lock_guard<std::mutex> guard(state->mutex);
+  return state->state;
 }
 
 std::vector<std::string> OcrObject::getCharset() {
-  std::lock_guard<std::mutex> guard(stateMutex_);
-  return loaded_ == nullptr ? std::vector<std::string>{} : loaded_->charset;
+  const auto state = state_;
+  std::lock_guard<std::mutex> guard(state->mutex);
+  return state->loaded == nullptr ? std::vector<std::string>{} : state->loaded->charset;
 }
 
 std::shared_ptr<Promise<void>> OcrObject::loadFromFile(
@@ -210,18 +238,19 @@ std::shared_ptr<Promise<void>> OcrObject::load(std::vector<std::uint8_t> bytes, 
 
   core::SessionOptions sessionOptions = toCoreOptions(declared.session);
 
+  const auto state = state_;
   std::uint64_t generation = 0;
   {
-    std::lock_guard<std::mutex> guard(stateMutex_);
-    generation = ++loadGeneration_;
-    if (loaded_ == nullptr) {
-      state_ = DetectorState::LOADING;
+    std::lock_guard<std::mutex> guard(state->mutex);
+    generation = ++state->generation;
+    if (state->loaded == nullptr) {
+      state->state = DetectorState::LOADING;
     }
   }
 
   return Promise<void>::async([bytes = std::move(bytes), path = std::move(path),
                                sessionOptions = std::move(sessionOptions), declared, inputName,
-                               outputName, blankIndex, softmax, generation, this]() {
+                               outputName, blankIndex, softmax, generation, state]() {
     try {
       std::shared_ptr<core::Session> session;
       if (!bytes.empty()) {
@@ -260,6 +289,7 @@ std::shared_ptr<Promise<void>> OcrObject::load(std::vector<std::uint8_t> bytes, 
       const ModelInput shape = readModelInput(*input, declared.input);
       loaded->input.height = shape.height;
       loaded->input.width = shape.width;
+      loaded->input.maxWidth = shape.maxWidth;
       loaded->input.layout = shape.layout;
       applyNormalize(declared.input.has_value() ? declared.input->normalize : std::nullopt,
                      loaded->input.normalize);
@@ -288,17 +318,17 @@ std::shared_ptr<Promise<void>> OcrObject::load(std::vector<std::uint8_t> bytes, 
       }
 
       {
-        std::lock_guard<std::mutex> guard(stateMutex_);
-        if (generation != loadGeneration_) {
+        std::lock_guard<std::mutex> guard(state->mutex);
+        if (generation != state->generation) {
           throw reject("load superseded by a newer request");
         }
-        loaded_ = std::move(loaded);
-        state_ = DetectorState::READY;
+        state->loaded = std::move(loaded);
+        state->state = DetectorState::READY;
       }
     } catch (...) {
-      std::lock_guard<std::mutex> guard(stateMutex_);
-      if (generation == loadGeneration_) {
-        state_ = loaded_ != nullptr ? DetectorState::READY : DetectorState::FAILED;
+      std::lock_guard<std::mutex> guard(state->mutex);
+      if (generation == state->generation) {
+        state->state = state->loaded != nullptr ? DetectorState::READY : DetectorState::FAILED;
       }
       throw;
     }
@@ -319,12 +349,13 @@ std::shared_ptr<Promise<std::vector<TextLine>>> OcrObject::recognizeImage(
 
   std::shared_ptr<Loaded> loaded;
   {
-    std::lock_guard<std::mutex> guard(stateMutex_);
-    if (state_ != DetectorState::READY || loaded_ == nullptr) {
+    const auto state = state_;
+    std::lock_guard<std::mutex> guard(state->mutex);
+    if (state->state != DetectorState::READY || state->loaded == nullptr) {
       return Promise<std::vector<TextLine>>::rejected(std::make_exception_ptr(
           reject("ocr is not ready; call loadFromFile/loadFromBytes first")));
     }
-    loaded = loaded_;
+    loaded = state->loaded;
   }
 
   // Validate once on the JS thread: NaN or an inverted box is a caller error and
@@ -339,7 +370,7 @@ std::shared_ptr<Promise<std::vector<TextLine>>> OcrObject::recognizeImage(
 
   const std::shared_ptr<nv::NativeImage> native = concrete->nativeImage();
   return Promise<std::vector<TextLine>>::async(
-      [loaded, native, boxes, this]() { return recognize(loaded, native, boxes); });
+      [loaded, native, boxes]() { return recognize(loaded, native, boxes); });
 }
 
 std::vector<TextLine> OcrObject::recognize(
@@ -358,16 +389,26 @@ std::vector<TextLine> OcrObject::recognize(
       throw reject("a box lies entirely outside the image");
     }
 
-    const float boxWidth = static_cast<float>(box.x1 - box.x0);
-    const float boxHeight = static_cast<float>(box.y1 - box.y0);
+    const double boxWidth = box.x1 - box.x0;
+    const double boxHeight = box.y1 - box.y0;
     // PaddleOCR feeds one line at a time and derives the width from the aspect
-    // ratio, with 320 as the minimum. A fixed-width model ignores this and
-    // stretches the crop instead.
+    // ratio, with 320 as the minimum. Do the arithmetic in double and check the
+    // result before narrowing: a tall, thin box can otherwise overflow int32 or
+    // ask for a tensor far larger than the model needs.
     std::int32_t width = loaded->input.width;
     if (width == 0) {
-      width = static_cast<std::int32_t>(static_cast<float>(loaded->input.height) *
-                                        (boxWidth / boxHeight));
-      width = std::max(width, 320);
+      const double target =
+          static_cast<double>(loaded->input.height) * (boxWidth / boxHeight);
+      if (!std::isfinite(target) || target <= 0.0) {
+        throw reject("crop has an invalid aspect ratio");
+      }
+      const double rounded = std::max(std::ceil(target), 320.0);
+      if (rounded > static_cast<double>(loaded->input.maxWidth)) {
+        throw reject("crop needs width " + std::to_string(rounded) +
+                     " but input.maxWidth is " + std::to_string(loaded->input.maxWidth) +
+                     "; raise it for unusually long lines");
+      }
+      width = static_cast<std::int32_t>(rounded);
     }
 
     nv::PreprocessOptions options;

@@ -72,21 +72,31 @@ class DetectorObject final : public HybridDetectorSpec {
     bool endToEnd = false;
   };
 
-  DetectParams resolveParams(const Loaded& loaded, const std::optional<DetectOptions>& options);
-  std::vector<Detection> runDetect(const std::shared_ptr<Loaded>& loaded,
-                                   const std::shared_ptr<nitro_onnx::vision::NativeImage>& image,
-                                   const DetectParams& params);
+  static DetectParams resolveParams(const Loaded& loaded,
+                                    const std::optional<DetectOptions>& options);
+  // Static: a running detect must not depend on the JS-visible object staying
+  // alive. Everything it needs is in `loaded`, `image` and `params`.
+  static std::vector<Detection> runDetect(
+      const std::shared_ptr<Loaded>& loaded,
+      const std::shared_ptr<nitro_onnx::vision::NativeImage>& image, const DetectParams& params);
 
   std::shared_ptr<Promise<std::vector<Detection>>> detect(
       std::vector<std::uint8_t> bytes, std::string path,
       const std::optional<DetectOptions>& options);
 
-  std::mutex stateMutex_;
-  DetectorState state_ = DetectorState::IDLE;
-  std::shared_ptr<Loaded> loaded_;
-  // Bumped for every load request. A worker only commits when its generation is
-  // still current, so an older load cannot overwrite a newer one or clear it.
-  std::uint64_t loadGeneration_ = 0;
+  // Owned by the object but also captured by the load worker, so a load that
+  // outlives the JS handle can still finish without touching a destroyed `this`.
+  struct State {
+    std::mutex mutex;
+    DetectorState state = DetectorState::IDLE;
+    std::shared_ptr<Loaded> loaded;
+    // Bumped for every load request. A worker only commits when its generation
+    // is still current, so an older load cannot overwrite a newer one or clear it.
+    std::uint64_t generation = 0;
+  };
+
+  std::shared_ptr<State> state_ = std::make_shared<State>();
+
 };
 
 }  // namespace margelo::nitro::onnx::vision

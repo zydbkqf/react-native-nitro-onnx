@@ -229,13 +229,15 @@ nv::PreprocessOptions toPreprocess(const DetectorInput& input, const TensorShape
 DetectorObject::DetectorObject() : HybridObject(TAG) {}
 
 DetectorState DetectorObject::getState() {
-  std::lock_guard<std::mutex> guard(stateMutex_);
-  return state_;
+  const auto state = state_;
+  std::lock_guard<std::mutex> guard(state->mutex);
+  return state->state;
 }
 
 std::vector<std::string> DetectorObject::getLabels() {
-  std::lock_guard<std::mutex> guard(stateMutex_);
-  return loaded_ == nullptr ? std::vector<std::string>{} : loaded_->labels;
+  const auto state = state_;
+  std::lock_guard<std::mutex> guard(state->mutex);
+  return state->loaded == nullptr ? std::vector<std::string>{} : state->loaded->labels;
 }
 
 std::shared_ptr<Promise<void>> DetectorObject::loadFromFile(
@@ -277,21 +279,22 @@ std::shared_ptr<Promise<void>> DetectorObject::load(std::vector<std::uint8_t> by
   const std::int32_t maxDetections = detectionCap(effective.maxDetections, 300);
   const bool endToEnd = effective.endToEnd.value_or(false);
 
+  const auto state = state_;
   std::uint64_t generation = 0;
   {
-    std::lock_guard<std::mutex> guard(stateMutex_);
-    generation = ++loadGeneration_;
+    std::lock_guard<std::mutex> guard(state->mutex);
+    generation = ++state->generation;
     // A reload must not make the current model unavailable: only a first load
     // (or a load after failure) has nothing to serve and reports LOADING.
-    if (loaded_ == nullptr) {
-      state_ = DetectorState::LOADING;
+    if (state->loaded == nullptr) {
+      state->state = DetectorState::LOADING;
     }
   }
 
   return Promise<void>::async([bytes = std::move(bytes), path = std::move(path),
                                sessionOptions = std::move(sessionOptions), effective, inputName,
                                outputName, scoreThreshold, iouThreshold, maxDetections,
-                               endToEnd, generation, this]() {
+                               endToEnd, generation, state]() {
     try {
       std::shared_ptr<core::Session> session;
       if (!bytes.empty()) {
@@ -334,19 +337,19 @@ std::shared_ptr<Promise<void>> DetectorObject::load(std::vector<std::uint8_t> by
       loaded->preprocess = toPreprocess(effective.input.value_or(DetectorInput{}), shape);
 
       {
-        std::lock_guard<std::mutex> guard(stateMutex_);
-        if (generation != loadGeneration_) {
+        std::lock_guard<std::mutex> guard(state->mutex);
+        if (generation != state->generation) {
           throw reject("load superseded by a newer request");
         }
-        loaded_ = std::move(loaded);
-        state_ = DetectorState::READY;
+        state->loaded = std::move(loaded);
+        state->state = DetectorState::READY;
       }
     } catch (...) {
-      std::lock_guard<std::mutex> guard(stateMutex_);
-      if (generation == loadGeneration_) {
+      std::lock_guard<std::mutex> guard(state->mutex);
+      if (generation == state->generation) {
         // A failed reload leaves the model that was already serving in place;
         // only a failure with nothing loaded reports FAILED.
-        state_ = loaded_ != nullptr ? DetectorState::READY : DetectorState::FAILED;
+        state->state = state->loaded != nullptr ? DetectorState::READY : DetectorState::FAILED;
       }
       throw;
     }
@@ -460,17 +463,18 @@ std::shared_ptr<Promise<std::vector<Detection>>> DetectorObject::detectImage(
 
   std::shared_ptr<Loaded> loaded;
   {
-    std::lock_guard<std::mutex> guard(stateMutex_);
-    if (state_ != DetectorState::READY || loaded_ == nullptr) {
+    const auto state = state_;
+    std::lock_guard<std::mutex> guard(state->mutex);
+    if (state->state != DetectorState::READY || state->loaded == nullptr) {
       return Promise<std::vector<Detection>>::rejected(std::make_exception_ptr(
           reject("detector is not ready; call loadFromFile/loadFromBytes first")));
     }
-    loaded = loaded_;
+    loaded = state->loaded;
   }
   const DetectParams params = resolveParams(*loaded, options);
   const std::shared_ptr<nv::NativeImage> native = concrete->nativeImage();
   return Promise<std::vector<Detection>>::async(
-      [loaded, native, params, this]() { return runDetect(loaded, native, params); });
+      [loaded, native, params]() { return runDetect(loaded, native, params); });
 }
 
 std::shared_ptr<Promise<std::vector<Detection>>> DetectorObject::detect(
@@ -478,17 +482,18 @@ std::shared_ptr<Promise<std::vector<Detection>>> DetectorObject::detect(
     const std::optional<DetectOptions>& options) {
   std::shared_ptr<Loaded> loaded;
   {
-    std::lock_guard<std::mutex> guard(stateMutex_);
-    if (state_ != DetectorState::READY || loaded_ == nullptr) {
+    const auto state = state_;
+    std::lock_guard<std::mutex> guard(state->mutex);
+    if (state->state != DetectorState::READY || state->loaded == nullptr) {
       return Promise<std::vector<Detection>>::rejected(std::make_exception_ptr(
           reject("detector is not ready; call loadFromFile/loadFromBytes first")));
     }
-    loaded = loaded_;
+    loaded = state->loaded;
   }
   const DetectParams params = resolveParams(*loaded, options);
 
   return Promise<std::vector<Detection>>::async(
-      [loaded, bytes = std::move(bytes), path = std::move(path), params, this]() {
+      [loaded, bytes = std::move(bytes), path = std::move(path), params]() {
         const std::vector<std::uint8_t> frame = bytes.empty() ? readFileBytes(path) : bytes;
         auto handle = imageFromBytes(frame);
         return runDetect(loaded, handle->nativeImage(), params);

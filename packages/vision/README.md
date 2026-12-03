@@ -120,7 +120,9 @@ recognition-only: it consumes caller-supplied boxes and never guesses whether a
 model has a text-detection head. The PaddleOCR rec input defaults to RGB,
 48-pixel height, x/255 and mean/std 0.5; `charset` excludes the CTC blank and
 `blankIndex` defaults to 0. A dynamic-width model gets a width derived from each
-crop's aspect ratio, with PaddleOCR's 320-pixel minimum.
+crop's aspect ratio, rounded up with PaddleOCR's 320-pixel minimum and capped at
+4096 pixels by default (`input.maxWidth` raises the cap). The input batch must
+be 1; a fixed batch of 2 is rejected at load rather than at the first crop.
 
 Bytes that originate in JS are copied on the JS thread before the worker
 decodes them; a path is read on the worker. The detector plan is compiled lazily

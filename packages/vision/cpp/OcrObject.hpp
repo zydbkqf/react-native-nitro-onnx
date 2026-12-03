@@ -40,6 +40,8 @@ class OcrObject final : public HybridOcrSpec {
     // 0 means the model leaves width dynamic; each crop then gets a width from
     // its aspect ratio, following PaddleOCR's minimum of 320 pixels.
     std::int32_t width = 0;
+    // Dynamic width is capped so an extreme crop cannot request a huge tensor.
+    std::int32_t maxWidth = 4096;
     nitro_onnx::vision::TensorLayout layout = nitro_onnx::vision::TensorLayout::NCHW;
     nitro_onnx::vision::NormalizeOptions normalize;
   };
@@ -57,14 +59,23 @@ class OcrObject final : public HybridOcrSpec {
   std::shared_ptr<Promise<void>> load(std::vector<std::uint8_t> bytes, std::string path,
                                       const std::optional<OcrConfig>& config);
 
-  std::vector<TextLine> recognize(const std::shared_ptr<Loaded>& loaded,
-                                  const std::shared_ptr<nitro_onnx::vision::NativeImage>& image,
-                                  const std::vector<TextRegion>& boxes);
+  // Static: recognition must keep working after the JS handle is released, and
+  // it only needs `loaded`, `image` and `boxes` to do so.
+  static std::vector<TextLine> recognize(
+      const std::shared_ptr<Loaded>& loaded,
+      const std::shared_ptr<nitro_onnx::vision::NativeImage>& image,
+      const std::vector<TextRegion>& boxes);
 
-  std::mutex stateMutex_;
-  DetectorState state_ = DetectorState::IDLE;
-  std::shared_ptr<Loaded> loaded_;
-  std::uint64_t loadGeneration_ = 0;
+  // Shared with the load worker so a load outliving the JS handle never touches
+  // a destroyed `this`.
+  struct State {
+    std::mutex mutex;
+    DetectorState state = DetectorState::IDLE;
+    std::shared_ptr<Loaded> loaded;
+    std::uint64_t generation = 0;
+  };
+
+  std::shared_ptr<State> state_ = std::make_shared<State>();
 };
 
 }  // namespace margelo::nitro::onnx::vision

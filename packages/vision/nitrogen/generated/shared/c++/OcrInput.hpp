@@ -46,12 +46,13 @@ namespace margelo::nitro::onnx::vision {
   public:
     std::optional<double> height     SWIFT_PRIVATE;
     std::optional<double> width     SWIFT_PRIVATE;
+    std::optional<double> maxWidth     SWIFT_PRIVATE;
     std::optional<TensorLayout> layout     SWIFT_PRIVATE;
     std::optional<NormalizeConfig> normalize     SWIFT_PRIVATE;
 
   public:
     OcrInput() = default;
-    explicit OcrInput(std::optional<double> height, std::optional<double> width, std::optional<TensorLayout> layout, std::optional<NormalizeConfig> normalize): height(height), width(width), layout(layout), normalize(normalize) {}
+    explicit OcrInput(std::optional<double> height, std::optional<double> width, std::optional<double> maxWidth, std::optional<TensorLayout> layout, std::optional<NormalizeConfig> normalize): height(height), width(width), maxWidth(maxWidth), layout(layout), normalize(normalize) {}
 
   public:
     friend bool operator==(const OcrInput& lhs, const OcrInput& rhs) = default;
@@ -69,6 +70,7 @@ namespace margelo::nitro {
       return margelo::nitro::onnx::vision::OcrInput(
         JSIConverter<std::optional<double>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "height"))),
         JSIConverter<std::optional<double>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "width"))),
+        JSIConverter<std::optional<double>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "maxWidth"))),
         JSIConverter<std::optional<margelo::nitro::onnx::vision::TensorLayout>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "layout"))),
         JSIConverter<std::optional<margelo::nitro::onnx::vision::NormalizeConfig>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "normalize")))
       );
@@ -77,6 +79,7 @@ namespace margelo::nitro {
       jsi::Object obj(runtime);
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "height"), JSIConverter<std::optional<double>>::toJSI(runtime, arg.height));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "width"), JSIConverter<std::optional<double>>::toJSI(runtime, arg.width));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "maxWidth"), JSIConverter<std::optional<double>>::toJSI(runtime, arg.maxWidth));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "layout"), JSIConverter<std::optional<margelo::nitro::onnx::vision::TensorLayout>>::toJSI(runtime, arg.layout));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "normalize"), JSIConverter<std::optional<margelo::nitro::onnx::vision::NormalizeConfig>>::toJSI(runtime, arg.normalize));
       return obj;
@@ -91,6 +94,7 @@ namespace margelo::nitro {
       }
       if (!JSIConverter<std::optional<double>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "height")))) return false;
       if (!JSIConverter<std::optional<double>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "width")))) return false;
+      if (!JSIConverter<std::optional<double>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "maxWidth")))) return false;
       if (!JSIConverter<std::optional<margelo::nitro::onnx::vision::TensorLayout>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "layout")))) return false;
       if (!JSIConverter<std::optional<margelo::nitro::onnx::vision::NormalizeConfig>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "normalize")))) return false;
       return true;
