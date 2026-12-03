@@ -37,7 +37,7 @@ std::vector<std::uint8_t> pack(const nv::ImageView& view) {
 }  // namespace
 
 ImageObject::ImageObject(std::shared_ptr<const nv::ImageBuffer> buffer)
-    : buffer_(std::move(buffer)) {
+    : HybridObject(TAG), buffer_(std::move(buffer)) {
   if (buffer_ == nullptr) {
     throw std::invalid_argument("Image: buffer is null");
   }

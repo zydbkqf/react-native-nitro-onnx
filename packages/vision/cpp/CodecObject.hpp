@@ -10,6 +10,8 @@ namespace margelo::nitro::onnx::vision {
 // be used from any caller and concurrent decodes cannot interfere.
 class CodecObject final : public HybridImageCodecSpec {
  public:
+  CodecObject() : HybridObject(TAG) {}
+
   ImageContainer identify(const std::shared_ptr<ArrayBuffer>& bytes) override;
   std::shared_ptr<Promise<std::shared_ptr<HybridImageSpec>>> decode(
       const std::shared_ptr<ArrayBuffer>& bytes, const std::optional<DecodeOptions>& options) override;

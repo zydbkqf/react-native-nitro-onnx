@@ -13,7 +13,7 @@
 
 namespace margelo::nitro::onnx::vision {
 
-PipelineObject::PipelineObject() = default;
+PipelineObject::PipelineObject() : HybridObject(TAG) {}
 
 void PipelineObject::compile(const nv::ImageView& source) {
   plan_ = nv::PreprocessPlan::compile(source, options_);

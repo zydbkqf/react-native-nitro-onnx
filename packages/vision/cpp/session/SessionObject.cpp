@@ -42,7 +42,9 @@ TensorData toJsTensor(const Tensor& tensor, const std::string& name) {
 }  // namespace
 
 SessionObject::SessionObject(std::shared_ptr<core::Session> session)
-    : session_(std::move(session)) {}
+    // The generated spec uses virtual inheritance, so the intermediate base is
+    // ignored and the most-derived class has to name its tag itself.
+    : HybridObject(TAG), session_(std::move(session)) {}
 
 const std::shared_ptr<core::Session>& SessionObject::coreSession() const noexcept {
   return session_;
