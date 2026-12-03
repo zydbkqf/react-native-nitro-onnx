@@ -347,6 +347,68 @@ export interface Detector extends HybridObject<VisionPlatforms> {
   readonly labels: string[];
   detectFromFile(path: string, options?: DetectOptions): Promise<Detection[]>;
   detectFromBytes(bytes: ArrayBuffer, options?: DetectOptions): Promise<Detection[]>;
+  /** Runs on a decoded frame, so a detector and a recognizer share one decode. */
+  detectImage(image: Image, options?: DetectOptions): Promise<Detection[]>;
+}
+
+// ------------------------------------------------------------------------------
+// OCR
+// ------------------------------------------------------------------------------
+
+/** Axis-aligned source-pixel box. Recognition-only OCR consumes these. */
+export interface TextRegion {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+/** One recognized line, in the coordinate space of the image handed in. */
+export interface TextLine {
+  text: string;
+  /** Mean CTC confidence over the kept tokens; 0 for an empty line. */
+  score: number;
+  box: TextRegion;
+}
+
+/**
+ * PaddleOCR recognition input. The height is the model's fixed line height,
+ * normally 48; width is derived from each crop's aspect when the model leaves
+ * it dynamic. Normalisation defaults follow PaddleOCR: RGB, x/255, mean and
+ * std 0.5.
+ */
+export interface OcrInput {
+  height?: number;
+  /** Fixed width. Omit for a dynamic-width model, where each crop gets its own. */
+  width?: number;
+  layout?: TensorLayout;
+  normalize?: NormalizeConfig;
+}
+
+export interface OcrConfig {
+  /** Dictionary characters in model order, excluding CTC blank. */
+  charset: string[];
+  session?: SessionConfig;
+  input?: OcrInput;
+  inputName?: string;
+  outputName?: string;
+  /** CTC blank class index. Default 0, which is PaddleOCR's layout. */
+  blankIndex?: number;
+  /** Set when the graph does not bake softmax in; only affects confidence. */
+  softmax?: boolean;
+}
+
+/**
+ * Recognition-only OCR. Text detection belongs to the caller: pass boxes from
+ * a detector, or user-supplied regions. A model that detects internally needs a
+ * different output contract and is not this object.
+ */
+export interface Ocr extends HybridObject<VisionPlatforms> {
+  loadFromFile(path: string, config?: OcrConfig): Promise<void>;
+  loadFromBytes(bytes: ArrayBuffer, config?: OcrConfig): Promise<void>;
+  readonly state: DetectorState;
+  readonly charset: string[];
+  recognizeImage(image: Image, boxes: TextRegion[]): Promise<TextLine[]>;
 }
 
 // ------------------------------------------------------------------------------
@@ -357,6 +419,11 @@ export interface Detector extends HybridObject<VisionPlatforms> {
 export interface OnnxVision extends HybridObject<VisionPlatforms> {
   /** A detector that owns its session, plan and label table. */
   createDetector(): Detector;
+  /** Recognition-only OCR that owns its session, plan and charset. */
+  createOcr(): Ocr;
+  /** Decode once; the returned Image handle keeps the pixels native. */
+  decodeFromFile(path: string): Promise<Image>;
+  decodeFromBytes(bytes: ArrayBuffer): Promise<Image>;
   /** Native library version. */
   readonly version: string;
 }

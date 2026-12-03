@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <stdexcept>
 #include <vector>
 
 #include "VisionConversions.hpp"
@@ -41,6 +42,7 @@ ImageObject::ImageObject(std::shared_ptr<const nv::ImageBuffer> buffer)
   if (buffer_ == nullptr) {
     throw std::invalid_argument("Image: buffer is null");
   }
+  native_ = nitro_onnx::vision::nativeImage(buffer_);
 }
 
 double ImageObject::getWidth() {
@@ -70,10 +72,6 @@ nv::ImageView ImageObject::view() const noexcept {
 }
 
 std::shared_ptr<nv::NativeImage> ImageObject::nativeImage() const {
-  if (native_ == nullptr) {
-    // Qualified: the member function shares the name with the factory.
-    native_ = nitro_onnx::vision::nativeImage(buffer_);
-  }
   return native_;
 }
 

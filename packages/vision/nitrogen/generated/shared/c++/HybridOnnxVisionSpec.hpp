@@ -15,10 +15,18 @@
 
 // Forward declaration of `HybridDetectorSpec` to properly resolve imports.
 namespace margelo::nitro::onnx::vision { class HybridDetectorSpec; }
+// Forward declaration of `HybridOcrSpec` to properly resolve imports.
+namespace margelo::nitro::onnx::vision { class HybridOcrSpec; }
+// Forward declaration of `HybridImageSpec` to properly resolve imports.
+namespace margelo::nitro::onnx::vision { class HybridImageSpec; }
 
 #include <string>
 #include <memory>
 #include "HybridDetectorSpec.hpp"
+#include "HybridOcrSpec.hpp"
+#include "HybridImageSpec.hpp"
+#include <NitroModules/Promise.hpp>
+#include <NitroModules/ArrayBuffer.hpp>
 
 namespace margelo::nitro::onnx::vision {
 
@@ -52,6 +60,9 @@ namespace margelo::nitro::onnx::vision {
     public:
       // Methods
       virtual std::shared_ptr<HybridDetectorSpec> createDetector() = 0;
+      virtual std::shared_ptr<HybridOcrSpec> createOcr() = 0;
+      virtual std::shared_ptr<Promise<std::shared_ptr<HybridImageSpec>>> decodeFromFile(const std::string& path) = 0;
+      virtual std::shared_ptr<Promise<std::shared_ptr<HybridImageSpec>>> decodeFromBytes(const std::shared_ptr<ArrayBuffer>& bytes) = 0;
 
     protected:
       // Hybrid Setup

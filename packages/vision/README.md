@@ -101,17 +101,31 @@ for (const d of detections) {
 }
 ```
 
-`createDetector()` is the only factory; the detector owns the ORT session,
-preprocessing plan and label table, so JS never sees a raw session, tensor or
-`Image`. `loadFromFile` / `loadFromBytes` accept a `DetectorConfig`, and
-`detectFromFile` / `detectFromBytes` return boxes in the source image's
-coordinate space. If the model declares dynamic spatial dimensions and the
-config does not override `input`, the output extent defaults to 640×640.
+`createDetector()` and `createOcr()` are the factories; each object owns its
+ORT session, preprocessing plan and labels/charset. `decodeFromFile` /
+`decodeFromBytes` return an `Image` handle whose pixels stay native, so a
+detector and a recognizer can share one decode:
+
+```ts
+const image = await vision.decodeFromFile(imagePath);
+const detections = await detector.detectImage(image);
+
+const ocr = vision.createOcr();
+await ocr.loadFromFile(recModelPath, { charset: ["a", "b", "c", /* ... */] });
+const lines = await ocr.recognizeImage(image, [{ x0, y0, x1, y1 }]);
+```
+
+Detection returns boxes in the source coordinate space. `Ocr` is
+recognition-only: it consumes caller-supplied boxes and never guesses whether a
+model has a text-detection head. The PaddleOCR rec input defaults to RGB,
+48-pixel height, x/255 and mean/std 0.5; `charset` excludes the CTC blank and
+`blankIndex` defaults to 0. A dynamic-width model gets a width derived from each
+crop's aspect ratio, with PaddleOCR's 320-pixel minimum.
 
 Bytes that originate in JS are copied on the JS thread before the worker
-decodes them; a path is read on the worker. The preprocessing plan is compiled
-lazily from the first frame and recompiled when the source extent or format
-changes.
+decodes them; a path is read on the worker. The detector plan is compiled lazily
+from the first frame and recompiled when the source extent or format changes;
+OCR compiles one lightweight plan per box, without materialising a crop.
 
 ## iOS packaging
 

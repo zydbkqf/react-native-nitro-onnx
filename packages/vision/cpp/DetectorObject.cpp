@@ -16,7 +16,10 @@
 #include <utility>
 #include <vector>
 
+#include "ImageObject.hpp"
 #include "VisionConversions.hpp"
+#include "VisionDecode.hpp"
+#include "VisionIo.hpp"
 #include "session/CoreBackedSession.hpp"
 #include "session/SessionOptions.hpp"
 
@@ -24,9 +27,7 @@
 #include "nitro_onnx/core/tensor.hpp"
 #include "nitro_onnx/integration/native_detect.hpp"
 #include "nitro_onnx/session/native_session.hpp"
-#include "nitro_onnx/vision/decode.hpp"
 #include "nitro_onnx/vision/error.hpp"
-#include "nitro_onnx/vision/platform_decode.hpp"
 #include "nitro_onnx/vision/preprocess.hpp"
 #include "nitro_onnx/vision/tensor_buffer.hpp"
 
@@ -223,30 +224,6 @@ nv::PreprocessOptions toPreprocess(const DetectorInput& input, const TensorShape
   return options;
 }
 
-// One decoder per platform, not one per format: ImageIO and BitmapFactory both
-// read JPEG/PNG/WebP/HEIC, so every format shares the same pixel pipeline. The
-// vendored codecs remain the fallback for builds without a platform decoder
-// (the host tests, for instance).
-nv::ImageBuffer decodeImage(const std::vector<std::uint8_t>& bytes) {
-  nv::DecodeOptions options;
-  // The platform path always decodes to RGBA; asking for RGB888 there would
-  // allocate an RGBA buffer and then convert it, for no downstream benefit.
-  // Preprocessing accepts either layout.
-  options.targetFormat = nv::PixelFormat::RGBA8888;
-  options.orientation = nv::Orientation::Apply;
-  if (nv::platformDecodeAvailable()) {
-    try {
-      return nv::decodePlatform(bytes.data(), bytes.size(), options);
-    } catch (const nv::Error& error) {
-      if (error.code() != nv::Error::Code::UnsupportedOperation &&
-          error.code() != nv::Error::Code::UnsupportedFormat) {
-        throw;
-      }
-    }
-  }
-  return nv::decode(bytes.data(), bytes.size(), options);
-}
-
 }  // namespace
 
 DetectorObject::DetectorObject() : HybridObject(TAG) {}
@@ -396,6 +373,106 @@ std::shared_ptr<Promise<std::vector<Detection>>> DetectorObject::detectFromBytes
   return detect(std::move(staged), {}, options);
 }
 
+DetectorObject::DetectParams DetectorObject::resolveParams(
+    const Loaded& loaded, const std::optional<DetectOptions>& options) {
+  // Per-call options are merged over the defaults captured at load. Validation
+  // is still JS-thread work.
+  const DetectOptions effective = options.value_or(DetectOptions{});
+  DetectParams params;
+  params.scoreThreshold = static_cast<float>(
+      unitInterval(effective.scoreThreshold, loaded.scoreThreshold, "scoreThreshold"));
+  params.iouThreshold = static_cast<float>(
+      unitInterval(effective.iouThreshold, loaded.iouThreshold, "iouThreshold"));
+  params.maxDetections = detectionCap(effective.maxDetections, loaded.maxDetections);
+  params.outputName = effective.outputName.value_or(loaded.outputName);
+  params.endToEnd = effective.endToEnd.value_or(loaded.endToEnd);
+  return params;
+}
+
+std::vector<Detection> DetectorObject::runDetect(
+    const std::shared_ptr<Loaded>& loaded,
+    const std::shared_ptr<nv::NativeImage>& image, const DetectParams& params) {
+  std::shared_ptr<nv::NativePipeline> pipeline;
+  {
+    std::lock_guard<std::mutex> guard(loaded->compileMutex);
+    const nv::ImageView& view = image->view();
+    if (!loaded->plan.valid() || !loaded->sourceKnown ||
+        loaded->sourceWidth != view.width || loaded->sourceHeight != view.height ||
+        loaded->sourceFormat != view.format) {
+      loaded->plan = nv::PreprocessPlan::compile(view, loaded->preprocess);
+      loaded->pipeline = nv::nativePipeline(loaded->plan);
+      loaded->sourceKnown = true;
+      loaded->sourceWidth = view.width;
+      loaded->sourceHeight = view.height;
+      loaded->sourceFormat = view.format;
+    }
+    pipeline = loaded->pipeline;
+  }
+
+  const nv::ImageOutputSpec& output = pipeline->output();
+  nv::TensorBuffer scratch = nv::TensorBuffer::alloc(output.shape, output.dtype);
+
+  ni::NativeDetectOptions native;
+  native.run.inputName = loaded->inputName;
+  // DetectOptions no longer carries output selection: the session was created
+  // for the model's declared inputs and outputs, and the decoder only needs the
+  // tensor that holds the boxes.
+  native.run.outputNames = {};
+  native.outputName = params.outputName;
+  native.detection.scoreThreshold = params.scoreThreshold;
+  native.detection.iouThreshold = params.iouThreshold;
+  native.detection.maxDetections = params.maxDetections;
+  native.detection.endToEnd = params.endToEnd;
+
+  auto result = ni::runOnImageDetect(*pipeline, *image, scratch, *loaded->session, native);
+  if (const core::NativeError* error = std::get_if<core::NativeError>(&result)) {
+    throw reject(error->message);
+  }
+
+  const std::vector<models::Detection>& decodedBoxes =
+      std::get<std::vector<models::Detection>>(result);
+  std::vector<Detection> detections;
+  detections.reserve(decodedBoxes.size());
+  for (const models::Detection& box : decodedBoxes) {
+    const std::size_t index = static_cast<std::size_t>(box.classId);
+    const std::string label = index < loaded->labels.size() ? loaded->labels[index] : "";
+    detections.emplace_back(static_cast<double>(box.classId), label,
+                            static_cast<double>(box.score), static_cast<double>(box.box.x0),
+                            static_cast<double>(box.box.y0), static_cast<double>(box.box.x1),
+                            static_cast<double>(box.box.y1));
+  }
+  return detections;
+}
+
+std::shared_ptr<Promise<std::vector<Detection>>> DetectorObject::detectImage(
+    const std::shared_ptr<HybridImageSpec>& image, const std::optional<DetectOptions>& options) {
+  if (image == nullptr) {
+    return Promise<std::vector<Detection>>::rejected(
+        std::make_exception_ptr(std::invalid_argument("detectImage: image is null")));
+  }
+  // Borrow the concrete handle once: the cast is the only way to reach the
+  // pixels, and a foreign HybridObject must fail instead of crashing.
+  const auto concrete = std::dynamic_pointer_cast<ImageObject>(image);
+  if (concrete == nullptr) {
+    return Promise<std::vector<Detection>>::rejected(std::make_exception_ptr(
+        reject("detectImage: image was not created by this module")));
+  }
+
+  std::shared_ptr<Loaded> loaded;
+  {
+    std::lock_guard<std::mutex> guard(stateMutex_);
+    if (state_ != DetectorState::READY || loaded_ == nullptr) {
+      return Promise<std::vector<Detection>>::rejected(std::make_exception_ptr(
+          reject("detector is not ready; call loadFromFile/loadFromBytes first")));
+    }
+    loaded = loaded_;
+  }
+  const DetectParams params = resolveParams(*loaded, options);
+  const std::shared_ptr<nv::NativeImage> native = concrete->nativeImage();
+  return Promise<std::vector<Detection>>::async(
+      [loaded, native, params, this]() { return runDetect(loaded, native, params); });
+}
+
 std::shared_ptr<Promise<std::vector<Detection>>> DetectorObject::detect(
     std::vector<std::uint8_t> bytes, std::string path,
     const std::optional<DetectOptions>& options) {
@@ -408,78 +485,13 @@ std::shared_ptr<Promise<std::vector<Detection>>> DetectorObject::detect(
     }
     loaded = loaded_;
   }
-
-  // Per-call options are merged over the defaults captured at load. Validation
-  // is still JS-thread work.
-  const DetectOptions effective = options.value_or(DetectOptions{});
-  const float scoreThreshold =
-      static_cast<float>(unitInterval(effective.scoreThreshold, loaded->scoreThreshold,
-                                      "scoreThreshold"));
-  const float iouThreshold =
-      static_cast<float>(unitInterval(effective.iouThreshold, loaded->iouThreshold,
-                                      "iouThreshold"));
-  const std::int32_t maxDetections = detectionCap(effective.maxDetections, loaded->maxDetections);
-  const std::string outputName = effective.outputName.value_or(loaded->outputName);
-  const bool endToEnd = effective.endToEnd.value_or(loaded->endToEnd);
+  const DetectParams params = resolveParams(*loaded, options);
 
   return Promise<std::vector<Detection>>::async(
-      [loaded, bytes = std::move(bytes), path = std::move(path), scoreThreshold, iouThreshold,
-       maxDetections, outputName, endToEnd]() {
-        const std::vector<std::uint8_t> frame = bytes.empty() ? readFile(path) : bytes;
-        nv::ImageBuffer decoded = decodeImage(frame);
-        auto image = nv::nativeImage(std::make_shared<const nv::ImageBuffer>(std::move(decoded)));
-
-        std::shared_ptr<nv::NativePipeline> pipeline;
-        {
-          std::lock_guard<std::mutex> guard(loaded->compileMutex);
-          const nv::ImageView& view = image->view();
-          if (!loaded->plan.valid() || !loaded->sourceKnown ||
-              loaded->sourceWidth != view.width || loaded->sourceHeight != view.height ||
-              loaded->sourceFormat != view.format) {
-            loaded->plan = nv::PreprocessPlan::compile(view, loaded->preprocess);
-            loaded->pipeline = nv::nativePipeline(loaded->plan);
-            loaded->sourceKnown = true;
-            loaded->sourceWidth = view.width;
-            loaded->sourceHeight = view.height;
-            loaded->sourceFormat = view.format;
-          }
-          pipeline = loaded->pipeline;
-        }
-
-        const nv::ImageOutputSpec& output = pipeline->output();
-        nv::TensorBuffer scratch = nv::TensorBuffer::alloc(output.shape, output.dtype);
-
-        ni::NativeDetectOptions native;
-        native.run.inputName = loaded->inputName;
-        // DetectOptions no longer carries output selection: the session was
-        // created for the model's declared inputs and outputs, and the decoder
-        // only needs the tensor that holds the boxes.
-        native.run.outputNames = {};
-        native.outputName = outputName;
-        native.detection.scoreThreshold = scoreThreshold;
-        native.detection.iouThreshold = iouThreshold;
-        native.detection.maxDetections = maxDetections;
-        native.detection.endToEnd = endToEnd;
-
-        auto result = ni::runOnImageDetect(*pipeline, *image, scratch, *loaded->session, native);
-        if (const core::NativeError* error = std::get_if<core::NativeError>(&result)) {
-          throw reject(error->message);
-        }
-
-        const std::vector<models::Detection>& decodedBoxes =
-            std::get<std::vector<models::Detection>>(result);
-        std::vector<Detection> detections;
-        detections.reserve(decodedBoxes.size());
-        for (const models::Detection& box : decodedBoxes) {
-          const std::size_t index = static_cast<std::size_t>(box.classId);
-          const std::string label = index < loaded->labels.size() ? loaded->labels[index] : "";
-          detections.emplace_back(static_cast<double>(box.classId), label,
-                                  static_cast<double>(box.score), static_cast<double>(box.box.x0),
-                                  static_cast<double>(box.box.y0),
-                                  static_cast<double>(box.box.x1),
-                                  static_cast<double>(box.box.y1));
-        }
-        return detections;
+      [loaded, bytes = std::move(bytes), path = std::move(path), params, this]() {
+        const std::vector<std::uint8_t> frame = bytes.empty() ? readFileBytes(path) : bytes;
+        auto handle = imageFromBytes(frame);
+        return runDetect(loaded, handle->nativeImage(), params);
       });
 }
 

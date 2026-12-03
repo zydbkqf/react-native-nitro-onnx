@@ -21,6 +21,8 @@ namespace margelo::nitro::onnx::vision { struct DetectorConfig; }
 namespace margelo::nitro::onnx::vision { struct Detection; }
 // Forward declaration of `DetectOptions` to properly resolve imports.
 namespace margelo::nitro::onnx::vision { struct DetectOptions; }
+// Forward declaration of `HybridImageSpec` to properly resolve imports.
+namespace margelo::nitro::onnx::vision { class HybridImageSpec; }
 
 #include "DetectorState.hpp"
 #include <string>
@@ -31,6 +33,8 @@ namespace margelo::nitro::onnx::vision { struct DetectOptions; }
 #include <NitroModules/ArrayBuffer.hpp>
 #include "Detection.hpp"
 #include "DetectOptions.hpp"
+#include <memory>
+#include "HybridImageSpec.hpp"
 
 namespace margelo::nitro::onnx::vision {
 
@@ -68,6 +72,7 @@ namespace margelo::nitro::onnx::vision {
       virtual std::shared_ptr<Promise<void>> loadFromBytes(const std::shared_ptr<ArrayBuffer>& bytes, const std::optional<DetectorConfig>& config) = 0;
       virtual std::shared_ptr<Promise<std::vector<Detection>>> detectFromFile(const std::string& path, const std::optional<DetectOptions>& options) = 0;
       virtual std::shared_ptr<Promise<std::vector<Detection>>> detectFromBytes(const std::shared_ptr<ArrayBuffer>& bytes, const std::optional<DetectOptions>& options) = 0;
+      virtual std::shared_ptr<Promise<std::vector<Detection>>> detectImage(const std::shared_ptr<HybridImageSpec>& image, const std::optional<DetectOptions>& options) = 0;
 
     protected:
       // Hybrid Setup

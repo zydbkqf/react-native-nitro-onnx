@@ -296,6 +296,8 @@ add_library(NitroOnnxVision STATIC
   cpp/PipelineObject.cpp
   cpp/CodecObject.cpp
   cpp/DetectorObject.cpp
+  cpp/OcrObject.cpp
+  cpp/VisionDecode.cpp
   cpp/NitroOnnxVision.cpp
   cpp/NativeBridge.cpp
 )
@@ -304,6 +306,7 @@ target_include_directories(NitroOnnxVision
   PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/../core-common/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../core/include"
 )
 target_link_libraries(NitroOnnxVision PUBLIC nitro_onnx_vision)
 target_compile_features(NitroOnnxVision PUBLIC cxx_std_20)
@@ -323,6 +326,7 @@ if(NITRO_ONNX_VISION_HAS_BINDINGS)
     nitrogen/generated/shared/c++/HybridImagePipelineSpec.cpp
     nitrogen/generated/shared/c++/HybridImageCodecSpec.cpp
     nitrogen/generated/shared/c++/HybridDetectorSpec.cpp
+    nitrogen/generated/shared/c++/HybridOcrSpec.cpp
     nitrogen/generated/shared/c++/HybridOnnxVisionSpec.cpp
   )
   # Headers are included as <NitroModules/...>, which is how pods and Gradle

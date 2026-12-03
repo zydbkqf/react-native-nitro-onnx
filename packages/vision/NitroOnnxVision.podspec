@@ -45,6 +45,8 @@ Pod::Spec.new do |s|
     "cpp/Decoder.cpp",
     "cpp/NativeBridge.cpp",
     "cpp/DetectorObject.cpp",
+    "cpp/OcrObject.cpp",
+    "cpp/VisionDecode.cpp",
     # Platform decoder: ImageIO handles everything the pod does not vendor,
     # including HEIC and, on iOS 14+, WebP.
     "cpp/platform/PlatformDecode.ios.mm",
@@ -68,6 +70,7 @@ Pod::Spec.new do |s|
     "cpp/models/ModelPreprocess.cpp",
     "cpp/models/Classification.cpp",
     "cpp/models/Detection.cpp",
+    "cpp/models/Recognition.cpp",
     "include/nitro_onnx/vision/*.hpp",
     "include/nitro_onnx/session/*.hpp",
     "include/nitro_onnx/integration/*.hpp",

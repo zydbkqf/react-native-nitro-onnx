@@ -32,6 +32,9 @@ class DetectorObject final : public HybridDetectorSpec {
   std::shared_ptr<Promise<std::vector<Detection>>> detectFromBytes(
       const std::shared_ptr<ArrayBuffer>& bytes,
       const std::optional<DetectOptions>& options) override;
+  std::shared_ptr<Promise<std::vector<Detection>>> detectImage(
+      const std::shared_ptr<HybridImageSpec>& image,
+      const std::optional<DetectOptions>& options) override;
 
  private:
   // Everything a frame needs, snapshotted at load time. A reload replaces this
@@ -60,6 +63,19 @@ class DetectorObject final : public HybridDetectorSpec {
 
   std::shared_ptr<Promise<void>> load(std::vector<std::uint8_t> bytes, std::string path,
                                       const std::optional<DetectorConfig>& config);
+
+  struct DetectParams {
+    float scoreThreshold = 0.25f;
+    float iouThreshold = 0.45f;
+    std::int32_t maxDetections = 300;
+    std::string outputName;
+    bool endToEnd = false;
+  };
+
+  DetectParams resolveParams(const Loaded& loaded, const std::optional<DetectOptions>& options);
+  std::vector<Detection> runDetect(const std::shared_ptr<Loaded>& loaded,
+                                   const std::shared_ptr<nitro_onnx::vision::NativeImage>& image,
+                                   const DetectParams& params);
 
   std::shared_ptr<Promise<std::vector<Detection>>> detect(
       std::vector<std::uint8_t> bytes, std::string path,

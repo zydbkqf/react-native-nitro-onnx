@@ -12,6 +12,8 @@ import type { OnnxVision } from "./specs/OnnxVision.nitro.js";
 export type {
   VisionPlatforms,
   PixelFormat,
+  ImageSpec,
+  Image,
   TensorLayout,
   ResizeMode,
   Interpolation,
@@ -32,6 +34,11 @@ export type {
   Detection,
   DetectOptions,
   Detector,
+  TextRegion,
+  TextLine,
+  OcrInput,
+  OcrConfig,
+  Ocr,
   OnnxVision,
 } from "./specs/OnnxVision.nitro.js";
 

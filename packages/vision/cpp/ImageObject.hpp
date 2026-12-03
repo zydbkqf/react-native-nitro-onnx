@@ -35,8 +35,9 @@ class ImageObject final : public HybridImageSpec {
 
  private:
   std::shared_ptr<const nitro_onnx::vision::ImageBuffer> buffer_;
-  // Lazily built on first use; mutable so the accessor can stay const.
-  mutable std::shared_ptr<nitro_onnx::vision::NativeImage> native_;
+  // Built with the buffer, not lazily: two JS tasks may borrow the same handle
+  // concurrently, and a lazily assigned member would be a data race.
+  std::shared_ptr<nitro_onnx::vision::NativeImage> native_;
 };
 
 }  // namespace margelo::nitro::onnx::vision

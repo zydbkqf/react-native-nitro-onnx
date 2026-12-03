@@ -16,6 +16,9 @@ namespace margelo::nitro::onnx::vision {
     registerHybrids(this, [](Prototype& prototype) {
       prototype.registerHybridGetter("version", &HybridOnnxVisionSpec::getVersion);
       prototype.registerHybridMethod("createDetector", &HybridOnnxVisionSpec::createDetector);
+      prototype.registerHybridMethod("createOcr", &HybridOnnxVisionSpec::createOcr);
+      prototype.registerHybridMethod("decodeFromFile", &HybridOnnxVisionSpec::decodeFromFile);
+      prototype.registerHybridMethod("decodeFromBytes", &HybridOnnxVisionSpec::decodeFromBytes);
     });
   }
 

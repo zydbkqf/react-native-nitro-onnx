@@ -14,6 +14,11 @@ class NitroOnnxVision final : public HybridOnnxVisionSpec {
 
   std::string getVersion() override;
   std::shared_ptr<HybridDetectorSpec> createDetector() override;
+  std::shared_ptr<HybridOcrSpec> createOcr() override;
+  std::shared_ptr<Promise<std::shared_ptr<HybridImageSpec>>> decodeFromFile(
+      const std::string& path) override;
+  std::shared_ptr<Promise<std::shared_ptr<HybridImageSpec>>> decodeFromBytes(
+      const std::shared_ptr<ArrayBuffer>& bytes) override;
 };
 
 }  // namespace margelo::nitro::onnx::vision

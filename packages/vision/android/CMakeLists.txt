@@ -41,6 +41,8 @@ add_library(
   ${NITRO_ONNX_VISION_ROOT}/cpp/PipelineObject.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/CodecObject.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/DetectorObject.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/OcrObject.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/VisionDecode.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/platform/PlatformDecode.android.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/NitroOnnxVision.cpp
   # Model task layer
@@ -48,6 +50,7 @@ add_library(
   ${NITRO_ONNX_VISION_ROOT}/cpp/models/ModelPreprocess.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/models/Classification.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/models/Detection.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/models/Recognition.cpp
   # Session
   ${NITRO_ONNX_VISION_ROOT}/cpp/session/CoreBackedSession.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/session/SessionObject.cpp

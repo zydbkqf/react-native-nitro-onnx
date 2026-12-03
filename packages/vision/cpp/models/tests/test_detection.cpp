@@ -238,15 +238,15 @@ int main() {
     // A 6.5px top pad band: model y 1..5 is entirely outside the source frame.
     const nitro_onnx::vision::ImageGeometry geometry =
         nitro_onnx::vision::ImageGeometry::fromAffine(100, 113, 100, 100, 1.0f, 1.0f, 0.0f, 6.5f);
-    std::vector<float> data(6 * 2, 0.0f);
+    std::vector<float> data(6 * 8, 0.0f);
     // Best anchor sits in the padding and clips to nothing.
-    putChannelFirst(data, 6, 2, 0, 50.0f, 3.0f, 40.0f, 4.0f, {0.95f});
+    putChannelFirst(data, 6, 8, 0, 50.0f, 3.0f, 40.0f, 4.0f, {0.95f});
     // Runner-up is a real box and must take the only slot.
-    putChannelFirst(data, 6, 2, 1, 50.0f, 60.0f, 40.0f, 40.0f, {0.80f});
+    putChannelFirst(data, 6, 8, 1, 50.0f, 60.0f, 40.0f, 40.0f, {0.80f});
 
     DetectionOptions options;
     options.maxDetections = 1;
-    const auto detections = detectYolo(viewOf(data, {1, 6, 2}), geometry, options);
+    const auto detections = detectYolo(viewOf(data, {1, 6, 8}), geometry, options);
     check(detections.size() == 1, "a raw degenerate best box does not consume the only slot");
     check(near(detections[0].score, 0.80f), "the first real raw box fills the slot");
   }
@@ -256,13 +256,15 @@ int main() {
     // 6.5px top pad: a box ending at model y 6.5 collapses to zero height.
     const nitro_onnx::vision::ImageGeometry geometry =
         nitro_onnx::vision::ImageGeometry::fromAffine(100, 113, 100, 100, 1.0f, 1.0f, 0.0f, 6.5f);
-    std::vector<float> data(6 * 2, 0.0f);
+    // The decoder's channel heuristic needs anchors to outnumber channels; the
+    // extra zero anchors score below the threshold and change nothing.
+    std::vector<float> data(6 * 8, 0.0f);
     // Fully in the padding, but overlaps the real box below at model IoU 0.81.
-    putChannelFirst(data, 6, 2, 0, 50.0f, 3.25f, 10.0f, 6.5f, {0.95f});
+    putChannelFirst(data, 6, 8, 0, 50.0f, 3.25f, 10.0f, 6.5f, {0.95f});
     // Real box: model y 0..8 clips to source y 0..1.5.
-    putChannelFirst(data, 6, 2, 1, 50.0f, 4.0f, 10.0f, 8.0f, {0.80f});
+    putChannelFirst(data, 6, 8, 1, 50.0f, 4.0f, 10.0f, 8.0f, {0.80f});
 
-    const auto detections = detectYolo(viewOf(data, {1, 6, 2}), geometry);
+    const auto detections = detectYolo(viewOf(data, {1, 6, 8}), geometry);
     check(detections.size() == 1, "a padding-only box does not suppress the real box");
     check(near(detections[0].score, 0.80f), "the real box is the survivor");
   }
@@ -274,11 +276,11 @@ int main() {
     // receives, so both survive the default 0.45 threshold.
     const nitro_onnx::vision::ImageGeometry geometry =
         nitro_onnx::vision::ImageGeometry::fromAffine(100, 113, 100, 100, 1.0f, 1.0f, 0.0f, 6.5f);
-    std::vector<float> data(6 * 2, 0.0f);
-    putChannelFirst(data, 6, 2, 0, 50.0f, 5.0f, 10.0f, 10.0f, {0.95f});
-    putChannelFirst(data, 6, 2, 1, 50.0f, 10.0f, 10.0f, 20.0f, {0.80f});
+    std::vector<float> data(6 * 8, 0.0f);
+    putChannelFirst(data, 6, 8, 0, 50.0f, 5.0f, 10.0f, 10.0f, {0.95f});
+    putChannelFirst(data, 6, 8, 1, 50.0f, 10.0f, 10.0f, 20.0f, {0.80f});
 
-    const auto detections = detectYolo(viewOf(data, {1, 6, 2}), geometry);
+    const auto detections = detectYolo(viewOf(data, {1, 6, 8}), geometry);
     check(detections.size() == 2, "NMS uses clipped source IoU, not model-space IoU");
     check(near(detections[0].score, 0.95f) && near(detections[1].score, 0.80f),
           "both clipped boxes remain, best first");
