@@ -18,8 +18,8 @@
 #include "VisionConversions.hpp"
 #include "VisionDecode.hpp"
 #include "VisionIo.hpp"
-#include "session/CoreBackedSession.hpp"
-#include "session/SessionOptions.hpp"
+#include "nitro_onnx/session/native_session.hpp"
+#include "SessionOptions.hpp"
 
 #include "nitro_onnx/core/session.hpp"
 #include "nitro_onnx/integration/native_detect.hpp"
@@ -258,7 +258,7 @@ std::shared_ptr<Promise<void>> SegmenterObject::load(std::vector<std::uint8_t> b
             session = std::make_shared<core::Session>(model.data(), model.size(), sessionOptions);
           }
           auto loaded = std::make_shared<Loaded>();
-          loaded->session = std::make_shared<ns::CoreBackedSession>(std::move(session));
+          loaded->session = ns::coreBackedSession(std::move(session));
           loaded->labels = labels;
           loaded->params = params;
 

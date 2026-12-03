@@ -3,8 +3,8 @@ require "json"
 package = JSON.parse(File.read(File.join(__dir__, "package.json")))
 
 Pod::Spec.new do |s|
-  # Named after nitro.json's iosModuleName. One pod hosts three Nitro modules
-  # (vision, session, integration) and the ORT-free model layer, because
+  # Named after nitro.json's iosModuleName. The pod hosts the vision Nitro module,
+  # its native integration driver and the ORT-free model layer, because
   # installing one package is meant to be enough: an app that only preprocesses
   # images pays for the same pod, but the C++ targets inside still separate the
   # ORT-free layer from the inference one.
@@ -25,7 +25,6 @@ Pod::Spec.new do |s|
   s.source_files = [
     "cpp/*.{h,hpp}",
     "cpp/internal/*.{h,hpp}",
-    "cpp/session/*.{h,hpp}",
     "cpp/integration/*.{h,hpp}",
     "cpp/models/*.{h,hpp}",
     "cpp/Error.cpp",
@@ -58,16 +57,11 @@ Pod::Spec.new do |s|
     "cpp/CodecObject.cpp",
     "cpp/NitroOnnxVision.cpp",
     # Session: core::Session behind a Nitro object.
-    "cpp/session/CoreBackedSession.cpp",
-    "cpp/session/SessionObject.cpp",
-    "cpp/session/NativeSession.cpp",
-    "cpp/session/NitroOnnxSession.cpp",
     # Integration: the one place that sees pixels and a session at once.
     "cpp/integration/ImageInput.cpp",
     "cpp/integration/RunOnImage.cpp",
     "cpp/integration/NativeRunOnImage.cpp",
     "cpp/integration/NativeDetect.cpp",
-    "cpp/integration/NitroOnnxIntegration.cpp",
     # Model task layer: ORT-free, compiles on its own.
     "cpp/models/Error.cpp",
     "cpp/models/ModelPreprocess.cpp",
@@ -80,7 +74,6 @@ Pod::Spec.new do |s|
     "cpp/models/MoveNet.cpp",
     "cpp/models/Segmentation.cpp",
     "include/nitro_onnx/vision/*.hpp",
-    "include/nitro_onnx/session/*.hpp",
     "include/nitro_onnx/integration/*.hpp",
     "include/nitro_onnx/models/*.hpp"
   ]
@@ -93,7 +86,6 @@ Pod::Spec.new do |s|
   ]
   s.public_header_files = [
     "include/nitro_onnx/vision/*.hpp",
-    "include/nitro_onnx/session/*.hpp",
     "include/nitro_onnx/integration/*.hpp",
     "include/nitro_onnx/models/*.hpp"
   ]
@@ -118,8 +110,7 @@ Pod::Spec.new do |s|
     "CLANG_CXX_LANGUAGE_STANDARD" => "c++20",
     "CLANG_CXX_LIBRARY" => "libc++",
     "GCC_PREPROCESSOR_DEFINITIONS" =>
-      "$(inherited) NITRO_ONNX_SESSION_BUILD=1 NITRO_ONNX_INTEGRATION_BUILD=1" \
-      " NITRO_ONNX_MODELS_BUILD=1",
+      "$(inherited) NITRO_ONNX_INTEGRATION_BUILD=1 NITRO_ONNX_MODELS_BUILD=1",
     # xcconfig strips plain quotes from macros, so version strings have to travel
     # as an escaped C literal; in GCC_PREPROCESSOR_DEFINITIONS the compiler would
     # see 0.3.16 and reject it as a floating constant suffix.
@@ -127,7 +118,6 @@ Pod::Spec.new do |s|
     # ours, and the generated specs have to resolve before a sibling pod's copy.
     "OTHER_CFLAGS" =>
       "$(inherited) -DNITRO_ONNX_VISION_VERSION=\\\"#{package['version']}\\\"" \
-      " -DNITRO_ONNX_SESSION_VERSION=\\\"#{package['version']}\\\"" \
       " -DNITRO_ONNX_INTEGRATION_VERSION=\\\"#{package['version']}\\\"" \
       " -I\\\"${PODS_TARGET_SRCROOT}/include\\\"" \
       " -I\\\"${PODS_TARGET_SRCROOT}/cpp\\\"" \

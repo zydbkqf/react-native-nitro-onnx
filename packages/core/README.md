@@ -5,6 +5,12 @@ runtime environment, session lifecycle, tensor creation, model metadata and exec
 provider selection. It has no JavaScript entry point and no Nitro objects: text and
 integration code link it from their own C++ code.
 
+The native session face lives here too: `nitro_onnx/session/native_session.hpp` exposes
+a synchronous `NativeSession` and `coreBackedSession(core::Session)`. It is a C++
+interface only — there is no Nitro spec — so `vision` and `integration` orchestrate
+inference without an ArrayBuffer round trip, and `OnnxVision.createDetector()`,
+`createOcr()` and `createSegmenter()` own the wrapped session internally.
+
 The part that never touches ONNX Runtime — dtype definitions, `Error`, parallel
 helpers, `TensorView` / `NativeResult` and the native API version — is built as the
 `nitro_onnx_core_common` target in `common/`. Packages that never run a model add

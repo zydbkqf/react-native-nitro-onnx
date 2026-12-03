@@ -20,15 +20,15 @@
 #include "ImageObject.hpp"
 #include "VisionConversions.hpp"
 #include "VisionIo.hpp"
-#include "session/CoreBackedSession.hpp"
-#include "session/SessionOptions.hpp"
+#include "nitro_onnx/session/native_session.hpp"
+#include "SessionOptions.hpp"
 
 #include "nitro_onnx/core/native_result.hpp"
+#include "nitro_onnx/core/session.hpp"
 #include "nitro_onnx/core/tensor.hpp"
 #include "nitro_onnx/core/tensor_view.hpp"
 #include "nitro_onnx/models/classification.hpp"
 #include "nitro_onnx/models/ocr.hpp"
-#include "nitro_onnx/session/native_session.hpp"
 #include "nitro_onnx/vision/error.hpp"
 #include "nitro_onnx/vision/tensor_buffer.hpp"
 #include "nitro_onnx/vision/warp.hpp"
@@ -350,7 +350,7 @@ std::shared_ptr<Promise<void>> OcrObject::load(std::vector<std::uint8_t> bytes, 
       }
 
       auto loaded = std::make_shared<Loaded>();
-      loaded->session = std::make_shared<ns::CoreBackedSession>(std::move(session));
+      loaded->session = ns::coreBackedSession(std::move(session));
       loaded->charset = declared.charset;
       loaded->inputName = inputName;
       loaded->outputName = outputName;
@@ -497,7 +497,7 @@ std::shared_ptr<Promise<void>> OcrObject::loadClassifier(
       }
 
       auto loaded = std::make_shared<ClassifierLoaded>();
-      loaded->session = std::make_shared<ns::CoreBackedSession>(std::move(session));
+      loaded->session = ns::coreBackedSession(std::move(session));
       loaded->labels = labels;
       loaded->inputName = inputName;
       loaded->outputName = outputName;

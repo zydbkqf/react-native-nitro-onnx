@@ -271,7 +271,6 @@ option(NITRO_ONNX_VISION_BUILD_INFERENCE_TESTS "Build the session/integration ch
 # packages; map the package-level switch onto them so one configure turns on
 # everything, and register their tests in this directory's test run.
 set(NITRO_ONNX_MODELS_BUILD_TESTS ${NITRO_ONNX_VISION_BUILD_MODEL_TESTS})
-set(NITRO_ONNX_SESSION_BUILD_TESTS ${NITRO_ONNX_VISION_BUILD_INFERENCE_TESTS})
 set(NITRO_ONNX_INTEGRATION_BUILD_TESTS ${NITRO_ONNX_VISION_BUILD_INFERENCE_TESTS})
 if(NITRO_ONNX_VISION_BUILD_MODEL_TESTS OR NITRO_ONNX_VISION_BUILD_INFERENCE_TESTS)
   enable_testing()
@@ -280,7 +279,6 @@ endif()
 add_subdirectory(cpp/models)
 
 if(NITRO_ONNX_VISION_WITH_INFERENCE)
-  add_subdirectory(cpp/session)
   add_subdirectory(cpp/integration)
 endif()
 

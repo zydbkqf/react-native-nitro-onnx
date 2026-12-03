@@ -22,13 +22,12 @@
 #include "VisionConversions.hpp"
 #include "VisionDecode.hpp"
 #include "VisionIo.hpp"
-#include "session/CoreBackedSession.hpp"
-#include "session/SessionOptions.hpp"
+#include "nitro_onnx/session/native_session.hpp"
+#include "SessionOptions.hpp"
 
 #include "nitro_onnx/core/session.hpp"
 #include "nitro_onnx/core/tensor.hpp"
 #include "nitro_onnx/integration/native_detect.hpp"
-#include "nitro_onnx/session/native_session.hpp"
 #include "nitro_onnx/vision/error.hpp"
 #include "nitro_onnx/vision/preprocess.hpp"
 #include "nitro_onnx/vision/tensor_buffer.hpp"
@@ -379,7 +378,7 @@ std::shared_ptr<Promise<void>> DetectorObject::load(std::vector<std::uint8_t> by
 
       auto loaded = std::make_shared<Loaded>();
       loaded->type = type;
-      loaded->session = std::make_shared<ns::CoreBackedSession>(std::move(session));
+      loaded->session = ns::coreBackedSession(std::move(session));
       loaded->outputName = outputName;
       loaded->auxOutputName = effective.auxOutputName.value_or(std::string{});
       if (type == DetectorType::BLAZEFACE) {

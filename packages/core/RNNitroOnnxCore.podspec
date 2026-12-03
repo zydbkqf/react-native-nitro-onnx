@@ -20,11 +20,16 @@ Pod::Spec.new do |s|
   # a separate CMake target inside this package, not as another pod.
   s.source_files = [
     "include/nitro_onnx/core/*.hpp",
+    "include/nitro_onnx/session/*.hpp",
     "cpp/*.{hpp,cpp}",
     "cpp/common/*.cpp",
+    "cpp/session/*.{hpp,cpp}",
     "cpp/internal/*.hpp"
   ]
-  s.public_header_files = "include/nitro_onnx/core/*.hpp"
+  s.public_header_files = [
+    "include/nitro_onnx/core/*.hpp",
+    "include/nitro_onnx/session/*.hpp"
+  ]
   s.header_mappings_dir = "include"
 
   s.requires_arc = true

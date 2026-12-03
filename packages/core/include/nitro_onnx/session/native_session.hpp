@@ -9,19 +9,18 @@
 #include "nitro_onnx/core/tensor.hpp"
 #include "nitro_onnx/core/tensor_view.hpp"
 
-namespace margelo::nitro::onnx::vision {
-class HybridSessionSpec;
-}
+namespace nitro_onnx::core {
+class Session;
+}  // namespace nitro_onnx::core
 
 namespace nitro_onnx::session {
 
 // The native face of a session, for packages that orchestrate inference without
 // crossing JavaScript.
 //
-// Why this exists at all: `HybridSessionSpec` only offers `run(...) ->
-// Promise<vector<TensorData>>`, so a caller inside C++ cannot get a synchronous
-// answer, and every frame pays an ArrayBuffer round trip. This interface is
-// synchronous, borrows its inputs, and hands back tensors ONNX Runtime owns.
+// This interface is synchronous, borrows its inputs, and hands back tensors
+// ONNX Runtime owns; it exists so packages can orchestrate inference without
+// crossing JavaScript or paying an ArrayBuffer round trip per frame.
 //
 // It is intentionally opaque: the concrete class lives in this package's .cpp,
 // so `core::Session` never becomes part of another package's ABI. Callers hold a
@@ -47,10 +46,8 @@ class NativeSession {
       const std::vector<std::string>& outputNames) const = 0;
 };
 
-// Bridge from the JavaScript object to the native one. Returns null when the
-// object is not a session this package created; the cast happens here, where
-// the concrete type's type information is the canonical one.
-std::shared_ptr<NativeSession> nativeSession(
-    const std::shared_ptr<margelo::nitro::onnx::vision::HybridSessionSpec>& session);
+// Wraps a live core::Session so callers depend on this interface, not on the
+// concrete implementation or on core::Session's layout.
+std::shared_ptr<NativeSession> coreBackedSession(std::shared_ptr<core::Session> session);
 
 }  // namespace nitro_onnx::session

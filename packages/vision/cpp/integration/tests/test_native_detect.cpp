@@ -16,7 +16,7 @@
 #include <variant>
 #include <vector>
 
-#include "CoreBackedSession.hpp"
+#include "nitro_onnx/session/native_session.hpp"
 #include "nitro_onnx/core/session.hpp"
 #include "nitro_onnx/integration/native_detect.hpp"
 #include "nitro_onnx/integration/native_run_on_image.hpp"

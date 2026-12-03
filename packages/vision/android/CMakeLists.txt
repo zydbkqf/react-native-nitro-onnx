@@ -59,17 +59,13 @@ add_library(
   ${NITRO_ONNX_VISION_ROOT}/cpp/models/BlazeFace.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/models/MoveNet.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/models/Segmentation.cpp
-  # Session
-  ${NITRO_ONNX_VISION_ROOT}/cpp/session/CoreBackedSession.cpp
-  ${NITRO_ONNX_VISION_ROOT}/cpp/session/SessionObject.cpp
-  ${NITRO_ONNX_VISION_ROOT}/cpp/session/NativeSession.cpp
-  ${NITRO_ONNX_VISION_ROOT}/cpp/session/NitroOnnxSession.cpp
+  # Native session facade (owned by core, no JS face)
+  ${NITRO_ONNX_CORE_ROOT}/cpp/session/CoreBackedSession.cpp
   # Integration
   ${NITRO_ONNX_VISION_ROOT}/cpp/integration/ImageInput.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/integration/RunOnImage.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/integration/NativeRunOnImage.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/integration/NativeDetect.cpp
-  ${NITRO_ONNX_VISION_ROOT}/cpp/integration/NitroOnnxIntegration.cpp
   # ORT-free core half
   ${NITRO_ONNX_CORE_COMMON_ROOT}/cpp/common/DtypeNames.cpp
   ${NITRO_ONNX_CORE_COMMON_ROOT}/cpp/common/Error.cpp
@@ -91,7 +87,6 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/../nitrogen/generated/android/NitroOnnxVisio
 include_directories(
   ${NITRO_ONNX_VISION_ROOT}/include
   ${NITRO_ONNX_VISION_ROOT}/cpp
-  ${NITRO_ONNX_VISION_ROOT}/cpp/session
   ${NITRO_ONNX_VISION_ROOT}/cpp/integration
   ${NITRO_ONNX_VISION_ROOT}/cpp/models
   ${NITRO_ONNX_VISION_ROOT}

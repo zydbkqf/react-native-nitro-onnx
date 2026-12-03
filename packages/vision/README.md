@@ -308,6 +308,20 @@ and `cpp/internal/scalar_reference.cpp` is the correctness oracle, which must be
 linked only into the reference tests. A `cpp/internal/*.cpp` glob silently pulled
 both into a shipping build.
 
+## Models and licenses
+
+This package ships **no models or weights** — no `.onnx` files, quantized fragments or test
+checkpoints. `Detector`, `Ocr` and `Segmenter` only decode images, preprocess pixels, run a
+caller-supplied model through ONNX Runtime and map tensors to results, so nothing here is a model
+distribution or a derivative work of one.
+
+You obtain the model yourself and remain responsible for its licence: research-only and
+non-commercial weights are not made commercial by being loaded here, and the same terms apply to
+models downloaded by tests or CI. Model names and links in this README are compatibility
+references, not endorsements. Face-related models additionally carry biometric and privacy
+obligations that are separate from copyright. ONNX Runtime keeps its Apache-2.0 notice in the root
+`NOTICE`.
+
 ## Build
 
 ```

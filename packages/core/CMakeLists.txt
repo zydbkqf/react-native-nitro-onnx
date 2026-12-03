@@ -23,6 +23,8 @@ add_library(nitro_onnx_core STATIC
   cpp/Metadata.cpp
   cpp/Session.cpp
   cpp/Tensor.cpp
+  # Native session facade for packages that orchestrate inference without JS.
+  cpp/session/CoreBackedSession.cpp
 )
 
 target_link_libraries(nitro_onnx_core PUBLIC nitro_onnx_core_common)

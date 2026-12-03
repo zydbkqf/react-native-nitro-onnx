@@ -33,9 +33,6 @@ target_sources(
   # Autolinking Setup
   ../nitrogen/generated/android/NitroOnnxVisionOnLoad.cpp
   # Shared Nitrogen C++ sources
-  ../nitrogen/generated/shared/c++/HybridOnnxIntegrationSpec.cpp
-  ../nitrogen/generated/shared/c++/HybridSessionSpec.cpp
-  ../nitrogen/generated/shared/c++/HybridOnnxSessionSpec.cpp
   ../nitrogen/generated/shared/c++/HybridImageSpec.cpp
   ../nitrogen/generated/shared/c++/HybridImagePipelineSpec.cpp
   ../nitrogen/generated/shared/c++/HybridImageCodecSpec.cpp
