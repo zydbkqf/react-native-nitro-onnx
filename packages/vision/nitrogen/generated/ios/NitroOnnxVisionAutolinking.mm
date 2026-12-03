@@ -24,7 +24,7 @@
   using namespace margelo::nitro::onnx::vision;
 
   HybridObjectRegistry::registerHybridObjectConstructor(
-    "NitroOnnxVision",
+    "OnnxVision",
     []() -> std::shared_ptr<HybridObject> {
       static_assert(std::is_default_constructible_v<NitroOnnxVision>,
                     "The HybridObject \"NitroOnnxVision\" is not default-constructible! "
@@ -33,7 +33,7 @@
     }
   );
   HybridObjectRegistry::registerHybridObjectConstructor(
-    "NitroOnnxSession",
+    "OnnxSession",
     []() -> std::shared_ptr<HybridObject> {
       static_assert(std::is_default_constructible_v<NitroOnnxSession>,
                     "The HybridObject \"NitroOnnxSession\" is not default-constructible! "
@@ -42,7 +42,7 @@
     }
   );
   HybridObjectRegistry::registerHybridObjectConstructor(
-    "NitroOnnxIntegration",
+    "OnnxIntegration",
     []() -> std::shared_ptr<HybridObject> {
       static_assert(std::is_default_constructible_v<NitroOnnxIntegration>,
                     "The HybridObject \"NitroOnnxIntegration\" is not default-constructible! "

@@ -62,15 +62,15 @@ export type { OnnxIntegration, RunOutput, RunOnImageResult } from "./specs/OnnxI
 
 /** The shared image module: codec and pipelines hang off it. */
 export function getOnnxVision(): OnnxVision {
-  return NitroModules.createHybridObject<OnnxVision>("NitroOnnxVision");
+  return NitroModules.createHybridObject<OnnxVision>("OnnxVision");
 }
 
 /** Sessions are created here and owned by the caller; there is no session table. */
 export function getOnnxSession(): OnnxSession {
-  return NitroModules.createHybridObject<OnnxSession>("NitroOnnxSession");
+  return NitroModules.createHybridObject<OnnxSession>("OnnxSession");
 }
 
 /** The native chain that keeps the intermediate tensor out of JavaScript. */
 export function getOnnxIntegration(): OnnxIntegration {
-  return NitroModules.createHybridObject<OnnxIntegration>("NitroOnnxIntegration");
+  return NitroModules.createHybridObject<OnnxIntegration>("OnnxIntegration");
 }

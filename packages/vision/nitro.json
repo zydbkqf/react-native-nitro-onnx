@@ -14,19 +14,19 @@
     "androidCxxLibName": "NitroOnnxVision"
   },
   "autolinking": {
-    "NitroOnnxVision": {
+    "OnnxVision": {
       "all": {
         "language": "c++",
         "implementationClassName": "NitroOnnxVision"
       }
     },
-    "NitroOnnxSession": {
+    "OnnxSession": {
       "all": {
         "language": "c++",
         "implementationClassName": "NitroOnnxSession"
       }
     },
-    "NitroOnnxIntegration": {
+    "OnnxIntegration": {
       "all": {
         "language": "c++",
         "implementationClassName": "NitroOnnxIntegration"

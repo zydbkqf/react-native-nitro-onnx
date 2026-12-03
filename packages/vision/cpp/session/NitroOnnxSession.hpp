@@ -18,7 +18,7 @@ namespace margelo::nitro::onnx::vision {
 
 class NitroOnnxSession final : public HybridOnnxSessionSpec {
  public:
-  NitroOnnxSession() = default;
+  NitroOnnxSession() : HybridObject(TAG) {}
   ~NitroOnnxSession() override = default;
 
   std::string getVersion() override;

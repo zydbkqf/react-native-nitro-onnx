@@ -14,7 +14,7 @@ namespace margelo::nitro::onnx::vision {
 // and pipeline are borrowed from the caller, not remembered.
 class NitroOnnxIntegration final : public HybridOnnxIntegrationSpec {
  public:
-  NitroOnnxIntegration() = default;
+  NitroOnnxIntegration() : HybridObject(TAG) {}
 
   std::shared_ptr<Promise<RunOnImageResult>> run(
       const std::shared_ptr<margelo::nitro::onnx::vision::HybridSessionSpec>& session,

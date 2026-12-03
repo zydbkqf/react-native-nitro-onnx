@@ -10,7 +10,7 @@ namespace margelo::nitro::onnx::vision {
 // objects it returns, so the module itself can be a singleton.
 class NitroOnnxVision final : public HybridOnnxVisionSpec {
  public:
-  NitroOnnxVision() = default;
+  NitroOnnxVision() : HybridObject(TAG) {}
 
   std::string getVersion() override;
   std::shared_ptr<HybridImageCodecSpec> createImageCodec() override;
