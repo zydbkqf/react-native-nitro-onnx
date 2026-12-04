@@ -3,7 +3,8 @@
   "onnxruntime": "1.28.2",
   "executionProviders": [
     "cpu",
-    "coreml"
+    "coreml",
+    "xnnpack"
   ],
   "platforms": {
     "ios": [
@@ -13,9 +14,9 @@
   },
   "minIosVersion": "15.0",
   "build": {
-    "source": "build/sherpa-onnx/build-ios/ios-onnxruntime/1.28.2/onnxruntime.xcframework",
+    "source": "build-core-ort/ios-xnnpack-15/framework_out/onnxruntime.xcframework",
     "cxxStandard": "c++17",
-    "date": "2026-11-27"
+    "date": "2026-12-04"
   },
   "simulatorX86_64": {
     "fileName": "onnxruntime-simulator-x86_64-0.3.15.zip",

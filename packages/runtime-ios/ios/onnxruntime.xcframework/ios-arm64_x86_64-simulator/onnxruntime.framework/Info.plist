@@ -17,5 +17,5 @@
 	<key>CFBundlePackageType</key>
 	<string>FMWK</string>
     <key>MinimumOSVersion</key>
-    <string>13.0</string></dict>
+    <string>15.0</string></dict>
 </plist>

@@ -243,23 +243,29 @@ What has been established:
   yet installed/verified on this phone.
 - `qairt` 2.42.0 full Android libraries and Maven `qnn-runtime` 2.42.0 both
   reach QNN but fail with `QNN_DEVICE_ERROR_INVALID_CONFIG`.
-- XNNPACK is absent from the Mac ONNX Runtime build and from the Maven QNN AAR.
-  The project's `runtime-android-qnn` 1.28.2 declares `xnnpack`, but it was not
-  measured on device.
+- XNNPACK is absent from the Maven QNN AAR and from the stock Mac build. A
+  custom 1.28.2 Android build now links `libonnxruntime_providers_xnnpack.a`
+  into the QNN shared library, and the iOS xcframework was rebuilt with
+  `--use_xnnpack`; both expose `XNNPACK` at runtime registration. A C-API
+  smoke test on the iPhone 18 Pro simulator created an `XNNPACK` session for
+  `yolov8n.onnx` and completed one run (`RESULT OK`). Android device
+  measurement is still pending because ADB has no connected phone.
 - A normal ASR app runs SenseVoice through QNN 2.40 on the same device, so this
   is not an OEM, app-UID or QNN-library restriction.
 
 Follow-up now that the 1.28.2 source mirror is available:
 
-1. Install `build-core-ort/qnn-test/epbench-qnn-1.28.2-v79.apk`, then rerun
+1. Install `build-core-ort/qnn-test/epbench-qnn-xnnpack-1.28.2-v79.apk`, then rerun
    the matrix with real QNN execution checks; the APK already carries
-   `htp_arch=79` and `soc_model=69` variants.
-2. Build or obtain an Android ORT with XNNPACK, then measure the same model set.
-3. Record NNAPI separately with the standard Android AAR.
+   `htp_arch=79`, `soc_model=69`, and `xnnpack` variants.
+2. Measure the XNNPACK rows on device and compare them with CPU.
+3. Run the iOS XNNPACK provider path once the consumer app is rebuilt against
+   the refreshed xcframework.
+4. Record NNAPI separately with the standard Android AAR.
 
-Until that happens, QNN and XNNPACK are **deferred / not evaluated**, not
-"failed" and not "supported". No accelerator claim should be inferred from the
-current CPU-fallback rows.
+QNN remains **deferred / not evaluated** until the patched APK runs on the
+phone. XNNPACK is **built and smoke-tested on iOS**, but its Android rows are
+still unmeasured; no performance claim should be inferred yet.
 
 ### Conclusions (current evidence only)
 
@@ -267,7 +273,7 @@ current CPU-fallback rows.
 | --- | --- | --- |
 | CPU | Supported | works on both platforms; baseline |
 | CoreML | Experimental | strong on YOLO det/seg and face; slower on BlazeFace/OCR; large memory and accuracy drift on some graphs |
-| XNNPACK | Deferred | 1.28.2 source mirror recovered, but no Android ORT build with XNNPACK was produced; absent from the Mac build and Maven QNN AAR; project `runtime-android-qnn` declares it but it is unmeasured |
+| XNNPACK | Built, unmeasured | Custom Android QNN build and refreshed iOS xcframework both expose XNNPACK; no on-device numbers yet |
 | QNN HTP | Deferred | patched 1.28.2 + V79 APK built but not installed/verified; qnn rows are CPU fallback |
 | NNAPI | Deferred | absent from the Maven QNN AAR; product `runtime-android` arm64 includes it but it was not measured |
 

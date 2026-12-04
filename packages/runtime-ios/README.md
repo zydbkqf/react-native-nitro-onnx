@@ -1,9 +1,9 @@
 # @react-native-nitro-onnx/runtime-ios
 
-ONNX Runtime 1.28.2 static xcframework (CPU + CoreML) used by `react-native-nitro-onnx`.
+ONNX Runtime 1.28.2 static xcframework (CPU + CoreML + XNNPACK) used by `react-native-nitro-onnx`.
 
 - Target: iOS 15.0+, arm64 device and arm64/x86_64 simulator (npm ships the arm64 simulator slice; see below for Intel Macs)
-- Providers: `cpu`, `coreml`
+- Providers: `cpu`, `coreml`, `xnnpack`
 - No JavaScript code, no autolinking entry. Ships both a podspec and a `Package.swift`.
 
 CocoaPods:
@@ -25,7 +25,7 @@ A local `path:` binary target only works for path dependencies. Publishing this 
 registry-hosted SPM package means moving the binary target to a `.zip` URL with a
 `checksum:`, which is a separate release job.
 
-The binary is identical to `build/sherpa-onnx/build-ios/ios-onnxruntime/1.28.2/onnxruntime.xcframework`;
+The binary is built from ORT 1.28.2 with `--use_coreml --use_xnnpack` into `build-core-ort/ios-xnnpack-15/framework_out/onnxruntime.xcframework`;
 see `manifest.json` for the exact build inputs.
 
 ## Intel and x86_64 simulator slices
