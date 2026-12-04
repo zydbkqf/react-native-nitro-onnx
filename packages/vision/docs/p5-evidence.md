@@ -230,9 +230,10 @@ upstream access to `microsoft/onnxruntime` was unavailable: the prebuilt Maven
 AARs were reachable, but the source and a custom Android build chain were not.
 A 1.28.2 source tree has since been recovered from the GitCode mirror
 (`gitcode.com/gh_mirrors/on/onnxruntime`, tag `v1.28.2`), so a rebuild is now
-technically possible, but no patched Android artifact has been produced or
-verified yet. The product runtime remains pinned to the unmodified 1.28.2
-prebuilts.
+technically possible. A patched 1.28.2 Android QNN APK has now been built with
+V79 parser support and QAIRT 2.40, but the phone was disconnected before it
+could be installed, so the result is still unverified. The product runtime
+remains pinned to the unmodified 1.28.2 prebuilts.
 
 What has been established:
 
@@ -250,8 +251,9 @@ What has been established:
 
 Follow-up now that the 1.28.2 source mirror is available:
 
-1. Add V79 to `ParseHtpArchitecture`, rebuild the Android QNN AAR, and rerun
-   the matrix with real QNN execution checks.
+1. Install `build-core-ort/qnn-test/epbench-qnn-1.28.2-v79.apk`, then rerun
+   the matrix with real QNN execution checks; the APK already carries
+   `htp_arch=79` and `soc_model=69` variants.
 2. Build or obtain an Android ORT with XNNPACK, then measure the same model set.
 3. Record NNAPI separately with the standard Android AAR.
 
@@ -266,7 +268,7 @@ current CPU-fallback rows.
 | CPU | Supported | works on both platforms; baseline |
 | CoreML | Experimental | strong on YOLO det/seg and face; slower on BlazeFace/OCR; large memory and accuracy drift on some graphs |
 | XNNPACK | Deferred | 1.28.2 source mirror recovered, but no Android ORT build with XNNPACK was produced; absent from the Mac build and Maven QNN AAR; project `runtime-android-qnn` declares it but it is unmeasured |
-| QNN HTP | Deferred | Maven 1.28.0/1.29.0 reject HTP V79 before device creation; product 1.28.2 unverified; 1.28.2 source mirror recovered but not rebuilt; qnn rows are CPU fallback |
+| QNN HTP | Deferred | patched 1.28.2 + V79 APK built but not installed/verified; qnn rows are CPU fallback |
 | NNAPI | Deferred | absent from the Maven QNN AAR; product `runtime-android` arm64 includes it but it was not measured |
 
 Android accelerator evidence is therefore still missing. The QNN APK and

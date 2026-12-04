@@ -17,8 +17,10 @@ borrowed Snapdragon phone. Models and QNN libraries are inside the APK; no
 - Installed footprint ~400 MB because `libQnnHtpPrepare.so` and every HTP
   skeleton (V68/V69/V73/V75/V79/V81/V85) are bundled to cover unknown phones.
 
-Rebuild from source at `/tmp/EpBench` with `./gradlew assembleDebug` if the
-model list changes. Dependencies: `onnxruntime-android-qnn:1.29.0` and
+Rebuild from source at `build-core-ort/qnn-test/EpBench1282` with
+`./gradlew assembleDebug` if the model list changes. The product test app uses
+the local `libs/qnn-1282.aar`, whose `libonnxruntime.so` is the patched 1.28.2
+build from `build-core-ort/onnxruntime/build/qnn/Release/`. Dependencies: `onnxruntime-android-qnn:1.29.0` and
 `qnn-runtime:2.42.0` from Maven Central.
 
 > This APK is an exploratory benchmark build. The repository runtime packages
@@ -35,10 +37,12 @@ Use QAIRT **2.40.0.251030** for every product-path QNN run:
 - `~/Projects/qairt` is that SDK, and `~/Projects/qairt2.42` is only an earlier
   exploratory attempt. Do not package 2.42 libraries into product APKs.
 
-The product-path APK is `/tmp/EpBench1282/app/build/outputs/apk/debug/app-debug.apk`:
-it pairs the 1.28.2 `libonnxruntime.so` with QAIRT 2.40.0.251030. The
-`~/Downloads/epbench-arm64.apk` artifact above is the older 1.29.0 +
-`qnn-runtime:2.42.0` experiment and is kept only for comparison.
+The product-path APK is `build-core-ort/qnn-test/epbench-qnn-1.28.2-v79.apk`
+(SHA-256 `738c6012afda7e0a9fa4bcb68c6570e57e75afa90090a1611da6435bc3eaaf1c`):
+it pairs the patched 1.28.2 `libonnxruntime.so` with QAIRT 2.40.0.251030.
+The `~/Downloads/epbench-arm64.apk` artifact above is the older 1.29.0 +
+`qnn-runtime:2.42.0` experiment and is kept only for comparison. Test source,
+build notes and pass criteria are in `build-core-ort/qnn-test/README.md`.
 
 ## Phone requirements
 
@@ -52,7 +56,7 @@ it pairs the 1.28.2 `libonnxruntime.so` with QAIRT 2.40.0.251030. The
 ## Run
 
 ```sh
-adb install -r /tmp/EpBench1282/app/build/outputs/apk/debug/app-debug.apk
+adb install -r build-core-ort/qnn-test/epbench-qnn-1.28.2-v79.apk
 adb shell am force-stop com.epbench
 adb logcat -c
 adb shell am start -n com.epbench/.MainActivity

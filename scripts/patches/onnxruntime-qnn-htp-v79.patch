@@ -1,0 +1,13 @@
+diff --git a/onnxruntime/core/providers/qnn/qnn_execution_provider.cc b/onnxruntime/core/providers/qnn/qnn_execution_provider.cc
+index 27f0183..3da7efd 100644
+--- a/onnxruntime/core/providers/qnn/qnn_execution_provider.cc
++++ b/onnxruntime/core/providers/qnn/qnn_execution_provider.cc
+@@ -176,6 +176,8 @@ static void ParseHtpArchitecture(const std::string& htp_arch_string, QnnHtpDevic
+     qnn_htp_arch = QNN_HTP_DEVICE_ARCH_V73;
+   } else if (htp_arch_string == "75") {
+     qnn_htp_arch = QNN_HTP_DEVICE_ARCH_V75;
++  } else if (htp_arch_string == "79") {
++    qnn_htp_arch = QNN_HTP_DEVICE_ARCH_V79;
+   } else if (htp_arch_string == "81") {
+     qnn_htp_arch = QNN_HTP_DEVICE_ARCH_V81;
+   } else {

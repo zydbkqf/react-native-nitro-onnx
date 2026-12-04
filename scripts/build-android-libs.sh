@@ -57,9 +57,10 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD="$ROOT/build"
 SHERPA_SRC="$BUILD/sherpa-onnx"
-ORT_SRC="$BUILD/onnxruntime"
+ORT_SRC="${ORT_SRC:-$ROOT/build-core-ort/onnxruntime}"
 SHERPA_TAG="${SHERPA_TAG:-v2.0.3}"
 ORT_TAG="${ORT_TAG:-v1.28.2}"
+ORT_GIT_URL="${ORT_GIT_URL:-https://gitcode.com/gh_mirrors/on/onnxruntime.git}"
 PLAIN_API=21
 # NNAPI needs __ANDROID_API__ >= 27 for libneuralnetworks and for sherpa's own
 # NNAPI branch; the API-27 toolchain also raises the loader floor to API 24.
@@ -70,10 +71,10 @@ ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}"
 ANDROID_NDK="${ANDROID_NDK:-$ANDROID_SDK_ROOT/ndk/28.2.13676358}"
 QNN_ROOT="${QNN_ROOT:-}"
 GH_PROXY="${GH_PROXY:-}"
-# microsoft/onnxruntime no longer exists on GitHub (release assets included), so
-# 1.28.2 cannot be rebuilt from source any more. The packages hold the binaries
-# that were built before that happened; sherpa only needs the .so plus headers,
-# so reuse them by default. Set REUSE_ORT=0 only when a source tree is available.
+# microsoft/onnxruntime is not reachable on GitHub, so the source is taken from
+# the GitCode mirror. The packages hold the binaries built before that happened;
+# sherpa only needs the .so plus headers, so reuse them by default. Set
+# REUSE_ORT=0 when a patched source rebuild is required.
 REUSE_ORT="${REUSE_ORT:-1}"
 PREBUILT_ORT_LIBS="$ROOT/packages/runtime-android/android/src/main/jniLibs"
 PREBUILT_ORT_QNN_LIBS="$ROOT/packages/runtime-android-qnn/android/src/main/jniLibs/arm64-v8a"
@@ -142,8 +143,7 @@ clone_sources() {
   fi
   if [ "$REUSE_ORT" != "1" ] && [ ! -d "$ORT_SRC/.git" ]; then
     log "cloning onnxruntime $ORT_TAG"
-    git clone --recursive --depth 1 --branch "$ORT_TAG" \
-      https://github.com/microsoft/onnxruntime "$ORT_SRC"
+    git clone --depth 1 --branch "$ORT_TAG" "$ORT_GIT_URL" "$ORT_SRC"
   fi
 }
 
@@ -158,6 +158,22 @@ patch_ort_qnn_bf16() {
   perl -0pi -e 's|(#include "core/providers/qnn/builder/qnn_utils.h"\n)|$1\n#define QNN_DATATYPE_BFLOAT_16 QNN_DATATYPE_UNDEFINED\n|' "$wrapper"
   perl -0pi -e 's|\n\s*\{QNN_DATATYPE_BFLOAT_16, 2\},||' "$utils"
   perl -0pi -e 's|\n\s*case QNN_DATATYPE_BFLOAT_16:\s*\n\s*out << "QNN_DATATYPE_BFLOAT_16";\s*\n\s*break||' "$utils"
+}
+
+apply_ort_patches() {
+  local patchfile
+  for patchfile in "$ROOT"/scripts/patches/onnxruntime-*.patch; do
+    [ -f "$patchfile" ] || continue
+    if patch -p1 --forward --dry-run --silent -d "$ORT_SRC" < "$patchfile" >/dev/null 2>&1; then
+      log "applying $(basename "$patchfile")"
+      patch -p1 --forward --silent -d "$ORT_SRC" < "$patchfile"
+    elif patch -p1 --reverse --dry-run --silent -d "$ORT_SRC" < "$patchfile" >/dev/null 2>&1; then
+      echo "    $(basename "$patchfile") already applied"
+    else
+      echo "error: $(basename "$patchfile") does not apply to $ORT_SRC" >&2
+      exit 1
+    fi
+  done
 }
 
 # sherpa-onnx expects a flat onnxruntime include directory, including the
@@ -372,6 +388,7 @@ main() {
     reuse_ort_setup
   else
     patch_ort_qnn_bf16
+    apply_ort_patches
     stage_ort_headers
     collect_ort_dep_defines
   fi
