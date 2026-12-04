@@ -27,7 +27,6 @@ extern "C" OrtStatus* OrtSessionOptionsAppendExecutionProvider_CoreML(
 #include "internal/env_internal.hpp"
 
 #if defined(__ANDROID__)
-#include "nnapi_provider_factory.h"
 #include <dirent.h>
 #include <dlfcn.h>
 #endif
@@ -634,7 +633,11 @@ void appendProvider(const std::string& canonical, const EpPreference& preference
 #endif
 #if defined(__ANDROID__)
   if (canonical == kNnapi) {
-    throwStatus(OrtSessionOptionsAppendExecutionProvider_Nnapi(options, 0),
+    // NNAPI has no exported legacy factory symbol in every ABI prebuilt, so append it
+    // through the name-based C API, mirroring XNNPACK. A missing/unsupported backend
+    // returns a status that the fallback loop downgrades to CPU.
+    throwStatus(api().SessionOptionsAppendExecutionProvider(options, "Nnapi", keys, values,
+                                                            optionCount),
                 Error::Code::ProviderInitializationFailed, "append NNAPI", preference.name);
     return;
   }
