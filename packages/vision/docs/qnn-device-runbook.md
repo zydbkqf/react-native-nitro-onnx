@@ -25,6 +25,21 @@ model list changes. Dependencies: `onnxruntime-android-qnn:1.29.0` and
 > remain pinned to ONNX Runtime 1.28.2 (sherpa-onnx v2.0.3); do not treat the
 > 1.29.0 AAR result as a product runtime result.
 
+## QNN SDK baseline
+
+Use QAIRT **2.40.0.251030** for every product-path QNN run:
+
+- sherpa's published QNN context binaries are generated with 2.40.0.251030;
+- `packages/runtime-android-qnn` 1.28.2 is compiled against QNN API 2.30,
+  which is the interface exposed by QAIRT 2.40.0;
+- `~/Projects/qairt` is that SDK, and `~/Projects/qairt2.42` is only an earlier
+  exploratory attempt. Do not package 2.42 libraries into product APKs.
+
+The product-path APK is `/tmp/EpBench1282/app/build/outputs/apk/debug/app-debug.apk`:
+it pairs the 1.28.2 `libonnxruntime.so` with QAIRT 2.40.0.251030. The
+`~/Downloads/epbench-arm64.apk` artifact above is the older 1.29.0 +
+`qnn-runtime:2.42.0` experiment and is kept only for comparison.
+
 ## Phone requirements
 
 - Snapdragon SoC with Hexagon NPU. QNN HTP will fail on non-Qualcomm devices;
@@ -37,7 +52,7 @@ model list changes. Dependencies: `onnxruntime-android-qnn:1.29.0` and
 ## Run
 
 ```sh
-adb install -r ~/Downloads/epbench-arm64.apk
+adb install -r /tmp/EpBench1282/app/build/outputs/apk/debug/app-debug.apk
 adb shell am force-stop com.epbench
 adb logcat -c
 adb shell am start -n com.epbench/.MainActivity

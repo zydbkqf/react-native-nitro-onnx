@@ -203,10 +203,12 @@ the ORT QNN EP library combination:
 - Maven `qnn-runtime:2.42.0`: interface is accepted, but `QnnDevice_create`
   fails with `QNN_DEVICE_ERROR_INVALID_CONFIG`.
 
-A full `qairt2.42` Android library set was then packaged into the APK, and it
-still fails at exactly the same `QnnDevice_create` step with
-`QNN_DEVICE_ERROR_INVALID_CONFIG`. So the library set was not the missing piece
-either.
+A full `qairt2.42` Android library set was also packaged and failed at the same
+`QnnDevice_create` step. That run is not a baseline: sherpa's published QNN
+context binaries were generated with QAIRT **2.40.0.251030**, and the product
+`runtime-android-qnn` prebuilts are compiled against QNN API 2.30, which is
+exactly what QAIRT 2.40 exposes. Future QNN work therefore stays on 2.40.0 and
+does not use 2.42 as the reference SDK.
 
 The common factor is the ORT QNN EP device configuration. In the Maven AARs,
 both 1.28.0 and 1.29.0 `ParseHtpArchitecture` accept 68/75/81 but reject 79,
@@ -223,13 +225,14 @@ QNN path.
 
 ### Deferred: XNNPACK and QNN (2026-12-04)
 
-QNN and XNNPACK evaluation is deferred. The blocker is upstream access to
-`microsoft/onnxruntime`: the prebuilt Maven AARs are reachable, but the source
-and a custom Android build chain are not. Without source, the only alternatives
-are binary-patching `libonnxruntime.so` or converting every model to a
-device-specific QNN context binary; neither is a maintainable answer for a V79
-enum gap. The product runtime is pinned to 1.28.2; no source rebuild is possible
-until upstream access returns.
+QNN and XNNPACK evaluation is deferred. At the time this section was written,
+upstream access to `microsoft/onnxruntime` was unavailable: the prebuilt Maven
+AARs were reachable, but the source and a custom Android build chain were not.
+A 1.28.2 source tree has since been recovered from the GitCode mirror
+(`gitcode.com/gh_mirrors/on/onnxruntime`, tag `v1.28.2`), so a rebuild is now
+technically possible, but no patched Android artifact has been produced or
+verified yet. The product runtime remains pinned to the unmodified 1.28.2
+prebuilts.
 
 What has been established:
 
@@ -245,7 +248,7 @@ What has been established:
 - A normal ASR app runs SenseVoice through QNN 2.40 on the same device, so this
   is not an OEM, app-UID or QNN-library restriction.
 
-Follow-up when upstream access is restored:
+Follow-up now that the 1.28.2 source mirror is available:
 
 1. Add V79 to `ParseHtpArchitecture`, rebuild the Android QNN AAR, and rerun
    the matrix with real QNN execution checks.
@@ -262,8 +265,8 @@ current CPU-fallback rows.
 | --- | --- | --- |
 | CPU | Supported | works on both platforms; baseline |
 | CoreML | Experimental | strong on YOLO det/seg and face; slower on BlazeFace/OCR; large memory and accuracy drift on some graphs |
-| XNNPACK | Deferred | upstream ORT source/build inaccessible; absent from the Mac build and Maven QNN AAR; project `runtime-android-qnn` declares it but it is unmeasured |
-| QNN HTP | Deferred | Maven 1.28.0/1.29.0 reject HTP V79 before device creation; product 1.28.2 unverified; upstream source/build inaccessible; qnn rows are CPU fallback |
+| XNNPACK | Deferred | 1.28.2 source mirror recovered, but no Android ORT build with XNNPACK was produced; absent from the Mac build and Maven QNN AAR; project `runtime-android-qnn` declares it but it is unmeasured |
+| QNN HTP | Deferred | Maven 1.28.0/1.29.0 reject HTP V79 before device creation; product 1.28.2 unverified; 1.28.2 source mirror recovered but not rebuilt; qnn rows are CPU fallback |
 | NNAPI | Deferred | absent from the Maven QNN AAR; product `runtime-android` arm64 includes it but it was not measured |
 
 Android accelerator evidence is therefore still missing. The QNN APK and
