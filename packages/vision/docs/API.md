@@ -229,6 +229,12 @@ try {
 `error.message` says why. A rejection that does not carry a coded prefix remains a
 plain `Error`.
 
+This normalization applies to **asynchronous rejections** only (load and inference
+calls that return a `Promise`). Synchronous native calls — geometry factories
+such as `createQuad` / `createQuadFromBox`, and sync property accessors — throw
+on the JS thread and are **not** converted to `VisionError`; treat those as a
+plain `Error` with the native message.
+
 ## Sync / async boundary
 
 - Load and inference entries return `Promise`; the native inference runs off the

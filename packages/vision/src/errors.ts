@@ -45,9 +45,9 @@ function isErrorCode(value: string): value is ErrorCode {
 /**
  * Normalizes a rejection into a `VisionError` when the native wire prefix is
  * present. Anything else is returned untouched, so a plain `Error` from outside
- * the module keeps its identity.
+ * the module keeps its identity. Internal to the JS entry surface.
  */
-export function wrapError(error: unknown): unknown {
+function wrapError(error: unknown): unknown {
   if (error instanceof VisionError) {
     return error;
   }

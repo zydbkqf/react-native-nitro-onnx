@@ -7,11 +7,18 @@
 // ------------------------------------------------------------------------------
 import { NitroModules } from "react-native-nitro-modules";
 import { asVisionRejection } from "./errors.js";
-export { VisionError, wrapError } from "./errors.js";
-// Rejections leave the native bridge as a plain Error carrying the wire prefix;
-// this helper parses it back into a `VisionError`. Hybrid objects are wrapped
-// in place by shadowing their methods on the object itself: a Proxy would hide
-// the JSI NativeState and fail when the hybrid is passed back to native.
+export { VisionError } from "./errors.js";
+// In-place method wrapper for a Nitro hybrid. Two narrow jobs only:
+//  1. Map a rejected Promise from a method through `asVisionRejection` so coded
+//     native failures surface as `VisionError`.
+//  2. Wrap a hybrid returned synchronously by a method the same way.
+// It deliberately does NOT:
+//  - unwrap a Promise and wrap the hybrid it resolves to (async results such as
+//    `Image` are returned raw);
+//  - catch a synchronous native exception thrown by `method.apply`; those remain
+//    a plain `Error`.
+// Methods are shadowed on the object itself rather than through a Proxy: a Proxy
+// hides the JSI NativeState and fails when the hybrid is passed back to native.
 function wrapHybrid(object) {
     const prototype = Object.getPrototypeOf(object);
     const descriptors = Object.assign({}, prototype ? Object.getOwnPropertyDescriptors(prototype) : {}, Object.getOwnPropertyDescriptors(object));

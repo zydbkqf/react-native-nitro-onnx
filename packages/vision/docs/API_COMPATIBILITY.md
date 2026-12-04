@@ -61,7 +61,9 @@ The following are stable and covered by the policy above:
   readonly properties.
 - `Quad`, `Image` and all plain result/config types re-exported from
   `src/index.ts`.
-- The `ErrorCode` union and `VisionError` class, including the six codes.
+- The `ErrorCode` union and `VisionError` class, including the six codes. The
+  wire-prefix parser that builds a `VisionError` from a native `Error` is
+  internal; only the resulting `VisionError` and `ErrorCode` are public.
 - The documented state machine (`idle / loading / ready / failed`) and the
   load / reload / unload lifecycle.
 - The sync/async boundary: load and inference are `Promise`; state and geometry
@@ -81,6 +83,8 @@ a major release, as long as the stable surface keeps working:
 - The `x0..y3` flat `Quad` accessors: retained for compatibility now; removal is a
   future major. Prefer `p0..p3` in new code.
 - Provider selection internals, thread-pool sizing and preprocessing plan layout.
+- The `nv::<code>:` wire parser and any helper that normalizes a native `Error`
+  into a `VisionError`; not re-exported from the package entry point.
 
 ## Type transfer rules
 
