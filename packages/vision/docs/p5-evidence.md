@@ -163,13 +163,17 @@ document image to be meaningful.
 
 ### Android device attempt (SM8750, Android 17)
 
-Device: Xiaomi M786BC, SM8750, Android 17 (SDK 37). APK: arm64,
-`onnxruntime-android-qnn:1.28.0` with the POM-matched
-`com.qualcomm.qti:qnn-runtime:2.42.0`.
+Device: Xiaomi M786BC, SM8750, Android 17 (SDK 37). The initial exploratory APK
+was arm64 with Maven `onnxruntime-android-qnn:1.28.0`; it was later rebuilt with
+`1.29.0`. Both are **benchmark AARs**, not the product runtime. The repository
+packages are pinned to ONNX Runtime **1.28.2**, built by sherpa-onnx v2.0.3
+(`scripts/build-android-libs.sh`, `ORT_TAG=v1.28.2`).
 
 `getAvailableProviders()` returns `[CPU, QNN]`. XNNPACK and NNAPI are not
-compiled into this AAR: both throw `ORT_INVALID_ARGUMENT` ("not supported in
-this build" / "not compiled with NNAPI support").
+compiled into the Maven QNN AAR: both throw `ORT_INVALID_ARGUMENT` ("not
+supported in this build" / "not compiled with NNAPI support"). The project's own
+`runtime-android-qnn` manifest does list `cpu`, `qnn`, and `xnnpack`; it excludes
+NNAPI because both static providers define `NodeAttrHelper`.
 
 QNN did not execute. For every `qnn` session, logcat shows:
 
@@ -191,9 +195,10 @@ device using the full `~/Projects/qairt` 2.40.0 libraries (~43 ms/utterance),
 so neither the device nor the app UID blocks QNN. The failure is specific to
 the ORT QNN EP library combination:
 
-- qairt 2.40.0 full libraries: device setup gets further, but ORT rejects the
-  backend with `Unable to find a valid interface for libQnnHtp.so`; ORT 1.28's
-  QNN AAR expects the 2.42 interface.
+- qairt 2.40.0 full libraries: the Maven 1.28.0 AAR rejects the backend with
+  `Unable to find a valid interface for libQnnHtp.so`; that AAR is built against
+  the 2.42 interface, while the product 1.28.2 QNN library is built against
+  QNN API 2.30.
 - Maven `qnn-runtime:2.42.0`: interface is accepted, but `QnnDevice_create`
   fails with `QNN_DEVICE_ERROR_INVALID_CONFIG`.
 
@@ -202,9 +207,12 @@ still fails at exactly the same `QnnDevice_create` step with
 `QNN_DEVICE_ERROR_INVALID_CONFIG`. So the library set was not the missing piece
 either.
 
-The common factor is the ORT QNN EP device configuration: both 1.28.0 and
-1.29.0 `ParseHtpArchitecture` accept 68/75/81 but reject 79, while this SM8750
-is HTP V79. The working ASR app talks to QNN directly and lets QNN auto-detect
+The common factor is the ORT QNN EP device configuration. In the Maven AARs,
+both 1.28.0 and 1.29.0 `ParseHtpArchitecture` accept 68/75/81 but reject 79,
+while this SM8750 is HTP V79. The product 1.28.2 QNN library contains the same
+`Invalid HTP architecture:` path; a 1.28.2-based APK was built, but the device
+was disconnected before it could be installed, so 1.28.2 remains unverified on
+this phone. The working ASR app talks to QNN directly and lets QNN auto-detect
 the device; ORT's explicit device config cannot express V79 on these builds.
 
 P5-E therefore records QNN as blocked by the ORT V79 device-config gap, not by
@@ -219,17 +227,20 @@ QNN and XNNPACK evaluation is deferred. The blocker is upstream access to
 and a custom Android build chain are not. Without source, the only alternatives
 are binary-patching `libonnxruntime.so` or converting every model to a
 device-specific QNN context binary; neither is a maintainable answer for a V79
-enum gap.
+enum gap. The product runtime is pinned to 1.28.2; no source rebuild is possible
+until upstream access returns.
 
 What has been established:
 
-- ORT 1.28.0 and 1.29.0 both reject `htp_arch=79` / `V79` in
+- Maven ORT 1.28.0 and 1.29.0 both reject `htp_arch=79` / `V79` in
   `ParseHtpArchitecture`; 1.29.0 was built into the APK and failed at the same
-  `QnnDevice_create` step.
+  `QnnDevice_create` step. Product 1.28.2 has the same parser shape but is not
+  yet installed/verified on this phone.
 - `qairt` 2.42.0 full Android libraries and Maven `qnn-runtime` 2.42.0 both
   reach QNN but fail with `QNN_DEVICE_ERROR_INVALID_CONFIG`.
-- XNNPACK is absent from the Mac ONNX Runtime build and from the Android QNN
-  AAR; it needs a separate ORT build or the standard Android AAR.
+- XNNPACK is absent from the Mac ONNX Runtime build and from the Maven QNN AAR.
+  The project's `runtime-android-qnn` 1.28.2 declares `xnnpack`, but it was not
+  measured on device.
 - A normal ASR app runs SenseVoice through QNN 2.40 on the same device, so this
   is not an OEM, app-UID or QNN-library restriction.
 
@@ -250,9 +261,9 @@ current CPU-fallback rows.
 | --- | --- | --- |
 | CPU | Supported | works on both platforms; baseline |
 | CoreML | Experimental | strong on YOLO det/seg and face; slower on BlazeFace/OCR; large memory and accuracy drift on some graphs |
-| XNNPACK | Deferred | upstream ORT source/build inaccessible; absent from Mac build and from the Android QNN AAR |
-| QNN HTP | Deferred | ORT 1.28/1.29 reject HTP V79 before device creation; upstream source/build inaccessible; all qnn rows are CPU fallback |
-| NNAPI | Not available | absent from the Android QNN AAR |
+| XNNPACK | Deferred | upstream ORT source/build inaccessible; absent from the Mac build and Maven QNN AAR; project `runtime-android-qnn` declares it but it is unmeasured |
+| QNN HTP | Deferred | Maven 1.28.0/1.29.0 reject HTP V79 before device creation; product 1.28.2 unverified; upstream source/build inaccessible; qnn rows are CPU fallback |
+| NNAPI | Deferred | absent from the Maven QNN AAR; product `runtime-android` arm64 includes it but it was not measured |
 
 Android accelerator evidence is therefore still missing. The QNN APK and
 runbook are kept for a device/ROM where QNN device creation succeeds. The

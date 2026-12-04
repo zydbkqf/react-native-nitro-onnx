@@ -108,10 +108,13 @@ provider before CPU. Use `session.executionProviders` instead when the provider
 needs options (`{ name: "qnn", options: [{ key: "backend_path", value: "libQnnHtp.so" }] }`)
 or when a fallback order is needed; an explicit list wins over `provider`.
 
-On Android, `provider: "qnn"` currently does not guarantee NPU execution: ORT
-1.28/1.29 QNN EP rejects HTP V79 at device creation on SM8750 and silently falls
-back to CPU. XNNPACK is also absent from the QNN AAR. Both are deferred until
-upstream ONNX Runtime can be rebuilt with V79 / XNNPACK support; see
+On Android, `provider: "qnn"` currently does not guarantee NPU execution. The
+repository runs ONNX Runtime **1.28.2** (sherpa-onnx v2.0.3); the Maven QNN AARs
+used for the device attempt (`1.28.0` and `1.29.0`) reject HTP V79 at device
+creation on SM8750 and silently fall back to CPU. The product 1.28.2 library
+has not yet been verified on that phone. XNNPACK is absent from the Maven AAR;
+`runtime-android-qnn` declares it but it is unmeasured. Both remain deferred
+until upstream ONNX Runtime can be rebuilt; see
 [`docs/p5-evidence.md`](docs/p5-evidence.md).
 
 A `quad` that comes back from a detector or OCR is a native `Quad`, not a

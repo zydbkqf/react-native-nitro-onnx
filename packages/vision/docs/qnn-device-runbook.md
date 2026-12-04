@@ -21,6 +21,10 @@ Rebuild from source at `/tmp/EpBench` with `./gradlew assembleDebug` if the
 model list changes. Dependencies: `onnxruntime-android-qnn:1.29.0` and
 `qnn-runtime:2.42.0` from Maven Central.
 
+> This APK is an exploratory benchmark build. The repository runtime packages
+> remain pinned to ONNX Runtime 1.28.2 (sherpa-onnx v2.0.3); do not treat the
+> 1.29.0 AAR result as a product runtime result.
+
 ## Phone requirements
 
 - Snapdragon SoC with Hexagon NPU. QNN HTP will fail on non-Qualcomm devices;

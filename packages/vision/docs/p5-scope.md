@@ -184,10 +184,12 @@ Start from CPU/XNNPACK, then evaluate NNAPI/CoreML per device and model.
 
 > **Deferred (2026-12-04).** XNNPACK and QNN evaluation is deferred because
 > upstream `microsoft/onnxruntime` source and custom Android build access are
-> currently unavailable. The prebuilt QNN AAR is reachable, but both 1.28.0 and
-> 1.29.0 reject HTP V79 before device creation; XNNPACK is absent from that AAR.
-> CPU and CoreML evidence stands. XNNPACK/QNN remain follow-up work, not a
-> Phase 5 exit blocker.
+> currently unavailable. The repository runtime is pinned to ONNX Runtime
+> 1.28.2 (sherpa-onnx v2.0.3); the benchmark AARs used for the device attempt
+> were Maven 1.28.0/1.29.0. Both AARs reject HTP V79 before device creation;
+> XNNPACK is absent from the Maven AAR, while `runtime-android-qnn` declares it
+> but was not measured. CPU and CoreML evidence stands. XNNPACK/QNN remain
+> follow-up work, not a Phase 5 exit blocker.
 
 
 ### Android build policy
