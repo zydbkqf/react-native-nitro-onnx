@@ -4,6 +4,12 @@
 
   <application>
     <!--
+      Compatibility copy. speech applies runtime-android-qnn's qnn-libs.gradle
+      instead of depending on that binary-only Gradle module, so this manifest
+      is what merges into speech consumers today. The canonical declaration
+      lives in packages/runtime-android-qnn/android/src/main/AndroidManifest.xml
+      for standalone QNN runtime use.
+
       The QNN HTP backend reaches the Hexagon DSP through fastrpc, which lives in
       the vendor library libcdsprpc.so. libQnnHtp.so only lists libc/libm/libdl/
       liblog as DT_NEEDED, it dlopens this one at runtime. Being a vendor library

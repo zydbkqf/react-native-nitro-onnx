@@ -51,11 +51,12 @@ does not expose `libadsprpc.so` / `libcdsprpc.so`; without them
 device-specific packaging workaround.
 
 The product `packages/runtime-android-qnn` does **not** bundle vendor FastRPC
-libraries. It packages only QAIRT user-space libraries and Skels. The QNN
-Android integration (`packages/speech/android/src/main/AndroidManifest.xml`)
-declares `<uses-native-library android:name="libcdsprpc.so"
-android:required="false" />`, so the vendor copy can be loaded when the device
-exposes it.
+libraries. It packages only QAIRT user-space libraries and Skels, and its own
+`android/src/main/AndroidManifest.xml` carries
+`<uses-native-library android:name="libcdsprpc.so" android:required="false" />`
+for standalone use. Speech keeps a compatibility copy because it applies
+`qnn-libs.gradle` instead of depending on that binary-only Gradle module, so
+the vendor copy can still be loaded when the device exposes it.
 
 Before shipping any QNN runtime that carries FastRPC libraries, complete the
 release checklist:

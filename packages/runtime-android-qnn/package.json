@@ -17,6 +17,7 @@
     "android/build.gradle",
     "android/qnn-libs.gradle",
     "android/src/main/jniLibs",
+    "android/src/main/AndroidManifest.xml",
     "manifest.json",
     "README.md",
     "NOTICE",

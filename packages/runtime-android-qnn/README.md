@@ -92,11 +92,14 @@ identical entries — AGP accepts that and the duplicate has no runtime effect.
 ## FastRPC distribution boundary
 
 This package does **not** vendor Qualcomm's FastRPC libraries. It ships the
-QAIRT user-space libraries and Skels. The QNN Android integration
-(`packages/speech/android/src/main/AndroidManifest.xml`) declares the vendor
-library through `<uses-native-library android:name="libcdsprpc.so"
-android:required="false" />`. That keeps the package portable across devices
-that expose the vendor library and devices that do not.
+QAIRT user-space libraries and Skels. Its own
+`android/src/main/AndroidManifest.xml` carries the canonical
+`<uses-native-library android:name="libcdsprpc.so" android:required="false" />`
+declaration, so a standalone QNN runtime install does not depend on Speech's
+manifest. Speech keeps a compatibility copy because it applies
+`qnn-libs.gradle` instead of depending on this binary-only Gradle module. That
+keeps the package portable across devices that expose the vendor library and
+devices that do not.
 
 A test or benchmark APK may bundle `libcdsprpc.so` plus its transitive
 dependencies when the app linker namespace hides them. That is a device-specific

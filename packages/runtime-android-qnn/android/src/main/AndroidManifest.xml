@@ -1,0 +1,12 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application>
+    <!--
+      Canonical declaration for the QNN runtime: libQnnHtp.so dlopens the
+      vendor FastRPC library libcdsprpc.so at runtime, and Android 11+ hides
+      vendor libraries unless the manifest declares them. required="false"
+      keeps non-Qualcomm devices installable; the QNN provider simply falls
+      back to CPU when the library is absent.
+    -->
+    <uses-native-library android:name="libcdsprpc.so" android:required="false" />
+  </application>
+</manifest>
