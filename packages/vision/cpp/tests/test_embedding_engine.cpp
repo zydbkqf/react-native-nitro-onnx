@@ -265,6 +265,25 @@ void checkBatchContract() {
       throw;
     }
   }
+
+  // The single-image shortcut must not bypass the batch contract.
+  std::vector<std::shared_ptr<nv::NativeImage>> one{a};
+  try {
+    single->embedBatch(one);
+    throw std::runtime_error("single-image batch on a fixed batch-1 model was accepted");
+  } catch (const std::runtime_error& error) {
+    if (std::string(error.what()).find("does not accept batch") == std::string::npos) {
+      throw;
+    }
+  }
+  try {
+    fixed2->embedBatch(one);
+    throw std::runtime_error("single-image batch on a fixed batch-2 model was accepted");
+  } catch (const std::runtime_error& error) {
+    if (std::string(error.what()).find("does not accept batch") == std::string::npos) {
+      throw;
+    }
+  }
 }
 
 // A tiny Identity graph whose input is UINT8 or INT32. ONNX Runtime can load

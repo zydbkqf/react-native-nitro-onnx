@@ -36,7 +36,8 @@ Scope and acceptance rules stay in `p5-scope.md`; this is the evidence log.
 - Tests use `fixtures/batch_mean.onnx` (dynamic batch),
   `fixtures/single_mean.onnx` (fixed batch 1), and
   `fixtures/fixed_batch2_mean.onnx` (fixed batch 2): batch results must match
-  single-image results, and both fixed models must reject `embedBatch()`.
+  single-image results, and both fixed models must reject `embedBatch()` for
+  multi-image and single-image input alike.
 
 ## P5-C — NativeImage contract
 

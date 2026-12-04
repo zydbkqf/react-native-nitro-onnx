@@ -500,11 +500,11 @@ std::vector<std::vector<float>> EmbeddingEngine::embedBatch(
   if (images.empty()) {
     return {};
   }
-  if (images.size() == 1) {
-    return {embed(*images.front())};
-  }
   if (!batchSupported_) {
     throw reject("embedding model does not accept batch input");
+  }
+  if (images.size() == 1) {
+    return {embed(*images.front())};
   }
 
   std::vector<std::vector<float>> results;

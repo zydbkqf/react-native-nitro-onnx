@@ -648,7 +648,10 @@ export interface ImageEmbedder extends HybridObject<VisionPlatforms> {
   unload(): void;
   readonly dimensions: number;
   embedImage(image: Image): Promise<Embedding>;
-  /** One vector per image, preserving order. Requires a dynamic-batch model. */
+  /**
+   * One vector per image, preserving order. Requires a dynamic-batch model;
+   * fixed-batch models reject this call even when given a single image.
+   */
   embedImages(images: Image[]): Promise<Embedding[]>;
   embedFromFile(path: string): Promise<Embedding>;
   embedFromBytes(bytes: ArrayBuffer): Promise<Embedding>;

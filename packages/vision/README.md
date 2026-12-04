@@ -280,9 +280,10 @@ there is no Uint8/Int32 conversion pass yet. A 1-, 3- or 4-channel model selects
 Gray8, RGB888 or RGBA8888 automatically; an explicit `input.format` with a
 different channel count is rejected at load instead of failing on the first
 frame. Export is Float32 and L2-normalised by default. Batch is supported only
-when the model declares a dynamic batch dimension; fixed batch-1 and fixed
-batch-N models keep the single-image path, and `embedImages()` rejects them
-instead of padding and dropping results. Non-float32 output, NaN/Inf and a zero
+when the model declares a dynamic batch dimension; `embed()` keeps the
+single-image path for fixed batch-1 and fixed batch-N models, while
+`embedImages()` rejects them, including a one-element list, instead of padding
+and dropping results. Non-float32 output, NaN/Inf and a zero
 norm are rejected. Cosine similarity, thresholds and any gallery stay in
 JavaScript; this layer returns vectors only.
 
