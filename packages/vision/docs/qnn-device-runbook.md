@@ -70,12 +70,6 @@ the report:
 adb shell cat /sdcard/Android/data/com.epbench/files/epbench.txt
 ```
 
-Or use the wrapper:
-
-```sh
-packages/vision/tools/run-epbench.sh ~/Downloads/epbench-arm64.apk
-```
-
 ## Models in the APK
 
 | name | asset | input |
