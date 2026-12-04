@@ -249,15 +249,50 @@ APK must run on unknown phones. For a product APK, bundle only the FastRPC
 libraries actually needed by the target device family and keep the QAIRT 2.40
 `libQnnHtp*.so` set.
 
+### Android 10 PDA results (MT6765, 2026-12-04)
+
+A second device was tested because warehouse PDAs are a significant consumer of
+this package: `k62v1_6c`, MediaTek MT6765, Android 10 / SDK 29, arm64-v8a. The
+APK was built from the standard `onnxruntime-android:1.29.0` AAR, because no
+1.28.2 standard AAR is published; this is a capability probe, not the product
+1.28.2 build. The report is `build-core-ort/logs/epbench-pda-android10.txt`; the
+APK is `build-core-ort/qnn-test/epbench-pda-android10-1.29.0.apk`
+(SHA-256 `1f5284f817d3044e46df75194a23dbbbbdc062d6778a99cf9b47a787201ce566`).
+
+`getAvailableProviders()` returns `[CPU, NNAPI, XNNPACK, WEBGPU]`. Both NNAPI
+and XNNPACK run, but neither accelerates:
+
+| model | CPU | XNNPACK | NNAPI |
+| --- | ---: | ---: | ---: |
+| yolov8n | 715.72 ms | 1113.07 ms | 3538.76 ms |
+| yolov8n-seg | 909.23 ms | 1546.72 ms | 5748.29 ms |
+| face | 72.98 ms | 176.91 ms | 1498.29 ms |
+| movenet | 65.47 ms | 114.86 ms | 466.25 ms |
+| blazeface | 12.79 ms | 20.02 ms | 115.90 ms |
+| ocr-det | 749.36 ms | 716.82 ms | 717.59 ms |
+| ocr-rec | 194.52 ms | 202.41 ms | 187.22 ms |
+
+NNAPI is 3–7× slower on every model that matters, consistent with the Android
+10 reference/CPU path rather than a working NPU driver. XNNPACK is also slower
+except for `face-int8` (89.53 ms vs 93.26 ms) and a marginal `ocr-det` win.
+NNAPI additionally rejects most QDQ int8 graphs with `unsupported quantized
+type: 2` (`yolov8n-int8`, `yolov8n-seg-int8`, `movenet-int8`, `face-int8`) and
+runs `ocr-det-int8` at 6240.61 ms vs 491.76 ms on CPU. XNNPACK still fails on
+`ocr-rec-int8` with the same `xnn_create_softmax_nc_qu8` error.
+
+Conclusion for warehouse PDAs: keep CPU as the only default EP. Do not enable
+XNNPACK or NNAPI on this class of device. The fact that both providers load is
+not evidence of acceleration.
+
 ### Conclusions (current evidence only)
 
 | Provider | Status | Reason |
 | --- | --- | --- |
 | CPU | Supported | works on both platforms; baseline |
 | CoreML | Experimental | strong on YOLO det/seg and face; slower on BlazeFace/OCR; large memory and accuracy drift on some graphs |
-| XNNPACK | Experimental | runs on Android and iOS; Android is slower than CPU on almost every model, only `face-int8` is marginally faster |
+| XNNPACK | Experimental | runs on Android and iOS; slower than CPU on SM8750, MT6765 PDA and iOS; only `face-int8` is marginally faster |
 | QNN HTP | Experimental | V79 HTP works with QAIRT 2.40 and patched 1.28.2; big wins on YOLO/face/int8; OCR det/rec still have fallback and reshape issues; accuracy not yet validated |
-| NNAPI | Unavailable | this custom QNN build was not compiled with NNAPI; the standard runtime AAR is a separate build |
+| NNAPI | Not a default EP | standard AAR exposes NNAPI, but it is 3–7× slower than CPU on the MT6765 PDA and rejects most QDQ int8 graphs; the custom QNN build does not link it |
 
 QNN is no longer blocked. The remaining gates are per-model partition quality
 and accuracy, not device creation. These are development-machine numbers, not a
