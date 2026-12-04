@@ -32,6 +32,8 @@ class EmbeddingEngine {
     bool normalize = true;
     // Face models want (x/255 - 0.5) / 0.5 unless the caller said otherwise.
     bool faceNormalize = false;
+    // Upper bound for one model run. Larger inputs are split into chunks.
+    std::int32_t maxBatchSize = 8;
     std::optional<DetectorInput> input;
     nitro_onnx::vision::PreprocessOptions preprocess;
   };
@@ -47,12 +49,22 @@ class EmbeddingEngine {
   // Borrows `image` and returns one finite, optionally L2-normalized vector.
   std::vector<float> embed(const nitro_onnx::vision::NativeImage& image);
 
+  // True when the model input declares a dynamic or >1 batch dimension.
+  bool supportsBatch() const noexcept { return batchSupported_; }
+  std::int32_t maxBatchSize() const noexcept { return options_.maxBatchSize; }
+
+  // One run for several images, preserving order. `embed()` is used for a
+  // single image, so a non-batch model still supports the existing API.
+  std::vector<std::vector<float>> embedBatch(
+      const std::vector<std::shared_ptr<nitro_onnx::vision::NativeImage>>& images);
+
  private:
   EmbeddingEngine(std::shared_ptr<nitro_onnx::session::NativeSession> session, Options options,
                   std::int32_t dimensions);
 
   std::int32_t resolveDimensions() const;
-  std::vector<float> reduce(const nitro_onnx::core::Tensor& tensor) const;
+  std::vector<std::vector<float>> reduce(const nitro_onnx::core::Tensor& tensor,
+                                         std::size_t expectedCount) const;
 
   std::shared_ptr<nitro_onnx::session::NativeSession> session_;
   Options options_;
@@ -65,6 +77,7 @@ class EmbeddingEngine {
   std::int32_t sourceWidth_ = 0;
   std::int32_t sourceHeight_ = 0;
   nitro_onnx::vision::PixelFormat sourceFormat_ = nitro_onnx::vision::PixelFormat::Unknown;
+  bool batchSupported_ = false;
 };
 
 // Shape inference is shared with the two objects so a fixed NCHW/NHWC model

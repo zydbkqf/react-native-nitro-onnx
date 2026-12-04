@@ -25,6 +25,7 @@ add_library(nitro_onnx_core STATIC
   cpp/Tensor.cpp
   # Native session facade for packages that orchestrate inference without JS.
   cpp/session/CoreBackedSession.cpp
+  cpp/session/SerializedSession.cpp
 )
 
 target_link_libraries(nitro_onnx_core PUBLIC nitro_onnx_core_common)
@@ -80,6 +81,12 @@ if(NITRO_ONNX_CORE_BUILD_TESTS)
 
   add_executable(nitro_onnx_core_tests cpp/tests/test_core.cpp)
   target_link_libraries(nitro_onnx_core_tests PRIVATE nitro_onnx_core)
+
+  add_executable(nitro_onnx_serialized_session_tests cpp/tests/test_serialized_session.cpp)
+  target_link_libraries(nitro_onnx_serialized_session_tests PRIVATE nitro_onnx_core)
+  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(nitro_onnx_serialized_session_tests PRIVATE -Wall -Wextra)
+  endif()
   target_include_directories(nitro_onnx_core_tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/cpp
     ${NITRO_ONNX_ORT_INCLUDE_DIR})
@@ -104,4 +111,5 @@ if(NITRO_ONNX_CORE_BUILD_TESTS)
 
   enable_testing()
   add_test(NAME nitro_onnx_core_tests COMMAND nitro_onnx_core_tests)
+  add_test(NAME nitro_onnx_serialized_session_tests COMMAND nitro_onnx_serialized_session_tests)
 endif()

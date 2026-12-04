@@ -49,6 +49,7 @@ namespace margelo::nitro::onnx::vision {
     std::optional<std::vector<std::string>> labels     SWIFT_PRIVATE;
     std::optional<DetectorInput> input     SWIFT_PRIVATE;
     std::optional<SessionConfig> session     SWIFT_PRIVATE;
+    std::optional<std::string> provider     SWIFT_PRIVATE;
     std::optional<std::string> inputName     SWIFT_PRIVATE;
     std::optional<std::string> outputName     SWIFT_PRIVATE;
     std::optional<std::string> protoOutputName     SWIFT_PRIVATE;
@@ -60,7 +61,7 @@ namespace margelo::nitro::onnx::vision {
 
   public:
     SegmenterConfig() = default;
-    explicit SegmenterConfig(std::optional<std::vector<std::string>> labels, std::optional<DetectorInput> input, std::optional<SessionConfig> session, std::optional<std::string> inputName, std::optional<std::string> outputName, std::optional<std::string> protoOutputName, std::optional<double> scoreThreshold, std::optional<double> iouThreshold, std::optional<double> maskThreshold, std::optional<double> maxDetections, std::optional<double> maxMaskExtent): labels(labels), input(input), session(session), inputName(inputName), outputName(outputName), protoOutputName(protoOutputName), scoreThreshold(scoreThreshold), iouThreshold(iouThreshold), maskThreshold(maskThreshold), maxDetections(maxDetections), maxMaskExtent(maxMaskExtent) {}
+    explicit SegmenterConfig(std::optional<std::vector<std::string>> labels, std::optional<DetectorInput> input, std::optional<SessionConfig> session, std::optional<std::string> provider, std::optional<std::string> inputName, std::optional<std::string> outputName, std::optional<std::string> protoOutputName, std::optional<double> scoreThreshold, std::optional<double> iouThreshold, std::optional<double> maskThreshold, std::optional<double> maxDetections, std::optional<double> maxMaskExtent): labels(labels), input(input), session(session), provider(provider), inputName(inputName), outputName(outputName), protoOutputName(protoOutputName), scoreThreshold(scoreThreshold), iouThreshold(iouThreshold), maskThreshold(maskThreshold), maxDetections(maxDetections), maxMaskExtent(maxMaskExtent) {}
 
   public:
     friend bool operator==(const SegmenterConfig& lhs, const SegmenterConfig& rhs) = default;
@@ -79,6 +80,7 @@ namespace margelo::nitro {
         JSIConverter<std::optional<std::vector<std::string>>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "labels"))),
         JSIConverter<std::optional<margelo::nitro::onnx::vision::DetectorInput>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "input"))),
         JSIConverter<std::optional<margelo::nitro::onnx::vision::SessionConfig>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "session"))),
+        JSIConverter<std::optional<std::string>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "provider"))),
         JSIConverter<std::optional<std::string>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "inputName"))),
         JSIConverter<std::optional<std::string>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "outputName"))),
         JSIConverter<std::optional<std::string>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "protoOutputName"))),
@@ -94,6 +96,7 @@ namespace margelo::nitro {
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "labels"), JSIConverter<std::optional<std::vector<std::string>>>::toJSI(runtime, arg.labels));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "input"), JSIConverter<std::optional<margelo::nitro::onnx::vision::DetectorInput>>::toJSI(runtime, arg.input));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "session"), JSIConverter<std::optional<margelo::nitro::onnx::vision::SessionConfig>>::toJSI(runtime, arg.session));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "provider"), JSIConverter<std::optional<std::string>>::toJSI(runtime, arg.provider));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "inputName"), JSIConverter<std::optional<std::string>>::toJSI(runtime, arg.inputName));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "outputName"), JSIConverter<std::optional<std::string>>::toJSI(runtime, arg.outputName));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "protoOutputName"), JSIConverter<std::optional<std::string>>::toJSI(runtime, arg.protoOutputName));
@@ -115,6 +118,7 @@ namespace margelo::nitro {
       if (!JSIConverter<std::optional<std::vector<std::string>>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "labels")))) return false;
       if (!JSIConverter<std::optional<margelo::nitro::onnx::vision::DetectorInput>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "input")))) return false;
       if (!JSIConverter<std::optional<margelo::nitro::onnx::vision::SessionConfig>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "session")))) return false;
+      if (!JSIConverter<std::optional<std::string>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "provider")))) return false;
       if (!JSIConverter<std::optional<std::string>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "inputName")))) return false;
       if (!JSIConverter<std::optional<std::string>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "outputName")))) return false;
       if (!JSIConverter<std::optional<std::string>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "protoOutputName")))) return false;

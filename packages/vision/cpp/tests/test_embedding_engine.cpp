@@ -23,6 +23,8 @@
 
 namespace {
 
+namespace nv = nitro_onnx::vision;
+
 std::vector<std::uint8_t> readFile(const std::string& path) {
   std::ifstream stream(path, std::ios::binary);
   if (!stream) {
@@ -169,6 +171,80 @@ void checkPreprocessContract() {
   }
 }
 
+
+void fillImage(nv::ImageBuffer& buffer) {
+  namespace nv = nitro_onnx::vision;
+  auto view = buffer.mutableView();
+  auto& plane = view.planes[0];
+  for (std::int32_t y = 0; y < view.height; ++y) {
+    for (std::int32_t x = 0; x < view.width; ++x) {
+      std::uint8_t* pixel = plane.data + static_cast<std::size_t>(y) * plane.rowStride +
+                            static_cast<std::size_t>(x) * plane.pixelStride;
+      pixel[0] = static_cast<std::uint8_t>(x * 30 + y * 7);
+      pixel[1] = static_cast<std::uint8_t>(x * 11 + y * 19);
+      pixel[2] = static_cast<std::uint8_t>(x * 5 + y * 3 + 40);
+    }
+  }
+}
+
+std::shared_ptr<nv::NativeImage> colorImage(std::uint8_t seed) {
+  namespace nv = nitro_onnx::vision;
+  auto buffer = std::make_shared<nv::ImageBuffer>(nv::ImageBuffer::alloc(4, 4, nv::PixelFormat::RGB888));
+  fillImage(*buffer);
+  auto view = buffer->mutableView();
+  auto& plane = view.planes[0];
+  for (std::int32_t y = 0; y < view.height; ++y) {
+    for (std::int32_t x = 0; x < view.width; ++x) {
+      std::uint8_t* pixel = plane.data + static_cast<std::size_t>(y) * plane.rowStride +
+                            static_cast<std::size_t>(x) * plane.pixelStride;
+      pixel[2] = static_cast<std::uint8_t>(pixel[2] + seed);
+    }
+  }
+  return nv::nativeImage(buffer);
+}
+
+void checkBatchContract() {
+  namespace nv = nitro_onnx::vision;
+  using margelo::nitro::onnx::vision::EmbeddingEngine;
+  using margelo::nitro::onnx::vision::EmbeddingPooling;
+
+  auto load = [](const char* file) {
+    EmbeddingEngine::Options options;
+    options.pooling = EmbeddingPooling::MEAN;
+    return EmbeddingEngine::load(readFile(std::string(NITRO_ONNX_TEST_FIXTURES) + "/" + file),
+                                 nitro_onnx::core::SessionOptions{}, options);
+  };
+
+  auto engine = load("batch_mean.onnx");
+  if (!engine->supportsBatch()) {
+    throw std::runtime_error("dynamic batch model was not detected as batch-capable");
+  }
+  auto a = colorImage(0);
+  auto b = colorImage(17);
+  std::vector<std::shared_ptr<nv::NativeImage>> images{a, b};
+  const auto batch = engine->embedBatch(images);
+  if (batch.size() != 2) {
+    throw std::runtime_error("embedBatch did not return one vector per image");
+  }
+  if (cosine(batch[0], engine->embed(*a)) < 0.999999 ||
+      cosine(batch[1], engine->embed(*b)) < 0.999999) {
+    throw std::runtime_error("batch results disagree with single-image results");
+  }
+
+  auto single = load("single_mean.onnx");
+  if (single->supportsBatch()) {
+    throw std::runtime_error("fixed batch-1 model was reported as batch-capable");
+  }
+  try {
+    single->embedBatch(images);
+    throw std::runtime_error("batch on a fixed batch-1 model was accepted");
+  } catch (const std::runtime_error& error) {
+    if (std::string(error.what()).find("does not accept batch") == std::string::npos) {
+      throw;
+    }
+  }
+}
+
 // A tiny Identity graph whose input is UINT8 or INT32. ONNX Runtime can load
 // it, so the only reason load() fails is the dtype guard under test.
 void checkDtypeRejected(const std::string& path) {
@@ -194,6 +270,7 @@ void checkDtypeRejected(const std::string& path) {
 int main() {
   try {
     checkPreprocessContract();
+    checkBatchContract();
     checkDtypeRejected(std::string(NITRO_ONNX_TEST_FIXTURES) + "/uint8_identity.onnx");
     checkDtypeRejected(std::string(NITRO_ONNX_TEST_FIXTURES) + "/int32_identity.onnx");
   } catch (const std::exception& error) {

@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "SessionOptions.hpp"
 #include "VisionConversions.hpp"
 
 #include "nitro_onnx/vision/preprocess.hpp"
@@ -35,6 +36,27 @@ int main() {
   check(toNativePixelFormat(PixelFormat::NV21) == nv::PixelFormat::NV21, "nv21 maps");
   check(toJsPixelFormat(nv::PixelFormat::BGRA8888) == PixelFormat::BGRA8888, "bgra maps back");
   check(toNativeLayout(TensorLayout::NHWC) == nv::TensorLayout::NHWC, "nhwc maps");
+
+  // `provider` is the short form of one execution-provider preference. An
+  // explicit session list must win because only it can carry EP options.
+  {
+    const auto coreml = toCoreOptions(std::nullopt, std::optional<std::string>("coreml"));
+    check(coreml.executionProviders.size() == 1 &&
+              coreml.executionProviders[0].name == "coreml" &&
+              !coreml.executionProviders[0].required,
+          "provider without session maps");
+
+    SessionConfig explicitList;
+    explicitList.executionProviders = std::vector<EpPreference>{
+        EpPreference{"qnn", false, std::nullopt}};
+    const auto explicitWins = toCoreOptions(explicitList, std::optional<std::string>("coreml"));
+    check(explicitWins.executionProviders.size() == 1 &&
+              explicitWins.executionProviders[0].name == "qnn",
+          "executionProviders wins over provider");
+
+    const auto empty = toCoreOptions(std::nullopt, std::optional<std::string>(""));
+    check(empty.executionProviders.empty(), "empty provider adds no EP");
+  }
 
   // Options: the three things easy to get wrong are crop edges (x/y/w/h ->
   // xyxy), the post-scale mean domain, and the layout default.

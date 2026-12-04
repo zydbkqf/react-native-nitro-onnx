@@ -94,6 +94,7 @@ await detector.loadFromFile(modelPath, {
   labels: ["person", "bicycle", /* ... */],
   input: { width: 640, height: 640 }, // only needed for static-shape overrides
   scoreThreshold: 0.25,
+  provider: "coreml", // optional shorthand; omit to keep the ORT default
 });
 
 const detections = await detector.detectFromFile(imagePath);
@@ -101,6 +102,17 @@ for (const d of detections) {
   console.log(d.label, d.score, d.x0, d.y0, d.x1, d.y1, d.quad);
 }
 ```
+
+`provider` is the one-line form: it inserts a single optional execution
+provider before CPU. Use `session.executionProviders` instead when the provider
+needs options (`{ name: "qnn", options: [{ key: "backend_path", value: "libQnnHtp.so" }] }`)
+or when a fallback order is needed; an explicit list wins over `provider`.
+
+On Android, `provider: "qnn"` currently does not guarantee NPU execution: ORT
+1.28/1.29 QNN EP rejects HTP V79 at device creation on SM8750 and silently falls
+back to CPU. XNNPACK is also absent from the QNN AAR. Both are deferred until
+upstream ONNX Runtime can be rebuilt with V79 / XNNPACK support; see
+[`docs/p5-evidence.md`](docs/p5-evidence.md).
 
 A `quad` that comes back from a detector or OCR is a native `Quad`, not a
 plain object. Build one with either factory and convert it to a box in the

@@ -163,7 +163,9 @@ std::shared_ptr<Promise<void>> FaceRecognizerObject::load(
   core::SessionOptions sessionOptions;
   try {
     options = toOptions(config);
-    sessionOptions = toCoreOptions(config.has_value() ? config->session : std::nullopt);
+    sessionOptions = toCoreOptions(
+        config.has_value() ? config->session : std::nullopt,
+        config.has_value() ? config->provider : std::nullopt);
   } catch (const std::exception& error) {
     return Promise<void>::rejected(std::make_exception_ptr(error));
   }
@@ -290,6 +292,27 @@ std::shared_ptr<Promise<std::vector<Embedding>>> FaceRecognizerObject::recognize
         const std::shared_ptr<nv::NativeImage> source = concrete->nativeImage();
         std::vector<Embedding> results;
         results.reserve(faces.size());
+
+        // A model that declares batch >1 runs every face in one call. A fixed
+        // batch-1 model keeps the per-face loop so the existing API still works;
+        // that loop is compatibility, not batch inference.
+        if (engine->supportsBatch() && faces.size() > 1) {
+          std::vector<std::shared_ptr<nv::NativeImage>> aligned;
+          aligned.reserve(faces.size());
+          for (const FaceRegion& region : faces) {
+            const std::array<nv::PointF, 5> points = requireLandmarks(region);
+            nv::ImageBuffer crop = nv::alignFace(source->view(), points,
+                                                       engine->inputWidth(),
+                                                       engine->inputHeight());
+            auto buffer = std::make_shared<nv::ImageBuffer>(std::move(crop));
+            aligned.push_back(nv::nativeImage(buffer));
+          }
+          for (const std::vector<float>& values : engine->embedBatch(aligned)) {
+            results.push_back(toJs(values));
+          }
+          return results;
+        }
+
         for (const FaceRegion& region : faces) {
           const std::array<nv::PointF, 5> points = requireLandmarks(region);
           nv::ImageBuffer aligned = nv::alignFace(source->view(), points,

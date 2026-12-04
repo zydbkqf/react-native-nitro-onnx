@@ -1,0 +1,249 @@
+# Phase 5 — implementation notes and evidence
+
+This file records what P5 actually ships, what is still a contract rather than
+an implementation, and the measurements available on the development machine.
+Scope and acceptance rules stay in `p5-scope.md`; this is the evidence log.
+
+## P5-A — inference runtime
+
+- `nitro_onnx::session::serializedSession()` decorates a `NativeSession` with a
+  mutex around `run()`. Every vision session is created through it, so one
+  Detector/Segmenter/OCR/Embedder/Recognizer has at most one inference in
+  flight even if several JS tasks call it.
+- `test_serialized_session` runs four threads against one session and asserts
+  the decorated session never observes more than one concurrent `run()`.
+- The explicit model swap/unload path is still per-object; a shared
+  `ModelSlot` abstraction was not introduced in this pass. `unload` during a
+  run cannot destroy the wrapped session because the decorator owns the last
+  reference while `run()` is executing.
+
+## P5-B — batch inference
+
+- `EmbeddingEngine::Options::maxBatchSize` defaults to 8.
+- `load()` records whether the model input batch dimension is dynamic (`-1`) or
+  greater than one. A fixed batch-1 model reports `supportsBatch() == false`.
+- `embedBatch()` returns one vector per image, preserves order, rejects an empty
+  geometry mismatch, and throws for a model that does not declare batch input.
+  It processes chunks of at most `maxBatchSize`, one `run()` per chunk, and
+  slices the `N` dimension in `reduce()`.
+- `FaceRecognizer::recognize()` uses `embedBatch()` when the model supports
+  batch and more than one face was supplied. The fixed batch-1 path keeps the
+  old per-face loop purely for compatibility; it is not advertised as batch
+  inference.
+- Tests use `fixtures/batch_mean.onnx` (dynamic batch) and
+  `fixtures/single_mean.onnx` (fixed batch 1): batch results must match
+  single-image results, and the fixed model must reject `embedBatch()`.
+
+## P5-C — NativeImage contract
+
+`FrameInfo` ( `include/nitro_onnx/vision/frame_info.hpp` ) adds metadata that a
+bare `ImageView` cannot carry:
+
+- `image`: a `shared_ptr<const NativeImage>` that owns the pixels.
+- `orientation`: the eight EXIF transforms, expressed as the transform needed to
+  reach upright, not as degrees.
+- `yuv`: required for subsampled sources; `framePreprocessOptions()` copies it
+  into `PreprocessOptions::colorMatrix`.
+- `timestampNs`, `sequence`: capture ordering, not used by preprocessing.
+
+`orientFrame()` returns an `OrientedFrame`:
+
+- `Up` returns the same `NativeImage` and view, no copy.
+- The other seven transforms allocate one packed buffer, copy pixels once, and
+  return a handle that owns it. Callers must use `oriented.view` and keep the
+  handle alive for the lifetime of any asynchronous inference.
+- Rotating NV12/NV21/I420 is rejected: chroma planes need chroma-aware
+  remapping, not a byte copy disguised as rotation.
+
+Processing order is fixed: orientation → crop → color/alpha → resize →
+layout/normalize. Crop coordinates are always upright coordinates, because
+orientation is applied first.
+
+Ownership rules:
+
+- `ImageBuffer::adopt()` keeps an external owner (`shared_ptr<void>`) and
+  validates every plane; a null owner is rejected.
+- An adopted `NativeImage` retains that owner until the last handle is released.
+  The external-lifetime test proves the owner outlives the original shared_ptr
+  and dies with the last `NativeImage`.
+- An async inference may borrow the view only while its `NativeImage`/owner is
+  alive. The API does not force a copy: a camera CVPixelBuffer/AHardwareBuffer
+  can feed a plan directly when its layout matches.
+
+## P5-D — runtime regression
+
+Current automated coverage:
+
+| Test | What it pins |
+| --- | --- |
+| `nitro_onnx_vision_frame_tests` | All orientation extents and pixel mapping; oriented crop; YUV rotation rejection; missing image; external owner lifetime; one plan used by 4 threads × 20 rounds |
+| `nitro_onnx_vision_preprocess_tests` | Format conversion, strides and geometry matrix (existing) |
+| `nitro_onnx_vision_embedding_tests` | NHWC/NCHW contracts, dtype load rejection, batch equality/rejection |
+| `nitro_onnx_serialized_session_tests` | Single in-flight `run()` under four threads |
+
+Commands used:
+
+```sh
+cmake --build /tmp/build-vision-embed -j8
+ctest --test-dir /tmp/build-vision-embed --output-on-failure   # 9/9
+ctest --test-dir /tmp/build-core-new --output-on-failure        # 2/2
+```
+
+Not covered by CI yet: real-device Android/iOS RSS/PSS curves, long-running
+load/unload loops, and camera-native frame ingestion. Those need device
+instrumentation; the contracts above are what the instrumentation will target.
+
+## P5-E — execution provider evidence
+
+Harness: `cpp/bench/bench_ep.cpp`, built when
+`NITRO_ONNX_VISION_BUILD_BENCH=ON`:
+
+```sh
+nitro_onnx_vision_bench_ep <model.onnx> [iterations] [provider]
+```
+
+It prints available providers, session creation, first inference, warmup mean,
+P50/P95, peak RSS, and output checksum/l2 so two providers can be compared for
+speed and numerical drift.
+
+### Provider availability on this Mac build
+
+| Provider | Available | Note |
+| --- | --- | --- |
+| CPU | yes | baseline |
+| XNNPACK | no | provider not compiled into this ONNX Runtime build |
+| CoreML | yes | active together with CPU |
+| QNN | no | Android/Qualcomm only; needs device evidence |
+| NNAPI | no | Android only |
+
+### Multi-model matrix (Apple M-series Mac, ONNX Runtime 1.28.2)
+
+20 measured iterations after 3 warmups; zero-filled input. `mean` is steady-state
+inference only, not preprocessing. Session creation is reported separately
+because CoreML compilation dominates first use.
+
+| Model (input) | CPU mean | CoreML mean | CoreML vs CPU | CPU peak RSS | CoreML peak RSS |
+| --- | --- | --- | --- | --- | --- |
+| YOLOv8n det (1,3,640,640) | 56.5 ms | 6.14 ms | 9.2× faster | 153 MB | 233 MB |
+| YOLOv8n-seg (1,3,640,640) | 50.2 ms | 8.42 ms | 6.0× faster | 345 MB | 414 MB |
+| YOLOv10n det (1,3,640,640) | 35.2 ms | 9.21 ms | 3.8× faster | 120 MB | 173 MB |
+| BlazeFace (1,128,128,3) | 0.60 ms | 2.89 ms | 4.9× slower | 37 MB | 52 MB |
+| MoveNet (1,192,192,3) | 4.54 ms | 4.48 ms | parity | 80 MB | 136 MB |
+| PP-OCRv4 det (1,3,640,640) | 41.5 ms | 125.0 ms | 3.0× slower | 169 MB | 1.13 GB |
+| PP-OCRv4 rec (1,3,48,320) | 8.62 ms | 24.96 ms | 2.9× slower | 104 MB | 421 MB |
+| MobileFaceNet (1,3,112,112) | 6.63 ms | 1.03 ms | 6.4× faster | 80 MB | 160 MB |
+
+CoreML session creation is 0.4–2.0 s versus 12–51 ms for CPU: the compiled
+model cache is paid on the first session. Peak RSS grows by 15–960 MB depending
+on the graph, which is the real cost of the CoreML path.
+
+Output drift on this dummy input is small for YOLOv8n (`l2` 50241.9 vs 50251.9),
+BlazeFace (3582.2 vs 3586.2) and MobileFaceNet (5.97807 vs 5.96981), but large
+for YOLOv10n (13420.5 vs 1015.9), MoveNet (2.836 vs 2.740) and PP-OCR rec
+(4.960 vs 6.093). Those three need a real-image correctness check before CoreML
+can be treated as an equivalent backend, not just a faster one. PP-OCR det on
+both backends produces an all-zero dummy output; that model needs a real
+document image to be meaningful.
+
+### Android device attempt (SM8750, Android 17)
+
+Device: Xiaomi M786BC, SM8750, Android 17 (SDK 37). APK: arm64,
+`onnxruntime-android-qnn:1.28.0` with the POM-matched
+`com.qualcomm.qti:qnn-runtime:2.42.0`.
+
+`getAvailableProviders()` returns `[CPU, QNN]`. XNNPACK and NNAPI are not
+compiled into this AAR: both throw `ORT_INVALID_ARGUMENT` ("not supported in
+this build" / "not compiled with NNAPI support").
+
+QNN did not execute. For every `qnn` session, logcat shows:
+
+```text
+QNN SetupBackend failed Failed to create device.
+Error: QNN_DEVICE_ERROR_INVALID_CONFIG: Invalid config values
+```
+
+`GetCapability` then returns no partition, and ONNX Runtime silently falls back
+to CPU. The `qnn` rows therefore duplicate the CPU rows almost exactly and
+must not be read as QNN timings. Tried relative and absolute `backend_path`,
+`htp_performance_mode=burst`, `htp_arch` 68/75/79/81, and `soc_model=618`;
+device creation fails before any graph partitioning. Loading vendor
+`/odm/lib64/libQnnHtp.so` is blocked by the app linker namespace, and packaging
+it produced "no valid interface".
+
+A separate normal-APK ASR app already runs SenseVoice through QNN on this
+device using the full `~/Projects/qairt` 2.40.0 libraries (~43 ms/utterance),
+so neither the device nor the app UID blocks QNN. The failure is specific to
+the ORT QNN EP library combination:
+
+- qairt 2.40.0 full libraries: device setup gets further, but ORT rejects the
+  backend with `Unable to find a valid interface for libQnnHtp.so`; ORT 1.28's
+  QNN AAR expects the 2.42 interface.
+- Maven `qnn-runtime:2.42.0`: interface is accepted, but `QnnDevice_create`
+  fails with `QNN_DEVICE_ERROR_INVALID_CONFIG`.
+
+A full `qairt2.42` Android library set was then packaged into the APK, and it
+still fails at exactly the same `QnnDevice_create` step with
+`QNN_DEVICE_ERROR_INVALID_CONFIG`. So the library set was not the missing piece
+either.
+
+The common factor is the ORT QNN EP device configuration: both 1.28.0 and
+1.29.0 `ParseHtpArchitecture` accept 68/75/81 but reject 79, while this SM8750
+is HTP V79. The working ASR app talks to QNN directly and lets QNN auto-detect
+the device; ORT's explicit device config cannot express V79 on these builds.
+
+P5-E therefore records QNN as blocked by the ORT V79 device-config gap, not by
+the model, the libraries, or the device. Every `qnn` row remains CPU fallback
+until ORT is built/patched with V79 support or the vision runtime gets a direct
+QNN path.
+
+### Deferred: XNNPACK and QNN (2026-12-04)
+
+QNN and XNNPACK evaluation is deferred. The blocker is upstream access to
+`microsoft/onnxruntime`: the prebuilt Maven AARs are reachable, but the source
+and a custom Android build chain are not. Without source, the only alternatives
+are binary-patching `libonnxruntime.so` or converting every model to a
+device-specific QNN context binary; neither is a maintainable answer for a V79
+enum gap.
+
+What has been established:
+
+- ORT 1.28.0 and 1.29.0 both reject `htp_arch=79` / `V79` in
+  `ParseHtpArchitecture`; 1.29.0 was built into the APK and failed at the same
+  `QnnDevice_create` step.
+- `qairt` 2.42.0 full Android libraries and Maven `qnn-runtime` 2.42.0 both
+  reach QNN but fail with `QNN_DEVICE_ERROR_INVALID_CONFIG`.
+- XNNPACK is absent from the Mac ONNX Runtime build and from the Android QNN
+  AAR; it needs a separate ORT build or the standard Android AAR.
+- A normal ASR app runs SenseVoice through QNN 2.40 on the same device, so this
+  is not an OEM, app-UID or QNN-library restriction.
+
+Follow-up when upstream access is restored:
+
+1. Add V79 to `ParseHtpArchitecture`, rebuild the Android QNN AAR, and rerun
+   the matrix with real QNN execution checks.
+2. Build or obtain an Android ORT with XNNPACK, then measure the same model set.
+3. Record NNAPI separately with the standard Android AAR.
+
+Until that happens, QNN and XNNPACK are **deferred / not evaluated**, not
+"failed" and not "supported". No accelerator claim should be inferred from the
+current CPU-fallback rows.
+
+### Conclusions (current evidence only)
+
+| Provider | Status | Reason |
+| --- | --- | --- |
+| CPU | Supported | works on both platforms; baseline |
+| CoreML | Experimental | strong on YOLO det/seg and face; slower on BlazeFace/OCR; large memory and accuracy drift on some graphs |
+| XNNPACK | Deferred | upstream ORT source/build inaccessible; absent from Mac build and from the Android QNN AAR |
+| QNN HTP | Deferred | ORT 1.28/1.29 reject HTP V79 before device creation; upstream source/build inaccessible; all qnn rows are CPU fallback |
+| NNAPI | Not available | absent from the Android QNN AAR |
+
+Android accelerator evidence is therefore still missing. The QNN APK and
+runbook are kept for a device/ROM where QNN device creation succeeds. The
+derived int8 models only establish CPU-side QDQ behavior; they do not
+substitute for official quantized models.
+
+These are development-machine numbers, not a release qualification. Android
+XNNPACK/QNN/NNAPI and iOS device thermal/power measurements remain the gate for
+promoting any accelerator to Supported. They are now tracked as deferred
+follow-up, not as a P5 exit blocker.

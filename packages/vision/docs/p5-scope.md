@@ -8,6 +8,8 @@ Phase 5 keeps the five public objects (`Detector`, `Segmenter`, `Ocr`,
 `ImageEmbedder`, `FaceRecognizer`). It extracts shared runtime rules; it does
 not merge them into one `ModelObject`.
 
+> Implementation status and measurements live in [`p5-evidence.md`](./p5-evidence.md). This file stays the scope and acceptance contract.
+
 ## Exit criteria
 
 - One load/replace/unload rule and one session-run rule across all five objects.
@@ -178,6 +180,14 @@ recommended. It does not promise all five as public capabilities.
 | CoreML | — | Primary | Apple GPU / Neural Engine |
 
 Start from CPU/XNNPACK, then evaluate NNAPI/CoreML per device and model.
+
+> **Deferred (2026-12-04).** XNNPACK and QNN evaluation is deferred because
+> upstream `microsoft/onnxruntime` source and custom Android build access are
+> currently unavailable. The prebuilt QNN AAR is reachable, but both 1.28.0 and
+> 1.29.0 reject HTP V79 before device creation; XNNPACK is absent from that AAR.
+> CPU and CoreML evidence stands. XNNPACK/QNN remain follow-up work, not a
+> Phase 5 exit blocker.
+
 
 ### Android build policy
 

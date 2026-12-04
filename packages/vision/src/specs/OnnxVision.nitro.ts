@@ -394,6 +394,10 @@ export interface DetectorConfig {
   labels?: string[];
   input?: DetectorInput;
   session?: SessionConfig;
+  /** Shorthand for a single execution provider, e.g. "coreml" or "qnn".
+   * Ignored when `session.executionProviders` is set; use that list for
+   * provider options or multi-provider fallback. */
+  provider?: string;
   /** Model input name; empty means the model's first input. */
   inputName?: string;
   /** Detection output name; empty means the first output. */
@@ -481,6 +485,10 @@ export interface OcrInput {
 
 export interface OcrClassifierConfig {
   session?: SessionConfig;
+  /** Shorthand for a single execution provider, e.g. "coreml" or "qnn".
+   * Ignored when `session.executionProviders` is set; use that list for
+   * provider options or multi-provider fallback. */
+  provider?: string;
   /** Classifier input; defaults to 192x48 RGB with 0.5/0.5 normalisation. */
   input?: OcrInput;
   inputName?: string;
@@ -496,6 +504,10 @@ export interface OcrConfig {
   /** Dictionary characters in model order, excluding CTC blank. */
   charset: string[];
   session?: SessionConfig;
+  /** Shorthand for a single execution provider, e.g. "coreml" or "qnn".
+   * Ignored when `session.executionProviders` is set; use that list for
+   * provider options or multi-provider fallback. */
+  provider?: string;
   input?: OcrInput;
   inputName?: string;
   outputName?: string;
@@ -544,6 +556,10 @@ export interface SegmenterConfig {
   labels?: string[];
   input?: DetectorInput;
   session?: SessionConfig;
+  /** Shorthand for a single execution provider, e.g. "coreml" or "qnn".
+   * Ignored when `session.executionProviders` is set; use that list for
+   * provider options or multi-provider fallback. */
+  provider?: string;
   inputName?: string;
   /** Prediction head; empty means the first output. */
   outputName?: string;
@@ -603,6 +619,10 @@ export interface EmbedderConfig {
   /** Embedding models resize rather than letterbox; default mode is "stretch". */
   input?: DetectorInput;
   session?: SessionConfig;
+  /** Shorthand for a single execution provider, e.g. "coreml" or "qnn".
+   * Ignored when `session.executionProviders` is set; use that list for
+   * provider options or multi-provider fallback. */
+  provider?: string;
   inputName?: string;
   output?: EmbeddingOutputConfig;
 }
@@ -649,6 +669,10 @@ export interface FaceRecognizerConfig {
   /** Defaults: model input extent, "stretch", RGB, mean/std 0.5 after x/255. */
   input?: DetectorInput;
   session?: SessionConfig;
+  /** Shorthand for a single execution provider, e.g. "coreml" or "qnn".
+   * Ignored when `session.executionProviders` is set; use that list for
+   * provider options or multi-provider fallback. */
+  provider?: string;
   inputName?: string;
   output?: EmbeddingOutputConfig;
 }

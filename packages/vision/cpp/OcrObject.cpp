@@ -20,6 +20,7 @@
 #include "ImageObject.hpp"
 #include "VisionConversions.hpp"
 #include "VisionIo.hpp"
+#include "nitro_onnx/session/serialized_session.hpp"
 #include "nitro_onnx/session/native_session.hpp"
 #include "SessionOptions.hpp"
 
@@ -325,7 +326,7 @@ std::shared_ptr<Promise<void>> OcrObject::load(std::vector<std::uint8_t> bytes, 
   const std::string inputName = declared.inputName.value_or(std::string{});
   const std::string outputName = declared.outputName.value_or(std::string{});
 
-  core::SessionOptions sessionOptions = toCoreOptions(declared.session);
+  core::SessionOptions sessionOptions = toCoreOptions(declared.session, declared.provider);
 
   const auto state = state_;
   std::uint64_t generation = 0;
@@ -350,7 +351,7 @@ std::shared_ptr<Promise<void>> OcrObject::load(std::vector<std::uint8_t> bytes, 
       }
 
       auto loaded = std::make_shared<Loaded>();
-      loaded->session = ns::coreBackedSession(std::move(session));
+      loaded->session = ns::serializedSession(ns::coreBackedSession(std::move(session)));
       loaded->charset = declared.charset;
       loaded->inputName = inputName;
       loaded->outputName = outputName;
@@ -472,7 +473,7 @@ std::shared_ptr<Promise<void>> OcrObject::loadClassifier(
   }
   declared.input = input;
 
-  core::SessionOptions sessionOptions = toCoreOptions(declared.session);
+  core::SessionOptions sessionOptions = toCoreOptions(declared.session, declared.provider);
 
   const auto state = state_;
   std::uint64_t generation = 0;
@@ -497,7 +498,7 @@ std::shared_ptr<Promise<void>> OcrObject::loadClassifier(
       }
 
       auto loaded = std::make_shared<ClassifierLoaded>();
-      loaded->session = ns::coreBackedSession(std::move(session));
+      loaded->session = ns::serializedSession(ns::coreBackedSession(std::move(session)));
       loaded->labels = labels;
       loaded->inputName = inputName;
       loaded->outputName = outputName;

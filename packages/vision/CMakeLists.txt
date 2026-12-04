@@ -71,6 +71,7 @@ add_subdirectory(thirdparty)
 set(VISION_SOURCES
   cpp/Error.cpp
   cpp/ImageBuffer.cpp
+  cpp/FrameInfo.cpp
   cpp/ImageGeometry.cpp
   cpp/PixelFormat.cpp
   cpp/PreprocessPlan.cpp
@@ -165,6 +166,13 @@ foreach(_directory ${_vision_include_directories})
 endforeach()
 
 if(NITRO_ONNX_VISION_BUILD_BENCH)
+
+  add_executable(nitro_onnx_vision_bench_ep cpp/bench/bench_ep.cpp)
+  target_link_libraries(nitro_onnx_vision_bench_ep PRIVATE nitro_onnx_vision nitro_onnx_core)
+  if(NOT MSVC)
+    target_compile_options(nitro_onnx_vision_bench_ep PRIVATE -O2)
+  endif()
+
   add_executable(nitro_onnx_vision_bench cpp/bench/bench_preprocess.cpp)
   target_link_libraries(nitro_onnx_vision_bench PRIVATE nitro_onnx_vision)
   if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
@@ -229,7 +237,12 @@ if(NITRO_ONNX_VISION_BUILD_TESTS)
   endif()
   add_test(NAME nitro_onnx_vision_codec_tests COMMAND nitro_onnx_vision_codec_tests)
 
-  add_executable(nitro_onnx_vision_preprocess_tests cpp/tests/test_preprocess.cpp)
+  
+add_executable(nitro_onnx_vision_frame_tests cpp/tests/test_frame_info.cpp)
+target_link_libraries(nitro_onnx_vision_frame_tests PRIVATE NitroOnnxVision)
+add_test(NAME nitro_onnx_vision_frame_tests COMMAND nitro_onnx_vision_frame_tests)
+
+add_executable(nitro_onnx_vision_preprocess_tests cpp/tests/test_preprocess.cpp)
   target_link_libraries(nitro_onnx_vision_preprocess_tests PRIVATE nitro_onnx_vision)
   target_include_directories(nitro_onnx_vision_preprocess_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cpp)
   if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")

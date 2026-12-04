@@ -2,6 +2,7 @@
 
 #include "nitro_onnx/vision/decode.hpp"
 #include "nitro_onnx/vision/error.hpp"
+#include "nitro_onnx/vision/frame_info.hpp"
 #include "nitro_onnx/vision/image_buffer.hpp"
 #include "nitro_onnx/vision/image_geometry.hpp"
 #include "nitro_onnx/vision/image_view.hpp"

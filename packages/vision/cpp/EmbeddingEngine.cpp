@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -15,6 +16,7 @@
 #include "VisionConversions.hpp"
 
 #include "nitro_onnx/core/session.hpp"
+#include "nitro_onnx/session/serialized_session.hpp"
 #include "nitro_onnx/core/tensor.hpp"
 #include "nitro_onnx/vision/tensor_buffer.hpp"
 
@@ -219,7 +221,7 @@ std::shared_ptr<EmbeddingEngine> EmbeddingEngine::load(
     throw reject("embedding model is empty");
   }
   auto coreSession = std::make_shared<core::Session>(model.data(), model.size(), sessionOptions);
-  auto native = ns::coreBackedSession(std::move(coreSession));
+  auto native = ns::serializedSession(ns::coreBackedSession(std::move(coreSession)));
 
   const std::vector<core::TensorInfo>& inputs = native->inputs();
   if (inputs.size() != 1) {
@@ -236,6 +238,11 @@ std::shared_ptr<EmbeddingEngine> EmbeddingEngine::load(
     throw reject("embedding image input '" + input->name + "' must be float32");
   }
   options.inputName = input->name;
+  if (options.maxBatchSize <= 0) {
+    throw reject("maxBatchSize must be positive");
+  }
+  const std::int64_t declaredBatch = input->shape.empty() ? 1 : input->shape[0];
+  const bool batchSupported = declaredBatch == -1 || declaredBatch > 1;
   options.preprocess = embeddingPreprocess(*input, options.input, 224);
   if (options.faceNormalize && !(options.input.has_value() && options.input->normalize.has_value())) {
     options.preprocess.normalize.scale = 1.0f / 255.0f;
@@ -255,6 +262,7 @@ std::shared_ptr<EmbeddingEngine> EmbeddingEngine::load(
 
   auto engine = std::shared_ptr<EmbeddingEngine>(
       new EmbeddingEngine(std::move(native), std::move(options), 0));
+  engine->batchSupported_ = batchSupported;
   engine->dimensions_ = engine->resolveDimensions();
   if (engine->dimensions_ <= 0) {
     throw reject("could not determine the embedding dimension");
@@ -316,13 +324,14 @@ std::int32_t EmbeddingEngine::resolveDimensions() const {
   }
 }
 
-std::vector<float> EmbeddingEngine::reduce(const core::Tensor& tensor) const {
+std::vector<std::vector<float>> EmbeddingEngine::reduce(const core::Tensor& tensor,
+                                                        std::size_t expectedCount) const {
   if (tensor.dtype() != core::DType::Float32) {
     throw reject("embedding output is not float32");
   }
   const std::vector<std::int64_t>& shape = tensor.shape();
   const float* data = static_cast<const float*>(tensor.data());
-  if (data == nullptr) {
+  if (data == nullptr || shape.empty()) {
     throw reject("embedding output is empty");
   }
   const std::size_t total = shapeProduct(shape, "embedding output");
@@ -330,114 +339,107 @@ std::vector<float> EmbeddingEngine::reduce(const core::Tensor& tensor) const {
     throw reject("embedding output byte size disagrees with its shape");
   }
 
-  std::vector<float> values;
-  switch (options_.pooling) {
-    case EmbeddingPooling::NONE: {
-      if (shape.size() > 1 && shape[0] != 1) {
-        throw reject("embedding output has a batch dimension other than 1");
+  const std::size_t declaredBatch =
+      shape.size() == 1 ? 1 : static_cast<std::size_t>(shape[0]);
+  if (declaredBatch != expectedCount) {
+    throw reject("embedding output batch " + std::to_string(declaredBatch) +
+                 " does not match " + std::to_string(expectedCount) + " inputs");
+  }
+  std::vector<std::int64_t> sampleShape(shape.begin() + (shape.size() == 1 ? 0 : 1), shape.end());
+  const std::size_t sampleTotal = shapeProduct(sampleShape, "embedding output sample");
+
+  std::vector<std::vector<float>> results;
+  results.reserve(expectedCount);
+  for (std::size_t item = 0; item < expectedCount; ++item) {
+    const float* sample = data + item * sampleTotal;
+    std::vector<float> values;
+    switch (options_.pooling) {
+      case EmbeddingPooling::NONE: {
+        values.assign(sample, sample + sampleTotal);
+        break;
       }
-      values.assign(data, data + total);
-      break;
-    }
-    case EmbeddingPooling::MEAN: {
-      if (shape.size() == 1) {
-        values.assign(data, data + total);
-      } else if (shape.size() == 2) {
-        if (shape[0] != 1) {
-          throw reject("embedding output has a batch dimension other than 1");
-        }
-        values.assign(data, data + shape[1]);
-      } else if (shape.size() == 3) {
-        if (shape[0] != 1) {
-          throw reject("embedding output has a batch dimension other than 1");
-        }
-        const std::size_t tokens = static_cast<std::size_t>(shape[1]);
-        const std::size_t channels = static_cast<std::size_t>(shape[2]);
-        values.assign(channels, 0.0f);
-        for (std::size_t token = 0; token < tokens; ++token) {
-          for (std::size_t c = 0; c < channels; ++c) {
-            values[c] += data[token * channels + c];
-          }
-        }
-        for (float& value : values) {
-          value /= static_cast<float>(tokens);
-        }
-      } else if (shape.size() == 4) {
-        if (shape[0] != 1) {
-          throw reject("embedding output has a batch dimension other than 1");
-        }
-        const std::size_t channels = static_cast<std::size_t>(
-            options_.outputLayout == nv::TensorLayout::NCHW ? shape[1] : shape[3]);
-        const std::size_t height = static_cast<std::size_t>(shape[2]);
-        const std::size_t width = static_cast<std::size_t>(
-            options_.outputLayout == nv::TensorLayout::NCHW ? shape[3] : shape[2]);
-        values.assign(channels, 0.0f);
-        for (std::size_t y = 0; y < height; ++y) {
-          for (std::size_t x = 0; x < width; ++x) {
+      case EmbeddingPooling::MEAN: {
+        if (sampleShape.size() == 1) {
+          values.assign(sample, sample + sampleTotal);
+        } else if (sampleShape.size() == 2) {
+          const std::size_t tokens = static_cast<std::size_t>(sampleShape[0]);
+          const std::size_t channels = static_cast<std::size_t>(sampleShape[1]);
+          values.assign(channels, 0.0f);
+          for (std::size_t token = 0; token < tokens; ++token) {
             for (std::size_t c = 0; c < channels; ++c) {
-              const std::size_t index = options_.outputLayout == nv::TensorLayout::NCHW
-                                            ? c * height * width + y * width + x
-                                            : (y * width + x) * channels + c;
-              values[c] += data[index];
+              values[c] += sample[token * channels + c];
             }
           }
+          for (float& value : values) {
+            value /= static_cast<float>(tokens);
+          }
+        } else if (sampleShape.size() == 3) {
+          const std::size_t channels = static_cast<std::size_t>(
+              options_.outputLayout == nv::TensorLayout::NCHW ? sampleShape[0] : sampleShape[2]);
+          const std::size_t height = static_cast<std::size_t>(
+              options_.outputLayout == nv::TensorLayout::NCHW ? sampleShape[1] : sampleShape[0]);
+          const std::size_t width = static_cast<std::size_t>(
+              options_.outputLayout == nv::TensorLayout::NCHW ? sampleShape[2] : sampleShape[1]);
+          values.assign(channels, 0.0f);
+          for (std::size_t y = 0; y < height; ++y) {
+            for (std::size_t x = 0; x < width; ++x) {
+              for (std::size_t c = 0; c < channels; ++c) {
+                const std::size_t index = options_.outputLayout == nv::TensorLayout::NCHW
+                                              ? c * height * width + y * width + x
+                                              : (y * width + x) * channels + c;
+                values[c] += sample[index];
+              }
+            }
+          }
+          const float count = static_cast<float>(height * width);
+          for (float& value : values) {
+            value /= count;
+          }
+        } else {
+          throw reject("mean pooling does not support this embedding output rank");
         }
-        const float count = static_cast<float>(height * width);
-        for (float& value : values) {
-          value /= count;
-        }
-      } else {
-        throw reject("mean pooling does not support this embedding output rank");
+        break;
       }
-      break;
-    }
-    case EmbeddingPooling::CLS: {
-      if (shape.size() == 1) {
-        values.assign(data, data + total);
-      } else if (shape.size() == 2) {
-        if (shape[0] != 1) {
-          throw reject("embedding output has a batch dimension other than 1");
+      case EmbeddingPooling::CLS: {
+        if (sampleShape.size() == 1) {
+          values.assign(sample, sample + sampleTotal);
+        } else if (sampleShape.size() == 2) {
+          values.assign(sample, sample + static_cast<std::size_t>(sampleShape[1]));
+        } else {
+          throw reject("cls pooling expects [N, tokens, channels]");
         }
-        values.assign(data, data + shape[1]);
-      } else if (shape.size() == 3) {
-        if (shape[0] != 1) {
-          throw reject("embedding output has a batch dimension other than 1");
-        }
-        const std::size_t channels = static_cast<std::size_t>(shape[2]);
-        values.assign(data, data + channels);
-      } else {
-        throw reject("cls pooling expects [1, tokens, channels]");
+        break;
       }
-      break;
     }
-  }
 
-  if (values.empty()) {
-    throw reject("embedding output has no dimensions");
-  }
-  if (values.size() != static_cast<std::size_t>(dimensions_)) {
-    throw reject("embedding output has " + std::to_string(values.size()) +
-                 " dimensions, expected " + std::to_string(dimensions_));
-  }
-  for (float value : values) {
-    if (!std::isfinite(value)) {
-      throw reject("embedding output contains NaN or infinity");
+    if (values.empty()) {
+      throw reject("embedding output has no dimensions");
     }
-  }
-  if (options_.normalize) {
-    double sum = 0.0;
+    if (values.size() != static_cast<std::size_t>(dimensions_)) {
+      throw reject("embedding output has " + std::to_string(values.size()) +
+                   " dimensions, expected " + std::to_string(dimensions_));
+    }
     for (float value : values) {
-      sum += static_cast<double>(value) * value;
+      if (!std::isfinite(value)) {
+        throw reject("embedding output contains NaN or infinity");
+      }
     }
-    const double norm = std::sqrt(sum);
-    if (!(norm > 1e-12)) {
-      throw reject("embedding output has zero norm and cannot be normalized");
+    if (options_.normalize) {
+      double sum = 0.0;
+      for (float value : values) {
+        sum += static_cast<double>(value) * value;
+      }
+      const double norm = std::sqrt(sum);
+      if (!(norm > 1e-12)) {
+        throw reject("embedding output has zero norm and cannot be normalized");
+      }
+      for (float& value : values) {
+        value = static_cast<float>(static_cast<double>(value) / norm);
+      }
     }
-    for (float& value : values) {
-      value = static_cast<float>(static_cast<double>(value) / norm);
-    }
+    results.push_back(std::move(values));
   }
-  return values;
+  return results;
 }
 
 std::vector<float> EmbeddingEngine::embed(const nv::NativeImage& image) {
@@ -468,7 +470,79 @@ std::vector<float> EmbeddingEngine::embed(const nv::NativeImage& image) {
   if (outputs.empty()) {
     throw reject("session returned no embedding output");
   }
-  return reduce(outputs.front());
+  return reduce(outputs.front(), 1).front();
+}
+
+std::vector<std::vector<float>> EmbeddingEngine::embedBatch(
+    const std::vector<std::shared_ptr<nv::NativeImage>>& images) {
+  if (images.empty()) {
+    return {};
+  }
+  if (images.size() == 1) {
+    return {embed(*images.front())};
+  }
+  if (!batchSupported_) {
+    throw reject("embedding model does not accept batch input");
+  }
+
+  std::vector<std::vector<float>> results;
+  results.reserve(images.size());
+  const std::size_t limit = static_cast<std::size_t>(options_.maxBatchSize);
+  for (std::size_t offset = 0; offset < images.size(); offset += limit) {
+    const std::size_t count = std::min(limit, images.size() - offset);
+
+    // Compile against the first source in the chunk, then hold the plan for
+    // every sample. A batch has one shape, so a source that disagrees is a
+    // caller error rather than something to resize per item.
+    nv::PreprocessPlan plan;
+    {
+      std::lock_guard<std::mutex> guard(compileMutex_);
+      const nv::ImageView& first = images[offset]->view();
+      if (!plan_.valid() || !sourceKnown_ || sourceWidth_ != first.width ||
+          sourceHeight_ != first.height || sourceFormat_ != first.format) {
+        plan_ = nv::PreprocessPlan::compile(first, options_.preprocess);
+        sourceKnown_ = true;
+        sourceWidth_ = first.width;
+        sourceHeight_ = first.height;
+        sourceFormat_ = first.format;
+      }
+      plan = plan_;
+    }
+
+    std::vector<std::int64_t> batchShape = plan.output().shape;
+    batchShape[0] = static_cast<std::int64_t>(count);
+    nv::TensorBuffer scratch = nv::TensorBuffer::alloc(batchShape, core::DType::Float32);
+    const std::size_t sampleBytes = plan.output().byteSize;
+    const nv::ImageView firstView = images[offset]->view();
+
+    for (std::size_t i = 0; i < count; ++i) {
+      const nv::ImageView& view = images[offset + i]->view();
+      if (view.width != firstView.width || view.height != firstView.height ||
+          view.format != firstView.format) {
+        throw reject("batch sample " + std::to_string(i) +
+                     " disagrees with the first sample's geometry");
+      }
+      nv::TensorBuffer one = plan.applyToTensor(view);
+      std::memcpy(static_cast<std::uint8_t*>(scratch.mutableData()) + i * sampleBytes,
+                  one.data(), sampleBytes);
+    }
+
+    const core::TensorView tensor{scratch.data(), scratch.byteSize(), scratch.shape(),
+                                  scratch.dtype()};
+    const auto result = session_->run({options_.inputName}, {tensor}, {options_.outputName});
+    if (const core::NativeError* error = std::get_if<core::NativeError>(&result)) {
+      throw reject(error->message);
+    }
+    const std::vector<core::Tensor>& outputs = std::get<std::vector<core::Tensor>>(result);
+    if (outputs.empty()) {
+      throw reject("session returned no embedding output");
+    }
+    auto chunk = reduce(outputs.front(), count);
+    for (auto& values : chunk) {
+      results.push_back(std::move(values));
+    }
+  }
+  return results;
 }
 
 }  // namespace margelo::nitro::onnx::vision

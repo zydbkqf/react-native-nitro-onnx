@@ -120,7 +120,9 @@ std::shared_ptr<Promise<void>> ImageEmbedderObject::load(
   core::SessionOptions sessionOptions;
   try {
     options = toOptions(config, false);
-    sessionOptions = toCoreOptions(config.has_value() ? config->session : std::nullopt);
+    sessionOptions = toCoreOptions(
+        config.has_value() ? config->session : std::nullopt,
+        config.has_value() ? config->provider : std::nullopt);
   } catch (const std::exception& error) {
     return Promise<void>::rejected(std::make_exception_ptr(error));
   }

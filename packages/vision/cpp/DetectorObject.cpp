@@ -22,6 +22,7 @@
 #include "VisionConversions.hpp"
 #include "VisionDecode.hpp"
 #include "VisionIo.hpp"
+#include "nitro_onnx/session/serialized_session.hpp"
 #include "nitro_onnx/session/native_session.hpp"
 #include "SessionOptions.hpp"
 
@@ -308,12 +309,11 @@ std::shared_ptr<Promise<void>> DetectorObject::load(std::vector<std::uint8_t> by
                                                     const std::optional<DetectorConfig>& config) {
   // Every argument check happens before the worker is occupied: a bad config
   // rejects instead of loading a 10 MB model first.
-  core::SessionOptions sessionOptions = toCoreOptions(config.has_value() ? config->session
-                                                                        : std::nullopt);
   if (!config.has_value()) {
     return Promise<void>::rejected(std::make_exception_ptr(
         reject("DetectorConfig.type is required")));
   }
+  core::SessionOptions sessionOptions = toCoreOptions(config->session, config->provider);
   DetectorConfig effective = *config;
   const DetectorType type = effective.type;
   const float defaultScoreThreshold =
@@ -378,7 +378,7 @@ std::shared_ptr<Promise<void>> DetectorObject::load(std::vector<std::uint8_t> by
 
       auto loaded = std::make_shared<Loaded>();
       loaded->type = type;
-      loaded->session = ns::coreBackedSession(std::move(session));
+      loaded->session = ns::serializedSession(ns::coreBackedSession(std::move(session)));
       loaded->outputName = outputName;
       loaded->auxOutputName = effective.auxOutputName.value_or(std::string{});
       if (type == DetectorType::BLAZEFACE) {

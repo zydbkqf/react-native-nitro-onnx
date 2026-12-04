@@ -18,6 +18,7 @@
 #include "VisionConversions.hpp"
 #include "VisionDecode.hpp"
 #include "VisionIo.hpp"
+#include "nitro_onnx/session/serialized_session.hpp"
 #include "nitro_onnx/session/native_session.hpp"
 #include "SessionOptions.hpp"
 
@@ -222,7 +223,8 @@ std::shared_ptr<Promise<void>> SegmenterObject::load(std::vector<std::uint8_t> b
                                                      std::string path,
                                                      const std::optional<SegmenterConfig>& config) {
   SegmenterConfig effective = config.value_or(SegmenterConfig{});
-  const core::SessionOptions sessionOptions = toCoreOptions(effective.session);
+  const core::SessionOptions sessionOptions =
+      toCoreOptions(effective.session, effective.provider);
 
   const std::string inputName = effective.inputName.value_or(std::string{});
   const std::string predictionName = effective.outputName.value_or(std::string{});
@@ -258,7 +260,7 @@ std::shared_ptr<Promise<void>> SegmenterObject::load(std::vector<std::uint8_t> b
             session = std::make_shared<core::Session>(model.data(), model.size(), sessionOptions);
           }
           auto loaded = std::make_shared<Loaded>();
-          loaded->session = ns::coreBackedSession(std::move(session));
+          loaded->session = ns::serializedSession(ns::coreBackedSession(std::move(session)));
           loaded->labels = labels;
           loaded->params = params;
 

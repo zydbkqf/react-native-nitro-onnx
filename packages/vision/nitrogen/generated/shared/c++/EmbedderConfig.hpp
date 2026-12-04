@@ -50,12 +50,13 @@ namespace margelo::nitro::onnx::vision {
   public:
     std::optional<DetectorInput> input     SWIFT_PRIVATE;
     std::optional<SessionConfig> session     SWIFT_PRIVATE;
+    std::optional<std::string> provider     SWIFT_PRIVATE;
     std::optional<std::string> inputName     SWIFT_PRIVATE;
     std::optional<EmbeddingOutputConfig> output     SWIFT_PRIVATE;
 
   public:
     EmbedderConfig() = default;
-    explicit EmbedderConfig(std::optional<DetectorInput> input, std::optional<SessionConfig> session, std::optional<std::string> inputName, std::optional<EmbeddingOutputConfig> output): input(input), session(session), inputName(inputName), output(output) {}
+    explicit EmbedderConfig(std::optional<DetectorInput> input, std::optional<SessionConfig> session, std::optional<std::string> provider, std::optional<std::string> inputName, std::optional<EmbeddingOutputConfig> output): input(input), session(session), provider(provider), inputName(inputName), output(output) {}
 
   public:
     friend bool operator==(const EmbedderConfig& lhs, const EmbedderConfig& rhs) = default;
@@ -73,6 +74,7 @@ namespace margelo::nitro {
       return margelo::nitro::onnx::vision::EmbedderConfig(
         JSIConverter<std::optional<margelo::nitro::onnx::vision::DetectorInput>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "input"))),
         JSIConverter<std::optional<margelo::nitro::onnx::vision::SessionConfig>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "session"))),
+        JSIConverter<std::optional<std::string>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "provider"))),
         JSIConverter<std::optional<std::string>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "inputName"))),
         JSIConverter<std::optional<margelo::nitro::onnx::vision::EmbeddingOutputConfig>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "output")))
       );
@@ -81,6 +83,7 @@ namespace margelo::nitro {
       jsi::Object obj(runtime);
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "input"), JSIConverter<std::optional<margelo::nitro::onnx::vision::DetectorInput>>::toJSI(runtime, arg.input));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "session"), JSIConverter<std::optional<margelo::nitro::onnx::vision::SessionConfig>>::toJSI(runtime, arg.session));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "provider"), JSIConverter<std::optional<std::string>>::toJSI(runtime, arg.provider));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "inputName"), JSIConverter<std::optional<std::string>>::toJSI(runtime, arg.inputName));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "output"), JSIConverter<std::optional<margelo::nitro::onnx::vision::EmbeddingOutputConfig>>::toJSI(runtime, arg.output));
       return obj;
@@ -95,6 +98,7 @@ namespace margelo::nitro {
       }
       if (!JSIConverter<std::optional<margelo::nitro::onnx::vision::DetectorInput>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "input")))) return false;
       if (!JSIConverter<std::optional<margelo::nitro::onnx::vision::SessionConfig>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "session")))) return false;
+      if (!JSIConverter<std::optional<std::string>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "provider")))) return false;
       if (!JSIConverter<std::optional<std::string>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "inputName")))) return false;
       if (!JSIConverter<std::optional<margelo::nitro::onnx::vision::EmbeddingOutputConfig>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "output")))) return false;
       return true;

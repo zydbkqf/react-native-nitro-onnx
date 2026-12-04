@@ -44,10 +44,16 @@ inline int toThreadCount(double value, const char* name) {
 
 }  // namespace session_config_detail
 
-inline nitro_onnx::core::SessionOptions toCoreOptions(const std::optional<SessionConfig>& config) {
+inline nitro_onnx::core::SessionOptions toCoreOptions(
+    const std::optional<SessionConfig>& config,
+    const std::optional<std::string>& provider = std::nullopt) {
   using namespace session_config_detail;
   nitro_onnx::core::SessionOptions options;
   if (!config.has_value()) {
+    if (provider.has_value() && !provider->empty()) {
+      options.executionProviders.push_back(
+          nitro_onnx::core::EpPreference{*provider, false, {}});
+    }
     return options;
   }
 
@@ -69,6 +75,13 @@ inline nitro_onnx::core::SessionOptions toCoreOptions(const std::optional<Sessio
       native.options.push_back(nitro_onnx::core::ProviderOption{option.key, option.value});
     }
     options.executionProviders.push_back(std::move(native));
+  }
+  if (provider.has_value() && !provider->empty() &&
+      options.executionProviders.empty()) {
+    // `provider` is the short form: one optional EP, CPU appended as fallback.
+    // An explicit executionProviders list wins because it can carry options.
+    options.executionProviders.push_back(
+        nitro_onnx::core::EpPreference{*provider, false, {}});
   }
   return options;
 }

@@ -35,8 +35,8 @@ namespace margelo::nitro::onnx::vision { struct OcrInput; }
 
 #include "SessionConfig.hpp"
 #include <optional>
-#include "OcrInput.hpp"
 #include <string>
+#include "OcrInput.hpp"
 #include <vector>
 
 namespace margelo::nitro::onnx::vision {
@@ -47,6 +47,7 @@ namespace margelo::nitro::onnx::vision {
   struct OcrClassifierConfig final {
   public:
     std::optional<SessionConfig> session     SWIFT_PRIVATE;
+    std::optional<std::string> provider     SWIFT_PRIVATE;
     std::optional<OcrInput> input     SWIFT_PRIVATE;
     std::optional<std::string> inputName     SWIFT_PRIVATE;
     std::optional<std::string> outputName     SWIFT_PRIVATE;
@@ -54,7 +55,7 @@ namespace margelo::nitro::onnx::vision {
 
   public:
     OcrClassifierConfig() = default;
-    explicit OcrClassifierConfig(std::optional<SessionConfig> session, std::optional<OcrInput> input, std::optional<std::string> inputName, std::optional<std::string> outputName, std::optional<std::vector<std::string>> labels): session(session), input(input), inputName(inputName), outputName(outputName), labels(labels) {}
+    explicit OcrClassifierConfig(std::optional<SessionConfig> session, std::optional<std::string> provider, std::optional<OcrInput> input, std::optional<std::string> inputName, std::optional<std::string> outputName, std::optional<std::vector<std::string>> labels): session(session), provider(provider), input(input), inputName(inputName), outputName(outputName), labels(labels) {}
 
   public:
     friend bool operator==(const OcrClassifierConfig& lhs, const OcrClassifierConfig& rhs) = default;
@@ -71,6 +72,7 @@ namespace margelo::nitro {
       jsi::Object obj = arg.asObject(runtime);
       return margelo::nitro::onnx::vision::OcrClassifierConfig(
         JSIConverter<std::optional<margelo::nitro::onnx::vision::SessionConfig>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "session"))),
+        JSIConverter<std::optional<std::string>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "provider"))),
         JSIConverter<std::optional<margelo::nitro::onnx::vision::OcrInput>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "input"))),
         JSIConverter<std::optional<std::string>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "inputName"))),
         JSIConverter<std::optional<std::string>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "outputName"))),
@@ -80,6 +82,7 @@ namespace margelo::nitro {
     static inline jsi::Value toJSI(jsi::Runtime& runtime, const margelo::nitro::onnx::vision::OcrClassifierConfig& arg) {
       jsi::Object obj(runtime);
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "session"), JSIConverter<std::optional<margelo::nitro::onnx::vision::SessionConfig>>::toJSI(runtime, arg.session));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "provider"), JSIConverter<std::optional<std::string>>::toJSI(runtime, arg.provider));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "input"), JSIConverter<std::optional<margelo::nitro::onnx::vision::OcrInput>>::toJSI(runtime, arg.input));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "inputName"), JSIConverter<std::optional<std::string>>::toJSI(runtime, arg.inputName));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "outputName"), JSIConverter<std::optional<std::string>>::toJSI(runtime, arg.outputName));
@@ -95,6 +98,7 @@ namespace margelo::nitro {
         return false;
       }
       if (!JSIConverter<std::optional<margelo::nitro::onnx::vision::SessionConfig>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "session")))) return false;
+      if (!JSIConverter<std::optional<std::string>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "provider")))) return false;
       if (!JSIConverter<std::optional<margelo::nitro::onnx::vision::OcrInput>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "input")))) return false;
       if (!JSIConverter<std::optional<std::string>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "inputName")))) return false;
       if (!JSIConverter<std::optional<std::string>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "outputName")))) return false;
