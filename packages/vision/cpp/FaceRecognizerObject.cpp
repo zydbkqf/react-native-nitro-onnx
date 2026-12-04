@@ -73,6 +73,15 @@ EmbeddingEngine::Options toOptions(const std::optional<FaceRecognizerConfig>& co
   }
   options.inputName = config->inputName.value_or(std::string{});
   options.input = config->input;
+  if (config->maxBatchSize.has_value()) {
+    const double value = *config->maxBatchSize;
+    if (!std::isfinite(value) || value <= 0.0 ||
+        value > static_cast<double>(std::numeric_limits<std::int32_t>::max()) ||
+        value != std::trunc(value)) {
+      throw std::invalid_argument("maxBatchSize must be a positive integer");
+    }
+    options.maxBatchSize = static_cast<std::int32_t>(value);
+  }
   const EmbeddingOutputConfig output = config->output.value_or(EmbeddingOutputConfig{});
   options.outputName = output.outputName.value_or(std::string{});
   options.pooling = output.pooling.value_or(EmbeddingPooling::NONE);

@@ -623,6 +623,8 @@ export interface EmbedderConfig {
    * Ignored when `session.executionProviders` is set; use that list for
    * provider options or multi-provider fallback. */
   provider?: string;
+  /** Upper bound for one batch run; default 8. Only dynamic-batch models batch. */
+  maxBatchSize?: number;
   inputName?: string;
   output?: EmbeddingOutputConfig;
 }
@@ -646,6 +648,8 @@ export interface ImageEmbedder extends HybridObject<VisionPlatforms> {
   unload(): void;
   readonly dimensions: number;
   embedImage(image: Image): Promise<Embedding>;
+  /** One vector per image, preserving order. Requires a dynamic-batch model. */
+  embedImages(images: Image[]): Promise<Embedding[]>;
   embedFromFile(path: string): Promise<Embedding>;
   embedFromBytes(bytes: ArrayBuffer): Promise<Embedding>;
 }
@@ -673,6 +677,8 @@ export interface FaceRecognizerConfig {
    * Ignored when `session.executionProviders` is set; use that list for
    * provider options or multi-provider fallback. */
   provider?: string;
+  /** Upper bound for one multi-face run; default 8. Dynamic-batch models only. */
+  maxBatchSize?: number;
   inputName?: string;
   output?: EmbeddingOutputConfig;
 }

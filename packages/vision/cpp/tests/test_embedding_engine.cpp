@@ -221,6 +221,13 @@ void checkBatchContract() {
   }
   auto a = colorImage(0);
   auto b = colorImage(17);
+  nv::FrameInfo frame;
+  frame.image = a;
+  frame.orientation = nv::FrameOrientation::Rotate90;
+  const auto oriented = nv::orientFrame(frame);
+  if (cosine(engine->embedFrame(frame), engine->embed(*oriented.image)) < 0.999999) {
+    throw std::runtime_error("embedFrame disagreed with orientFrame + embed");
+  }
   std::vector<std::shared_ptr<nv::NativeImage>> images{a, b};
   const auto batch = engine->embedBatch(images);
   if (batch.size() != 2) {
@@ -238,6 +245,21 @@ void checkBatchContract() {
   try {
     single->embedBatch(images);
     throw std::runtime_error("batch on a fixed batch-1 model was accepted");
+  } catch (const std::runtime_error& error) {
+    if (std::string(error.what()).find("does not accept batch") == std::string::npos) {
+      throw;
+    }
+  }
+
+  // A fixed N>1 batch is also not a batching contract: the caller cannot pass
+  // fewer than N images and padding would require dropping outputs.
+  auto fixed2 = load("fixed_batch2_mean.onnx");
+  if (fixed2->supportsBatch()) {
+    throw std::runtime_error("fixed batch-2 model was reported as batch-capable");
+  }
+  try {
+    fixed2->embedBatch(images);
+    throw std::runtime_error("batch on a fixed batch-2 model was accepted");
   } catch (const std::runtime_error& error) {
     if (std::string(error.what()).find("does not accept batch") == std::string::npos) {
       throw;

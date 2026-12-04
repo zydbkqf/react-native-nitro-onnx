@@ -276,16 +276,21 @@ Input must be a Float32 image tensor: the fused preprocess writes Float32 and
 there is no Uint8/Int32 conversion pass yet. A 1-, 3- or 4-channel model selects
 Gray8, RGB888 or RGBA8888 automatically; an explicit `input.format` with a
 different channel count is rejected at load instead of failing on the first
-frame. Export is Float32 and L2-normalised by default. Batch other than 1,
-non-float32 output, NaN/Inf and a zero norm are rejected. Cosine similarity,
-thresholds and any gallery stay in JavaScript; this layer returns vectors only.
+frame. Export is Float32 and L2-normalised by default. Batch is supported only
+when the model declares a dynamic batch dimension; fixed batch-1 and fixed
+batch-N models keep the single-image path, and `embedImages()` rejects them
+instead of padding and dropping results. Non-float32 output, NaN/Inf and a zero
+norm are rejected. Cosine similarity, thresholds and any gallery stay in
+JavaScript; this layer returns vectors only.
 
 ```ts
 const embedder = vision.createImageEmbedder();
 await embedder.loadFromFile(modelPath, {
   output: { pooling: 'mean', layout: 'nchw' },
+  maxBatchSize: 8, // optional; one model run, default 8
 });
 const vector = await embedder.embedFromFile(imagePath); // { dimensions, data: Float32Array }
+const vectors = await embedder.embedImages([imageA, imageB]); // dynamic-batch models only
 ```
 
 `FaceRecognizer` builds on the same engine. Give each face five landmarks (left

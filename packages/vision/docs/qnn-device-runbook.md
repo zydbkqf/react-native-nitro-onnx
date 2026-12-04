@@ -4,6 +4,10 @@ A self-contained arm64 APK that measures CPU, XNNPACK, QNN HTP and NNAPI on a
 borrowed Snapdragon phone. Models and QNN libraries are inside the APK; no
 `adb push`, no model download, no app build on the device.
 
+> The current QNN AAR exposes only CPU and QNN. XNNPACK and NNAPI are not
+> compiled into this artifact; their rows stay unavailable until a separate ORT
+> build is supplied.
+
 ## Artifact
 
 - APK: `~/Downloads/epbench-arm64.apk` (174 MB, arm64-v8a only)
@@ -14,8 +18,8 @@ borrowed Snapdragon phone. Models and QNN libraries are inside the APK; no
   skeleton (V68/V69/V73/V75/V79/V81/V85) are bundled to cover unknown phones.
 
 Rebuild from source at `/tmp/EpBench` with `./gradlew assembleDebug` if the
-model list changes. Dependencies: `onnxruntime-android-qnn:1.28.0` and
-`qnn-runtime:2.52.0` from Maven Central.
+model list changes. Dependencies: `onnxruntime-android-qnn:1.29.0` and
+`qnn-runtime:2.42.0` from Maven Central.
 
 ## Phone requirements
 

@@ -31,6 +31,7 @@ namespace margelo::nitro::onnx::vision { class HybridImageSpec; }
 #include "Embedding.hpp"
 #include <memory>
 #include "HybridImageSpec.hpp"
+#include <vector>
 
 namespace margelo::nitro::onnx::vision {
 
@@ -68,6 +69,7 @@ namespace margelo::nitro::onnx::vision {
       virtual std::shared_ptr<Promise<void>> loadFromBytes(const std::shared_ptr<ArrayBuffer>& bytes, const std::optional<EmbedderConfig>& config) = 0;
       virtual void unload() = 0;
       virtual std::shared_ptr<Promise<Embedding>> embedImage(const std::shared_ptr<HybridImageSpec>& image) = 0;
+      virtual std::shared_ptr<Promise<std::vector<Embedding>>> embedImages(const std::vector<std::shared_ptr<HybridImageSpec>>& images) = 0;
       virtual std::shared_ptr<Promise<Embedding>> embedFromFile(const std::string& path) = 0;
       virtual std::shared_ptr<Promise<Embedding>> embedFromBytes(const std::shared_ptr<ArrayBuffer>& bytes) = 0;
 

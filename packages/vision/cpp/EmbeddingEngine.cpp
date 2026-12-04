@@ -241,8 +241,11 @@ std::shared_ptr<EmbeddingEngine> EmbeddingEngine::load(
   if (options.maxBatchSize <= 0) {
     throw reject("maxBatchSize must be positive");
   }
+  // Fixed batches (1, 2, 4, ...) are deliberately not batched: a fixed N
+  // model cannot accept a partial chunk or an arbitrary count, and padding one
+  // only to discard outputs hides the contract. Batch is dynamic-batch only.
   const std::int64_t declaredBatch = input->shape.empty() ? 1 : input->shape[0];
-  const bool batchSupported = declaredBatch == -1 || declaredBatch > 1;
+  const bool batchSupported = declaredBatch == -1;
   options.preprocess = embeddingPreprocess(*input, options.input, 224);
   if (options.faceNormalize && !(options.input.has_value() && options.input->normalize.has_value())) {
     options.preprocess.normalize.scale = 1.0f / 255.0f;
@@ -460,6 +463,25 @@ std::vector<float> EmbeddingEngine::embed(const nv::NativeImage& image) {
   }
 
   nv::TensorBuffer scratch = plan.applyToTensor(view);
+  const core::TensorView tensor{scratch.data(), scratch.byteSize(), scratch.shape(),
+                                scratch.dtype()};
+  const auto result = session_->run({options_.inputName}, {tensor}, {options_.outputName});
+  if (const core::NativeError* error = std::get_if<core::NativeError>(&result)) {
+    throw reject(error->message);
+  }
+  const std::vector<core::Tensor>& outputs = std::get<std::vector<core::Tensor>>(result);
+  if (outputs.empty()) {
+    throw reject("session returned no embedding output");
+  }
+  return reduce(outputs.front(), 1).front();
+}
+
+std::vector<float> EmbeddingEngine::embedFrame(const nv::FrameInfo& frame) {
+  auto oriented = nv::orientFrame(frame);
+  const nv::PreprocessOptions options =
+      nv::framePreprocessOptions(frame, options_.preprocess);
+  nv::PreprocessPlan plan = nv::PreprocessPlan::compile(oriented.view, options);
+  nv::TensorBuffer scratch = plan.applyToTensor(oriented.view);
   const core::TensorView tensor{scratch.data(), scratch.byteSize(), scratch.shape(),
                                 scratch.dtype()};
   const auto result = session_->run({options_.inputName}, {tensor}, {options_.outputName});

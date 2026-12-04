@@ -76,10 +76,29 @@ void testOrientations() {
   expectPixel(r180.view, 1, 2, 0, 0);
   expectPixel(r180.view, 0, 0, 1, 2);
 
+  rotated.orientation = nv::FrameOrientation::Rotate270;
+  auto r270 = nv::orientFrame(rotated);
+  if (r270.view.width != 3 || r270.view.height != 2) {
+    throw std::runtime_error("Rotate270 did not swap extents");
+  }
+  // (0,0)->(0,1), (0,2)->(2,1), (1,0)->(0,0).
+  expectPixel(r270.view, 0, 1, 0, 0);
+  expectPixel(r270.view, 2, 1, 0, 2);
+  expectPixel(r270.view, 0, 0, 1, 0);
+
   rotated.orientation = nv::FrameOrientation::FlipHorizontal;
   auto flip = nv::orientFrame(rotated);
   expectPixel(flip.view, 0, 0, 1, 0);
   expectPixel(flip.view, 1, 0, 0, 0);
+
+  rotated.orientation = nv::FrameOrientation::FlipVertical;
+  auto flipV = nv::orientFrame(rotated);
+  if (flipV.view.width != 2 || flipV.view.height != 3) {
+    throw std::runtime_error("FlipVertical changed extents");
+  }
+  // (0,0)->(0,2), (1,2)->(1,0).
+  expectPixel(flipV.view, 0, 0, 0, 2);
+  expectPixel(flipV.view, 1, 2, 1, 0);
 
   rotated.orientation = nv::FrameOrientation::Transpose;
   auto transpose = nv::orientFrame(rotated);
@@ -89,6 +108,16 @@ void testOrientations() {
   expectPixel(transpose.view, 0, 0, 0, 0);
   expectPixel(transpose.view, 1, 0, 0, 1);
   expectPixel(transpose.view, 0, 1, 1, 0);
+
+  rotated.orientation = nv::FrameOrientation::Transverse;
+  auto transverse = nv::orientFrame(rotated);
+  if (transverse.view.width != 3 || transverse.view.height != 2) {
+    throw std::runtime_error("Transverse did not swap extents");
+  }
+  // Anti-diagonal mirror: the 3x2 result reads source columns right-to-left.
+  expectPixel(transverse.view, 0, 0, 1, 2);
+  expectPixel(transverse.view, 1, 0, 1, 1);
+  expectPixel(transverse.view, 2, 1, 0, 0);
 }
 
 void testOrientedCrop() {

@@ -19,20 +19,24 @@ Scope and acceptance rules stay in `p5-scope.md`; this is the evidence log.
 
 ## P5-B — batch inference
 
-- `EmbeddingEngine::Options::maxBatchSize` defaults to 8.
-- `load()` records whether the model input batch dimension is dynamic (`-1`) or
-  greater than one. A fixed batch-1 model reports `supportsBatch() == false`.
+- `EmbeddingEngine::Options::maxBatchSize` defaults to 8; `EmbedderConfig` and
+  `FaceRecognizerConfig` expose it as an optional `maxBatchSize`.
+- `load()` records batch support only when the model input batch dimension is
+  dynamic (`-1`). Fixed batch-1 and fixed batch-N models report
+  `supportsBatch() == false`; a fixed N cannot accept a partial chunk without
+  padding and dropping results.
 - `embedBatch()` returns one vector per image, preserves order, rejects an empty
-  geometry mismatch, and throws for a model that does not declare batch input.
-  It processes chunks of at most `maxBatchSize`, one `run()` per chunk, and
-  slices the `N` dimension in `reduce()`.
-- `FaceRecognizer::recognize()` uses `embedBatch()` when the model supports
-  batch and more than one face was supplied. The fixed batch-1 path keeps the
-  old per-face loop purely for compatibility; it is not advertised as batch
-  inference.
-- Tests use `fixtures/batch_mean.onnx` (dynamic batch) and
-  `fixtures/single_mean.onnx` (fixed batch 1): batch results must match
-  single-image results, and the fixed model must reject `embedBatch()`.
+  geometry mismatch, and throws for a model that does not declare dynamic batch
+  input. It processes chunks of at most `maxBatchSize`, one `run()` per chunk,
+  and slices the `N` dimension in `reduce()`.
+- `ImageEmbedder` exposes `embedImages(images)`; `FaceRecognizer::recognize()`
+  uses `embedBatch()` when the model supports batch and more than one face was
+  supplied. The fixed batch-1 path keeps the old per-face loop purely for
+  compatibility; it is not advertised as batch inference.
+- Tests use `fixtures/batch_mean.onnx` (dynamic batch),
+  `fixtures/single_mean.onnx` (fixed batch 1), and
+  `fixtures/fixed_batch2_mean.onnx` (fixed batch 2): batch results must match
+  single-image results, and both fixed models must reject `embedBatch()`.
 
 ## P5-C — NativeImage contract
 
@@ -69,6 +73,11 @@ Ownership rules:
 - An async inference may borrow the view only while its `NativeImage`/owner is
   alive. The API does not force a copy: a camera CVPixelBuffer/AHardwareBuffer
   can feed a plan directly when its layout matches.
+- `EmbeddingEngine::embedFrame(FrameInfo)` is the first internal C++ inference
+  entry that consumes a native frame directly: it applies orientation, merges
+  the frame's YUV matrix, preprocesses and runs without a JS ArrayBuffer hop.
+  Detector/Segmenter equivalents can reuse `orientFrame` and
+  `framePreprocessOptions`; no camera pipeline is added in P5.
 
 ## P5-D — runtime regression
 
@@ -76,9 +85,9 @@ Current automated coverage:
 
 | Test | What it pins |
 | --- | --- |
-| `nitro_onnx_vision_frame_tests` | All orientation extents and pixel mapping; oriented crop; YUV rotation rejection; missing image; external owner lifetime; one plan used by 4 threads × 20 rounds |
+| `nitro_onnx_vision_frame_tests` | All eight orientation extents and pixel mappings; oriented crop; YUV rotation rejection; missing image; external owner lifetime; one plan used by 4 threads × 20 rounds |
 | `nitro_onnx_vision_preprocess_tests` | Format conversion, strides and geometry matrix (existing) |
-| `nitro_onnx_vision_embedding_tests` | NHWC/NCHW contracts, dtype load rejection, batch equality/rejection |
+| `nitro_onnx_vision_embedding_tests` | NHWC/NCHW contracts, dtype load rejection, dynamic batch equality, fixed batch-1/2 rejection, `embedFrame` equality with orient+embed |
 | `nitro_onnx_serialized_session_tests` | Single in-flight `run()` under four threads |
 
 Commands used:
@@ -104,7 +113,10 @@ nitro_onnx_vision_bench_ep <model.onnx> [iterations] [provider]
 
 It prints available providers, session creation, first inference, warmup mean,
 P50/P95, peak RSS, and output checksum/l2 so two providers can be compared for
-speed and numerical drift.
+speed and numerical drift. It currently accepts Float32 inputs only, feeds
+zero-filled tensors, and does not print node partition/fallback counts; checksum
+and L2 are regression signals, not accuracy validation. Use real images and
+verbose EP logs before drawing a correctness or placement conclusion.
 
 ### Provider availability on this Mac build
 
@@ -116,7 +128,7 @@ speed and numerical drift.
 | QNN | no | Android/Qualcomm only; needs device evidence |
 | NNAPI | no | Android only |
 
-### Multi-model matrix (Apple M-series Mac, ONNX Runtime 1.28.2)
+### Multi-model matrix (Apple M-series Mac, ONNX Runtime 1.32.0)
 
 20 measured iterations after 3 warmups; zero-filled input. `mean` is steady-state
 inference only, not preprocessing. Session creation is reported separately
@@ -136,6 +148,10 @@ because CoreML compilation dominates first use.
 CoreML session creation is 0.4–2.0 s versus 12–51 ms for CPU: the compiled
 model cache is paid on the first session. Peak RSS grows by 15–960 MB depending
 on the graph, which is the real cost of the CoreML path.
+
+These CoreML rows are **Mac-host numbers only**. P5-E did not run an iOS device
+matrix, so they must not be read as iPhone/iPad GPU or Neural Engine evidence.
+The zero-filled inputs also mean the table measures speed, not task accuracy.
 
 Output drift on this dummy input is small for YOLOv8n (`l2` 50241.9 vs 50251.9),
 BlazeFace (3582.2 vs 3586.2) and MobileFaceNet (5.97807 vs 5.96981), but large

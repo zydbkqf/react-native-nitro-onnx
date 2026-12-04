@@ -70,6 +70,15 @@ EmbeddingEngine::Options toOptions(const std::optional<EmbedderConfig>& config, 
   }
   options.inputName = config->inputName.value_or(std::string{});
   options.input = config->input;
+  if (config->maxBatchSize.has_value()) {
+    const double value = *config->maxBatchSize;
+    if (!std::isfinite(value) || value <= 0.0 ||
+        value > static_cast<double>(std::numeric_limits<std::int32_t>::max()) ||
+        value != std::trunc(value)) {
+      throw std::invalid_argument("maxBatchSize must be a positive integer");
+    }
+    options.maxBatchSize = static_cast<std::int32_t>(value);
+  }
   const EmbeddingOutputConfig output = config->output.value_or(EmbeddingOutputConfig{});
   options.outputName = output.outputName.value_or(std::string{});
   options.pooling = output.pooling.value_or(EmbeddingPooling::NONE);
@@ -193,6 +202,46 @@ std::shared_ptr<Promise<Embedding>> ImageEmbedderObject::embedImage(
     return Promise<Embedding>::rejected(std::make_exception_ptr(error));
   }
   return embed({}, {}, image);
+}
+
+std::shared_ptr<Promise<std::vector<Embedding>>> ImageEmbedderObject::embedImages(
+    const std::vector<std::shared_ptr<HybridImageSpec>>& images) {
+  if (images.empty()) {
+    return Promise<std::vector<Embedding>>::async([]() { return std::vector<Embedding>{}; });
+  }
+  try {
+    for (const auto& image : images) {
+      requireImage(image, "embedImages");
+    }
+  } catch (const std::exception& error) {
+    return Promise<std::vector<Embedding>>::rejected(std::make_exception_ptr(error));
+  }
+
+  std::shared_ptr<EmbeddingEngine> engine;
+  {
+    std::lock_guard<std::mutex> guard(state_->mutex);
+    engine = state_->engine;
+  }
+  if (engine == nullptr) {
+    return Promise<std::vector<Embedding>>::rejected(std::make_exception_ptr(
+        std::runtime_error("ImageEmbedder has not loaded a model")));
+  }
+
+  return Promise<std::vector<Embedding>>::async(
+      [images = images, engine = std::move(engine)]() mutable -> std::vector<Embedding> {
+        std::vector<std::shared_ptr<nv::NativeImage>> native;
+        native.reserve(images.size());
+        for (const auto& image : images) {
+          native.push_back(requireImage(image, "embedImages")->nativeImage());
+        }
+        auto vectors = engine->embedBatch(native);
+        std::vector<Embedding> results;
+        results.reserve(vectors.size());
+        for (const auto& values : vectors) {
+          results.push_back(toJs(values));
+        }
+        return results;
+      });
 }
 
 std::shared_ptr<Promise<Embedding>> ImageEmbedderObject::embedFromFile(const std::string& path) {

@@ -19,8 +19,9 @@ not merge them into one `ModelObject`.
   that cannot batch.
 - A native camera frame can enter Vision without a JavaScript ArrayBuffer copy.
 - Both platforms pass the regression matrix, including memory and stress runs.
-- Every EP has a documented support tier and a reproducible measurement, not
-  just "it loads".
+- Every non-deferred EP has a documented support tier and a reproducible
+  measurement, not just "it loads". XNNPACK and QNN are the explicit exception
+  until upstream ONNX Runtime access is restored; they are not exit criteria.
 
 ## P5-A — Inference Runtime
 
@@ -199,9 +200,10 @@ to combine in one artifact:
 - `cpu-xnnpack-nnapi` — generic hardware-acceleration build.
 
 QNN and NNAPI must not appear in the same Android distribution. This is a
-build/test/release matrix decision, not a claim that ORT cannot compile both.
-It avoids two overlapping hardware paths with unpredictable EP priority and
-fallback.
+build/release constraint for this project, not a preference: they are separate
+ORT build products with conflicting vendor accelerator dependencies, so do not
+treat them as freely combinable EP switches. Keeping them apart also avoids two
+overlapping hardware paths with unpredictable EP priority and fallback.
 
 NNAPI is worth evaluating but is not the default Android accelerator. Its
 performance depends on driver and operator partitioning; NNAPI CPU fallback can

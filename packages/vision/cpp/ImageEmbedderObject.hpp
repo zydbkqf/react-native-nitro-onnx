@@ -28,6 +28,8 @@ class ImageEmbedderObject final : public HybridImageEmbedderSpec {
 
   std::shared_ptr<Promise<Embedding>> embedImage(
       const std::shared_ptr<HybridImageSpec>& image) override;
+  std::shared_ptr<Promise<std::vector<Embedding>>> embedImages(
+      const std::vector<std::shared_ptr<HybridImageSpec>>& images) override;
   std::shared_ptr<Promise<Embedding>> embedFromFile(const std::string& path) override;
   std::shared_ptr<Promise<Embedding>> embedFromBytes(
       const std::shared_ptr<ArrayBuffer>& bytes) override;

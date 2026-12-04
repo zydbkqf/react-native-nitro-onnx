@@ -13,6 +13,7 @@
 
 #include "nitro_onnx/core/session_options.hpp"
 #include "nitro_onnx/session/native_session.hpp"
+#include "nitro_onnx/vision/frame_info.hpp"
 #include "nitro_onnx/vision/native_access.hpp"
 #include "nitro_onnx/vision/preprocess.hpp"
 
@@ -49,7 +50,13 @@ class EmbeddingEngine {
   // Borrows `image` and returns one finite, optionally L2-normalized vector.
   std::vector<float> embed(const nitro_onnx::vision::NativeImage& image);
 
-  // True when the model input declares a dynamic or >1 batch dimension.
+  // Native-frame entry: applies orientation and per-frame YUV metadata without
+  // a JS ArrayBuffer hop, then runs the same embedding model.
+  std::vector<float> embedFrame(const nitro_onnx::vision::FrameInfo& frame);
+
+  // True only for a dynamic batch dimension. Fixed batch-1 and fixed batch-N
+  // models keep their single-image/loop path because a fixed N cannot accept a
+  // partial chunk without padding and result dropping.
   bool supportsBatch() const noexcept { return batchSupported_; }
   std::int32_t maxBatchSize() const noexcept { return options_.maxBatchSize; }
 
