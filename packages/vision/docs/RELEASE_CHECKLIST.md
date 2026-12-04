@@ -179,6 +179,49 @@ the core `bus.jpg` path and every model task passed.
 Still open: E2–E10, E12, E13 (release builds, emulator, upgrade installs,
 device builds, optional EP), and the 2.3 performance / memory regressions.
 
+### 2.1b Fresh-template closure run — 2026-12-04 (Debug)
+
+Host: a standalone fresh RN 0.88.1 template (`FreshVision`, react 19.3.0,
+`react-native-nitro-modules` 0.37.2, npm) depending on the four local packages
+through `file:`. Local `file:` deps are symlinks that Metro does not resolve
+outside the app root, so the closure was installed as real directory copies
+for this run; a registry tarball install copies files the same way and does
+not reproduce the symlink limitation.
+
+- **D8 — Type resolution:** `tsc --noEmit` exits 0 against the installed
+  packages; package types resolve `lib/index.d.ts` → `lib/specs/OnnxVision.nitro.d.ts`
+  with no `any` leakage from the vision package. The only initial complaints
+  were implicit-any annotations in the test app's own script, fixed there.
+- **E1 — Android real device (SM6435 / iolite, 2607DRA18C, arm64, Android 16,
+  Debug):** four-ABI debug APK (`arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`)
+  built and installed via `adb install -r -g`; on-device E2E `RESULT OK`.
+- **Android optional EP probe (Debug, same device):** `nnapi` and `xnnpack`
+  sessions both returned `ready` with 5 detections; no crash. The JS surface
+  does not expose active providers, so this confirms session creation and
+  inference with the requested EP, not which operators were partitioned onto it.
+- **E11 — iOS simulator (arm64, iPhone Duo, iOS 27.1, Debug):** CocoaPods
+  resolved the four-package closure (`NitroOnnxVision` → `RNNitroOnnxCore` →
+  `RNNitroOnnxRuntimeIos`) from the installed packages; `BUILD SUCCEEDED` and
+  the simulator E2E `RESULT OK`. ORT xcframework slices: simulator
+  `x86_64 + arm64`, device `arm64`.
+
+**Packaging / binding defect caught and fixed in this run:**
+
+5. The forked NNAPI factory header declared the standalone legacy extern with
+   `ORT_API2_STATUS`, which expands to a function-pointer type rather than a
+   function declaration. The call went through a zero GOT slot and faulted at
+   `pc 0x0` when `provider: "nnapi"` was requested. The legacy factory symbol
+   is also only exported in the arm64 ORT prebuilt, so the other ABIs failed at
+   link time with an undefined symbol. NNAPI is now appended through the generic
+   name-based C API (`SessionOptionsAppendExecutionProvider("Nnapi", ...)`)
+   like XNNPACK; the unused legacy factory header was removed. A missing or
+   unsupported backend still downgrades to CPU through the fallback loop.
+
+Still open from this run: E2/E3/E6/E7/E8/E9/E10/E12/E13 (release builds,
+emulator, upgrade installs, iOS device, QNN), registry tarball single-package
+resolution (the three sibling packages are not published yet), the core-common
+npm assembly, and the 2.3 performance / memory regressions.
+
 ### 2.2 Example end-to-end matrix
 
 Each public example runs once on the target platform (at minimum E2 Android
