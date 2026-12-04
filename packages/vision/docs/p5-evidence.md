@@ -162,7 +162,7 @@ can be treated as an equivalent backend, not just a faster one. PP-OCR det on
 both backends produces an all-zero dummy output; that model needs a real
 document image to be meaningful.
 
-### Android device attempt (SM8750, Android 17)
+### Initial Android attempt (SM8750, Android 17, superseded)
 
 Device: Xiaomi M786BC, SM8750, Android 17 (SDK 37). The initial exploratory APK
 was arm64 with Maven `onnxruntime-android-qnn:1.28.0`; it was later rebuilt with
@@ -191,81 +191,63 @@ device creation fails before any graph partitioning. Loading vendor
 `/odm/lib64/libQnnHtp.so` is blocked by the app linker namespace, and packaging
 it produced "no valid interface".
 
-A separate normal-APK ASR app already runs SenseVoice through QNN on this
-device using the full `~/Projects/qairt` 2.40.0 libraries (~43 ms/utterance),
-so neither the device nor the app UID blocks QNN. The failure is specific to
-the ORT QNN EP library combination:
+### Android device results (2026-12-04)
 
-- qairt 2.40.0 full libraries: the Maven 1.28.0 AAR rejects the backend with
-  `Unable to find a valid interface for libQnnHtp.so`; that AAR is built against
-  the 2.42 interface, while the product 1.28.2 QNN library is built against
-  QNN API 2.30.
-- Maven `qnn-runtime:2.42.0`: interface is accepted, but `QnnDevice_create`
-  fails with `QNN_DEVICE_ERROR_INVALID_CONFIG`.
+The patched APK now runs to `DONE` on the SM8750 phone (Redmi `M786BC`,
+Android 17 / SDK 37, soc_id 618, page size 4096). The report is captured at
+`build-core-ort/logs/epbench-qnn-final.txt`; the APK is
+`build-core-ort/qnn-test/epbench-qnn-xnnpack-1.28.2-v79.apk`
+(SHA-256 `9e9f71558b20094cb280938b7c4c1a0dd89c59e4e0795d7c3ccdd7cb36eba327`).
 
-A full `qairt2.42` Android library set was also packaged and failed at the same
-`QnnDevice_create` step. That run is not a baseline: sherpa's published QNN
-context binaries were generated with QAIRT **2.40.0.251030**, and the product
-`runtime-android-qnn` prebuilts are compiled against QNN API 2.30, which is
-exactly what QAIRT 2.40 exposes. Future QNN work therefore stays on 2.40.0 and
-does not use 2.42 as the reference SDK.
+**QNN works.** `qnn`, `qnn-v79` and `qnn-v79-soc69` all create an HTP device and
+offload nodes; `qnn-v79` and `qnn-v79-soc69` produce the same results as the
+auto-detect path. The first session pays 1.5–1.8 s of HTP graph preparation, then
+steady-state inference is single-digit milliseconds:
 
-The common factor is the ORT QNN EP device configuration. In the Maven AARs,
-both 1.28.0 and 1.29.0 `ParseHtpArchitecture` accept 68/75/81 but reject 79,
-while this SM8750 is HTP V79. The product 1.28.2 QNN library contains the same
-`Invalid HTP architecture:` path; a 1.28.2-based APK was built, but the device
-was disconnected before it could be installed, so 1.28.2 remains unverified on
-this phone. The working ASR app talks to QNN directly and lets QNN auto-detect
-the device; ORT's explicit device config cannot express V79 on these builds.
+| model | CPU mean | QNN mean | ratio |
+| --- | ---: | ---: | ---: |
+| yolov8n | 77.47 ms | 4.81 ms | 16.1× |
+| yolov8n-seg | 119.87 ms | 4.79 ms | 25.0× |
+| yolov8n-int8 | 28.28 ms | 2.13 ms | 13.3× |
+| yolov8n-seg-int8 | 36.61 ms | 2.41 ms | 15.2× |
+| face | 9.36 ms | 1.24 ms | 7.5× |
+| face-int8 | 12.94 ms | 1.01 ms | 12.8× |
+| blazeface | 1.85 ms | 0.62 ms | 3.0× |
+| movenet | 8.69 ms | 1.68 ms | 5.2× |
+| ocr-det-int8 | 69.12 ms | 13.15 ms | 5.3× |
+| ocr-rec-int8 | 15.29 ms | 5.93 ms | 2.6× |
 
-P5-E therefore records QNN as blocked by the ORT V79 device-config gap, not by
-the model, the libraries, or the device. Every `qnn` row remains CPU fallback
-until ORT is built/patched with V79 support or the vision runtime gets a direct
-QNN path.
+QNN checksums differ from CPU. Float graphs run as FP16 on HTP, and QDQ int8
+graphs use QNN's own quantization; these rows are performance evidence, not
+accuracy evidence. `ocr-det` (float) shows no QNN gain (78.94 ms vs 74.83 ms)
+and the same checksum, so that graph is effectively CPU fallback. `ocr-rec`
+(float) fails on QNN with a `Reshape` shape mismatch (`{1,120,1,40}` requested
+as `{1,120,1}`), which is an ORT/QNN partition-boundary bug, not a device
+failure. `ocr-rec-int8` runs but `XNNPACK` still fails to initialize:
+`xnn_create_softmax_nc_qu8 failed. Status:4`.
 
-### Deferred: XNNPACK and QNN (2026-12-04)
+**XNNPACK is not a win on this phone.** It is usually 1.3–3× slower than CPU:
+`yolov8n` 117.05 ms vs 77.47 ms, `yolov8n-seg` 353.30 ms vs 119.87 ms,
+`face` 30.86 ms vs 9.36 ms, `ocr-det-int8` 261.24 ms vs 69.12 ms. The only
+slightly faster row is `face-int8` (11.51 ms vs 12.94 ms). XNNPACK should stay
+available as an EP but must not be promoted as a default accelerator.
 
-QNN and XNNPACK evaluation is deferred. At the time this section was written,
-upstream access to `microsoft/onnxruntime` was unavailable: the prebuilt Maven
-AARs were reachable, but the source and a custom Android build chain were not.
-A 1.28.2 source tree has since been recovered from the GitCode mirror
-(`gitcode.com/gh_mirrors/on/onnxruntime`, tag `v1.28.2`), so a rebuild is now
-technically possible. A patched 1.28.2 Android QNN APK has now been built with
-V79 parser support and QAIRT 2.40, but the phone was disconnected before it
-could be installed, so the result is still unverified. The product runtime
-remains pinned to the unmodified 1.28.2 prebuilts.
+The original `QNN_DEVICE_ERROR_INVALID_CONFIG` was **not** an ORT config or V79
+issue. A QNN C probe calling `QnnDevice_create` succeeds from `adb shell` but
+fails under the app UID with the same error. `qnn-platform-validator` under the
+app UID reports `Missing shared libraries: libadsprpc.so, libcdsprpc.so`. The
+app linker namespace does not expose the vendor FastRPC libraries; QNN reaches
+`libQnnHtp.so`, then fails when it tries to open the DSP transport. Bundling
+`libcdsprpc.so` plus its transitive vendor dependencies into the APK makes
+device creation succeed. Do not also call `System.loadLibrary("adsprpc")`:
+loading both `libadsprpc.so` and `libcdsprpc.so` creates two `libxdsprpc`
+instances and QNN aborts with "Only 1 allowed". Let `libQnnHtp.so` load the one
+FastRPC library it needs.
 
-What has been established:
-
-- Maven ORT 1.28.0 and 1.29.0 both reject `htp_arch=79` / `V79` in
-  `ParseHtpArchitecture`; 1.29.0 was built into the APK and failed at the same
-  `QnnDevice_create` step. Product 1.28.2 has the same parser shape but is not
-  yet installed/verified on this phone.
-- `qairt` 2.42.0 full Android libraries and Maven `qnn-runtime` 2.42.0 both
-  reach QNN but fail with `QNN_DEVICE_ERROR_INVALID_CONFIG`.
-- XNNPACK is absent from the Maven QNN AAR and from the stock Mac build. A
-  custom 1.28.2 Android build now links `libonnxruntime_providers_xnnpack.a`
-  into the QNN shared library, and the iOS xcframework was rebuilt with
-  `--use_xnnpack`; both expose `XNNPACK` at runtime registration. A C-API
-  smoke test on the iPhone 18 Pro simulator created an `XNNPACK` session for
-  `yolov8n.onnx` and completed one run (`RESULT OK`). Android device
-  measurement is still pending because ADB has no connected phone.
-- A normal ASR app runs SenseVoice through QNN 2.40 on the same device, so this
-  is not an OEM, app-UID or QNN-library restriction.
-
-Follow-up now that the 1.28.2 source mirror is available:
-
-1. Install `build-core-ort/qnn-test/epbench-qnn-xnnpack-1.28.2-v79.apk`, then rerun
-   the matrix with real QNN execution checks; the APK already carries
-   `htp_arch=79`, `soc_model=69`, and `xnnpack` variants.
-2. Measure the XNNPACK rows on device and compare them with CPU.
-3. Run the iOS XNNPACK provider path once the consumer app is rebuilt against
-   the refreshed xcframework.
-4. Record NNAPI separately with the standard Android AAR.
-
-QNN remains **deferred / not evaluated** until the patched APK runs on the
-phone. XNNPACK is **built and smoke-tested on iOS**, but its Android rows are
-still unmeasured; no performance claim should be inferred yet.
+`libQnnHtpPrepare.so` and all HTP skeletons are still packaged because the test
+APK must run on unknown phones. For a product APK, bundle only the FastRPC
+libraries actually needed by the target device family and keep the QAIRT 2.40
+`libQnnHtp*.so` set.
 
 ### Conclusions (current evidence only)
 
@@ -273,16 +255,12 @@ still unmeasured; no performance claim should be inferred yet.
 | --- | --- | --- |
 | CPU | Supported | works on both platforms; baseline |
 | CoreML | Experimental | strong on YOLO det/seg and face; slower on BlazeFace/OCR; large memory and accuracy drift on some graphs |
-| XNNPACK | Built, unmeasured | Custom Android QNN build and refreshed iOS xcframework both expose XNNPACK; no on-device numbers yet |
-| QNN HTP | Deferred | patched 1.28.2 + V79 APK built but not installed/verified; qnn rows are CPU fallback |
-| NNAPI | Deferred | absent from the Maven QNN AAR; product `runtime-android` arm64 includes it but it was not measured |
+| XNNPACK | Experimental | runs on Android and iOS; Android is slower than CPU on almost every model, only `face-int8` is marginally faster |
+| QNN HTP | Experimental | V79 HTP works with QAIRT 2.40 and patched 1.28.2; big wins on YOLO/face/int8; OCR det/rec still have fallback and reshape issues; accuracy not yet validated |
+| NNAPI | Unavailable | this custom QNN build was not compiled with NNAPI; the standard runtime AAR is a separate build |
 
-Android accelerator evidence is therefore still missing. The QNN APK and
-runbook are kept for a device/ROM where QNN device creation succeeds. The
-derived int8 models only establish CPU-side QDQ behavior; they do not
-substitute for official quantized models.
+QNN is no longer blocked. The remaining gates are per-model partition quality
+and accuracy, not device creation. These are development-machine numbers, not a
+release qualification. Android and iOS thermal/power measurements remain the
+gate for promoting any accelerator to Supported.
 
-These are development-machine numbers, not a release qualification. Android
-XNNPACK/QNN/NNAPI and iOS device thermal/power measurements remain the gate for
-promoting any accelerator to Supported. They are now tracked as deferred
-follow-up, not as a P5 exit blocker.

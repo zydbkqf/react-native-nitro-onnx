@@ -4,14 +4,14 @@ A self-contained arm64 APK that measures CPU, XNNPACK, QNN HTP and NNAPI on a
 borrowed Snapdragon phone. Models and QNN libraries are inside the APK; no
 `adb push`, no model download, no app build on the device.
 
-> The current QNN AAR exposes only CPU and QNN. XNNPACK and NNAPI are not
-> compiled into this artifact; their rows stay unavailable until a separate ORT
-> build is supplied.
+> The QNN test APK now uses the custom 1.28.2 build with QNN and XNNPACK. NNAPI
+> is still absent because the standard NNAPI provider is not linked into this
+> QNN shared library.
 
 ## Artifact
 
-- APK: `~/Downloads/epbench-arm64.apk` (174 MB, arm64-v8a only)
-- SHA-256: `0fe129488bda442f8f14a7124a8699464913a1b93138c16043779307ade7f70b`
+- APK: `build-core-ort/qnn-test/epbench-qnn-xnnpack-1.28.2-v79.apk`
+- SHA-256: `9e9f71558b20094cb280938b7c4c1a0dd89c59e4e0795d7c3ccdd7cb36eba327`
 - Package: `com.epbench`
 - Min Android 8.0 (API 26), target API 35
 - Installed footprint ~400 MB because `libQnnHtpPrepare.so` and every HTP
@@ -37,12 +37,12 @@ Use QAIRT **2.40.0.251030** for every product-path QNN run:
 - `~/Projects/qairt` is that SDK, and `~/Projects/qairt2.42` is only an earlier
   exploratory attempt. Do not package 2.42 libraries into product APKs.
 
-The product-path APK is `build-core-ort/qnn-test/epbench-qnn-xnnpack-1.28.2-v79.apk`
-(SHA-256 `66ddc13f0730870267ab2f84226da5f3ae698a08cd0386f697524bde9ec29535`):
-it pairs the patched 1.28.2 `libonnxruntime.so` (QNN + XNNPACK) with QAIRT 2.40.0.251030.
-The `~/Downloads/epbench-arm64.apk` artifact above is the older 1.29.0 +
-`qnn-runtime:2.42.0` experiment and is kept only for comparison. Test source,
-build notes and pass criteria are in `build-core-ort/qnn-test/README.md`.
+The APK pairs the patched 1.28.2 `libonnxruntime.so` (QNN + XNNPACK) with QAIRT
+2.40.0.251030. It also bundles the vendor FastRPC libraries (`libcdsprpc.so` and
+its transitive dependencies) because the app linker namespace does not expose
+`libadsprpc.so` / `libcdsprpc.so`. Without those, `QnnDevice_create` fails with
+`QNN_DEVICE_ERROR_INVALID_CONFIG`. Test source and pass criteria are in
+`build-core-ort/qnn-test/README.md`.
 
 ## Phone requirements
 
