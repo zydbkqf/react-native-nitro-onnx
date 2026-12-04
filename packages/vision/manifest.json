@@ -1,0 +1,23 @@
+{
+  "package": "@react-native-nitro-onnx/vision",
+  "onnxruntime": "1.28.2",
+  "contents": "Image decode, preprocessing, ONNX Runtime sessions and the model task layer (detector, segmenter, OCR, image embedder, face recognizer). Public Nitro surface consumed through @react-native-nitro-onnx/vision.",
+  "platforms": {
+    "ios": [
+      "arm64",
+      "ios-arm64_x86_64-simulator"
+    ],
+    "android": [
+      "arm64-v8a",
+      "armeabi-v7a",
+      "x86",
+      "x86_64"
+    ]
+  },
+  "minIosVersion": "15.0",
+  "minSdkVersion": 24,
+  "build": {
+    "source": "packages/vision/CMakeLists.txt (iOS pod target / Android static target)",
+    "cxxStandard": "c++20"
+  }
+}

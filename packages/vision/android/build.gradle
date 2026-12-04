@@ -107,6 +107,19 @@ android {
     }
   }
 
+  // C++ consumers (vision-camera) link against this package through prefab 2
+  // instead of guessing an include path. The module name must equal the CMake
+  // target: libNitroOnnxVision.so.
+  prefab {
+    create("NitroOnnxVision") {
+      // prefab accepts one header directory, and this library exposes two
+      // packages' headers: its own `include/` plus core's. Core has no Android
+      // artifact — its sources are compiled into this .so — so its headers have
+      // to travel with ours. See stagePrefabHeaders below.
+      headers = "${buildDir}/prefab-include"
+    }
+  }
+
   packagingOptions {
     excludes = [
             "META-INF",
@@ -130,7 +143,11 @@ android {
 
   buildFeatures {
     buildConfig true
+    // `prefab true` consumes other packages' prefab packages; publishing ours
+    // needs the second flag. vision-camera links this package's C++ interface
+    // through prefab, so both have to be on.
     prefab true
+    prefabPublishing true
   }
 
   buildTypes {
@@ -168,3 +185,19 @@ repositories {
   mavenCentral()
   google()
 }
+
+// One header directory for prefab: our own public headers plus core's, which our
+// headers include by package-relative path ("nitro_onnx/core/..."). Nitrogen's
+// generated headers are deliberately left out: two nitro packages in one app
+// both ship a `HybridImageSpec.hpp` and the first match on the include path wins.
+tasks.register("stagePrefabHeaders", Sync) {
+  from "${projectDir}/../include"
+  from "${projectDir}/../../core/include"
+  into "${buildDir}/prefab-include"
+}
+
+// Prefab packaging reads the directory above, so it has to exist first. Matching
+// by task-name prefix keeps this independent of which AAR variants are built.
+tasks.matching { it.name.startsWith("bundle") || it.name.startsWith("prefab") }
+     .configureEach { dependsOn("stagePrefabHeaders") }
+

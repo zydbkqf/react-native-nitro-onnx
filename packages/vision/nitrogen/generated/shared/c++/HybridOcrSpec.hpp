@@ -77,6 +77,7 @@ namespace margelo::nitro::onnx::vision {
       virtual std::shared_ptr<Promise<void>> loadFromBytes(const std::shared_ptr<ArrayBuffer>& bytes, const std::optional<OcrConfig>& config) = 0;
       virtual std::shared_ptr<Promise<void>> loadClassifierFromFile(const std::string& path, const std::optional<OcrClassifierConfig>& config) = 0;
       virtual std::shared_ptr<Promise<void>> loadClassifierFromBytes(const std::shared_ptr<ArrayBuffer>& bytes, const std::optional<OcrClassifierConfig>& config) = 0;
+      virtual void unload() = 0;
       virtual std::shared_ptr<Promise<std::vector<TextLine>>> recognizeImage(const std::shared_ptr<HybridImageSpec>& image, const std::vector<TextRegion>& boxes) = 0;
 
     protected:

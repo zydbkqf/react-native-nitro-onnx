@@ -30,6 +30,7 @@ Pod::Spec.new do |s|
     "cpp/Error.cpp",
     "cpp/ImageBuffer.cpp",
     "cpp/ImageGeometry.cpp",
+    "cpp/FrameInfo.cpp",
     "cpp/PixelFormat.cpp",
     "cpp/PreprocessPlan.cpp",
     "cpp/TensorBuffer.cpp",

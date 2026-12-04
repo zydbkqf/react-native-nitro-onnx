@@ -70,6 +70,7 @@ namespace margelo::nitro::onnx::vision {
       // Methods
       virtual std::shared_ptr<Promise<void>> loadFromFile(const std::string& path, const std::optional<DetectorConfig>& config) = 0;
       virtual std::shared_ptr<Promise<void>> loadFromBytes(const std::shared_ptr<ArrayBuffer>& bytes, const std::optional<DetectorConfig>& config) = 0;
+      virtual void unload() = 0;
       virtual std::shared_ptr<Promise<std::vector<Detection>>> detectFromFile(const std::string& path, const std::optional<DetectOptions>& options) = 0;
       virtual std::shared_ptr<Promise<std::vector<Detection>>> detectFromBytes(const std::shared_ptr<ArrayBuffer>& bytes, const std::optional<DetectOptions>& options) = 0;
       virtual std::shared_ptr<Promise<std::vector<Detection>>> detectImage(const std::shared_ptr<HybridImageSpec>& image, const std::optional<DetectOptions>& options) = 0;

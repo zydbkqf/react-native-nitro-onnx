@@ -24,6 +24,7 @@ class DetectorObject final : public HybridDetectorSpec {
                                               const std::optional<DetectorConfig>& config) override;
   std::shared_ptr<Promise<void>> loadFromBytes(const std::shared_ptr<ArrayBuffer>& bytes,
                                                const std::optional<DetectorConfig>& config) override;
+  void unload() override;
 
   DetectorState getState() override;
   std::vector<std::string> getLabels() override;

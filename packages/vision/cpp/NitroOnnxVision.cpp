@@ -3,6 +3,8 @@
 #include <NitroModules/ArrayBuffer.hpp>
 #include <NitroModules/Promise.hpp>
 
+#include "error_wire.hpp"
+
 #include <cfloat>
 #include <cmath>
 #include <cstring>
@@ -129,24 +131,24 @@ std::shared_ptr<Promise<std::shared_ptr<HybridImageSpec>>> NitroOnnxVision::rect
     const std::shared_ptr<HybridQuadSpec>& quad,
     const std::optional<RectifyOptions>& options) {
   if (image == nullptr) {
-    return Promise<std::shared_ptr<HybridImageSpec>>::rejected(
+    return wire::rejectedNormalized<std::shared_ptr<HybridImageSpec>>(
         std::make_exception_ptr(std::invalid_argument("rectifyDocument: image is null")));
   }
   const auto concrete = std::dynamic_pointer_cast<ImageObject>(image);
   if (concrete == nullptr) {
-    return Promise<std::shared_ptr<HybridImageSpec>>::rejected(std::make_exception_ptr(
+    return wire::rejectedNormalized<std::shared_ptr<HybridImageSpec>>(std::make_exception_ptr(
         std::invalid_argument("rectifyDocument: image was not created by this module")));
   }
   const auto quadObject = std::dynamic_pointer_cast<QuadObject>(quad);
   if (quadObject == nullptr) {
-    return Promise<std::shared_ptr<HybridImageSpec>>::rejected(std::make_exception_ptr(
+    return wire::rejectedNormalized<std::shared_ptr<HybridImageSpec>>(std::make_exception_ptr(
         std::invalid_argument("rectifyDocument: quad was not created by this module")));
   }
   nitro_onnx::vision::Quad nativeQuad{};
   const auto& points = quadObject->points();
   for (int i = 0; i < 4; ++i) {
     if (!std::isfinite(points[i].x) || !std::isfinite(points[i].y)) {
-      return Promise<std::shared_ptr<HybridImageSpec>>::rejected(std::make_exception_ptr(
+      return wire::rejectedNormalized<std::shared_ptr<HybridImageSpec>>(std::make_exception_ptr(
           std::invalid_argument("rectifyDocument: quad carries a non-finite corner")));
     }
     nativeQuad[i] = points[i];
@@ -178,11 +180,11 @@ std::shared_ptr<Promise<std::shared_ptr<HybridImageSpec>>> NitroOnnxVision::rect
     width = extent(effective.width, fallbackWidth, "width");
     height = extent(effective.height, fallbackHeight, "height");
   } catch (const std::exception& error) {
-    return Promise<std::shared_ptr<HybridImageSpec>>::rejected(
+    return wire::rejectedNormalized<std::shared_ptr<HybridImageSpec>>(
         std::make_exception_ptr(std::invalid_argument(error.what())));
   }
 
-  return Promise<std::shared_ptr<HybridImageSpec>>::async(
+  return wire::asyncWire<std::shared_ptr<HybridImageSpec>>(
       [concrete, nativeQuad, width, height]() {
         nitro_onnx::vision::WarpImageOptions warp;
         warp.width = width;
@@ -196,10 +198,10 @@ std::shared_ptr<Promise<std::shared_ptr<HybridImageSpec>>> NitroOnnxVision::rect
 std::shared_ptr<Promise<std::shared_ptr<HybridImageSpec>>> NitroOnnxVision::decodeFromFile(
     const std::string& path) {
   if (path.empty()) {
-    return Promise<std::shared_ptr<HybridImageSpec>>::rejected(
+    return wire::rejectedNormalized<std::shared_ptr<HybridImageSpec>>(
         std::make_exception_ptr(std::invalid_argument("decodeFromFile: path is empty")));
   }
-  return Promise<std::shared_ptr<HybridImageSpec>>::async([path]() {
+  return wire::asyncWire<std::shared_ptr<HybridImageSpec>>([path]() {
     const std::vector<std::uint8_t> bytes = readFileBytes(path);
     return std::shared_ptr<HybridImageSpec>(imageFromBytes(bytes));
   });
@@ -208,14 +210,14 @@ std::shared_ptr<Promise<std::shared_ptr<HybridImageSpec>>> NitroOnnxVision::deco
 std::shared_ptr<Promise<std::shared_ptr<HybridImageSpec>>> NitroOnnxVision::decodeFromBytes(
     const std::shared_ptr<ArrayBuffer>& bytes) {
   if (bytes == nullptr || bytes->size() == 0) {
-    return Promise<std::shared_ptr<HybridImageSpec>>::rejected(
+    return wire::rejectedNormalized<std::shared_ptr<HybridImageSpec>>(
         std::make_exception_ptr(std::invalid_argument("decodeFromBytes: bytes are empty")));
   }
   // Copy here, on the JS thread: the worker may not touch JS-owned memory, and
   // the decode itself does not need the ArrayBuffer to stay alive.
   std::vector<std::uint8_t> staged(bytes->size());
   std::memcpy(staged.data(), bytes->data(), staged.size());
-  return Promise<std::shared_ptr<HybridImageSpec>>::async(
+  return wire::asyncWire<std::shared_ptr<HybridImageSpec>>(
       [bytes = std::move(staged)]() {
         return std::shared_ptr<HybridImageSpec>(imageFromBytes(bytes));
       });

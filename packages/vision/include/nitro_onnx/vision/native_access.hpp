@@ -23,7 +23,7 @@ enum class PixelHosting : std::uint8_t { Native, Host };
 
 // Opaque handle over a stable set of pixels. Redefines no geometry: `view()`
 // hands back the same `ImageView` the plan already consumes.
-class NativeImage {
+class NITRO_ONNX_VISION_API NativeImage {
  public:
   virtual ~NativeImage() = default;
 
@@ -33,18 +33,18 @@ class NativeImage {
 
 // Owning constructor: the buffer's planes stay alive for as long as any handle
 // references them. This is the path for decoded frames.
-std::shared_ptr<NativeImage> nativeImage(std::shared_ptr<const ImageBuffer> buffer,
+NITRO_ONNX_VISION_API std::shared_ptr<NativeImage> nativeImage(std::shared_ptr<const ImageBuffer> buffer,
                                          PixelHosting hosting = PixelHosting::Native);
 
 // Borrowed-but-retained constructor: for pixels this package did not allocate
 // (a JavaScript ArrayBuffer, a CVPixelBuffer, an AHardwareBuffer). The owner is
 // kept through the same `shared_ptr<void>` an adopted ImageBuffer uses.
-std::shared_ptr<NativeImage> nativeImage(const ImageView& view, std::shared_ptr<void> owner,
+NITRO_ONNX_VISION_API std::shared_ptr<NativeImage> nativeImage(const ImageView& view, std::shared_ptr<void> owner,
                                          PixelHosting hosting);
 
 // Opaque handle over a compiled plan. `PreprocessPlan` is copyable and stateless
 // after compile, so the handle can be shared by every worker.
-class NativePipeline {
+class NITRO_ONNX_VISION_API NativePipeline {
  public:
   virtual ~NativePipeline() = default;
 
@@ -67,10 +67,10 @@ class NativePipeline {
   virtual core::NativeStatus process(const NativeImage& src, TensorBuffer& dst) const = 0;
 };
 
-std::shared_ptr<NativePipeline> nativePipeline(PreprocessPlan plan);
+NITRO_ONNX_VISION_API std::shared_ptr<NativePipeline> nativePipeline(PreprocessPlan plan);
 
 // Version of the native contract this package was compiled against. Compare
 // before trusting a handle built elsewhere.
-const char* nativeApiVersion() noexcept;
+NITRO_ONNX_VISION_API const char* nativeApiVersion() noexcept;
 
 }  // namespace nitro_onnx::vision

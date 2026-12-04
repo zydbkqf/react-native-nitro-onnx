@@ -29,6 +29,6 @@ private:
   Code code_;
 };
 
-const char* toString(Error::Code code) noexcept;
+NITRO_ONNX_VISION_API const char* toString(Error::Code code) noexcept;
 
 }  // namespace nitro_onnx::vision

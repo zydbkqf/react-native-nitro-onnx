@@ -5,6 +5,8 @@
 #include <NitroModules/ArrayBuffer.hpp>
 #include <NitroModules/Promise.hpp>
 
+#include "error_wire.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -43,8 +45,9 @@ namespace models = nitro_onnx::models;
 
 namespace {
 
-std::runtime_error reject(std::string message) {
-  return std::runtime_error(std::move(message));
+nitro_onnx::vision::Error reject(std::string message) {
+  return nitro_onnx::vision::Error(nitro_onnx::vision::Error::Code::InvalidArgument,
+                                    std::move(message));
 }
 
 std::int32_t integerWithin(const std::optional<double>& value, std::int32_t fallback,
@@ -294,10 +297,21 @@ std::vector<std::string> OcrObject::getClassifierLabels() {
                                       : state->classifier->labels;
 }
 
+void OcrObject::unload() {
+  const auto state = state_;
+  std::lock_guard<std::mutex> guard(state->mutex);
+  ++state->generation;
+  ++state->classifierGeneration;
+  state->loaded.reset();
+  state->classifier.reset();
+  state->state = DetectorState::IDLE;
+  state->classifierState = DetectorState::IDLE;
+}
+
 std::shared_ptr<Promise<void>> OcrObject::loadFromFile(
     const std::string& path, const std::optional<OcrConfig>& config) {
   if (path.empty()) {
-    return Promise<void>::rejected(
+    return wire::rejectedNormalized<void>(
         std::make_exception_ptr(std::invalid_argument("loadFromFile: path is empty")));
   }
   return load({}, path, config);
@@ -306,7 +320,7 @@ std::shared_ptr<Promise<void>> OcrObject::loadFromFile(
 std::shared_ptr<Promise<void>> OcrObject::loadFromBytes(
     const std::shared_ptr<ArrayBuffer>& bytes, const std::optional<OcrConfig>& config) {
   if (bytes == nullptr || bytes->size() == 0) {
-    return Promise<void>::rejected(
+    return wire::rejectedNormalized<void>(
         std::make_exception_ptr(std::invalid_argument("loadFromBytes: bytes are empty")));
   }
   std::vector<std::uint8_t> staged(bytes->size());
@@ -317,7 +331,7 @@ std::shared_ptr<Promise<void>> OcrObject::loadFromBytes(
 std::shared_ptr<Promise<void>> OcrObject::load(std::vector<std::uint8_t> bytes, std::string path,
                                                const std::optional<OcrConfig>& config) {
   if (!config.has_value() || config->charset.empty()) {
-    return Promise<void>::rejected(std::make_exception_ptr(
+    return wire::rejectedNormalized<void>(std::make_exception_ptr(
         reject("OcrConfig.charset is required: a recognition output cannot be mapped without it")));
   }
   const OcrConfig& declared = *config;
@@ -338,7 +352,7 @@ std::shared_ptr<Promise<void>> OcrObject::load(std::vector<std::uint8_t> bytes, 
     }
   }
 
-  return Promise<void>::async([bytes = std::move(bytes), path = std::move(path),
+  return wire::asyncWireVoid([bytes = std::move(bytes), path = std::move(path),
                                sessionOptions = std::move(sessionOptions), declared, inputName,
                                outputName, blankIndex, softmax, generation, state]() {
     try {
@@ -432,7 +446,7 @@ std::shared_ptr<Promise<void>> OcrObject::load(std::vector<std::uint8_t> bytes, 
 std::shared_ptr<Promise<void>> OcrObject::loadClassifierFromFile(
     const std::string& path, const std::optional<OcrClassifierConfig>& config) {
   if (path.empty()) {
-    return Promise<void>::rejected(
+    return wire::rejectedNormalized<void>(
         std::make_exception_ptr(std::invalid_argument("loadClassifierFromFile: path is empty")));
   }
   return loadClassifier({}, path, config);
@@ -442,7 +456,7 @@ std::shared_ptr<Promise<void>> OcrObject::loadClassifierFromBytes(
     const std::shared_ptr<ArrayBuffer>& bytes,
     const std::optional<OcrClassifierConfig>& config) {
   if (bytes == nullptr || bytes->size() == 0) {
-    return Promise<void>::rejected(
+    return wire::rejectedNormalized<void>(
         std::make_exception_ptr(std::invalid_argument("loadClassifierFromBytes: bytes are empty")));
   }
   std::vector<std::uint8_t> staged(bytes->size());
@@ -458,7 +472,7 @@ std::shared_ptr<Promise<void>> OcrObject::loadClassifier(
   const std::string outputName = declared.outputName.value_or(std::string{});
   std::vector<std::string> labels = declared.labels.value_or(std::vector<std::string>{"0", "180"});
   if (labels.size() != 2) {
-    return Promise<void>::rejected(std::make_exception_ptr(
+    return wire::rejectedNormalized<void>(std::make_exception_ptr(
         reject("classifier labels must have exactly two entries (0 and 180)")));
   }
   // The classifier is deliberately separate from the recogniser: a rec reload
@@ -485,7 +499,7 @@ std::shared_ptr<Promise<void>> OcrObject::loadClassifier(
     }
   }
 
-  return Promise<void>::async([bytes = std::move(bytes), path = std::move(path),
+  return wire::asyncWireVoid([bytes = std::move(bytes), path = std::move(path),
                                sessionOptions = std::move(sessionOptions), declared, inputName,
                                outputName, labels, generation, state]() {
     try {
@@ -572,12 +586,12 @@ std::shared_ptr<Promise<void>> OcrObject::loadClassifier(
 std::shared_ptr<Promise<std::vector<TextLine>>> OcrObject::recognizeImage(
     const std::shared_ptr<HybridImageSpec>& image, const std::vector<TextRegion>& boxes) {
   if (image == nullptr) {
-    return Promise<std::vector<TextLine>>::rejected(
+    return wire::rejectedNormalized<std::vector<TextLine>>(
         std::make_exception_ptr(std::invalid_argument("recognizeImage: image is null")));
   }
   const auto concrete = std::dynamic_pointer_cast<ImageObject>(image);
   if (concrete == nullptr) {
-    return Promise<std::vector<TextLine>>::rejected(std::make_exception_ptr(
+    return wire::rejectedNormalized<std::vector<TextLine>>(std::make_exception_ptr(
         reject("recognizeImage: image was not created by this module")));
   }
 
@@ -586,7 +600,7 @@ std::shared_ptr<Promise<std::vector<TextLine>>> OcrObject::recognizeImage(
     const auto state = state_;
     std::lock_guard<std::mutex> guard(state->mutex);
     if (state->state != DetectorState::READY || state->loaded == nullptr) {
-      return Promise<std::vector<TextLine>>::rejected(std::make_exception_ptr(
+      return wire::rejectedNormalized<std::vector<TextLine>>(std::make_exception_ptr(
           reject("ocr is not ready; call loadFromFile/loadFromBytes first")));
     }
     loaded = state->loaded;
@@ -597,11 +611,11 @@ std::shared_ptr<Promise<std::vector<TextLine>>> OcrObject::recognizeImage(
   for (const TextRegion& box : boxes) {
     if (!std::isfinite(box.x0) || !std::isfinite(box.y0) || !std::isfinite(box.x1) ||
         !std::isfinite(box.y1) || !(box.x1 > box.x0) || !(box.y1 > box.y0)) {
-      return Promise<std::vector<TextLine>>::rejected(std::make_exception_ptr(
+      return wire::rejectedNormalized<std::vector<TextLine>>(std::make_exception_ptr(
           reject("boxes must be finite, non-empty source-pixel rectangles")));
     }
     if (box.quad.has_value() && !validQuad(*box.quad)) {
-      return Promise<std::vector<TextLine>>::rejected(std::make_exception_ptr(
+      return wire::rejectedNormalized<std::vector<TextLine>>(std::make_exception_ptr(
           reject("quad corners must be finite source-pixel points")));
     }
   }
@@ -612,14 +626,14 @@ std::shared_ptr<Promise<std::vector<TextLine>>> OcrObject::recognizeImage(
     std::lock_guard<std::mutex> guard(state->mutex);
     if (state->classifierState != DetectorState::IDLE &&
         state->classifierState != DetectorState::READY) {
-      return Promise<std::vector<TextLine>>::rejected(std::make_exception_ptr(
+      return wire::rejectedNormalized<std::vector<TextLine>>(std::make_exception_ptr(
           reject("classifier is not ready; fix the classifier load or remove it")));
     }
     classifier = state->classifier;
   }
 
   const std::shared_ptr<nv::NativeImage> native = concrete->nativeImage();
-  return Promise<std::vector<TextLine>>::async(
+  return wire::asyncWire<std::vector<TextLine>>(
       [loaded, classifier, native, boxes]() { return recognize(loaded, classifier, native, boxes); });
 }
 

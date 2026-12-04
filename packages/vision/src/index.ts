@@ -8,6 +8,10 @@
 
 import { NitroModules } from "react-native-nitro-modules";
 import type { OnnxVision } from "./specs/OnnxVision.nitro.js";
+import { asVisionRejection } from "./errors.js";
+
+export type { ErrorCode } from "./errors.js";
+export { VisionError, wrapError } from "./errors.js";
 
 export type {
   VisionPlatforms,
@@ -66,7 +70,42 @@ export type {
   OnnxVision,
 } from "./specs/OnnxVision.nitro.js";
 
+// Rejections leave the native bridge as a plain Error carrying the wire prefix;
+// this helper parses it back into a `VisionError`. Hybrid objects are wrapped
+// in place by shadowing their methods on the object itself: a Proxy would hide
+// the JSI NativeState and fail when the hybrid is passed back to native.
+function wrapHybrid<T extends object>(object: T): T {
+  const prototype = Object.getPrototypeOf(object);
+  const descriptors = Object.assign(
+    {},
+    prototype ? Object.getOwnPropertyDescriptors(prototype) : {},
+    Object.getOwnPropertyDescriptors(object),
+  );
+  for (const [key, descriptor] of Object.entries(descriptors)) {
+    if (key === "constructor" || typeof descriptor.value !== "function") {
+      continue;
+    }
+    const method = descriptor.value as (...args: unknown[]) => unknown;
+    Object.defineProperty(object, key, {
+      configurable: true,
+      writable: true,
+      value: (...args: unknown[]) => {
+        const result = method.apply(object, args);
+        if (result instanceof Promise) {
+          return asVisionRejection(result);
+        }
+        if (result !== null && typeof result === "object" && !Array.isArray(result)) {
+          return wrapHybrid(result);
+        }
+        return result;
+      },
+    });
+  }
+  return object;
+}
+
 /** The shared module: everything else hangs off it. */
 export function getOnnxVision(): OnnxVision {
-  return NitroModules.createHybridObject<OnnxVision>("OnnxVision");
+  const raw = NitroModules.createHybridObject<OnnxVision>("OnnxVision");
+  return wrapHybrid(raw);
 }

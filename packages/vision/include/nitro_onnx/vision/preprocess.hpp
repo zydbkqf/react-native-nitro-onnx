@@ -107,7 +107,7 @@ struct ImageOutputSpec {
 //
 // compile() only plans: it touches no pixels, so the same plan can be compiled
 // once and applied concurrently from several threads, each with its own dst.
-class PreprocessPlan {
+class NITRO_ONNX_VISION_API PreprocessPlan {
 public:
   PreprocessPlan() = default;
 

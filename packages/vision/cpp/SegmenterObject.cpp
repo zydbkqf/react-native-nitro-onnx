@@ -3,6 +3,8 @@
 #include <NitroModules/ArrayBuffer.hpp>
 #include <NitroModules/Promise.hpp>
 
+#include "error_wire.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -37,8 +39,9 @@ namespace models = nitro_onnx::models;
 
 namespace {
 
-std::runtime_error reject(std::string message) {
-  return std::runtime_error(std::move(message));
+nitro_onnx::vision::Error reject(std::string message) {
+  return nitro_onnx::vision::Error(nitro_onnx::vision::Error::Code::InvalidArgument,
+                                    std::move(message));
 }
 
 std::vector<std::uint8_t> readFile(const std::string& path) {
@@ -195,7 +198,7 @@ DetectorState SegmenterObject::getState() {
 std::shared_ptr<Promise<void>> SegmenterObject::loadFromFile(
     const std::string& path, const std::optional<SegmenterConfig>& config) {
   if (path.empty()) {
-    return Promise<void>::rejected(
+    return wire::rejectedNormalized<void>(
         std::make_exception_ptr(std::invalid_argument("loadFromFile: path is empty")));
   }
   return load({}, path, config);
@@ -204,7 +207,7 @@ std::shared_ptr<Promise<void>> SegmenterObject::loadFromFile(
 std::shared_ptr<Promise<void>> SegmenterObject::loadFromBytes(
     const std::shared_ptr<ArrayBuffer>& bytes, const std::optional<SegmenterConfig>& config) {
   if (bytes == nullptr || bytes->size() == 0) {
-    return Promise<void>::rejected(
+    return wire::rejectedNormalized<void>(
         std::make_exception_ptr(std::invalid_argument("loadFromBytes: bytes are empty")));
   }
   std::vector<std::uint8_t> staged(bytes->size());
@@ -248,7 +251,7 @@ std::shared_ptr<Promise<void>> SegmenterObject::load(std::vector<std::uint8_t> b
     }
   }
 
-  return Promise<void>::async(
+  return wire::asyncWireVoid(
       [bytes = std::move(bytes), path = std::move(path), sessionOptions, inputName,
        predictionName, prototypeName, input, labels, params, generation, state = state_]() {
         try {
@@ -389,32 +392,32 @@ std::shared_ptr<Promise<std::vector<Segmentation>>> SegmenterObject::segmentImag
     const std::shared_ptr<HybridImageSpec>& image,
     const std::optional<SegmentOptions>& options) {
   if (image == nullptr) {
-    return Promise<std::vector<Segmentation>>::rejected(
+    return wire::rejectedNormalized<std::vector<Segmentation>>(
         std::make_exception_ptr(std::invalid_argument("segmentImage: image is null")));
   }
   const auto concrete = std::dynamic_pointer_cast<ImageObject>(image);
   if (concrete == nullptr) {
-    return Promise<std::vector<Segmentation>>::rejected(std::make_exception_ptr(
+    return wire::rejectedNormalized<std::vector<Segmentation>>(std::make_exception_ptr(
         reject("segmentImage: image was not created by this module")));
   }
   std::shared_ptr<Loaded> loaded;
   {
     std::lock_guard<std::mutex> guard(state_->mutex);
     if (state_->state != DetectorState::READY || state_->loaded == nullptr) {
-      return Promise<std::vector<Segmentation>>::rejected(std::make_exception_ptr(
+      return wire::rejectedNormalized<std::vector<Segmentation>>(std::make_exception_ptr(
           reject("segmenter is not ready; call loadFromFile/loadFromBytes first")));
     }
     loaded = state_->loaded;
   }
   const Params params = resolveParams(*loaded, options);
-  return Promise<std::vector<Segmentation>>::async(
+  return wire::asyncWire<std::vector<Segmentation>>(
       [loaded, concrete, params]() { return runSegment(loaded, concrete->nativeImage(), params); });
 }
 
 std::shared_ptr<Promise<std::vector<Segmentation>>> SegmenterObject::segmentFromFile(
     const std::string& path, const std::optional<SegmentOptions>& options) {
   if (path.empty()) {
-    return Promise<std::vector<Segmentation>>::rejected(
+    return wire::rejectedNormalized<std::vector<Segmentation>>(
         std::make_exception_ptr(std::invalid_argument("segmentFromFile: path is empty")));
   }
   return segment({}, path, options);
@@ -424,7 +427,7 @@ std::shared_ptr<Promise<std::vector<Segmentation>>> SegmenterObject::segmentFrom
     const std::shared_ptr<ArrayBuffer>& bytes,
     const std::optional<SegmentOptions>& options) {
   if (bytes == nullptr || bytes->size() == 0) {
-    return Promise<std::vector<Segmentation>>::rejected(
+    return wire::rejectedNormalized<std::vector<Segmentation>>(
         std::make_exception_ptr(std::invalid_argument("segmentFromBytes: bytes are empty")));
   }
   std::vector<std::uint8_t> staged(bytes->size());
@@ -439,13 +442,13 @@ std::shared_ptr<Promise<std::vector<Segmentation>>> SegmenterObject::segment(
   {
     std::lock_guard<std::mutex> guard(state_->mutex);
     if (state_->state != DetectorState::READY || state_->loaded == nullptr) {
-      return Promise<std::vector<Segmentation>>::rejected(std::make_exception_ptr(
+      return wire::rejectedNormalized<std::vector<Segmentation>>(std::make_exception_ptr(
           reject("segmenter is not ready; call loadFromFile/loadFromBytes first")));
     }
     loaded = state_->loaded;
   }
   const Params params = resolveParams(*loaded, options);
-  return Promise<std::vector<Segmentation>>::async(
+  return wire::asyncWire<std::vector<Segmentation>>(
       [loaded, bytes = std::move(bytes), path = std::move(path), params]() {
         std::vector<std::uint8_t> decoded =
             bytes.empty() ? readFileBytes(path) : std::vector<std::uint8_t>(bytes);

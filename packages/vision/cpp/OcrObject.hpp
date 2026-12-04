@@ -31,6 +31,7 @@ class OcrObject final : public HybridOcrSpec {
   std::shared_ptr<Promise<void>> loadClassifierFromBytes(
       const std::shared_ptr<ArrayBuffer>& bytes,
       const std::optional<OcrClassifierConfig>& config) override;
+  void unload() override;
 
   DetectorState getState() override;
   DetectorState getClassifierState() override;

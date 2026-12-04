@@ -21,7 +21,7 @@ namespace nitro_onnx::vision {
 //
 // fromData() borrows, it does not copy, so the TensorBuffer has to stay alive
 // until run() returns, including across an async boundary.
-class TensorBuffer {
+class NITRO_ONNX_VISION_API TensorBuffer {
 public:
   TensorBuffer() = default;
 

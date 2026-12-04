@@ -426,6 +426,8 @@ export interface DetectorConfig {
 export interface Detector extends HybridObject<VisionPlatforms> {
   loadFromFile(path: string, config?: DetectorConfig): Promise<void>;
   loadFromBytes(bytes: ArrayBuffer, config?: DetectorConfig): Promise<void>;
+  /** Drops the loaded model; a later load starts from idle. */
+  unload(): void;
   readonly state: DetectorState;
   readonly labels: string[];
   detectFromFile(path: string, options?: DetectOptions): Promise<Detection[]>;
@@ -531,6 +533,8 @@ export interface Ocr extends HybridObject<VisionPlatforms> {
    */
   loadClassifierFromFile(path: string, config?: OcrClassifierConfig): Promise<void>;
   loadClassifierFromBytes(bytes: ArrayBuffer, config?: OcrClassifierConfig): Promise<void>;
+  /** Drops recognizer and classifier; a later load starts from idle. */
+  unload(): void;
   readonly state: DetectorState;
   readonly classifierState: DetectorState;
   readonly charset: string[];

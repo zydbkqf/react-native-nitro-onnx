@@ -25,6 +25,7 @@ add_library(
   ${NITRO_ONNX_VISION_ROOT}/cpp/Error.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/ImageBuffer.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/ImageGeometry.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/FrameInfo.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/PixelFormat.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/PreprocessPlan.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/TensorBuffer.cpp
@@ -65,6 +66,7 @@ add_library(
   ${NITRO_ONNX_VISION_ROOT}/cpp/models/Segmentation.cpp
   # Native session facade (owned by core, no JS face)
   ${NITRO_ONNX_CORE_ROOT}/cpp/session/CoreBackedSession.cpp
+  ${NITRO_ONNX_CORE_ROOT}/cpp/session/SerializedSession.cpp
   # Integration
   ${NITRO_ONNX_VISION_ROOT}/cpp/integration/ImageInput.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/integration/RunOnImage.cpp
@@ -131,6 +133,17 @@ target_compile_definitions(
   NITRO_ONNX_VISION_HAVE_JPEG=1
   NITRO_ONNX_VISION_HAVE_PNG=1
   NITRO_ONNX_VISION_HAVE_WEBP=1
+)
+
+# Hide everything by default and rely on NITRO_ONNX_VISION_API to opt in: the
+# export macro is already on every class that has out-of-line members, and a
+# prefab consumer links against this .so across a dylib boundary, so a symbol
+# that is visible by accident only hides the mistake until a later refactor.
+# Inline members are hidden too: consumers instantiate their own copy from the
+# header, which is what the `= default` destructors already assume.
+target_compile_options(NitroOnnxVision PRIVATE
+  -fvisibility=hidden
+  -fvisibility-inlines-hidden
 )
 
 find_library(LOG_LIB log)

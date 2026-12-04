@@ -1,0 +1,13 @@
+vision - third-party notices
+============================
+
+This package is distributed under the MIT license (see package.json and the
+repository LICENSE). It additionally contains or is built from the following
+third-party components, whose licenses are reproduced under
+THIRD_PARTY_LICENSES/ in this package:
+
+  * libjpeg-turbo 3.2.1 - IJG + Modified BSD (3-clause) - vendored JPEG codec fallback
+  * libpng 1.6.59 - libpng-2.0 - vendored PNG codec fallback
+  * libwebp 1.6.0 - BSD (3-clause) + PATENTS grant - vendored WebP codec fallback
+  * react-native-nitro-modules - MIT, Copyright (c) Marc Rousavy - the generated
+    nitrogen glue and runtime this package binds to

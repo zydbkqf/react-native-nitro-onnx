@@ -5,6 +5,8 @@
 #include <NitroModules/ArrayBuffer.hpp>
 #include <NitroModules/Promise.hpp>
 
+#include "error_wire.hpp"
+
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
@@ -43,8 +45,9 @@ namespace models = nitro_onnx::models;
 
 namespace {
 
-std::runtime_error reject(std::string message) {
-  return std::runtime_error(std::move(message));
+nitro_onnx::vision::Error reject(std::string message) {
+  return nitro_onnx::vision::Error(nitro_onnx::vision::Error::Code::InvalidArgument,
+                                    std::move(message));
 }
 
 std::vector<std::uint8_t> readFile(const std::string& path) {
@@ -282,10 +285,18 @@ std::vector<std::string> DetectorObject::getLabels() {
   return state->loaded == nullptr ? std::vector<std::string>{} : state->loaded->labels;
 }
 
+void DetectorObject::unload() {
+  const auto state = state_;
+  std::lock_guard<std::mutex> guard(state->mutex);
+  ++state->generation;
+  state->loaded.reset();
+  state->state = DetectorState::IDLE;
+}
+
 std::shared_ptr<Promise<void>> DetectorObject::loadFromFile(
     const std::string& path, const std::optional<DetectorConfig>& config) {
   if (path.empty()) {
-    return Promise<void>::rejected(
+    return wire::rejectedNormalized<void>(
         std::make_exception_ptr(std::invalid_argument("loadFromFile: path is empty")));
   }
   return load({}, path, config);
@@ -294,7 +305,7 @@ std::shared_ptr<Promise<void>> DetectorObject::loadFromFile(
 std::shared_ptr<Promise<void>> DetectorObject::loadFromBytes(
     const std::shared_ptr<ArrayBuffer>& bytes, const std::optional<DetectorConfig>& config) {
   if (bytes == nullptr || bytes->size() == 0) {
-    return Promise<void>::rejected(
+    return wire::rejectedNormalized<void>(
         std::make_exception_ptr(std::invalid_argument("loadFromBytes: bytes are empty")));
   }
   // Read JS-owned memory here, on the thread allowed to touch it. ONNX Runtime
@@ -310,7 +321,7 @@ std::shared_ptr<Promise<void>> DetectorObject::load(std::vector<std::uint8_t> by
   // Every argument check happens before the worker is occupied: a bad config
   // rejects instead of loading a 10 MB model first.
   if (!config.has_value()) {
-    return Promise<void>::rejected(std::make_exception_ptr(
+    return wire::rejectedNormalized<void>(std::make_exception_ptr(
         reject("DetectorConfig.type is required")));
   }
   core::SessionOptions sessionOptions = toCoreOptions(config->session, config->provider);
@@ -363,7 +374,7 @@ std::shared_ptr<Promise<void>> DetectorObject::load(std::vector<std::uint8_t> by
     }
   }
 
-  return Promise<void>::async([bytes = std::move(bytes), path = std::move(path),
+  return wire::asyncWireVoid([bytes = std::move(bytes), path = std::move(path),
                                sessionOptions = std::move(sessionOptions), effective, inputName,
                                outputName, scoreThreshold, iouThreshold, maxDetections,
                                type, endToEnd, maskOptions, generation, state]() {
@@ -461,7 +472,7 @@ std::shared_ptr<Promise<void>> DetectorObject::load(std::vector<std::uint8_t> by
 std::shared_ptr<Promise<std::vector<Detection>>> DetectorObject::detectFromFile(
     const std::string& path, const std::optional<DetectOptions>& options) {
   if (path.empty()) {
-    return Promise<std::vector<Detection>>::rejected(
+    return wire::rejectedNormalized<std::vector<Detection>>(
         std::make_exception_ptr(std::invalid_argument("detectFromFile: path is empty")));
   }
   return detect({}, path, options);
@@ -470,7 +481,7 @@ std::shared_ptr<Promise<std::vector<Detection>>> DetectorObject::detectFromFile(
 std::shared_ptr<Promise<std::vector<Detection>>> DetectorObject::detectFromBytes(
     const std::shared_ptr<ArrayBuffer>& bytes, const std::optional<DetectOptions>& options) {
   if (bytes == nullptr || bytes->size() == 0) {
-    return Promise<std::vector<Detection>>::rejected(
+    return wire::rejectedNormalized<std::vector<Detection>>(
         std::make_exception_ptr(std::invalid_argument("detectFromBytes: bytes are empty")));
   }
   std::vector<std::uint8_t> staged(bytes->size());
@@ -601,14 +612,14 @@ std::vector<Detection> DetectorObject::runDetect(
 std::shared_ptr<Promise<std::vector<Detection>>> DetectorObject::detectImage(
     const std::shared_ptr<HybridImageSpec>& image, const std::optional<DetectOptions>& options) {
   if (image == nullptr) {
-    return Promise<std::vector<Detection>>::rejected(
+    return wire::rejectedNormalized<std::vector<Detection>>(
         std::make_exception_ptr(std::invalid_argument("detectImage: image is null")));
   }
   // Borrow the concrete handle once: the cast is the only way to reach the
   // pixels, and a foreign HybridObject must fail instead of crashing.
   const auto concrete = std::dynamic_pointer_cast<ImageObject>(image);
   if (concrete == nullptr) {
-    return Promise<std::vector<Detection>>::rejected(std::make_exception_ptr(
+    return wire::rejectedNormalized<std::vector<Detection>>(std::make_exception_ptr(
         reject("detectImage: image was not created by this module")));
   }
 
@@ -617,14 +628,14 @@ std::shared_ptr<Promise<std::vector<Detection>>> DetectorObject::detectImage(
     const auto state = state_;
     std::lock_guard<std::mutex> guard(state->mutex);
     if (state->state != DetectorState::READY || state->loaded == nullptr) {
-      return Promise<std::vector<Detection>>::rejected(std::make_exception_ptr(
+      return wire::rejectedNormalized<std::vector<Detection>>(std::make_exception_ptr(
           reject("detector is not ready; call loadFromFile/loadFromBytes first")));
     }
     loaded = state->loaded;
   }
   const DetectParams params = resolveParams(*loaded, options);
   const std::shared_ptr<nv::NativeImage> native = concrete->nativeImage();
-  return Promise<std::vector<Detection>>::async(
+  return wire::asyncWire<std::vector<Detection>>(
       [loaded, native, params]() { return runDetect(loaded, native, params); });
 }
 
@@ -636,14 +647,14 @@ std::shared_ptr<Promise<std::vector<Detection>>> DetectorObject::detect(
     const auto state = state_;
     std::lock_guard<std::mutex> guard(state->mutex);
     if (state->state != DetectorState::READY || state->loaded == nullptr) {
-      return Promise<std::vector<Detection>>::rejected(std::make_exception_ptr(
+      return wire::rejectedNormalized<std::vector<Detection>>(std::make_exception_ptr(
           reject("detector is not ready; call loadFromFile/loadFromBytes first")));
     }
     loaded = state->loaded;
   }
   const DetectParams params = resolveParams(*loaded, options);
 
-  return Promise<std::vector<Detection>>::async(
+  return wire::asyncWire<std::vector<Detection>>(
       [loaded, bytes = std::move(bytes), path = std::move(path), params]() {
         const std::vector<std::uint8_t> frame = bytes.empty() ? readFileBytes(path) : bytes;
         auto handle = imageFromBytes(frame);

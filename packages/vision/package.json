@@ -25,21 +25,31 @@
   "main": "lib/index.js",
   "types": "lib/index.d.ts",
   "source": "src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    }
+  },
   "files": [
     "src",
     "lib",
     "include",
     "cpp",
     "!cpp/tests",
+    "!cpp/bench",
     "!cpp/build*",
     "nitrogen",
     "react-native.config.cjs",
     "nitro.json",
     "CMakeLists.txt",
     "android",
+    "!android/build",
+    "!android/.cxx",
     "thirdparty",
     "NitroOnnxVision.podspec",
     "Package.swift",
+    "manifest.json",
     "REAL_MODELS.md",
     "NOTICE",
     "README.md",
@@ -58,6 +68,5 @@
   "devDependencies": {
     "@types/node": "^22",
     "typescript": "^5.7"
-  },
-  "react-native": "lib/index.js"
+  }
 }

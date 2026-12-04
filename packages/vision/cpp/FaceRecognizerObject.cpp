@@ -3,6 +3,8 @@
 #include <NitroModules/ArrayBuffer.hpp>
 #include <NitroModules/Promise.hpp>
 
+#include "error_wire.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -31,8 +33,9 @@ namespace nv = nitro_onnx::vision;
 
 namespace {
 
-std::runtime_error reject(std::string message) {
-  return std::runtime_error(std::move(message));
+nitro_onnx::vision::Error reject(std::string message) {
+  return nitro_onnx::vision::Error(nitro_onnx::vision::Error::Code::InvalidArgument,
+                                    std::move(message));
 }
 
 std::vector<std::uint8_t> readFile(const std::string& path) {
@@ -147,7 +150,7 @@ FaceRecognizerObject::FaceRecognizerObject() : HybridObject(TAG) {}
 std::shared_ptr<Promise<void>> FaceRecognizerObject::loadFromFile(
     const std::string& path, const std::optional<FaceRecognizerConfig>& config) {
   if (path.empty()) {
-    return Promise<void>::rejected(
+    return wire::rejectedNormalized<void>(
         std::make_exception_ptr(std::invalid_argument("loadFromFile: path is empty")));
   }
   return load({}, path, config);
@@ -156,7 +159,7 @@ std::shared_ptr<Promise<void>> FaceRecognizerObject::loadFromFile(
 std::shared_ptr<Promise<void>> FaceRecognizerObject::loadFromBytes(
     const std::shared_ptr<ArrayBuffer>& bytes, const std::optional<FaceRecognizerConfig>& config) {
   if (bytes == nullptr || bytes->size() == 0) {
-    return Promise<void>::rejected(
+    return wire::rejectedNormalized<void>(
         std::make_exception_ptr(std::invalid_argument("loadFromBytes: bytes are empty")));
   }
   std::vector<std::uint8_t> staged(bytes->size());
@@ -176,7 +179,7 @@ std::shared_ptr<Promise<void>> FaceRecognizerObject::load(
         config.has_value() ? config->session : std::nullopt,
         config.has_value() ? config->provider : std::nullopt);
   } catch (const std::exception& error) {
-    return Promise<void>::rejected(std::make_exception_ptr(error));
+    return wire::rejectedNormalized<void>(std::current_exception());
   }
 
   std::uint64_t generation = 0;
@@ -188,7 +191,7 @@ std::shared_ptr<Promise<void>> FaceRecognizerObject::load(
     }
   }
 
-  return Promise<void>::async([bytes = std::move(bytes), path = std::move(path),
+  return wire::asyncWireVoid([bytes = std::move(bytes), path = std::move(path),
                                options = std::move(options), sessionOptions, generation,
                                state]() mutable {
     try {
@@ -242,7 +245,7 @@ std::shared_ptr<Promise<std::vector<Embedding>>> FaceRecognizerObject::recognize
   try {
     requireImage(image, "recognizeImage");
   } catch (const std::exception& error) {
-    return Promise<std::vector<Embedding>>::rejected(std::make_exception_ptr(error));
+    return wire::rejectedNormalized<std::vector<Embedding>>(std::current_exception());
   }
   return recognize({}, {}, image, faces);
 }
@@ -250,7 +253,7 @@ std::shared_ptr<Promise<std::vector<Embedding>>> FaceRecognizerObject::recognize
 std::shared_ptr<Promise<std::vector<Embedding>>> FaceRecognizerObject::recognizeFromFile(
     const std::string& path, const std::vector<FaceRegion>& faces) {
   if (path.empty()) {
-    return Promise<std::vector<Embedding>>::rejected(
+    return wire::rejectedNormalized<std::vector<Embedding>>(
         std::make_exception_ptr(std::invalid_argument("recognizeFromFile: path is empty")));
   }
   return recognize({}, path, nullptr, faces);
@@ -259,7 +262,7 @@ std::shared_ptr<Promise<std::vector<Embedding>>> FaceRecognizerObject::recognize
 std::shared_ptr<Promise<std::vector<Embedding>>> FaceRecognizerObject::recognizeFromBytes(
     const std::shared_ptr<ArrayBuffer>& bytes, const std::vector<FaceRegion>& faces) {
   if (bytes == nullptr || bytes->size() == 0) {
-    return Promise<std::vector<Embedding>>::rejected(
+    return wire::rejectedNormalized<std::vector<Embedding>>(
         std::make_exception_ptr(std::invalid_argument("recognizeFromBytes: bytes are empty")));
   }
   std::vector<std::uint8_t> staged(bytes->size());
@@ -276,15 +279,15 @@ std::shared_ptr<Promise<std::vector<Embedding>>> FaceRecognizerObject::recognize
     engine = state_->engine;
   }
   if (engine == nullptr) {
-    return Promise<std::vector<Embedding>>::rejected(std::make_exception_ptr(
+    return wire::rejectedNormalized<std::vector<Embedding>>(std::make_exception_ptr(
         std::runtime_error("FaceRecognizer has not loaded a model")));
   }
   if (faces.empty()) {
-    return Promise<std::vector<Embedding>>::rejected(std::make_exception_ptr(
+    return wire::rejectedNormalized<std::vector<Embedding>>(std::make_exception_ptr(
         std::invalid_argument("recognize: at least one face is required")));
   }
 
-  return Promise<std::vector<Embedding>>::async(
+  return wire::asyncWire<std::vector<Embedding>>(
       [bytes = std::move(bytes), path = std::move(path), image = std::move(image),
        faces = std::move(faces), engine = std::move(engine)]() mutable
       -> std::vector<Embedding> {

@@ -3,6 +3,8 @@
 #include <NitroModules/ArrayBuffer.hpp>
 #include <NitroModules/Promise.hpp>
 
+#include "error_wire.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -28,8 +30,9 @@ namespace nv = nitro_onnx::vision;
 
 namespace {
 
-std::runtime_error reject(std::string message) {
-  return std::runtime_error(std::move(message));
+nitro_onnx::vision::Error reject(std::string message) {
+  return nitro_onnx::vision::Error(nitro_onnx::vision::Error::Code::InvalidArgument,
+                                    std::move(message));
 }
 
 std::vector<std::uint8_t> readFile(const std::string& path) {
@@ -104,7 +107,7 @@ ImageEmbedderObject::ImageEmbedderObject() : HybridObject(TAG) {}
 std::shared_ptr<Promise<void>> ImageEmbedderObject::loadFromFile(
     const std::string& path, const std::optional<EmbedderConfig>& config) {
   if (path.empty()) {
-    return Promise<void>::rejected(
+    return wire::rejectedNormalized<void>(
         std::make_exception_ptr(std::invalid_argument("loadFromFile: path is empty")));
   }
   return load({}, path, config);
@@ -113,7 +116,7 @@ std::shared_ptr<Promise<void>> ImageEmbedderObject::loadFromFile(
 std::shared_ptr<Promise<void>> ImageEmbedderObject::loadFromBytes(
     const std::shared_ptr<ArrayBuffer>& bytes, const std::optional<EmbedderConfig>& config) {
   if (bytes == nullptr || bytes->size() == 0) {
-    return Promise<void>::rejected(
+    return wire::rejectedNormalized<void>(
         std::make_exception_ptr(std::invalid_argument("loadFromBytes: bytes are empty")));
   }
   std::vector<std::uint8_t> staged(bytes->size());
@@ -133,7 +136,7 @@ std::shared_ptr<Promise<void>> ImageEmbedderObject::load(
         config.has_value() ? config->session : std::nullopt,
         config.has_value() ? config->provider : std::nullopt);
   } catch (const std::exception& error) {
-    return Promise<void>::rejected(std::make_exception_ptr(error));
+    return wire::rejectedNormalized<void>(std::current_exception());
   }
 
   std::uint64_t generation = 0;
@@ -145,7 +148,7 @@ std::shared_ptr<Promise<void>> ImageEmbedderObject::load(
     }
   }
 
-  return Promise<void>::async([bytes = std::move(bytes), path = std::move(path),
+  return wire::asyncWireVoid([bytes = std::move(bytes), path = std::move(path),
                                options = std::move(options), sessionOptions, generation,
                                state]() mutable {
     try {
@@ -199,7 +202,7 @@ std::shared_ptr<Promise<Embedding>> ImageEmbedderObject::embedImage(
   try {
     requireImage(image, "embedImage");
   } catch (const std::exception& error) {
-    return Promise<Embedding>::rejected(std::make_exception_ptr(error));
+    return wire::rejectedNormalized<Embedding>(std::current_exception());
   }
   return embed({}, {}, image);
 }
@@ -207,14 +210,14 @@ std::shared_ptr<Promise<Embedding>> ImageEmbedderObject::embedImage(
 std::shared_ptr<Promise<std::vector<Embedding>>> ImageEmbedderObject::embedImages(
     const std::vector<std::shared_ptr<HybridImageSpec>>& images) {
   if (images.empty()) {
-    return Promise<std::vector<Embedding>>::async([]() { return std::vector<Embedding>{}; });
+    return wire::asyncWire<std::vector<Embedding>>([]() { return std::vector<Embedding>{}; });
   }
   try {
     for (const auto& image : images) {
       requireImage(image, "embedImages");
     }
   } catch (const std::exception& error) {
-    return Promise<std::vector<Embedding>>::rejected(std::make_exception_ptr(error));
+    return wire::rejectedNormalized<std::vector<Embedding>>(std::current_exception());
   }
 
   std::shared_ptr<EmbeddingEngine> engine;
@@ -223,11 +226,11 @@ std::shared_ptr<Promise<std::vector<Embedding>>> ImageEmbedderObject::embedImage
     engine = state_->engine;
   }
   if (engine == nullptr) {
-    return Promise<std::vector<Embedding>>::rejected(std::make_exception_ptr(
+    return wire::rejectedNormalized<std::vector<Embedding>>(std::make_exception_ptr(
         std::runtime_error("ImageEmbedder has not loaded a model")));
   }
 
-  return Promise<std::vector<Embedding>>::async(
+  return wire::asyncWire<std::vector<Embedding>>(
       [images = images, engine = std::move(engine)]() mutable -> std::vector<Embedding> {
         std::vector<std::shared_ptr<nv::NativeImage>> native;
         native.reserve(images.size());
@@ -246,7 +249,7 @@ std::shared_ptr<Promise<std::vector<Embedding>>> ImageEmbedderObject::embedImage
 
 std::shared_ptr<Promise<Embedding>> ImageEmbedderObject::embedFromFile(const std::string& path) {
   if (path.empty()) {
-    return Promise<Embedding>::rejected(
+    return wire::rejectedNormalized<Embedding>(
         std::make_exception_ptr(std::invalid_argument("embedFromFile: path is empty")));
   }
   return embed({}, path, nullptr);
@@ -255,7 +258,7 @@ std::shared_ptr<Promise<Embedding>> ImageEmbedderObject::embedFromFile(const std
 std::shared_ptr<Promise<Embedding>> ImageEmbedderObject::embedFromBytes(
     const std::shared_ptr<ArrayBuffer>& bytes) {
   if (bytes == nullptr || bytes->size() == 0) {
-    return Promise<Embedding>::rejected(
+    return wire::rejectedNormalized<Embedding>(
         std::make_exception_ptr(std::invalid_argument("embedFromBytes: bytes are empty")));
   }
   std::vector<std::uint8_t> staged(bytes->size());
@@ -272,11 +275,11 @@ std::shared_ptr<Promise<Embedding>> ImageEmbedderObject::embed(
     engine = state_->engine;
   }
   if (engine == nullptr) {
-    return Promise<Embedding>::rejected(std::make_exception_ptr(
+    return wire::rejectedNormalized<Embedding>(std::make_exception_ptr(
         std::runtime_error("ImageEmbedder has not loaded a model")));
   }
 
-  return Promise<Embedding>::async(
+  return wire::asyncWire<Embedding>(
       [bytes = std::move(bytes), path = std::move(path), image = std::move(image),
        engine = std::move(engine)]() mutable -> Embedding {
         std::shared_ptr<ImageObject> concrete;

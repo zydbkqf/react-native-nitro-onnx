@@ -10,6 +10,19 @@ Two faces, one implementation: a Nitro binding (`Image`, `ImagePipeline`,
 (`NativeImage` / `NativePipeline`) for a package that orchestrates preprocessing
 without a JS round trip.
 
+## Documentation
+
+Docs are kept in the repository and are not shipped in the npm tarball:
+
+- [API reference](https://github.com/zydbkqf/react-native-nitro-onnx/blob/main/packages/vision/docs/API.md)
+- [Compatibility policy](https://github.com/zydbkqf/react-native-nitro-onnx/blob/main/packages/vision/docs/API_COMPATIBILITY.md)
+- [Architecture](https://github.com/zydbkqf/react-native-nitro-onnx/blob/main/packages/vision/docs/ARCHITECTURE.md)
+- [Examples](https://github.com/zydbkqf/react-native-nitro-onnx/blob/main/packages/vision/docs/examples/README.md)
+- [Install & platform guide](https://github.com/zydbkqf/react-native-nitro-onnx/blob/main/packages/vision/docs/guide-installation.md)
+- [Models & I/O config](https://github.com/zydbkqf/react-native-nitro-onnx/blob/main/packages/vision/docs/guide-models.md)
+- [Pixel formats & NativeImage](https://github.com/zydbkqf/react-native-nitro-onnx/blob/main/packages/vision/docs/guide-pixel-format.md)
+- [Troubleshooting](https://github.com/zydbkqf/react-native-nitro-onnx/blob/main/packages/vision/docs/guide-troubleshooting.md)
+
 ## P1 scope
 
 | Area | P1 |
@@ -62,7 +75,7 @@ documented limitation, not a stride or interpolation bug.
 
 **HEIC.** `identify()` recognises the ISO-BMFF brands; `decode()` does not implement it and throws `UnsupportedOperation` pointing at the platform decoder. The detector path always tries the platform decoder first for every format, HEIC included, so all formats share one pixel pipeline; the vendored codecs are only the fallback when no platform decoder exists (the host test suite). On Android the platform decoder is a small Kotlin `BitmapFactory` bridge resolved during `JNI_OnLoad`, because `AImageDecoder` is not exported to the app linker namespace on every ROM. `BitmapFactory` covers JPEG/PNG/WebP on every supported `minSdk`, and HEIC on API 28+. EXIF orientation comes from AndroidX `ExifInterface` because the platform one only reads JPEG/RAW and silently ignores PNG eXIf; the transform is applied in C++ after straight-alpha decode, so a rotated image does not allocate a second bitmap. on older devices HEIC still fails because there is no vendored implementation. Its class and JNI entry points are kept from R8 by `android/consumer-rules.pro`; decoded RGBA is written straight into the native `ImageBuffer` (with a tight scratch only when the 64-byte row alignment needs padding).
 
-Cross-platform decoder precision and the per-alpha RGB tolerances are pinned in [docs/platform-decode-baseline.md](docs/platform-decode-baseline.md).
+Cross-platform decoder precision and the per-alpha RGB tolerances are pinned in [platform-decode-baseline.md](https://github.com/zydbkqf/react-native-nitro-onnx/blob/main/packages/vision/docs/platform-decode-baseline.md).
 
 **`apply()` vs `applyToTensor()`.** `apply(src, dst)` writes an 8-bit
 `ImageBuffer`; `applyToTensor(src, dst)` writes Float32 in the model's layout and
@@ -115,7 +128,7 @@ creation on SM8750 and silently fall back to CPU. The product 1.28.2 library
 has not yet been verified on that phone. XNNPACK is absent from the Maven AAR;
 `runtime-android-qnn` declares it but it is unmeasured. Both remain deferred
 until upstream ONNX Runtime can be rebuilt; see
-[`docs/p5-evidence.md`](docs/p5-evidence.md).
+[`p5-evidence.md`](https://github.com/zydbkqf/react-native-nitro-onnx/blob/main/packages/vision/docs/p5-evidence.md).
 
 A `quad` that comes back from a detector or OCR is a native `Quad`, not a
 plain object. Build one with either factory and convert it to a box in the
