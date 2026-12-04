@@ -89,6 +89,30 @@ manifest dirs, both of which force the consuming app to match flavours), and the
 costs nothing when unused. If your app already declares it, the merged manifest carries two
 identical entries — AGP accepts that and the duplicate has no runtime effect.
 
+## FastRPC distribution boundary
+
+This package does **not** vendor Qualcomm's FastRPC libraries. It ships the
+QAIRT user-space libraries and Skels. The QNN Android integration
+(`packages/speech/android/src/main/AndroidManifest.xml`) declares the vendor
+library through `<uses-native-library android:name="libcdsprpc.so"
+android:required="false" />`. That keeps the package portable across devices
+that expose the vendor library and devices that do not.
+
+A test or benchmark APK may bundle `libcdsprpc.so` plus its transitive
+dependencies when the app linker namespace hides them. That is a device-specific
+workaround and must be treated as an opt-in in the QNN runtime package, not an
+unconditional dependency of the Vision package. Before enabling it for release:
+
+- record the source, version and redistribution license of every bundled
+  `lib*dsprpc.so`, `libxdsprpc.so` and transitive vendor library;
+- verify the ABI and `DT_NEEDED` closure on each target Android version and OEM
+  partition layout;
+- ship only libraries classified as app-private; leave system-provided FastRPC
+  libraries to the vendor partition;
+- load exactly one FastRPC implementation. Never call
+  `System.loadLibrary("adsprpc")` in addition to a bundled `libcdsprpc.so`,
+  otherwise QNN aborts with two `libxdsprpc` instances.
+
 ## QNN API version floor
 
 The prebuilts are compiled against **QNN API 2.30.0**, which is what QAIRT **2.40.0** exposes:

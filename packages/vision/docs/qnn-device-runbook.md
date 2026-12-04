@@ -18,14 +18,15 @@ borrowed Snapdragon phone. Models and QNN libraries are inside the APK; no
   skeleton (V68/V69/V73/V75/V79/V81/V85) are bundled to cover unknown phones.
 
 Rebuild from source at `build-core-ort/qnn-test/EpBench1282` with
-`./gradlew assembleDebug` if the model list changes. The product test app uses
+`./gradlew assembleDebug` if the model list changes. The only ORT dependency is
 the local `libs/qnn-1282.aar`, whose `libonnxruntime.so` is the patched 1.28.2
-build from `build-core-ort/onnxruntime/build/qnn/Release/`. Dependencies: `onnxruntime-android-qnn:1.29.0` and
-`qnn-runtime:2.42.0` from Maven Central.
+build from `build-core-ort/onnxruntime/build/qnn/Release/`; there are no Maven
+`onnxruntime-android-qnn` or `qnn-runtime` dependencies. QAIRT 2.40.0.251030
+supplies the QNN user-space libraries and Skel.
 
-> This APK is an exploratory benchmark build. The repository runtime packages
-> remain pinned to ONNX Runtime 1.28.2 (sherpa-onnx v2.0.3); do not treat the
-> 1.29.0 AAR result as a product runtime result.
+> Historical only: the earlier exploratory `~/Downloads/epbench-arm64.apk`
+> combined `onnxruntime-android-qnn:1.29.0` with `qnn-runtime:2.42.0`. Keep that
+> as a comparison artifact, not as a reproduction recipe or product baseline.
 
 ## QNN SDK baseline
 
@@ -38,11 +39,39 @@ Use QAIRT **2.40.0.251030** for every product-path QNN run:
   exploratory attempt. Do not package 2.42 libraries into product APKs.
 
 The APK pairs the patched 1.28.2 `libonnxruntime.so` (QNN + XNNPACK) with QAIRT
-2.40.0.251030. It also bundles the vendor FastRPC libraries (`libcdsprpc.so` and
-its transitive dependencies) because the app linker namespace does not expose
-`libadsprpc.so` / `libcdsprpc.so`. Without those, `QnnDevice_create` fails with
-`QNN_DEVICE_ERROR_INVALID_CONFIG`. Test source and pass criteria are in
+2.40.0.251030. Test source and pass criteria are in
 `build-core-ort/qnn-test/README.md`.
+
+### FastRPC libraries are a test-APK workaround, not a product dependency
+
+This benchmark APK bundles the vendor FastRPC libraries (`libcdsprpc.so` plus
+its transitive dependencies) because the borrowed phone's app linker namespace
+does not expose `libadsprpc.so` / `libcdsprpc.so`; without them
+`QnnDevice_create` fails with `QNN_DEVICE_ERROR_INVALID_CONFIG`. That is a
+device-specific packaging workaround.
+
+The product `packages/runtime-android-qnn` does **not** bundle vendor FastRPC
+libraries. It packages only QAIRT user-space libraries and Skels. The QNN
+Android integration (`packages/speech/android/src/main/AndroidManifest.xml`)
+declares `<uses-native-library android:name="libcdsprpc.so"
+android:required="false" />`, so the vendor copy can be loaded when the device
+exposes it.
+
+Before shipping any QNN runtime that carries FastRPC libraries, complete the
+release checklist:
+
+- record the exact source, version and redistribution license of every
+  `lib*dsprpc.so`, `libxdsprpc.so` and transitive vendor library;
+- verify the ABI and `DT_NEEDED` closure on each target Android version and
+  OEM partition layout, rather than assuming one Qualcomm device matches another;
+- classify each library as system-provided (do not ship) or genuinely
+  app-private (ship only with a compatible license);
+- ensure exactly one FastRPC implementation is loaded. Do not additionally
+  `System.loadLibrary("adsprpc")` when `libcdsprpc.so` is bundled, or QNN
+  aborts with two `libxdsprpc` instances.
+
+Treat bundled FastRPC as an explicit, documented opt-in in the QNN runtime
+package, never as an unconditional dependency of the Vision package.
 
 ## Phone requirements
 

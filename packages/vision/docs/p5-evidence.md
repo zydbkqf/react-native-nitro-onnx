@@ -262,6 +262,16 @@ APK is `build-core-ort/qnn-test/epbench-pda-android10-1.29.0.apk`
 `getAvailableProviders()` returns `[CPU, NNAPI, XNNPACK, WEBGPU]`. Both NNAPI
 and XNNPACK run, but neither accelerates:
 
+The source-rebuilt plain arm64 library (`REUSE_ORT=0`, ORT 1.28.2 with
+`--use_nnapi --use_xnnpack`, SHA-256
+`8bd5c054a998059a4c9b35dcb3ca9298e86322cb1ff7965c9b5ded4ade763331`) was then
+checked on the same PDA. It reports
+`[NnapiExecutionProvider, XnnpackExecutionProvider, CPUExecutionProvider]`, and
+both `CreateSession` calls succeed on `yolov8n.onnx`; see
+`build-core-ort/logs/ort-plain-nnapi-xnnpack-probe.txt`. That verifies the build
+script's arm64 flags; the timing table below still belongs to the 1.29.0
+capability probe.
+
 | model | CPU | XNNPACK | NNAPI |
 | --- | ---: | ---: | ---: |
 | yolov8n | 715.72 ms | 1113.07 ms | 3538.76 ms |

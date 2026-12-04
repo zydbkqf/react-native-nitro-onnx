@@ -409,7 +409,11 @@ main() {
       if [ "$REUSE_ORT" = "1" ]; then
         ort_lib_dir="$PREBUILT_ORT_LIBS/$abi"
       else
-        build_ort "$abi" "$tag" "$api"
+        if [ "$abi" = "arm64-v8a" ]; then
+          build_ort "$abi" "$tag" "$api" --use_nnapi --use_xnnpack
+        else
+          build_ort "$abi" "$tag" "$api"
+        fi
         ort_lib_dir="$ORT_SRC/build/$tag/Release"
         install_ort "$ort_lib_dir/libonnxruntime.so" \
           "$ROOT/packages/runtime-android/android/src/main/jniLibs/$abi"
