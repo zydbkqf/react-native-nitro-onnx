@@ -37,6 +37,8 @@
     "include",
     "cpp",
     "!cpp/tests",
+    "!cpp/integration/tests",
+    "!cpp/models/tests",
     "!cpp/bench",
     "!cpp/build*",
     "nitrogen",
