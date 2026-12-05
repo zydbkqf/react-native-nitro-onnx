@@ -2,6 +2,7 @@ package com.margelo.nitro.onnx.vision.camera
 
 import android.view.GestureDetector
 import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.View
 import android.widget.FrameLayout
 import androidx.camera.core.CameraControl
@@ -54,7 +55,12 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
   private var control: CameraControl? = null
   private var info: CameraInfo? = null
   private var tapDetector: GestureDetector? = null
+  private var scaleDetector: ScaleGestureDetector? = null
   private var controllerDisposed = false
+  // Pinch owns this ratio, not the prop: a pinch must keep working when JS keeps
+  // sending the same zoom value, and a new prop value wins over it.
+  private var currentZoom = 1.0
+  private var zoomBase = 1.0
 
   // Depth-1 UI slot. The native slot frees as soon as a result is taken, so
   // without this a busy UI thread would queue one closure per frame; drawing
@@ -79,6 +85,20 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
         return true
       }
     })
+    scaleDetector = ScaleGestureDetector(reactContext,
+      object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        // Relative to the ratio the pinch started at, so a long gesture cannot
+        // compound detector values frame by frame.
+        override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+          zoomBase = info?.zoomState?.value?.zoomRatio?.toDouble() ?: currentZoom
+          return control != null
+        }
+
+        override fun onScale(detector: ScaleGestureDetector): Boolean {
+          setZoomRatio(zoomBase * detector.scaleFactor)
+          return true
+        }
+      })
     // Props land before the first update; the listener is installed there.
     root.addView(preview, matchParent())
     root.addView(overlay, matchParent())
@@ -118,12 +138,18 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
 
   /** Zoom is always clamped to what the device reports, never NaN or below 1. */
   private fun applyZoom() {
-    val target = zoom ?: return
+    setZoomRatio(zoom ?: return)
+  }
+
+  /** One clamp for the prop and the pinch; both end up as a lens ratio. */
+  private fun setZoomRatio(target: Double) {
     val control = control ?: return
     val range = info?.zoomState?.value ?: return
     // CameraX wants a linear ratio; the bounds come from the device, so a stale
     // prop after a device switch cannot ask for more than the lens has.
-    control.setZoomRatio(target.coerceIn(range.minZoomRatio.toDouble(), range.maxZoomRatio.toDouble()).toFloat())
+    val clamped = target.coerceIn(range.minZoomRatio.toDouble(), range.maxZoomRatio.toDouble())
+    control.setZoomRatio(clamped.toFloat())
+    currentZoom = clamped
   }
 
   override fun focusAt(x: Double, y: Double) {
@@ -156,7 +182,11 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
   }
 
   private val touchListener = View.OnTouchListener { _, event ->
-    tapDetector?.onTouchEvent(event) == true
+    // Both observe the same stream: a two-finger move is a pinch, a single tap
+    // focuses. Neither consumes the event, so React children still get theirs.
+    scaleDetector?.onTouchEvent(event)
+    tapDetector?.onTouchEvent(event)
+    true
   }
 
   private fun matchParent() =
@@ -181,8 +211,10 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
   }
 
   private fun drainResult(scheduledGeneration: Int) {
+    var drainedGeneration = 0
     val (json, payloads) = synchronized(resultLock) {
       resultDrainPending = false
+      drainedGeneration = generation
       val value = pendingResultJson
       val bytes = pendingPayloads
       pendingResultJson = null
@@ -191,8 +223,8 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
     }
     if (json == null) return
     // A stop or unmount bumps generation: whatever was queued before it must not
-    // reach JS or paint over a newer state.
-    if (scheduledGeneration != generation || !active) return
+    // reach JS or paint over a newer state. Read under the same lock as the write.
+    if (scheduledGeneration != drainedGeneration || !active) return
     overlay.accept(json, null)
     onResult?.invoke(json)
     onPayloads?.invoke(json, payloads)
@@ -229,12 +261,17 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
     attachListener(target)
     // The scheduler has to accept frames before CameraX can deliver any.
     if (!target.running) target.start()
-    val current = ++generation
+    val current = synchronized(resultLock) { ++generation }
     val future = ProcessCameraProvider.getInstance(reactContext)
     future.addListener({
       // A prop flip while the provider was warming up cancels this start.
-      if (current != generation || !active) return@addListener
-      val instance = runCatching { future.get() }.getOrNull() ?: return@addListener
+      val stillCurrent = synchronized(resultLock) { current == generation }
+      if (!stillCurrent || !active) return@addListener
+      val instance = runCatching { future.get() }.getOrNull()
+      if (instance == null) {
+        abortStart("camera provider unavailable")
+        return@addListener
+      }
       provider?.let { unbindOwnUseCases(it) }
       provider = instance
       val executor = Executors.newSingleThreadExecutor()
@@ -258,10 +295,7 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
         android.util.Log.e("CameraView", "bindToLifecycle failed: ${error.message}")
       }.getOrNull()
       if (bound == null) {
-        unbindOwnUseCases(instance)
-        analysisUseCase = null
-        camera.stop()
-        started = false
+        abortStart("bindToLifecycle failed")
         return@addListener
       }
       control = bound.cameraControl
@@ -272,8 +306,8 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
   }
 
   private fun stopSession() {
-    generation++
     synchronized(resultLock) {
+      generation++
       pendingResultJson = null
       pendingPayloads = emptyArray()
     }
@@ -281,6 +315,18 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
     analyzerExecutor = null
     provider?.let { unbindOwnUseCases(it) }
     // A frame already in flight settles; nothing new is accepted.
+    camera.stop()
+    started = false
+  }
+
+  /** A start that cannot finish leaves nothing running, so a retry is a clean
+   * start instead of a controller that claims to be running headless. */
+  private fun abortStart(message: String) {
+    android.util.Log.e("CameraView", "start failed: $message")
+    analyzerExecutor?.shutdown()
+    analyzerExecutor = null
+    provider?.let { unbindOwnUseCases(it) }
+    detachListener()
     camera.stop()
     started = false
   }

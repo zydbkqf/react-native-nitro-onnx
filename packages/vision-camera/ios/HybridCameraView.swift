@@ -33,6 +33,11 @@ final class HybridCameraView: HybridCameraViewSpec {
   private var device: AVCaptureDevice?
   private var gesturesInstalled = false
   private let tapTarget = CameraTapTarget()
+  private let pinchTarget = CameraPinchTarget()
+  // Pinch owns this ratio; the `zoom` prop is absolute and wins on its next
+  // update, so a pinch is not undone by an unchanged prop.
+  private var currentZoom: Double = 1
+  private var zoomBase: Double = 1
 
   // Depth-1 main-queue slot: the native slot frees when a result is taken, so a
   // busy JS thread would otherwise queue one closure per frame. Drawing only
@@ -70,6 +75,8 @@ final class HybridCameraView: HybridCameraViewSpec {
     view.layer.addSublayer(previewLayer)
     overlay.frame = view.bounds
     overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    // Taps must reach the root view for focus; the overlay draws, never intercepts.
+    overlay.isUserInteractionEnabled = false
     view.addSubview(overlay)
   }
 
@@ -79,8 +86,17 @@ final class HybridCameraView: HybridCameraViewSpec {
     guard !gesturesInstalled else { return }
     gesturesInstalled = true
     tapTarget.owner = self
+    // Cancelling touches would eat RN buttons and gestures underneath; the
+    // delegate decides per touch instead, so only the bare preview focuses.
     let tap = UITapGestureRecognizer(target: tapTarget, action: #selector(CameraTapTarget.handle(_:)))
+    tap.cancelsTouchesInView = false
+    tap.delegate = tapTarget
     view.addGestureRecognizer(tap)
+
+    let pinch = UIPinchGestureRecognizer(target: pinchTarget, action: #selector(CameraPinchTarget.handle(_:)))
+    pinch.cancelsTouchesInView = false
+    pinch.delegate = pinchTarget
+    view.addGestureRecognizer(pinch)
   }
 
   func focusAt(x: Double, y: Double) throws {
@@ -121,14 +137,29 @@ final class HybridCameraView: HybridCameraViewSpec {
     }
   }
 
-  /** Clamped to the lens's own range; the prop never dictates the bounds. */
+  /** Clamped to the lens's own range; neither the prop nor a pinch sets bounds. */
   func applyZoom() {
-    guard let device, let target = zoom else { return }
+    guard let target = zoom else { return }
+    setZoomFactor(target)
+  }
+
+  /** One clamp for the prop and the pinch; both end up as a lens factor. */
+  private func setZoomFactor(_ target: Double) {
+    guard let device else { return }
     let clamped = min(max(target, Double(device.minAvailableVideoZoomFactor)),
                       Double(device.maxAvailableVideoZoomFactor))
     guard (try? device.lockForConfiguration()) != nil else { return }
     device.videoZoomFactor = CGFloat(clamped)
     device.unlockForConfiguration()
+    currentZoom = clamped
+  }
+
+  fileprivate func pinchBegan() {
+    zoomBase = Double(device?.videoZoomFactor ?? CGFloat(currentZoom))
+  }
+
+  fileprivate func pinchChanged(_ scale: CGFloat) {
+    setZoomFactor(zoomBase * Double(scale))
   }
 
   func layout() {
@@ -175,11 +206,13 @@ final class HybridCameraView: HybridCameraViewSpec {
     resultDrainPending = false
     let json = pendingResultJson
     let payloads = pendingPayloads
+    let drainedGeneration = generation
     pendingResultJson = nil
     pendingPayloads = []
     resultLock.unlock()
 
-    guard let json, scheduledGeneration == generation, active else { return }
+    // Read under the same lock as the write: a stop must not race the guard.
+    guard let json, scheduledGeneration == drainedGeneration, active else { return }
     overlay.accept(json)
     onResult?(json)
     onPayloads?(json, payloads)
@@ -203,7 +236,7 @@ final class HybridCameraView: HybridCameraViewSpec {
       // No input means no camera: starting the session and marking it started
       // would be a success the preview and the pipeline never actually get.
       guard self.configureIfNeeded() else {
-        NSLog("[CameraView] capture input unavailable; session left stopped")
+        self.abortStart("capture input unavailable")
         return
       }
       if !self.session.isRunning { self.session.startRunning() }
@@ -216,8 +249,8 @@ final class HybridCameraView: HybridCameraViewSpec {
 
   private func stopSession() {
     // Anything queued for the main thread before this stop is stale.
-    generation += 1
     resultLock.lock()
+    generation += 1
     pendingResultJson = nil
     pendingPayloads = []
     resultLock.unlock()
@@ -228,6 +261,17 @@ final class HybridCameraView: HybridCameraViewSpec {
     }
     // A frame already in flight settles; nothing new is accepted.
     try? camera.stop()
+  }
+
+  /** A start that cannot finish leaves nothing running, so the next attempt is a
+   * clean start instead of a controller that claims to be running headless. */
+  private func abortStart(_ message: String) {
+    NSLog("[CameraView] start failed: %@", message)
+    try? camera.stop()
+    detachListener()
+    DispatchQueue.main.async { [weak self] in
+      self?.started = false
+    }
   }
 
   private func rotate(_ connection: AVCaptureConnection, toUpright: Bool) {
@@ -302,9 +346,17 @@ private extension Double {
 }
 
 /** Taps need an ObjC target, which a HybridView cannot be. */
-final class CameraTapTarget: NSObject {
+final class CameraTapTarget: NSObject, UIGestureRecognizerDelegate {
   weak var owner: HybridCameraView?
   var enabled = true
+
+  /// Only the bare preview focuses: a touch that landed on an RN child must not
+  /// also move the lens.
+  func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                         shouldReceive touch: UITouch) -> Bool {
+    guard let owner else { return false }
+    return touch.view === owner.view
+  }
 
   @objc func handle(_ recognizer: UITapGestureRecognizer) {
     guard enabled, let owner, recognizer.state == .ended else { return }
@@ -312,6 +364,29 @@ final class CameraTapTarget: NSObject {
     guard size.width > 0, size.height > 0 else { return }
     let point = recognizer.location(in: owner.view)
     try? owner.focusAt(x: Double(point.x / size.width), y: Double(point.y / size.height))
+  }
+}
+
+/** Pinch needs an ObjC target too; the scale is relative to the gesture start. */
+final class CameraPinchTarget: NSObject, UIGestureRecognizerDelegate {
+  weak var owner: HybridCameraView?
+
+  func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                         shouldReceive touch: UITouch) -> Bool {
+    guard let owner else { return false }
+    return touch.view === owner.view
+  }
+
+  @objc func handle(_ recognizer: UIPinchGestureRecognizer) {
+    guard let owner else { return }
+    switch recognizer.state {
+    case .began:
+      owner.pinchBegan()
+    case .changed:
+      owner.pinchChanged(recognizer.scale)
+    default:
+      break
+    }
   }
 }
 

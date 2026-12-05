@@ -23,9 +23,9 @@ export interface CameraViewProps extends HybridViewProps {
      */
     pipeline?: PipelineEntry[];
     /**
-     * Zoom ratio, 1 = wide. Values outside the device range are clamped, and
-     * `undefined` leaves whatever the user last pinched. Writing it also works
-     * after a pinch, because the prop is applied on every update.
+     * Absolute zoom ratio, 1 = wide; outside the device range it is clamped.
+     * `undefined` leaves the lens alone, and a native pinch updates the lens and
+     * the internal ratio without touching this prop. A new value wins over a pinch.
      */
     zoom?: number;
     /**

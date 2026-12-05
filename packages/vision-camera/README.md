@@ -215,8 +215,9 @@ with the last result. Nothing per-frame crosses JavaScript.
   React children are window content above it. `setZOrderOnTop` is never used.
 - `zoom` sets the lens ratio (`CameraControl.setZoomRatio` / `videoZoomFactor`),
   clamped to what the device reports; read `getMaxZoom()` before building a
-  slider. A pinch changes the device, not the prop, so the prop is re-applied on
-  every update.
+  slider. A native pinch works without JS: the gesture updates the lens and the
+  internal ratio directly, and a new `zoom` value wins over it on the next prop
+  update.
 - A single tap focuses and meters exposure where you tapped. Pass
   `tapToFocus={false}` when JS owns the gesture, and call
   `ref.current.focusAt(x, y)` with view coordinates 0..1 instead.
