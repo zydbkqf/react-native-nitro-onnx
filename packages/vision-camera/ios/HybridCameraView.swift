@@ -47,6 +47,10 @@ final class HybridCameraView: HybridCameraViewSpec {
   // `generation` invalidates queued results. Both live under `resultLock`.
   private var startGeneration = 0
   private let resultLock = NSLock()
+  // Serialises every controller start/stop against the token that authorises it,
+  // so an old failed start cannot stop the controller a newer round just started.
+  // Always taken before `resultLock`.
+  private let controllerLock = NSLock()
   private var pendingResultJson: String?
   private var pendingPayloads: [PipelinePayload] = []
   private var resultDrainPending = false
@@ -245,9 +249,13 @@ final class HybridCameraView: HybridCameraViewSpec {
       return
     }
 
+    controllerLock.lock()
+    // Token, listener and start are one step: an abort that runs later sees a
+    // stale token and cannot stop or detach the controller this round owns.
+    let token = nextStartToken()
     attachListener(target)
     if !target.running { try? target.start() }
-    let token = nextStartToken()
+    controllerLock.unlock()
     sessionQueue.async { [weak self] in
       guard let self else { return }
       // No input means no camera: starting the session and marking it started
@@ -268,6 +276,9 @@ final class HybridCameraView: HybridCameraViewSpec {
   }
 
   private func stopSession() {
+    // Stop and invalidate under the controller lock: an abort racing this stop
+    // must not slip its camera.stop() past the next start.
+    controllerLock.lock()
     // Anything queued for the main thread before this stop is stale.
     resultLock.lock()
     generation += 1
@@ -276,23 +287,31 @@ final class HybridCameraView: HybridCameraViewSpec {
     pendingResultJson = nil
     pendingPayloads = []
     resultLock.unlock()
+    // A frame already in flight settles; nothing new is accepted.
+    try? camera.stop()
+    controllerLock.unlock()
     sessionQueue.async { [weak self] in
       guard let self else { return }
       if self.session.isRunning { self.session.stopRunning() }
       DispatchQueue.main.async { self.started = false }
     }
-    // A frame already in flight settles; nothing new is accepted.
-    try? camera.stop()
   }
 
   /** A start that cannot finish leaves nothing running, so the next attempt is a
    * clean start instead of a controller that claims to be running headless. */
   private func abortStart(_ message: String, token: Int) {
     NSLog("[CameraView] start failed: %@", message)
-    // A stale attempt must not tear down the controller a newer start owns.
-    guard isCurrentStart(token) else { return }
-    try? camera.stop()
-    detachListener()
+    controllerLock.lock()
+    // Check and clean up under the same lock a start takes: either this round
+    // still owns the controller and stops it, or a newer round already bumped
+    // the token and this attempt leaves the controller alone.
+    let owned = isCurrentStart(token)
+    if owned {
+      try? camera.stop()
+      detachListener()
+    }
+    controllerLock.unlock()
+    guard owned else { return }
     DispatchQueue.main.async { [weak self] in
       guard let self, self.isCurrentStart(token) else { return }
       self.started = false
