@@ -65,6 +65,9 @@ class DetectorObject final : public HybridDetectorSpec {
     float iouThreshold = 0.45f;
     std::int32_t maxDetections = 300;
     bool endToEnd = false;
+    // Sorted and unique. Empty means every class is kept; the filter is applied
+    // after decoding, so it never changes what the model sees.
+    std::vector<std::int32_t> classes;
 
     // The plan depends on the source extent, which is unknown until the first
     // frame unless the caller declared it. Compilation is the only mutable step.
@@ -87,6 +90,8 @@ class DetectorObject final : public HybridDetectorSpec {
     std::string outputName;
     bool endToEnd = false;
     bool paddleDb = false;
+    // Already resolved: the per-call override when given, else the load default.
+    std::vector<std::int32_t> classes;
   };
 
   static DetectParams resolveParams(const Loaded& loaded,

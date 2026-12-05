@@ -234,6 +234,12 @@ export interface DetectOptions {
     maxDetections?: number;
     /** Set when the graph already emits [1, N, 6] rows (YOLOv10-style). */
     endToEnd?: boolean;
+    /**
+     * Keep only these class ids; omitted or empty keeps every class. Class ids
+     * index `labels`, so 2 is "car" only when the model's label list says so.
+     * Applied after score filtering, so the cap still counts every box.
+     */
+    classes?: number[];
 }
 export type DetectorState = "idle" | "loading" | "ready" | "failed";
 export type CoordinateSpace = "normalized" | "pixels";
@@ -313,6 +319,12 @@ export interface DetectorConfig {
     iouThreshold?: number;
     maxDetections?: number;
     endToEnd?: boolean;
+    /**
+     * Class ids this detector cares about, used as the default for `detect*` and
+     * for the camera pipeline stage built from this model. Omitted or empty
+     * accepts every class.
+     */
+    classes?: number[];
     /** "normalized" (default) for [0,1] document corners and MoveNet joints. */
     coordinates?: CoordinateSpace;
     /** Only read by `document-mask`. */
@@ -335,6 +347,14 @@ export interface Detector extends HybridObject<VisionPlatforms> {
     unload(): void;
     readonly state: DetectorState;
     readonly labels: string[];
+    /**
+     * Handle of this detector as a camera pipeline stage, for
+     * `VisionCamera.setPipeline`. The camera package cannot name another package's
+     * hybrid types, so a number travels instead of the object. 0 when no model is
+     * loaded; a reload returns a new handle, and an installed pipeline keeps
+     * running the model it resolved.
+     */
+    readonly stageHandle: number;
     detectFromFile(path: string, options?: DetectOptions): Promise<Detection[]>;
     detectFromBytes(bytes: ArrayBuffer, options?: DetectOptions): Promise<Detection[]>;
     /** Runs on a decoded frame, so a detector and a recognizer share one decode. */
@@ -434,6 +454,12 @@ export interface Ocr extends HybridObject<VisionPlatforms> {
     readonly classifierState: DetectorState;
     readonly charset: string[];
     readonly classifierLabels: string[];
+    /**
+     * Handle of this recogniser as a camera pipeline stage. It reads the
+     * `detections` a detector wrote and adds `text`; installing it without a
+     * detector in front fails the frame instead of guessing a region.
+     */
+    readonly stageHandle: number;
     recognizeImage(image: Image, boxes: TextRegion[]): Promise<TextLine[]>;
 }
 export interface Segmentation {
@@ -478,6 +504,12 @@ export interface SegmentOptions {
 /** YOLOv8-seg: boxes plus per-instance cropped masks. */
 export interface Segmenter extends HybridObject<VisionPlatforms> {
     readonly state: DetectorState;
+    /**
+     * Handle of this segmenter as a camera pipeline stage. It reads nothing and
+     * writes `segments`; masks travel as base64 because the frame context is a
+     * JSON value domain, so a 512x512 mask is ~350 kB of characters per instance.
+     */
+    readonly stageHandle: number;
     loadFromFile(path: string, config?: SegmenterConfig): Promise<void>;
     loadFromBytes(bytes: ArrayBuffer, config?: SegmenterConfig): Promise<void>;
     unload(): void;
@@ -527,6 +559,12 @@ export interface Embedding {
  * Cosine similarity, thresholds and galleries stay in JavaScript.
  */
 export interface ImageEmbedder extends HybridObject<VisionPlatforms> {
+    /**
+     * Handle of this embedder as a camera pipeline stage. It reads nothing and
+     * writes `embedding`, one vector per frame — no crop, the model sees the
+     * frame.
+     */
+    readonly stageHandle: number;
     loadFromFile(path: string, config?: EmbedderConfig): Promise<void>;
     loadFromBytes(bytes: ArrayBuffer, config?: EmbedderConfig): Promise<void>;
     readonly state: DetectorState;
@@ -570,6 +608,12 @@ export interface FaceRecognizerConfig {
  * matching, thresholds and the face gallery are caller-side.
  */
 export interface FaceRecognizer extends HybridObject<VisionPlatforms> {
+    /**
+     * Handle of this recogniser as a camera pipeline stage. It reads
+     * `detections` and writes `faces`; regions are passed as boxes, because
+     * BlazeFace's six keypoints are not the five points this model crops with.
+     */
+    readonly stageHandle: number;
     loadFromFile(path: string, config?: FaceRecognizerConfig): Promise<void>;
     loadFromBytes(bytes: ArrayBuffer, config?: FaceRecognizerConfig): Promise<void>;
     readonly state: DetectorState;

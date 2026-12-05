@@ -311,6 +311,12 @@ export interface DetectOptions {
   maxDetections?: number;
   /** Set when the graph already emits [1, N, 6] rows (YOLOv10-style). */
   endToEnd?: boolean;
+  /**
+   * Keep only these class ids; omitted or empty keeps every class. Class ids
+   * index `labels`, so 2 is "car" only when the model's label list says so.
+   * Applied after score filtering, so the cap still counts every box.
+   */
+  classes?: number[];
 }
 
 export type DetectorState = "idle" | "loading" | "ready" | "failed";
@@ -407,6 +413,12 @@ export interface DetectorConfig {
   iouThreshold?: number;
   maxDetections?: number;
   endToEnd?: boolean;
+  /**
+   * Class ids this detector cares about, used as the default for `detect*` and
+   * for the camera pipeline stage built from this model. Omitted or empty
+   * accepts every class.
+   */
+  classes?: number[];
   /** "normalized" (default) for [0,1] document corners and MoveNet joints. */
   coordinates?: CoordinateSpace;
   /** Only read by `document-mask`. */

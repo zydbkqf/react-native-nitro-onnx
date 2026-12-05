@@ -119,6 +119,24 @@ provider before CPU. Use `session.executionProviders` instead when the provider
 needs options (`{ name: "qnn", options: [{ key: "backend_path", value: "libQnnHtp.so" }] }`)
 or when a fallback order is needed; an explicit list wins over `provider`.
 
+`classes` keeps only the class ids you name, and is the cheapest way to stop a
+crowded scene — a parking lot, a shelf — from filling the result list with boxes
+for objects nobody asked about:
+
+```ts
+await detector.loadFromFile(modelPath, { type: "yolo", classes: [0, 2] });
+const cars = await detector.detectFromFile(imagePath); // person + car only
+const people = await detector.detectFromFile(imagePath, { classes: [0] });
+```
+
+Ids index `labels`, so the meaning is whatever the model's label list says. Omitted
+or empty accepts every class; a per-call `classes` replaces the load default
+outright, so `{ classes: [] }` clears it. The filter runs after NMS and after the
+score cutoff, which means `maxDetections` still counts every box the model
+produced — raise it if the kept class is rare. The camera pipeline stage built
+from this detector uses the load-time `classes`, because a stage has no per-frame
+options.
+
 On Android, optional EPs (QNN, NNAPI, XNNPACK) are opt-in; CPU is the
 default guaranteed route. A session that falls back to CPU still reports
 success, so confirm on the target device that the chosen EP actually partitions

@@ -91,6 +91,27 @@ std::int32_t detectionCap(const std::optional<double>& value, std::int32_t fallb
   return static_cast<std::int32_t>(*value);
 }
 
+// JS hands over class ids as doubles. A fractional or negative id cannot name a
+// class, so it is rejected rather than silently matching nothing.
+std::vector<std::int32_t> classFilter(const std::optional<std::vector<double>>& value) {
+  std::vector<std::int32_t> classes;
+  if (!value.has_value()) {
+    return classes;
+  }
+  classes.reserve(value->size());
+  for (const double id : *value) {
+    if (!std::isfinite(id) || id < 0.0 || id != std::trunc(id) ||
+        id > static_cast<double>(std::numeric_limits<std::int32_t>::max())) {
+      throw std::invalid_argument("classes must hold non-negative integer ids");
+    }
+    classes.push_back(static_cast<std::int32_t>(id));
+  }
+  // Sorted once here so the per-box test is a binary search.
+  std::sort(classes.begin(), classes.end());
+  classes.erase(std::unique(classes.begin(), classes.end()), classes.end());
+  return classes;
+}
+
 // The model owns the tensor geometry; a detector only needs to know how to fill
 // it. NCHW with 1..4 channels and NHWC with 1..4 channels cover every vision
 // model that exists, and anything else is rejected instead of guessed.
@@ -341,6 +362,7 @@ std::shared_ptr<Promise<void>> DetectorObject::load(std::vector<std::uint8_t> by
       static_cast<float>(unitInterval(effective.iouThreshold, 0.45, "iouThreshold"));
   const std::int32_t maxDetections = detectionCap(effective.maxDetections, 300);
   const bool endToEnd = effective.endToEnd.value_or(false);
+  const std::vector<std::int32_t> classes = classFilter(effective.classes);
   nitro_onnx::models::DocumentMaskOptions maskOptions;
   if (effective.documentMask.has_value()) {
     const DocumentMaskConfig& mask = *effective.documentMask;
@@ -377,7 +399,7 @@ std::shared_ptr<Promise<void>> DetectorObject::load(std::vector<std::uint8_t> by
   return wire::asyncWireVoid([bytes = std::move(bytes), path = std::move(path),
                                sessionOptions = std::move(sessionOptions), effective, inputName,
                                outputName, scoreThreshold, iouThreshold, maxDetections,
-                               type, endToEnd, maskOptions, generation, state]() {
+                               type, endToEnd, maskOptions, classes, generation, state]() {
     try {
       std::shared_ptr<core::Session> session;
       if (!bytes.empty()) {
@@ -422,6 +444,7 @@ std::shared_ptr<Promise<void>> DetectorObject::load(std::vector<std::uint8_t> by
       loaded->iouThreshold = iouThreshold;
       loaded->maxDetections = maxDetections;
       loaded->endToEnd = endToEnd;
+      loaded->classes = classes;
 
       // The shape comes from the session, not from the caller: a detector that
       // fills a tensor the model does not declare is a bug caught here.
@@ -502,6 +525,9 @@ DetectorObject::DetectParams DetectorObject::resolveParams(
   params.maxDetections = detectionCap(effective.maxDetections, loaded.maxDetections);
   params.outputName = effective.outputName.value_or(loaded.outputName);
   params.endToEnd = effective.endToEnd.value_or(loaded.endToEnd);
+  // An explicit `classes` replaces the load default entirely; empty means the
+  // caller wants every class, not that it wants none.
+  params.classes = effective.classes.has_value() ? classFilter(effective.classes) : loaded.classes;
   params.paddleDb = loaded.type == DetectorType::PADDLE_DB;
   return params;
 }
@@ -581,7 +607,19 @@ core::NativeResult<std::vector<models::Detection>> DetectorObject::decodeDetecti
     return *error;
   }
 
-  return std::get<std::vector<models::Detection>>(result);
+  std::vector<models::Detection> boxes = std::get<std::vector<models::Detection>>(result);
+  // Filtering here rather than inside the decoders keeps one rule for every
+  // model family, and keeps it after NMS so the cap still sees real boxes.
+  if (!params.classes.empty()) {
+    const std::vector<std::int32_t>& wanted = params.classes;
+    boxes.erase(std::remove_if(boxes.begin(), boxes.end(),
+                               [&wanted](const models::Detection& box) {
+                                 return !std::binary_search(wanted.begin(), wanted.end(),
+                                                            box.classId);
+                               }),
+                boxes.end());
+  }
+  return boxes;
 }
 
 std::vector<Detection> DetectorObject::runDetect(
