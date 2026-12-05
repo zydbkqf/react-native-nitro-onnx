@@ -45,6 +45,9 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
     configure(FramePolicy.LATEST, 30.0, 2.0, 0.0, 0.0, 0.0)
   }
   private var started = false
+  // True from the moment this view starts the controller until it stops it.
+  // `running` alone cannot tell our own in-flight start from a headless start().
+  private var controllerOwned = false
   private var provider: ProcessCameraProvider? = null
   // Only our own use cases are unbound: the provider is process-wide, and
   // unbindAll() would also detach a scanner or capture flow owned by the host.
@@ -256,6 +259,8 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
     // `running` means the headless path already started the session; a preview
     // would be the second binding, which CameraX refuses and the app cannot see.
     if (target.running) {
+      // Our own start is already in flight; its async task owns the rest.
+      if (controllerOwned) return
       throw IllegalStateException("VisionCamera is running headless; stop() it before mounting CameraView")
     }
     val owner = lifecycleOwner()
@@ -263,7 +268,10 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
 
     attachListener(target)
     // The scheduler has to accept frames before CameraX can deliver any.
-    if (!target.running) target.start()
+    if (!target.running) {
+      target.start()
+      controllerOwned = true
+    }
     val current = synchronized(resultLock) { ++generation }
     val future = ProcessCameraProvider.getInstance(reactContext)
     future.addListener({
@@ -319,6 +327,7 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
     provider?.let { unbindOwnUseCases(it) }
     // A frame already in flight settles; nothing new is accepted.
     camera.stop()
+    controllerOwned = false
     started = false
   }
 
@@ -331,6 +340,7 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
     provider?.let { unbindOwnUseCases(it) }
     detachListener()
     camera.stop()
+    controllerOwned = false
     started = false
   }
 

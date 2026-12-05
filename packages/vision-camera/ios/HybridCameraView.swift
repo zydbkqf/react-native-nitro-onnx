@@ -46,6 +46,9 @@ final class HybridCameraView: HybridCameraViewSpec {
   // Separate from `generation`: this invalidates an in-flight start, while
   // `generation` invalidates queued results. Both live under `resultLock`.
   private var startGeneration = 0
+  // True from the moment this view starts the controller until it stops it.
+  // `running` alone cannot tell our own in-flight start from a headless start().
+  private var controllerOwned = false
   private let resultLock = NSLock()
   // Serialises every controller start/stop against the token that authorises it,
   // so an old failed start cannot stop the controller a newer round just started.
@@ -244,17 +247,23 @@ final class HybridCameraView: HybridCameraViewSpec {
 
   private func startSession() {
     let target = camera
-    if target.running {
-      NSLog("[CameraView] controller is running headless; stop() it before mounting")
-      return
-    }
 
     controllerLock.lock()
+    if target.running {
+      // Our own start is already in flight; its queued task owns the rest.
+      let owned = controllerOwned
+      controllerLock.unlock()
+      if !owned {
+        NSLog("[CameraView] controller is running headless; stop() it before mounting")
+      }
+      return
+    }
     // Token, listener and start are one step: an abort that runs later sees a
     // stale token and cannot stop or detach the controller this round owns.
     let token = nextStartToken()
     attachListener(target)
     if !target.running { try? target.start() }
+    controllerOwned = true
     controllerLock.unlock()
     sessionQueue.async { [weak self] in
       guard let self else { return }
@@ -289,6 +298,7 @@ final class HybridCameraView: HybridCameraViewSpec {
     resultLock.unlock()
     // A frame already in flight settles; nothing new is accepted.
     try? camera.stop()
+    controllerOwned = false
     controllerLock.unlock()
     sessionQueue.async { [weak self] in
       guard let self else { return }
@@ -309,6 +319,7 @@ final class HybridCameraView: HybridCameraViewSpec {
     if owned {
       try? camera.stop()
       detachListener()
+      controllerOwned = false
     }
     controllerLock.unlock()
     guard owned else { return }
