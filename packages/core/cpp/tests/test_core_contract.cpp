@@ -1,5 +1,6 @@
 #include "nitro_onnx/core/native_api_version.hpp"
 #include "nitro_onnx/core/native_result.hpp"
+#include "nitro_onnx/core/version_check.hpp"
 #include "nitro_onnx/core/tensor_view.hpp"
 
 #include <algorithm>
@@ -119,6 +120,18 @@ void testVersionIsNpmVersion() {
   check(text.find(' ') == std::string::npos, "version has no spaces");
 }
 
+void testVersionCheck() {
+  // What JNI_OnLoad calls on Android: a consumer bakes the version it built
+  // against, and the loaded library answers for itself.
+  check(apiVersionMatches(nativeApiVersion()), "own version matches");
+  check(apiVersionMatches(nullptr), "no expectation always matches");
+  check(!apiVersionMatches("0.0.1"), "a foreign version is rejected");
+  check(!apiVersionMatches(""), "an empty expectation is rejected");
+  // Without NITRO_ONNX_CORE_EXPECTED_VERSION the header is a no-op, which is
+  // the case for statically linked builds (iOS pods, host tests).
+  check(apiVersionCompatible(), "no baked expectation accepts anything");
+}
+
 void testNativeResultCarriesMessage() {
   NativeResult<std::size_t> ok_result = std::size_t{7};
   check(std::holds_alternative<std::size_t>(ok_result), "success alt");
@@ -141,6 +154,7 @@ int main() {
   testNullWithBytes();
   testEveryDtypeRoundTrips();
   testVersionIsNpmVersion();
+  testVersionCheck();
   testNativeResultCarriesMessage();
 
   if (failures == 0) {

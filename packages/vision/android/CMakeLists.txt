@@ -24,6 +24,15 @@ add_subdirectory(${NITRO_ONNX_VISION_ROOT}/thirdparty ${CMAKE_CURRENT_BINARY_DIR
 # target, and core's module is `NitroOnnxCore` inside it.
 find_package(react-native-nitro-onnx_core REQUIRED CONFIG)
 
+# The version this binary is built against, read from core's package.json, so
+# JNI_OnLoad can compare it with the .so the loader actually resolved.
+include(${NITRO_ONNX_CORE_ROOT}/cmake/native_version.cmake)
+
+file(READ "${NITRO_ONNX_VISION_ROOT}/package.json" _nitro_vision_package_json)
+string(REGEX MATCH "\"version\": \"([0-9]+[.][0-9]+[.][0-9]+)\"" _nitro_vision_version_match
+       "${_nitro_vision_package_json}")
+set(NITRO_ONNX_VISION_VERSION "${CMAKE_MATCH_1}")
+
 add_library(
   NitroOnnxVision SHARED
   # JNI entry point
@@ -126,8 +135,8 @@ target_compile_definitions(
   NITRO_ONNX_MODELS_BUILD=1
   NITRO_ONNX_CORE_COMMON_BUILD=1
   NITRO_ONNX_CORE_BUILD=1
-  NITRO_ONNX_VISION_VERSION="0.3.16"
-  NITRO_ONNX_NATIVE_API_VERSION="0.3.16"
+  NITRO_ONNX_VISION_VERSION="${NITRO_ONNX_VISION_VERSION}"
+  NITRO_ONNX_CORE_EXPECTED_VERSION="${NITRO_ONNX_NATIVE_API_VERSION}"
   NITRO_ONNX_VISION_HAVE_JPEG=1
   NITRO_ONNX_VISION_HAVE_PNG=1
   NITRO_ONNX_VISION_HAVE_WEBP=1

@@ -5,8 +5,11 @@
 
 #include "ImageProxyLease.hpp"
 #include "NitroOnnxVisionCameraOnLoad.hpp"
+#include "nitro_onnx/core/version_check.hpp"
 
 extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
+  nitro_onnx::core::assertApiVersion("NitroOnnxVisionCamera");
+
   JNIEnv* env = nullptr;
   vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);
   // Cache the CameraX classes while FindClass still uses this library's

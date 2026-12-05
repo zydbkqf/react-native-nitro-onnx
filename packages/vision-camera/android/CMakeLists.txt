@@ -17,6 +17,10 @@ find_package(react-native-nitro-onnx_vision REQUIRED CONFIG)
 # serve both packages.
 find_package(react-native-nitro-onnx_core REQUIRED CONFIG)
 
+# Same load-time guard as vision: bake the version read from core's package.json
+# so JNI_OnLoad can compare it with the library that was actually resolved.
+include(${NITRO_ONNX_VISION_ROOT}/../core/cmake/native_version.cmake)
+
 # Vision's stateless halves (image, YUV, frame source) are compiled straight in,
 # exactly like packages/vision/android does: they hold no state, so a second copy
 # costs size and buys nothing. Its stage registry is the opposite — a table — and
@@ -58,7 +62,10 @@ target_include_directories(NitroOnnxVisionCamera PUBLIC
 target_include_directories(NitroOnnxVisionCamera PRIVATE
   ${NITRO_ONNX_VISION_ROOT}/cpp
 )
-target_compile_definitions(NitroOnnxVisionCamera PRIVATE NITRO_ONNX_VISION_CAMERA_BUILD=1)
+target_compile_definitions(NitroOnnxVisionCamera PRIVATE
+  NITRO_ONNX_VISION_CAMERA_BUILD=1
+  NITRO_ONNX_CORE_EXPECTED_VERSION="${NITRO_ONNX_NATIVE_API_VERSION}"
+)
 target_link_libraries(NitroOnnxVisionCamera
   log
   react-native-nitro-onnx_core::NitroOnnxCore

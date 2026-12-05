@@ -187,7 +187,12 @@ which means one native library.
 The cost, accepted deliberately: ABI becomes a runtime concern, so every package must
 resolve to the same `core` version — two differently-versioned copies of the same
 `libNitroOnnxCore.so` under `node_modules` both load and the second one's symbols win.
-Keep the versions pinned exactly. The empty `NitroOnnxCorePackage` ReactPackage exists
+Keep the versions pinned exactly, and use `core/version_check.hpp` at load time:
+`NITRO_ONNX_CORE_EXPECTED_VERSION` is read from this package's `package.json` during
+the consumer's CMake configure, `assertApiVersion(tag)` compares it with
+`core::nativeApiVersion()` from the resolved library, logs a mismatch and traps in
+debug builds. It is a no-op when the macro is absent, so statically linked builds
+(iOS pods, host tests) need nothing extra. The empty `NitroOnnxCorePackage` ReactPackage exists
 only so autolinking treats `core` as a Gradle project; it registers no modules.
 
 iOS keeps the static pod: a static framework per consumer is fine there because the

@@ -65,10 +65,14 @@ so name `core` explicitly:
 
 Without that entry Gradle fails with a readable `GradleException` telling you the
 `react-native-nitro-onnx_core` project is missing, rather than failing later at
-`dlopen`. All three packages must resolve to the same version: two copies of a
-differently-versioned `libNitroOnnxCore.so` under `node_modules` (the usual
-result of a mixed pnpm graph) load in the same process and the second one's
-symbols win.
+`dlopen`. All three packages must resolve to the same version, which is why the ranges above
+are exact: two copies of a differently-versioned `libNitroOnnxCore.so` under
+`node_modules` (the usual result of a mixed pnpm graph) load in the same process
+and the second one's symbols win. `JNI_OnLoad` in `vision` and `vision-camera`
+compares the version baked into the `.so` at build time (read from core's
+`package.json`) with `core::nativeApiVersion()` from the library the loader
+actually resolved: a mismatch is logged under the `NitroOnnxVision` /
+`NitroOnnxVisionCamera` log tag, and debug builds trap instead of running on.
 
 ## Optional Qualcomm HTP (Android)
 
