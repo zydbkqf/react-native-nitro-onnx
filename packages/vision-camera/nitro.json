@@ -45,6 +45,12 @@
         "language": "swift",
         "implementationClassName": "HybridCameraView"
       }
+    },
+    "JsStageHost": {
+      "all": {
+        "language": "c++",
+        "implementationClassName": "HybridJsStageHost"
+      }
     }
   },
   "ignorePaths": [

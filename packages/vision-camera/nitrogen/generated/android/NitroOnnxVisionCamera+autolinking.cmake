@@ -35,6 +35,7 @@ target_sources(
   # Shared Nitrogen C++ sources
   ../nitrogen/generated/shared/c++/HybridCameraViewSpec.cpp
   ../nitrogen/generated/shared/c++/views/HybridCameraViewComponent.cpp
+  ../nitrogen/generated/shared/c++/HybridJsStageHostSpec.cpp
   ../nitrogen/generated/shared/c++/HybridCameraFrameSpec.cpp
   ../nitrogen/generated/shared/c++/HybridVisionCameraSpec.cpp
   # Android-specific Nitrogen C++ sources

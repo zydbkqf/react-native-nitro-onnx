@@ -90,6 +90,57 @@ runs the chain or is refused, never both.
   drawing reads the whole frame, so `outputs: ["embedding"]` still paints the
   detections the detector found.
 
+### JS function stages
+
+A JS function can sit between native stages, for the rules a model cannot express:
+filtering detections, gating on a state machine, rewriting `context` for the next
+stage.
+
+```ts
+import { jsStage } from "@react-native-nitro-onnx/vision-camera";
+
+const business = jsStage((context) => ({
+  ...context,
+  detections: context.detections?.filter((d) => d.score > 0.6) ?? [],
+}));
+
+view.pipeline = [
+  { stageHandle: detector.stageHandle, context: {} },
+  { stageHandle: business.stageHandle, context: {} },
+  { stageHandle: ocr.stageHandle, context: { threshold: 0.5 } },
+];
+
+// Unmount: the handle stops resolving, an installed pipeline keeps its own copy.
+business.release();
+```
+
+What it guarantees, and what it deliberately does not:
+
+- **Context only, no pixels.** The function receives a copy of the frame's
+  context map and returns the map the following stages read; `undefined` keeps
+  the map unchanged. The image never reaches JS, so `ImageProxy` / `PixelBuffer`
+  lifetimes stay native.
+- **One frame, bounded wait.** The call blocks that frame until the function
+  returns or `timeoutMs` (default 100 ms) expires; the stages after it inherit
+  the latency. Frames arriving meanwhile are dropped by `maxInFlight` / the frame
+  policy — there is no JS queue to pile up.
+- **`stageFailed` with `Timeout`** when the function does not answer in time, and
+  with `Cancelled` when `stop()` (or a controller `release()`) withdraws the frame
+  while it waits. The late result is discarded.
+- **Per-frame isolation.** Every call gets its own map; nothing is shared between
+  frames, so a function cannot leak a value into the next one.
+- **Pipeline snapshots.** Installing a pipeline keeps the function alive for that
+  snapshot; `release()` only removes the handle, the same rule as native stages.
+- **A throwing function is logged**, and the frame continues with the context it
+  had instead of turning every following frame into `stageFailed`.
+- **`outputs` still applies.** Keys the function adds travel back only if they are
+  listed, exactly like keys a native stage writes.
+
+Only a `void` JS function can be called from the pipeline thread: Nitro wraps
+that shape into an async callback that hops to the JS thread, while a function
+with a return value stays bound to the JS thread. `jsStage()` hides that, so the
+user-facing signature stays `(context) => context`.
+
 Five stages exist today, each one an adapter over a model object:
 
 | Stage | Reads | Writes | Value shape |

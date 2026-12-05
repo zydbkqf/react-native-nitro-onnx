@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "nitro_onnx/vision/frame_source.hpp"
+#include "nitro_onnx/vision_camera/js_stage.hpp"
 #include "nitro_onnx/vision/image_view.hpp"
 #include "nitro_onnx/vision/yuv_layout.hpp"
 #include "nitro_onnx/vision_camera/camera_frame.hpp"
@@ -97,6 +98,8 @@ void VCCameraStart(VCCameraHandle handle) {
 }
 
 void VCCameraStop(VCCameraHandle handle) {
+  // A JS stage waiting on its function must not hold stop() for the timeout.
+  nitro_onnx::vision_camera::cancelPendingJsStages();
   if (auto* h = toHandle(handle)) h->scheduler.stop();
 }
 

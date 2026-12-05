@@ -35,6 +35,9 @@ export type {
 
 export type CameraProcessor = (frame: CameraFrame) => Promise<void>;
 
+export { jsStage } from "./JsStage.js";
+export type { JsStage, JsStageOptions } from "./JsStage.js";
+
 /**
  * Options actually applied: unspecified fields fall back to the native defaults.
  * The two deadline bounds stay 0, which means "use the native default" — the

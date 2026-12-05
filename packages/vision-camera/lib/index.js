@@ -6,6 +6,7 @@
 // by the processor or by their deadline.
 // ------------------------------------------------------------------------------
 import { NitroModules } from "react-native-nitro-modules";
+export { jsStage } from "./JsStage.js";
 /**
  * Options actually applied: unspecified fields fall back to the native defaults.
  * The two deadline bounds stay 0, which means "use the native default" — the

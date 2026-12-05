@@ -1,5 +1,7 @@
 #include "nitro_onnx/vision_camera/pipeline_runner.hpp"
 
+#include "nitro_onnx/vision_camera/js_stage.hpp"
+
 #include <chrono>
 #include <string>
 #include <utility>
@@ -55,6 +57,11 @@ std::shared_ptr<PipelineSnapshot> PipelineSnapshot::assemble(std::vector<Pipelin
   snapshot->stages_.reserve(entries.size());
   for (auto& entry : entries) {
     auto stage = vc::resolveStage(entry.stageHandle);
+    if (stage == nullptr && entry.stageHandle >= kJsStageHandleBase) {
+      // A JS function stage lives in this package's own registry: vision only
+      // knows native stages, and the handle range keeps the two apart.
+      stage = resolveJsStage(entry.stageHandle);
+    }
     if (stage == nullptr) {
       if (snapshot->missingIndex_ < 0) {
         snapshot->missingIndex_ = static_cast<std::int32_t>(snapshot->stages_.size());

@@ -128,6 +128,22 @@ if(NITRO_ONNX_VISION_CAMERA_BUILD_PIPELINE_TESTS)
     target_compile_options(nitro_onnx_vision_camera_pipeline_tests PRIVATE -Wall -Wextra)
   endif()
 
+  # JS function stages: the handoff, its timeout, and stop() cancellation. No
+  # JSI here — the function's thread safety is Nitro's, this checks the contract
+  # the runner relies on.
+  add_executable(nitro_onnx_vision_camera_js_stage_tests
+    cpp/tests/test_js_stage.cpp
+    cpp/pipeline/JsStage.cpp
+    "${NITRO_NITRO_MODULES_CPP_DIR}/core/core/AnyMap.cpp")
+  target_link_libraries(nitro_onnx_vision_camera_js_stage_tests PRIVATE
+    NitroOnnxVisionCamera nitro_onnx_vision)
+  target_include_directories(nitro_onnx_vision_camera_js_stage_tests PRIVATE
+    "${CMAKE_CURRENT_BINARY_DIR}/nitro_modules"
+    "${CMAKE_CURRENT_BINARY_DIR}/nitro_modules/NitroModules")
+  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(nitro_onnx_vision_camera_js_stage_tests PRIVATE -Wall -Wextra)
+  endif()
+
   # The bridge half: JSON on the way in and out, plus the handle's result slot.
   # Same sources as the runner, because they are the same translation units the
   # app links; only the JNI wrappers are left out, since they need a JVM.

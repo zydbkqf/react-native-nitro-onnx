@@ -14,6 +14,7 @@
 
 #include "nitro_onnx/vision_camera/camera_frame.hpp"
 #include "nitro_onnx/vision_camera/frame_scheduler.hpp"
+#include "nitro_onnx/vision_camera/js_stage.hpp"
 #include "nitro_onnx/vision_camera/pipeline_json.hpp"
 #include "nitro_onnx/vision_camera/pipeline_runner.hpp"
 #include "../android/ImageProxyLease.hpp"
@@ -114,6 +115,8 @@ JNIEXPORT void JNICALL
 Java_com_margelo_nitro_onnx_vision_camera_HybridVisionCamera_nativeStop(
     JNIEnv*, jclass, jlong handle) {
   auto* h = toHandle(handle);
+  // A JS stage waiting on its function must not hold stop() for the timeout.
+  vc::cancelPendingJsStages();
   if (h != nullptr) h->scheduler.stop();
 }
 

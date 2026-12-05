@@ -13,6 +13,7 @@
 #include "HybridVisionCameraSpecSwift.hpp"
 #include "HybridCameraFrameSpecSwift.hpp"
 #include "HybridCameraViewSpecSwift.hpp"
+#include "HybridJsStageHost.hpp"
 
 @interface NitroOnnxVisionCameraAutolinking : NSObject
 @end
@@ -42,6 +43,15 @@
     []() -> std::shared_ptr<HybridObject> {
       std::shared_ptr<HybridCameraViewSpec> hybridObject = NitroOnnxVisionCamera::NitroOnnxVisionCameraAutolinking::createCameraView();
       return hybridObject;
+    }
+  );
+  HybridObjectRegistry::registerHybridObjectConstructor(
+    "JsStageHost",
+    []() -> std::shared_ptr<HybridObject> {
+      static_assert(std::is_default_constructible_v<HybridJsStageHost>,
+                    "The HybridObject \"HybridJsStageHost\" is not default-constructible! "
+                    "Create a public constructor that takes zero arguments to be able to autolink this HybridObject.");
+      return std::make_shared<HybridJsStageHost>();
     }
   );
 }

@@ -37,6 +37,10 @@ const char* toString(Error::Code code) noexcept {
       return "OutOfMemory";
     case Error::Code::InternalError:
       return "InternalError";
+    case Error::Code::Timeout:
+      return "Timeout";
+    case Error::Code::Cancelled:
+      return "Cancelled";
   }
   return "Unknown";
 }

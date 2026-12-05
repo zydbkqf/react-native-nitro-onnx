@@ -24,6 +24,10 @@ public:
     // means "file a bug".
     OutOfMemory,
     InternalError,
+    // A stage stopped waiting for its work. `Timeout` is the function never
+    // answering in time; `Cancelled` is stop()/release() withdrawing the frame.
+    Timeout,
+    Cancelled,
   };
 
   Error(Code code, const std::string& message,

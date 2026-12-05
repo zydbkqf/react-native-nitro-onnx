@@ -23,6 +23,7 @@
 #include "JHybridVisionCameraSpec.hpp"
 #include "JFunc_std__shared_ptr_Promise_std__shared_ptr_Promise_void_____std__shared_ptr_HybridCameraFrameSpec_.hpp"
 #include <NitroModules/DefaultConstructableObject.hpp>
+#include "HybridJsStageHost.hpp"
 
 namespace margelo::nitro::onnx::vision::camera {
 
@@ -87,6 +88,15 @@ void registerAllNatives() {
     "CameraView",
     []() -> std::shared_ptr<HybridObject> {
       return JHybridCameraViewSpecImpl::create();
+    }
+  );
+  HybridObjectRegistry::registerHybridObjectConstructor(
+    "JsStageHost",
+    []() -> std::shared_ptr<HybridObject> {
+      static_assert(std::is_default_constructible_v<HybridJsStageHost>,
+                    "The HybridObject \"HybridJsStageHost\" is not default-constructible! "
+                    "Create a public constructor that takes zero arguments to be able to autolink this HybridObject.");
+      return std::make_shared<HybridJsStageHost>();
     }
   );
 }

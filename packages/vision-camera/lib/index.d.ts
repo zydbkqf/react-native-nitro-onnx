@@ -1,6 +1,8 @@
 import type { AnyMap, CameraFrame, CameraStats, FrameDropReason, FramePolicy, PipelineEntry, PipelinePayload, PipelineValue, VisionCamera, VisionCameraOptions } from "./specs/VisionCamera.nitro.js";
 export type { AnyMap, CameraFrame, CameraStats, FrameDropReason, FramePolicy, PipelineEntry, PipelinePayload, PipelineValue, VisionCamera, VisionCameraOptions, };
 export type CameraProcessor = (frame: CameraFrame) => Promise<void>;
+export { jsStage } from "./JsStage.js";
+export type { JsStage, JsStageOptions } from "./JsStage.js";
 /**
  * Creates the bridge. Options are frozen at creation: the scheduler sizes its
  * queue and deadline from them once, so changing them later would silently

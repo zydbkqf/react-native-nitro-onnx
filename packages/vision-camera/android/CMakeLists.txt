@@ -29,6 +29,8 @@ add_library(NitroOnnxVisionCamera SHARED
   ../cpp/FrameScheduler.cpp
   ../cpp/pipeline/PipelineRunner.cpp
   ../cpp/pipeline/PipelineJson.cpp
+  ../cpp/pipeline/JsStage.cpp
+  ../cpp/pipeline/JsStageHost.cpp
   ../cpp/jni/SchedulerBridge.cpp
   ../cpp/android/JNIOnLoad.cpp
   ../cpp/android/ImageProxyLease.cpp
