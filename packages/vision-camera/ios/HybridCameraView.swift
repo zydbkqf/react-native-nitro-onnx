@@ -50,9 +50,6 @@ final class HybridCameraView: HybridCameraViewSpec {
       active ? startSession() : stopSession()
     }
   }
-  var showOverlay: Bool? = true {
-    didSet { overlay.isHidden = showOverlay == false }
-  }
   var zoom: Double? {
     didSet { applyZoom() }
   }
@@ -138,10 +135,9 @@ final class HybridCameraView: HybridCameraViewSpec {
     previewLayer.frame = view.bounds
   }
 
-  // Props arrive as one batch; the overlay and the session are read after it lands.
+  // Props arrive as one batch; gestures and the session are read after it lands.
   func afterUpdate() {
     installGesturesIfNeeded()
-    overlay.isHidden = showOverlay == false
     layout()
     if active && !started { startSession() }
   }

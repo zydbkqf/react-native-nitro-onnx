@@ -18,8 +18,6 @@ namespace margelo::nitro::onnx::vision::camera {
       prototype.registerHybridSetter("active", &HybridCameraViewSpec::setActive);
       prototype.registerHybridGetter("pipeline", &HybridCameraViewSpec::getPipeline);
       prototype.registerHybridSetter("pipeline", &HybridCameraViewSpec::setPipeline);
-      prototype.registerHybridGetter("showOverlay", &HybridCameraViewSpec::getShowOverlay);
-      prototype.registerHybridSetter("showOverlay", &HybridCameraViewSpec::setShowOverlay);
       prototype.registerHybridGetter("zoom", &HybridCameraViewSpec::getZoom);
       prototype.registerHybridSetter("zoom", &HybridCameraViewSpec::setZoom);
       prototype.registerHybridGetter("tapToFocus", &HybridCameraViewSpec::getTapToFocus);

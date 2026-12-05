@@ -33,7 +33,6 @@ internal class CameraOverlayView(context: Context) : View(context) {
   private var imageHeight = 0
   private var rotationDegrees = 0
   private var mirrored = false
-  private var visible = true
 
   private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     style = Paint.Style.STROKE
@@ -62,12 +61,6 @@ internal class CameraOverlayView(context: Context) : View(context) {
     this.imageHeight = height
     this.rotationDegrees = rotation
     this.mirrored = mirrored
-    invalidate()
-  }
-
-  fun setOverlayVisible(value: Boolean) {
-    if (visible == value) return
-    visible = value
     invalidate()
   }
 
@@ -106,7 +99,7 @@ internal class CameraOverlayView(context: Context) : View(context) {
 
   override fun onDraw(canvas: Canvas) {
     super.onDraw(canvas)
-    if (!visible || primitives.isEmpty() || imageWidth <= 0 || imageHeight <= 0) return
+    if (primitives.isEmpty() || imageWidth <= 0 || imageHeight <= 0) return
     canvas.save()
     canvas.concat(computeMatrix())
     for (primitive in primitives) {

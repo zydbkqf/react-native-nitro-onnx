@@ -103,15 +103,6 @@ namespace margelo::nitro::onnx::vision::camera {
       return __array;
     }(pipeline.value()) : nullptr);
   }
-  std::optional<bool> JHybridCameraViewSpec::getShowOverlay() {
-    static const auto method = _javaPart->javaClassStatic()->getMethod<jni::local_ref<jni::JBoolean>()>("getShowOverlay");
-    auto __result = method(_javaPart);
-    return __result != nullptr ? std::make_optional(static_cast<bool>(__result->value())) : std::nullopt;
-  }
-  void JHybridCameraViewSpec::setShowOverlay(std::optional<bool> showOverlay) {
-    static const auto method = _javaPart->javaClassStatic()->getMethod<void(jni::alias_ref<jni::JBoolean> /* showOverlay */)>("setShowOverlay");
-    method(_javaPart, showOverlay.has_value() ? jni::JBoolean::valueOf(showOverlay.value()) : nullptr);
-  }
   std::optional<double> JHybridCameraViewSpec::getZoom() {
     static const auto method = _javaPart->javaClassStatic()->getMethod<jni::local_ref<jni::JDouble>()>("getZoom");
     auto __result = method(_javaPart);

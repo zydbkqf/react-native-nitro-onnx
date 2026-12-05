@@ -110,12 +110,6 @@ using namespace margelo::nitro::onnx::vision::camera::views;
           : !newViewProps.pipeline.hasSameValue(oldViewProps->pipeline)) {
       swiftPart.setPipeline(newViewProps.pipeline.get());
     }
-    // showOverlay: optional
-    if (oldViewProps == nullptr
-          ? newViewProps.showOverlay.isProvided()
-          : !newViewProps.showOverlay.hasSameValue(oldViewProps->showOverlay)) {
-      swiftPart.setShowOverlay(newViewProps.showOverlay.get());
-    }
     // zoom: optional
     if (oldViewProps == nullptr
           ? newViewProps.zoom.isProvided()

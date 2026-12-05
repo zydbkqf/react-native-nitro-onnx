@@ -182,7 +182,6 @@ with the last result. Nothing per-frame crosses JavaScript.
   pipeline={[
     { stageHandle: detector.stageHandle, context: { outputs: ["detections"] } },
   ]}
-  showOverlay
   onResult={(json) => console.log(parsePipelineResult(json).status)}
   onPayloads={(json, payloads) => console.log(payloads.map((p) => p.key))}
   style={{ flex: 1 }}
@@ -194,7 +193,8 @@ with the last result. Nothing per-frame crosses JavaScript.
   defaults (`latest`, 30 fps, 2 in flight) and is configured once on mount.
   A change is installed immediately, even while the capture session is still
   binding: pipeline and capture are independent lifetimes.
-- `showOverlay` defaults to `true`. Turning it off keeps the frames flowing.
+- The overlay is always drawn: the primitives are derived from the result and
+  rendered natively, there is no switch to hide them.
 - `onResult` carries the same JSON as `setResultListener`, without tensors.
 - `onPayloads` carries the bytes that belong to that JSON: `embedding`, masks.
   It receives the same JSON string as `onResult` for the same frame, so a

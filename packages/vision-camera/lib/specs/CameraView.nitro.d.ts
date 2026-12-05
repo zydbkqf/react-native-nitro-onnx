@@ -22,8 +22,6 @@ export interface CameraViewProps extends HybridViewProps {
      * pipeline keeps the frames flowing with nothing to run.
      */
     pipeline?: PipelineEntry[];
-    /** Draws the overlay. Defaults to true; false keeps the frames flowing. */
-    showOverlay?: boolean;
     /**
      * Zoom ratio, 1 = wide. Values outside the device range are clamped, and
      * `undefined` leaves whatever the user last pinched. Writing it also works

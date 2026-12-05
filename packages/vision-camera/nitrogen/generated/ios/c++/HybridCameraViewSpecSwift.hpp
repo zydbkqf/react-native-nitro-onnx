@@ -95,13 +95,6 @@ namespace margelo::nitro::onnx::vision::camera {
     inline void setPipeline(const std::optional<std::vector<PipelineEntry>>& pipeline) noexcept override {
       _swiftPart.setPipeline(pipeline);
     }
-    inline std::optional<bool> getShowOverlay() noexcept override {
-      auto __result = _swiftPart.getShowOverlay();
-      return __result;
-    }
-    inline void setShowOverlay(std::optional<bool> showOverlay) noexcept override {
-      _swiftPart.setShowOverlay(showOverlay);
-    }
     inline std::optional<double> getZoom() noexcept override {
       auto __result = _swiftPart.getZoom();
       return __result;

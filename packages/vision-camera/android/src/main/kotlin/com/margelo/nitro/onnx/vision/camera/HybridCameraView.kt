@@ -91,12 +91,6 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
       if (value) startSession() else stopSession()
     }
 
-  override var showOverlay: Boolean? = true
-    set(value) {
-      field = value
-      overlay.setOverlayVisible(value != false)
-    }
-
   // The controller is configured from the start, so a pipeline change never
   // depends on the async camera bind: capture lifecycle and pipeline install
   // are independent.
@@ -291,9 +285,8 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
     started = false
   }
 
-  /** Props arrive as one batch; the overlay visibility is read after it lands. */
+  /** Props arrive as one batch; gestures are read after it lands. */
   override fun afterUpdate() {
-    overlay.setOverlayVisible(showOverlay != false)
     preview.setOnTouchListener(if (tapToFocus == false) null else touchListener)
     if (active && !started) startSession()
   }

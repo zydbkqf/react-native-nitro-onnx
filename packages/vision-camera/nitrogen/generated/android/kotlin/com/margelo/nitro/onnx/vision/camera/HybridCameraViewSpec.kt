@@ -43,12 +43,6 @@ abstract class HybridCameraViewSpec: HybridView() {
   @get:Keep
   @set:DoNotStrip
   @set:Keep
-  abstract var showOverlay: Boolean?
-  
-  @get:DoNotStrip
-  @get:Keep
-  @set:DoNotStrip
-  @set:Keep
   abstract var zoom: Double?
   
   @get:DoNotStrip

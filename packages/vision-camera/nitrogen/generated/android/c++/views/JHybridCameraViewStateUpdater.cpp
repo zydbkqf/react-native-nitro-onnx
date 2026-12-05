@@ -64,11 +64,6 @@ void JHybridCameraViewStateUpdater::updateViewProps(jni::alias_ref<jni::JClass> 
     hybridView->setPipeline(newProps->pipeline.get());
   }
   if (oldProps == nullptr
-        ? newProps->showOverlay.isProvided()
-        : !newProps->showOverlay.hasSameValue(oldProps->showOverlay)) {
-    hybridView->setShowOverlay(newProps->showOverlay.get());
-  }
-  if (oldProps == nullptr
         ? newProps->zoom.isProvided()
         : !newProps->zoom.hasSameValue(oldProps->zoom)) {
     hybridView->setZoom(newProps->zoom.get());

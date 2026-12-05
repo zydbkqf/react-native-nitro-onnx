@@ -60,8 +60,6 @@ namespace margelo::nitro::onnx::vision::camera {
       virtual void setActive(bool active) = 0;
       virtual std::optional<std::vector<PipelineEntry>> getPipeline() = 0;
       virtual void setPipeline(const std::optional<std::vector<PipelineEntry>>& pipeline) = 0;
-      virtual std::optional<bool> getShowOverlay() = 0;
-      virtual void setShowOverlay(std::optional<bool> showOverlay) = 0;
       virtual std::optional<double> getZoom() = 0;
       virtual void setZoom(std::optional<double> zoom) = 0;
       virtual std::optional<bool> getTapToFocus() = 0;
