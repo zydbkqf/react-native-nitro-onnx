@@ -43,6 +43,9 @@ final class HybridCameraView: HybridCameraViewSpec {
   // busy JS thread would otherwise queue one closure per frame. Drawing only
   // needs the newest result, and a stale generation must not reach JS at all.
   private var generation = 0
+  // Separate from `generation`: this invalidates an in-flight start, while
+  // `generation` invalidates queued results. Both live under `resultLock`.
+  private var startGeneration = 0
   private let resultLock = NSLock()
   private var pendingResultJson: String?
   private var pendingPayloads: [PipelinePayload] = []
@@ -222,6 +225,19 @@ final class HybridCameraView: HybridCameraViewSpec {
     camera.detachResultListener()
   }
 
+  private func nextStartToken() -> Int {
+    resultLock.lock()
+    defer { resultLock.unlock() }
+    startGeneration += 1
+    return startGeneration
+  }
+
+  private func isCurrentStart(_ token: Int) -> Bool {
+    resultLock.lock()
+    defer { resultLock.unlock() }
+    return token == startGeneration
+  }
+
   private func startSession() {
     let target = camera
     if target.running {
@@ -231,16 +247,20 @@ final class HybridCameraView: HybridCameraViewSpec {
 
     attachListener(target)
     if !target.running { try? target.start() }
+    let token = nextStartToken()
     sessionQueue.async { [weak self] in
       guard let self else { return }
       // No input means no camera: starting the session and marking it started
       // would be a success the preview and the pipeline never actually get.
       guard self.configureIfNeeded() else {
-        self.abortStart("capture input unavailable")
+        self.abortStart("capture input unavailable", token: token)
         return
       }
       if !self.session.isRunning { self.session.startRunning() }
       DispatchQueue.main.async {
+        // A stop or a second start bumped the token; this attempt is stale and
+        // must not flip `started` for the round that replaced it.
+        guard self.isCurrentStart(token) else { return }
         self.started = true
         self.applyZoom()
       }
@@ -251,6 +271,8 @@ final class HybridCameraView: HybridCameraViewSpec {
     // Anything queued for the main thread before this stop is stale.
     resultLock.lock()
     generation += 1
+    // An in-flight start belongs to a round that is already over.
+    startGeneration += 1
     pendingResultJson = nil
     pendingPayloads = []
     resultLock.unlock()
@@ -265,12 +287,15 @@ final class HybridCameraView: HybridCameraViewSpec {
 
   /** A start that cannot finish leaves nothing running, so the next attempt is a
    * clean start instead of a controller that claims to be running headless. */
-  private func abortStart(_ message: String) {
+  private func abortStart(_ message: String, token: Int) {
     NSLog("[CameraView] start failed: %@", message)
+    // A stale attempt must not tear down the controller a newer start owns.
+    guard isCurrentStart(token) else { return }
     try? camera.stop()
     detachListener()
     DispatchQueue.main.async { [weak self] in
-      self?.started = false
+      guard let self, self.isCurrentStart(token) else { return }
+      self.started = false
     }
   }
 

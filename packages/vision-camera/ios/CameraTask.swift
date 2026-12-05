@@ -64,10 +64,14 @@ final class CameraTask {
    */
   func abandon() {
     lock.lock()
-    let previous = phase
+    // Only Armed -> Detached is an abandonment. A task in Draining already belongs
+    // to settle(), so it is neither counted nor detached here.
+    guard phase == .armed else {
+      lock.unlock()
+      return
+    }
     phase = .detached
     lock.unlock()
-    if previous == .detached { return }
     // The slot is released by the scheduler's own stop() (queue cleared) or by
     // the deadline sweep, so nothing is completed here on purpose.
     camera?.countAbandoned()

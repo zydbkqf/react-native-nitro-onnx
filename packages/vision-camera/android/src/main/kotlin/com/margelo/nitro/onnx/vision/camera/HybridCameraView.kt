@@ -61,6 +61,9 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
   // sending the same zoom value, and a new prop value wins over it.
   private var currentZoom = 1.0
   private var zoomBase = 1.0
+  // Android's scaleFactor is the delta since the last event, so it must be
+  // accumulated; iOS's UIPinchGestureRecognizer.scale is already cumulative.
+  private var pinchScale = 1.0
 
   // Depth-1 UI slot. The native slot frees as soon as a result is taken, so
   // without this a busy UI thread would queue one closure per frame; drawing
@@ -92,12 +95,14 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
         // Relative to the ratio the pinch started at, so a long gesture cannot
         // compound detector values frame by frame.
         override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
-          zoomBase = info?.zoomState?.value?.zoomRatio?.toDouble() ?: currentZoom
+          zoomBase = currentZoom
+          pinchScale = 1.0
           return control != null
         }
 
         override fun onScale(detector: ScaleGestureDetector): Boolean {
-          setZoomRatio(zoomBase * detector.scaleFactor)
+          pinchScale *= detector.scaleFactor
+          setZoomRatio(zoomBase * pinchScale)
           return true
         }
       })

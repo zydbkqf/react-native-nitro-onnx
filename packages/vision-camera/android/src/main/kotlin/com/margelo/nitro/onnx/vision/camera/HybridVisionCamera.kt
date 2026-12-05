@@ -11,6 +11,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
@@ -278,25 +279,32 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
       return
     }
 
-    worker.execute {
-      try {
-        val packed = withHandle { h ->
-          // 0..4: a frame ran (completed or not). 5: nothing was queued.
-          val status = nativeRunPipeline(h)
-          if (status in 0..4) nativeTakeResult(h) else null
+    try {
+      worker.execute {
+        try {
+          val packed = withHandle { h ->
+            // 0..4: a frame ran (completed or not). 5: nothing was queued.
+            val status = nativeRunPipeline(h)
+            if (status in 0..4) nativeTakeResult(h) else null
+          }
+          if (packed != null) {
+            val json = String(packed[0] as ByteArray, Charsets.UTF_8)
+            resultListener?.invoke(json, decodePayloads(packed))
+          }
+        } catch (t: Throwable) {
+          // A throwing listener must not wedge the pump; the native slot is
+          // already taken, and the next frame starts fresh.
+        } finally {
+          releaseAdmission()
+          // Frames accepted while this one ran still need a pump.
+          drain()
         }
-        if (packed != null) {
-          val json = String(packed[0] as ByteArray, Charsets.UTF_8)
-          resultListener?.invoke(json, decodePayloads(packed))
-        }
-      } catch (t: Throwable) {
-        // A throwing listener must not wedge the pump; the native slot is already
-        // taken, and the next frame starts fresh.
-      } finally {
-        releaseAdmission()
-        // Frames accepted while this one ran still need a pump.
-        drain()
       }
+    } catch (rejected: RejectedExecutionException) {
+      // dispose() shut the worker down between the read and the submit; the
+      // admission still has to be released so a later start does not think a
+      // frame is in flight.
+      releaseAdmission()
     }
   }
 

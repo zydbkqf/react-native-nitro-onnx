@@ -1,6 +1,5 @@
 package com.margelo.nitro.onnx.vision.camera
 
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -23,17 +22,17 @@ internal class CameraTask(
 ) {
   private enum class Phase { Armed, Draining, Detached }
 
+  // One atomic owns the phase, so settle and abandon cannot both win: the
+  // transition itself is the lock, and the winner alone touches the lease.
   private val phase = AtomicReference(Phase.Armed)
-  private val settled = AtomicBoolean(false)
 
   /**
    * Called from the resolve and the reject path. Safe to call after [abandon]:
-   * once detached it returns without touching the frame or the camera.
+   * once detached it returns without touching the frame or the camera. Only the
+   * caller that moves Armed -> Draining owns the completion.
    */
   fun settle() {
-    if (phase.get() == Phase.Detached) return
-    if (!settled.compareAndSet(false, true)) return
-    phase.set(Phase.Draining)
+    if (!phase.compareAndSet(Phase.Armed, Phase.Draining)) return
     frame.close()
     camera.completeTask(this)
     phase.set(Phase.Detached)
@@ -42,11 +41,10 @@ internal class CameraTask(
   /**
    * Native gives up waiting: stop(), release(), or a deadline sweep. The promise
    * may still be pending, so this only disconnects the listener chain; it does not
-   * claim the promise was destroyed.
+   * claim the promise was destroyed. A task already in Draining belongs to settle.
    */
   fun abandon() {
-    val previous = phase.getAndSet(Phase.Detached)
-    if (previous == Phase.Detached) return
+    if (!phase.compareAndSet(Phase.Armed, Phase.Detached)) return
     // The slot is released by the scheduler's own stop() (queue cleared) or by the
     // deadline sweep, so nothing is completed here on purpose. The lease still has
     // to go: a detached task will never call completeTask().
