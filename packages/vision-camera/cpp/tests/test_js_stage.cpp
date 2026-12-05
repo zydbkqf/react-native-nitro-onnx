@@ -1,4 +1,5 @@
 #include "nitro_onnx/vision_camera/js_stage.hpp"
+#include "nitro_onnx/vision_camera/run_cancellation.hpp"
 
 #include <atomic>
 #include <cassert>
@@ -85,7 +86,7 @@ void timesOut() {
   vc::releaseJsStage(handle);
 }
 
-// stop()/release() withdraws the frame: the wait ends at once, not at the deadline.
+// This camera's stop() withdraws the frame: the wait ends at once, not at the deadline.
 void cancels() {
   const auto handle = vc::registerJsStage(
       [](const std::shared_ptr<margelo::nitro::AnyMap>&, const vc::JsStageDone& done) {
@@ -97,8 +98,10 @@ void cancels() {
       },
       500);
 
+  vc::RunCancellation camera;
   std::atomic<bool> cancelled{false};
   std::thread runner([&] {
+    vc::RunGuard guard(&camera);
     const auto status = vc::resolveJsStage(handle)->run(nullptr, makeMap(1), nullptr);
     const auto* error = std::get_if<nitro_onnx::core::NativeError>(&status);
     cancelled = error != nullptr && error->code == nitro_onnx::core::Error::Code::Cancelled;
@@ -106,11 +109,78 @@ void cancels() {
 
   std::this_thread::sleep_for(std::chrono::milliseconds(10));
   const auto started = std::chrono::steady_clock::now();
-  vc::cancelPendingJsStages();
+  camera.cancel();
   runner.join();
   const auto elapsed = std::chrono::steady_clock::now() - started;
   check(cancelled, "cancel reports Cancelled");
   check(elapsed < std::chrono::milliseconds(100), "cancel does not wait for the timeout");
+  vc::releaseJsStage(handle);
+}
+
+// Another camera's stop() must not withdraw this frame.
+void cancellationIsPerCamera() {
+  const auto handle = vc::registerJsStage(
+      [](const std::shared_ptr<margelo::nitro::AnyMap>&, const vc::JsStageDone& done) {
+        done(makeMap(4));
+      },
+      100);
+  vc::RunCancellation other;
+  auto context = makeMap(1);
+  std::atomic<bool> cancelled{false};
+  std::thread runner([&] {
+    vc::RunGuard guard(&other);
+    const auto status = vc::resolveJsStage(handle)->run(nullptr, context, nullptr);
+    const auto* error = std::get_if<nitro_onnx::core::NativeError>(&status);
+    cancelled = error != nullptr && error->code == nitro_onnx::core::Error::Code::Cancelled;
+  });
+  runner.join();
+  check(!cancelled, "a frame completes under a generation nobody bumped");
+  check(valueOf(context) == 4, "the frame kept its result");
+
+  // Bumping the generation the frame runs under is what cancels it.
+  const auto slow = vc::registerJsStage(
+      [](const std::shared_ptr<margelo::nitro::AnyMap>&, const vc::JsStageDone&) {}, 80);
+  std::atomic<bool> cancelledSlow{false};
+  std::thread slowRunner([&] {
+    vc::RunGuard guard(&other);
+    const auto status = vc::resolveJsStage(slow)->run(nullptr, makeMap(1), nullptr);
+    const auto* error = std::get_if<nitro_onnx::core::NativeError>(&status);
+    cancelledSlow = error != nullptr && error->code == nitro_onnx::core::Error::Code::Cancelled;
+  });
+  std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  other.cancel();
+  slowRunner.join();
+  check(cancelledSlow, "the same generation cancels its own frame");
+
+  vc::releaseJsStage(handle);
+  vc::releaseJsStage(slow);
+}
+
+// A timed-out callback is still queued: the next frame must not queue another.
+void callbackQueueIsBounded() {
+  std::atomic<int> dispatched{0};
+  const auto handle = vc::registerJsStage(
+      [&dispatched](const std::shared_ptr<margelo::nitro::AnyMap>&, const vc::JsStageDone&) {
+        dispatched.fetch_add(1, std::memory_order_relaxed);
+        // Deliberately no done(): the callback never returns.
+      },
+      5);
+  auto stage = vc::resolveJsStage(handle);
+
+  const auto first = stage->run(nullptr, makeMap(1), nullptr);
+  const auto* firstError = std::get_if<nitro_onnx::core::NativeError>(&first);
+  check(firstError != nullptr && firstError->code == nitro_onnx::core::Error::Code::Timeout,
+        "the first frame times out");
+  check(dispatched.load() == 1, "the first frame was dispatched");
+
+  const auto started = std::chrono::steady_clock::now();
+  const auto second = stage->run(nullptr, makeMap(2), nullptr);
+  const auto elapsed = std::chrono::steady_clock::now() - started;
+  const auto* secondError = std::get_if<nitro_onnx::core::NativeError>(&second);
+  check(secondError != nullptr && secondError->code == nitro_onnx::core::Error::Code::Timeout,
+        "a frame behind an outstanding callback fails");
+  check(dispatched.load() == 1, "no second dispatch while one is outstanding");
+  check(elapsed < std::chrono::milliseconds(5), "the busy frame fails without waiting");
   vc::releaseJsStage(handle);
 }
 
@@ -130,6 +200,8 @@ int main() {
   completes();
   timesOut();
   cancels();
+  cancellationIsPerCamera();
+  callbackQueueIsBounded();
   registryCounts();
   if (failures == 0) {
     std::printf("js_stage: all checks passed\n");

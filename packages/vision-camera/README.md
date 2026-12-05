@@ -125,8 +125,17 @@ What it guarantees, and what it deliberately does not:
   the latency. Frames arriving meanwhile are dropped by `maxInFlight` / the frame
   policy — there is no JS queue to pile up.
 - **`stageFailed` with `Timeout`** when the function does not answer in time, and
-  with `Cancelled` when `stop()` (or a controller `release()`) withdraws the frame
-  while it waits. The late result is discarded.
+  with `Cancelled` when this camera's `stop()` (or its controller `release()`)
+  withdraws the frame while it waits. Cancellation is per camera: another
+  `CameraView` stopping does not touch this frame. The late result is discarded,
+  and `release()` cancels too instead of leaving the worker to sit out the
+  timeout.
+- **One outstanding callback.** A stage dispatches at most one function call at a
+  time. Timing a frame out does not free the slot, because the callback is still
+  queued in the JS runtime; it frees when the callback actually returns. Until
+  then frames fail immediately with `Timeout` rather than queueing more work
+  behind a runtime that is already behind, so a slow JS function costs frames,
+  never memory.
 - **Per-frame isolation.** Every call gets its own map; nothing is shared between
   frames, so a function cannot leak a value into the next one.
 - **Pipeline snapshots.** Installing a pipeline keeps the function alive for that

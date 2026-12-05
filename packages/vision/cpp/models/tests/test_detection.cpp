@@ -352,6 +352,60 @@ int main() {
           "a non-finite class score is rejected");
   }
 
+  // ---- class filter runs before the cap, not after it ----------------------
+  {
+    // 300 anchors of class 0 at 0.9, one of class 5 at 0.4, maxDetections 300.
+    // A post-cap filter would come back empty, which is exactly what a user
+    // asking for class 5 must not get.
+    // Six classes, so class 5 exists in the output.
+    constexpr std::int64_t channels = 4 + 6;
+    constexpr std::int64_t anchors = 301;
+    std::vector<float> data(static_cast<std::size_t>(channels) * anchors, 0.0f);
+    const std::vector<float> highClassZero = {0.9f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    const std::vector<float> lowClassFive = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.4f};
+    for (std::int64_t anchor = 0; anchor < 300; ++anchor) {
+      // Inside the 400x400 source, and far enough apart not to suppress each
+      // other: the point is the cap, not NMS.
+      putChannelFirst(data, channels, anchors, anchor, 10.0f + static_cast<float>(anchor) * 1.2f,
+                      10.0f, 1.0f, 1.0f, highClassZero);
+    }
+    putChannelFirst(data, channels, anchors, 300, 200.0f, 200.0f, 20.0f, 20.0f, lowClassFive);
+
+    DetectionOptions options;
+    options.maxDetections = 300;
+    options.classes = {5};
+    const auto detections = detectYolo(viewOf(data, {1, channels, anchors}), identity(400, 400),
+                                       options);
+    check(detections.size() == 1, "the requested class survives the cap");
+    check(detections[0].classId == 5 && near(detections[0].score, 0.4f),
+          "the best score is chosen among requested classes only");
+
+    // Without a filter the cap behaves as before: 300 class-0 boxes fill it.
+    options.classes.clear();
+    const auto all = detectYolo(viewOf(data, {1, channels, anchors}), identity(400, 400), options);
+    check(all.size() == 300, "an unfiltered decode still caps at maxDetections");
+  }
+
+  // ---- the end-to-end path filters rows before its cap ---------------------
+  {
+    std::vector<float> rows;
+    for (int row = 0; row < 4; ++row) {
+      const float x = 10.0f + static_cast<float>(row) * 10.0f;
+      // Highest scores belong to class 1; class 4 has the worst one.
+      rows.insert(rows.end(), {x, 10.0f, x + 20.0f, 40.0f, 0.9f - 0.1f * static_cast<float>(row),
+                               1.0f});
+    }
+    rows.insert(rows.end(), {60.0f, 10.0f, 80.0f, 40.0f, 0.3f, 4.0f});
+
+    DetectionOptions options;
+    options.endToEnd = true;
+    options.maxDetections = 1;
+    options.classes = {4};
+    const auto detections = detectYolo(viewOf(rows, {1, 5, 6}), identity(100, 100), options);
+    check(detections.size() == 1, "the only requested row fills the single slot");
+    check(detections[0].classId == 4, "the filter ran before the cap");
+  }
+
   if (failures == 0) {
     std::printf("models detection tests passed\n");
   }

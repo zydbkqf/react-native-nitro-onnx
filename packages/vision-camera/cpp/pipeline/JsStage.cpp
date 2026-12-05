@@ -1,5 +1,7 @@
 #include "nitro_onnx/vision_camera/js_stage.hpp"
 
+#include "nitro_onnx/vision_camera/run_cancellation.hpp"
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -28,9 +30,16 @@ std::uint64_t defaultTimeoutNs(double timeoutMs) {
   return static_cast<std::uint64_t>(clamped * 1'000'000.0);
 }
 
-// Bumped by cancelPendingJsStages. A run compares its snapshot against this to
-// tell "not done yet" from "the frame was abandoned".
-std::atomic<std::uint64_t> pendingEpoch{0};
+struct JsSlot;
+
+// One outstanding dispatch per stage. A timeout does not free it: the callback is
+// still queued in the JS runtime, and clearing the flag would let the next frame
+// queue another one behind a runtime that is already behind. Only the callback's
+// own completion frees it, so the queue depth stays bounded at one.
+struct JsDoor {
+  std::mutex mutex;
+  std::shared_ptr<JsSlot> active;
+};
 
 // One frame's handoff. `done` may arrive after `run` returned (timeout or cancel
 // already fired); the slot then only stores a value nobody reads.
@@ -51,10 +60,23 @@ class JsStage final : public vision::IPipelineStage {
                          vision::IPayloadSink* /* sink */) override {
     // No pixels: the JS function only sees the context map. That is what keeps
     // ImageProxy/PixelBuffer lifetimes out of the JS thread entirely.
-    auto slot = std::make_shared<JsSlot>();
-    const std::uint64_t epoch = pendingEpoch.load(std::memory_order_acquire);
+    // The cancellation is the camera's own: another camera stopping must not
+    // cancel this frame. Null outside a run, which is a plain unit-test call.
+    const RunCancellation* run = currentRun();
+    const std::uint64_t generation = run != nullptr ? run->generation() : 0;
 
-    const JsStageDone done = [slot](const std::shared_ptr<margelo::nitro::AnyMap>& next) {
+    auto slot = std::make_shared<JsSlot>();
+    const std::shared_ptr<JsDoor> door = door_;
+    {
+      std::lock_guard<std::mutex> lock(door->mutex);
+      if (door->active != nullptr) {
+        return core::NativeError{core::Error::Code::Timeout,
+                                 "js stage busy: the previous callback has not returned"};
+      }
+      door->active = slot;
+    }
+
+    const JsStageDone done = [slot, door](const std::shared_ptr<margelo::nitro::AnyMap>& next) {
       {
         std::lock_guard<std::mutex> lock(slot->mutex);
         if (slot->ready) return;
@@ -62,14 +84,22 @@ class JsStage final : public vision::IPipelineStage {
         slot->result = next;
       }
       slot->cv.notify_all();
+      // The frame this belonged to may already have given up; freeing the door
+      // is still this callback's job, and the only place that does it.
+      {
+        std::lock_guard<std::mutex> lock(door->mutex);
+        if (door->active == slot) door->active.reset();
+      }
     };
 
     try {
       fn_(context, done);
     } catch (const std::exception& error) {
+      releaseDoor(door, slot);
       return core::NativeError{core::Error::Code::InternalError,
                                std::string("js stage dispatch failed: ") + error.what()};
     } catch (...) {
+      releaseDoor(door, slot);
       return core::NativeError{core::Error::Code::InternalError,
                                "js stage dispatch failed"};
     }
@@ -80,9 +110,9 @@ class JsStage final : public vision::IPipelineStage {
     {
       std::unique_lock<std::mutex> lock(slot->mutex);
       while (!slot->ready) {
-        if (pendingEpoch.load(std::memory_order_acquire) != epoch) {
-          // Mark ready so a later done() is a no-op, then leave without its result.
-          slot->ready = true;
+        if (run != nullptr && run->generation() != generation) {
+          // Leave without the result. The door stays taken until the callback
+          // returns, because the callback is still sitting in the JS queue.
           return core::NativeError{core::Error::Code::Cancelled, "js stage cancelled"};
         }
         if (slot->cv.wait_until(lock, std::min(deadline, std::chrono::steady_clock::now() +
@@ -91,7 +121,6 @@ class JsStage final : public vision::IPipelineStage {
           break;
         }
         if (std::chrono::steady_clock::now() >= deadline) {
-          slot->ready = true;
           timedOut = true;
           break;
         }
@@ -118,8 +147,16 @@ class JsStage final : public vision::IPipelineStage {
   }
 
  private:
+  // A dispatch that never reached the JS runtime (fn threw) is not outstanding.
+  static void releaseDoor(const std::shared_ptr<JsDoor>& door,
+                          const std::shared_ptr<JsSlot>& slot) noexcept {
+    std::lock_guard<std::mutex> lock(door->mutex);
+    if (door->active == slot) door->active.reset();
+  }
+
   JsStageFunction fn_;
   std::uint64_t timeoutNs_;
+  std::shared_ptr<JsDoor> door_ = std::make_shared<JsDoor>();
 };
 
 std::mutex registryMutex;
@@ -153,7 +190,5 @@ std::size_t liveJsStageCount() {
   std::lock_guard<std::mutex> lock(registryMutex);
   return registry.size();
 }
-
-void cancelPendingJsStages() { pendingEpoch.fetch_add(1, std::memory_order_acq_rel); }
 
 }  // namespace nitro_onnx::vision_camera

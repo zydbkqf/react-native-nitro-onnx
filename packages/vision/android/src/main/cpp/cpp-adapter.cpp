@@ -9,9 +9,13 @@ extern "C" void nitroVisionCacheAndroidDecoder(JNIEnv* env);
 
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
   // Vision no longer compiles core's sources: the Environment, the session gate
-  // and core::Error arrive from libNitroOnnxCore.so. If two copies of the package
-  // resolved, this is the earliest place to say so.
-  nitro_onnx::core::assertApiVersion("NitroOnnxVision");
+  // and core::Error arrive from libNitroOnnxCore.so. Two resolved copies mean the
+  // ABI this binary was compiled against is not the one now in the process, and
+  // continuing would reinterpret objects across two libraries. Refusing to load
+  // is the only safe answer.
+  if (!nitro_onnx::core::assertApiVersion("NitroOnnxVision")) {
+    return JNI_ERR;
+  }
 
   JNIEnv* env = nullptr;
   if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) == JNI_OK) {

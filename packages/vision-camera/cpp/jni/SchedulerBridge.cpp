@@ -88,7 +88,13 @@ Java_com_margelo_nitro_onnx_vision_camera_HybridVisionCamera_nativeCreate(
 JNIEXPORT void JNICALL
 Java_com_margelo_nitro_onnx_vision_camera_HybridVisionCamera_nativeDestroy(
     JNIEnv*, jclass, jlong handle) {
-  delete toHandle(handle);
+  auto* h = toHandle(handle);
+  if (h == nullptr) return;
+  // release() withdraws the frame too: a worker still waiting on its JS function
+  // must not finish the timeout before the handle goes away. The cancellation
+  // object is shared, so frames in flight keep it alive past this delete.
+  h->cancelRun();
+  delete h;
 }
 
 JNIEXPORT void JNICALL
@@ -115,9 +121,11 @@ JNIEXPORT void JNICALL
 Java_com_margelo_nitro_onnx_vision_camera_HybridVisionCamera_nativeStop(
     JNIEnv*, jclass, jlong handle) {
   auto* h = toHandle(handle);
-  // A JS stage waiting on its function must not hold stop() for the timeout.
-  vc::cancelPendingJsStages();
-  if (h != nullptr) h->scheduler.stop();
+  if (h == nullptr) return;
+  // A JS stage waiting on its function must not hold stop() for the timeout,
+  // and bumping this camera's generation leaves other cameras untouched.
+  h->cancelRun();
+  h->scheduler.stop();
 }
 
 JNIEXPORT jboolean JNICALL
@@ -257,7 +265,7 @@ Java_com_margelo_nitro_onnx_vision_camera_HybridVisionCamera_nativeRunPipeline(
   if (frame == nullptr) return 5;
 
   const auto metadata = frame->metadata();
-  const vc::PipelineRunner runner(snapshot);
+  const vc::PipelineRunner runner(snapshot, h->cancellation);
   auto outcome = runner.run(frame->beginAccess(now));
   frame->close();
   h->scheduler.complete();

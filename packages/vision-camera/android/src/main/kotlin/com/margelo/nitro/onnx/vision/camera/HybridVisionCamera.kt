@@ -417,12 +417,16 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
     stopTicker()
     abandonActiveTask()
     var worker: ExecutorService? = null
+    var stopNow = 0L
     var destroyNow = 0L
     synchronized(stateLock) {
       worker = pipelineWorker
       pipelineWorker = null
       pipelineInstalled = false
       resultListener = null
+      // Stop before shutdown: a worker inside nativeRunPipeline may be waiting
+      // out a JS stage timeout, and cancelRun() is what wakes it.
+      stopNow = handle
       // Retire, do not free: a worker can be inside nativeRunPipeline right now.
       handleRetired = true
       if (handleUsers == 0 && handle != 0L) {
@@ -430,6 +434,7 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
         handle = 0L
       }
     }
+    if (stopNow != 0L) nativeStop(stopNow)
     // shutdown() refuses new work but lets the running JNI call return; the
     // destroy happens in releaseLease, on the thread that held the last lease.
     worker?.shutdown()

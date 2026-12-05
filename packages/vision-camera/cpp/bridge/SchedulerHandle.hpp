@@ -10,6 +10,7 @@
 #include "nitro_onnx/vision_camera/elapsed_histogram.hpp"
 #include "nitro_onnx/vision_camera/frame_scheduler.hpp"
 #include "nitro_onnx/vision_camera/pipeline_runner.hpp"
+#include "nitro_onnx/vision_camera/run_cancellation.hpp"
 
 namespace nitro_onnx::vision_camera::bridge {
 
@@ -23,6 +24,14 @@ namespace nitro_onnx::vision_camera::bridge {
 // exactly as long as the frame that borrowed it.
 struct SchedulerHandle {
   explicit SchedulerHandle(vision_camera::SchedulerConfig config) : scheduler(config) {}
+
+  // Bumped by stop() and by destroy: a frame already inside the pipeline sees its
+  // own camera withdraw it and stops waiting for JS. Shared because a frame on
+  // the worker may outlive the handle it started from.
+  std::shared_ptr<vision_camera::RunCancellation> cancellation =
+      std::make_shared<vision_camera::RunCancellation>();
+
+  void cancelRun() { cancellation->cancel(); }
 
   // Installs a pipeline and reports the assembly result as [stageCount,
   // missingIndex]; a negative index means every handle resolved.

@@ -87,7 +87,15 @@ VCCameraHandle VCCameraCreate(int policy, double maxFps, double maxInFlight,
   return new CameraHandle(config);
 }
 
-void VCCameraDestroy(VCCameraHandle handle) { delete toHandle(handle); }
+void VCCameraDestroy(VCCameraHandle handle) {
+  auto* h = toHandle(handle);
+  if (h == nullptr) return;
+  // release() withdraws the frame as well: a worker still waiting on its JS
+  // function must not sit out the timeout before the handle goes away. The
+  // cancellation is shared, so frames in flight keep it alive past this delete.
+  h->cancelRun();
+  delete h;
+}
 
 void VCCameraStart(VCCameraHandle handle) {
   if (auto* h = toHandle(handle)) {
@@ -98,9 +106,12 @@ void VCCameraStart(VCCameraHandle handle) {
 }
 
 void VCCameraStop(VCCameraHandle handle) {
-  // A JS stage waiting on its function must not hold stop() for the timeout.
-  nitro_onnx::vision_camera::cancelPendingJsStages();
-  if (auto* h = toHandle(handle)) h->scheduler.stop();
+  auto* h = toHandle(handle);
+  if (h == nullptr) return;
+  // This camera's generation, not a process-wide flag: stopping one view must
+  // not withdraw a frame another view is waiting on.
+  h->cancelRun();
+  h->scheduler.stop();
 }
 
 void VCCameraTick(VCCameraHandle handle) {
@@ -314,7 +325,7 @@ int VCCameraRunPipeline(VCCameraHandle handle) {
   if (frame == nullptr) return 5;
 
   const auto metadata = frame->metadata();
-  const vc::PipelineRunner runner(snapshot);
+  const vc::PipelineRunner runner(snapshot, h->cancellation);
   auto outcome = runner.run(frame->beginAccess(now));
   frame->close();
   h->scheduler.complete();

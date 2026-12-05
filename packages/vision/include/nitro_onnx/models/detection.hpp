@@ -50,6 +50,13 @@ struct DetectionOptions {
   float iouThreshold = 0.45f;
   std::int32_t maxDetections = 300;
 
+  // Class ids to keep, sorted, empty meaning every class. Applied while decoding
+  // and not after it: the cap counts surviving detections, so filtering later
+  // would let 300 high-scoring boxes of a class nobody asked for consume the
+  // slots a lower-scoring requested class needs. An id the model does not emit
+  // is simply never matched.
+  std::vector<std::int32_t> classes;
+
   // true when the graph emits final detections as [1, N, 6] rows of
   // (x0, y0, x1, y1, score, classId). Such rows are never suppressed again
   // (a second pass would drop boxes the model deliberately kept), but they are

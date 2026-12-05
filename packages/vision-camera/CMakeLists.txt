@@ -107,6 +107,8 @@ if(NITRO_ONNX_VISION_CAMERA_BUILD_PIPELINE_TESTS)
   add_executable(nitro_onnx_vision_camera_pipeline_tests
     cpp/tests/test_pipeline_runner.cpp
     cpp/pipeline/PipelineRunner.cpp
+    # PipelineSnapshot::assemble resolves JS handles through this registry.
+    cpp/pipeline/JsStage.cpp
     cpp/pipeline/PipelineJson.cpp
     # overlay::describe reads the context keys the stages wrote; it needs the
     # parsing halves of the stage files, not ONNX Runtime, so the JSON half of a
@@ -150,6 +152,7 @@ if(NITRO_ONNX_VISION_CAMERA_BUILD_PIPELINE_TESTS)
   add_executable(nitro_onnx_vision_camera_bridge_tests
     cpp/tests/test_pipeline_bridge.cpp
     cpp/pipeline/PipelineRunner.cpp
+    cpp/pipeline/JsStage.cpp
     cpp/pipeline/PipelineJson.cpp
     # overlay::describe reads the context keys the stages wrote; it needs the
     # parsing halves of the stage files, not ONNX Runtime, so the JSON half of a

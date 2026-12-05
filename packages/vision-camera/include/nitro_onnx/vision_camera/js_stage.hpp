@@ -44,9 +44,8 @@ NITRO_ONNX_VISION_CAMERA_API std::shared_ptr<vision::IPipelineStage> resolveJsSt
 
 NITRO_ONNX_VISION_CAMERA_API std::size_t liveJsStageCount();
 
-// Wakes every frame currently waiting for its JS function. `stop()` and
-// `release()` must not spend the timeout waiting for a function whose result
-// nobody will read; a run that starts after this bump waits normally.
-NITRO_ONNX_VISION_CAMERA_API void cancelPendingJsStages();
+// Cancellation is per camera: `RunCancellation::cancel()` (see
+// run_cancellation.hpp) bumps only that camera's generation, so stopping one
+// CameraView cannot withdraw a frame another one is waiting on.
 
 }  // namespace nitro_onnx::vision_camera

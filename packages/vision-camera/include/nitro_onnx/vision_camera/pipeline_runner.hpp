@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "nitro_onnx/vision/frame_source.hpp"
+#include "nitro_onnx/vision_camera/run_cancellation.hpp"
 #include "nitro_onnx/vision/pipeline_stage.hpp"
 #include "nitro_onnx/vision_camera/export.hpp"
 
@@ -109,7 +110,11 @@ class NITRO_ONNX_VISION_CAMERA_API PipelineSnapshot {
 // behind a mutex instead of exposing it.
 class NITRO_ONNX_VISION_CAMERA_API PipelineRunner {
  public:
-  explicit PipelineRunner(std::shared_ptr<PipelineSnapshot> snapshot);
+  // `cancellation` is the camera's own generation, bound for the frame so a JS
+  // stage can tell a stop of this camera from a stop of another one. Null keeps
+  // the frame uncancellable, which is what a host test wants.
+  explicit PipelineRunner(std::shared_ptr<PipelineSnapshot> snapshot,
+                          std::shared_ptr<RunCancellation> cancellation = nullptr);
 
   // Takes the access by value: the pixels outlive this call only until the
   // stages are done, and the guard is what keeps them alive in between.
@@ -119,6 +124,7 @@ class NITRO_ONNX_VISION_CAMERA_API PipelineRunner {
 
  private:
   std::shared_ptr<PipelineSnapshot> snapshot_;
+  std::shared_ptr<RunCancellation> cancellation_;
 };
 
 }  // namespace nitro_onnx::vision_camera

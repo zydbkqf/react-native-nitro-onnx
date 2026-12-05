@@ -131,11 +131,17 @@ const people = await detector.detectFromFile(imagePath, { classes: [0] });
 
 Ids index `labels`, so the meaning is whatever the model's label list says. Omitted
 or empty accepts every class; a per-call `classes` replaces the load default
-outright, so `{ classes: [] }` clears it. The filter runs after NMS and after the
-score cutoff, which means `maxDetections` still counts every box the model
-produced — raise it if the kept class is rare. The camera pipeline stage built
-from this detector uses the load-time `classes`, because a stage has no per-frame
-options.
+outright, so `{ classes: [] }` clears it. The filter is part of the decoder, not
+something applied to its output: on the raw YOLO head the best class is picked
+among the requested ids and the survivors go through NMS and `maxDetections`
+together, so a rare requested class is not squeezed out by 300 high-scoring boxes
+of a class you did not ask for. `maxDetections` therefore counts the boxes you
+actually receive. On an end-to-end `[1, N, 6]` head the rows are filtered before
+the cap; there the model's own NMS ran first, so a class the model dropped is not
+recoverable. Families with no class notion (Paddle DB, document, face, pose) are
+filtered after decoding, which for them changes nothing. The camera pipeline
+stage built from this detector uses the load-time `classes`, because a stage has
+no per-frame options.
 
 On Android, optional EPs (QNN, NNAPI, XNNPACK) are opt-in; CPU is the
 default guaranteed route. A session that falls back to CPU still reports

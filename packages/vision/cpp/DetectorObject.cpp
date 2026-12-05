@@ -568,6 +568,8 @@ core::NativeResult<std::vector<models::Detection>> DetectorObject::decodeDetecti
   native.detection.iouThreshold = params.iouThreshold;
   native.detection.maxDetections = params.maxDetections;
   native.detection.endToEnd = params.endToEnd;
+  // Before NMS and before the cap, which is the whole point: see DetectionOptions.
+  native.detection.classes = params.classes;
   native.dbDetection.scoreThreshold = params.scoreThreshold;
   native.dbDetection.maxDetections = params.maxDetections;
   native.documentQuad.normalized = loaded->normalizedCoordinates;
@@ -608,8 +610,10 @@ core::NativeResult<std::vector<models::Detection>> DetectorObject::decodeDetecti
   }
 
   std::vector<models::Detection> boxes = std::get<std::vector<models::Detection>>(result);
-  // Filtering here rather than inside the decoders keeps one rule for every
-  // model family, and keeps it after NMS so the cap still sees real boxes.
+  // The YOLO decoders already filtered, before suppression and the cap. This
+  // pass stays as the one rule for the families that have no class notion to
+  // filter (Paddle DB, document, face, pose) and would otherwise silently ignore
+  // the option.
   if (!params.classes.empty()) {
     const std::vector<std::int32_t>& wanted = params.classes;
     boxes.erase(std::remove_if(boxes.begin(), boxes.end(),

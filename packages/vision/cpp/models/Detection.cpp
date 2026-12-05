@@ -155,6 +155,7 @@ std::vector<Detection> decodeEndToEnd(const core::TensorView& output,
   }
 
   const float* data = static_cast<const float*>(output.data);
+  const bool filtered = !options.classes.empty();
   std::vector<Candidate> candidates;
   for (std::int64_t row = 0; row < shape[1]; ++row) {
     const float* values = data + static_cast<std::size_t>(row) * 6;
@@ -179,6 +180,13 @@ std::vector<Detection> decodeEndToEnd(const core::TensorView& output,
         !std::isfinite(values[3])) {
       throw Error(Error::Code::UnsupportedOutput,
                   "detectYolo: an end-to-end row carries a non-finite box");
+    }
+    // Rows are already final detections, so filtering here is the only place
+    // that can happen before the cap — and the cap is what makes it matter.
+    if (filtered &&
+        !std::binary_search(options.classes.begin(), options.classes.end(),
+                            static_cast<std::int32_t>(classIdFloat))) {
+      continue;
     }
     Candidate candidate;
     candidate.score = score;
@@ -239,11 +247,16 @@ std::vector<Detection> decodeRaw(const core::TensorView& output,
                                    static_cast<std::size_t>(channel)];
   };
 
+  const bool filtered = !options.classes.empty();
   std::vector<Candidate> candidates;
   for (std::int64_t anchor = 0; anchor < anchors; ++anchor) {
     std::int64_t bestClass = -1;
     float bestScore = -std::numeric_limits<float>::infinity();
-    for (std::int64_t c = 0; c < classes; ++c) {
+    // The best class is chosen among the requested ones: an anchor whose
+    // strongest score belongs to a class the caller did not ask for still
+    // carries a usable score for one it did, and picking the global maximum
+    // first would throw that detection away.
+    auto consider = [&](std::int64_t c) {
       const float score = valueAt(4 + c, anchor);
       if (!std::isfinite(score)) {
         throw Error(Error::Code::UnsupportedOutput,
@@ -253,6 +266,13 @@ std::vector<Detection> decodeRaw(const core::TensorView& output,
         bestScore = score;
         bestClass = c;
       }
+    };
+    if (filtered) {
+      for (const std::int32_t wanted : options.classes) {
+        if (wanted >= 0 && wanted < classes) consider(wanted);
+      }
+    } else {
+      for (std::int64_t c = 0; c < classes; ++c) consider(c);
     }
     if (bestClass < 0 || bestScore < options.scoreThreshold) {
       continue;

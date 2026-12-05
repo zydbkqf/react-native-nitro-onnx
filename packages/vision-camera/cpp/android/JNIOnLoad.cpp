@@ -8,7 +8,9 @@
 #include "nitro_onnx/core/version_check.hpp"
 
 extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
-  nitro_onnx::core::assertApiVersion("NitroOnnxVisionCamera");
+  if (!nitro_onnx::core::assertApiVersion("NitroOnnxVisionCamera")) {
+    return JNI_ERR;
+  }
 
   JNIEnv* env = nullptr;
   vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);

@@ -1,6 +1,7 @@
 #include "nitro_onnx/vision_camera/pipeline_runner.hpp"
 
 #include "nitro_onnx/vision_camera/js_stage.hpp"
+#include "nitro_onnx/vision_camera/run_cancellation.hpp"
 
 #include <chrono>
 #include <string>
@@ -9,6 +10,7 @@
 #include <NitroModules/AnyMap.hpp>
 
 namespace nitro_onnx::vision_camera {
+
 namespace {
 
 namespace vc = nitro_onnx::vision;
@@ -82,8 +84,9 @@ std::int32_t PipelineSnapshot::missingIndex() const { return missingIndex_; }
 
 bool PipelineSnapshot::runnable() const { return !stages_.empty() && missingIndex_ < 0; }
 
-PipelineRunner::PipelineRunner(std::shared_ptr<PipelineSnapshot> snapshot)
-    : snapshot_(std::move(snapshot)) {}
+PipelineRunner::PipelineRunner(std::shared_ptr<PipelineSnapshot> snapshot,
+                               std::shared_ptr<RunCancellation> cancellation)
+    : snapshot_(std::move(snapshot)), cancellation_(std::move(cancellation)) {}
 
 const PipelineSnapshot& PipelineRunner::snapshot() const { return *snapshot_; }
 
@@ -127,6 +130,9 @@ PipelineOutcome PipelineRunner::run(vc::FrameAccess access) const {
     return outcome;
   }
 
+  // Bound for the rest of the frame: a stage that waits on JS reads this camera's
+  // generation, so another camera's stop() cannot cancel this frame.
+  RunGuard guard(cancellation_.get());
   CollectedPayloads sink;
   const std::uint64_t started = nowNs();
   for (std::size_t index = 0; index < snapshot_->stages_.size(); ++index) {

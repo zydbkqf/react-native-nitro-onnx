@@ -44,10 +44,10 @@ inline bool apiVersionCompatible() noexcept {
 }
 
 #if defined(__ANDROID__)
-// Load-time guard for JNI_OnLoad. A release build logs and keeps going, because
-// the ABI is close enough for a diagnostic; a debug build traps, so a stale
-// libNitroOnnxCore.so fails on the developer's device instead of as an
-// inexplicable crash inside a later call.
+// Load-time guard for JNI_OnLoad, which must turn a false return into JNI_ERR:
+// a mismatch is not a warning, it means objects this binary allocated with one
+// library's layout are about to be passed to another. A debug build traps as
+// well, so it fails at the point of the mistake instead of in a later call.
 inline bool assertApiVersion(const char* tag) noexcept {
   if (apiVersionCompatible()) {
     return true;
