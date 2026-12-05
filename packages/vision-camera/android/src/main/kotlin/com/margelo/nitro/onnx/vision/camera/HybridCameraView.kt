@@ -78,6 +78,8 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
       override fun onDown(event: MotionEvent) = true
 
       override fun onSingleTapUp(event: MotionEvent): Boolean {
+        // Pinch stays available even when JS owns the tap gesture.
+        if (tapToFocus == false) return true
         focusAt(
           (event.x / preview.width.coerceAtLeast(1)).toDouble().coerceIn(0.0, 1.0),
           (event.y / preview.height.coerceAtLeast(1)).toDouble().coerceIn(0.0, 1.0),
@@ -131,10 +133,6 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
     }
 
   override var tapToFocus: Boolean? = true
-    set(value) {
-      field = value
-      preview.setOnTouchListener(if (value == false) null else touchListener)
-    }
 
   /** Zoom is always clamped to what the device reports, never NaN or below 1. */
   private fun applyZoom() {
@@ -331,9 +329,9 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
     started = false
   }
 
-  /** Props arrive as one batch; gestures are read after it lands. */
+  /** Props arrive as one batch; the gesture surface is installed after it lands. */
   override fun afterUpdate() {
-    preview.setOnTouchListener(if (tapToFocus == false) null else touchListener)
+    preview.setOnTouchListener(touchListener)
     if (active && !started) startSession()
   }
 
