@@ -1,8 +1,8 @@
 # Silence trimming example
 
-Part of [`@react-native-nitro-onnx/speech`](../README.md). One-shot silence removal that keeps the original timeline mapping.
+Part of [`@react-native-nitro-onnx/speech`](../../README.md). One-shot silence removal that keeps the original timeline mapping.
 
-[Model file requirements](../README.md#model-file-requirements) · [Installation](../README.md#installation)
+[Model file requirements](../../README.md#model-file-requirements) · [Installation](../../README.md#installation)
 
 `trimSilence()` is the one-shot counterpart of the streaming API: hand it a whole
 buffer and get the speech back with the silence removed.

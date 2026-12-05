@@ -74,5 +74,4 @@ core session (nitro_onnx_core)  →  ONNX Runtime C API
 - Shared C++ and the Nitro-generated spec glue live in the package source; platform
   Kotlin/Swift glue is generated under `nitrogen/generated/`.
 - Third-party codec sources in the package are vendored build inputs; tests,
-  benchmarks and oracle fixtures are excluded from the published tarball (see the
-  release checklist).
+  benchmarks and oracle fixtures are excluded from the published tarball.

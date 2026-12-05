@@ -1,8 +1,8 @@
 # Source Separation (music stems)
 
-Part of [`@react-native-nitro-onnx/speech`](../README.md). Split music into stems with Spleeter or a UVR / MDX-Net model.
+Part of [`@react-native-nitro-onnx/speech`](../../README.md). Split music into stems with Spleeter or a UVR / MDX-Net model.
 
-[Model file requirements](../README.md#model-file-requirements) · [Installation](../README.md#installation)
+[Model file requirements](../../README.md#model-file-requirements) · [Installation](../../README.md#installation)
 
 Splits a mixed recording into stems: vocals + accompaniment (Spleeter 2-stems)
 or a UVR / MDX-Net model (usually `instrumental` + `vocals`).

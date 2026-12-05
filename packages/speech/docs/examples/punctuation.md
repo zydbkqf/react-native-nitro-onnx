@@ -1,8 +1,8 @@
 # Punctuation and ITN
 
-Part of [`@react-native-nitro-onnx/speech`](../README.md). Restore punctuation and case, and apply FST-based inverse text normalization.
+Part of [`@react-native-nitro-onnx/speech`](../../README.md). Restore punctuation and case, and apply FST-based inverse text normalization.
 
-[Model file requirements](../README.md#model-file-requirements) · [Installation](../README.md#installation)
+[Model file requirements](../../README.md#model-file-requirements) · [Installation](../../README.md#installation)
 
 Two separate post-processing features over recognized text.
 

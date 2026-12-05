@@ -1,8 +1,8 @@
 # Spoken Language Identification
 
-Part of [`@react-native-nitro-onnx/speech`](../README.md). Detect the language of an utterance with a Whisper-based SLID model.
+Part of [`@react-native-nitro-onnx/speech`](../../README.md). Detect the language of an utterance with a Whisper-based SLID model.
 
-[Model file requirements](../README.md#model-file-requirements) · [Installation](../README.md#installation)
+[Model file requirements](../../README.md#model-file-requirements) · [Installation](../../README.md#installation)
 
 Detect the language of an utterance with a Whisper-based SLID model (`sherpa-onnx-whisper-tiny` family works well):
 

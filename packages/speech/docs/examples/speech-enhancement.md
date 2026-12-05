@@ -1,8 +1,8 @@
 # Speech Enhancement
 
-Part of [`@react-native-nitro-onnx/speech`](../README.md). Noise suppression (GTCRN / DPDFNet) and VoxLock target-speaker extraction.
+Part of [`@react-native-nitro-onnx/speech`](../../README.md). Noise suppression (GTCRN / DPDFNet) and VoxLock target-speaker extraction.
 
-[Model file requirements](../README.md#model-file-requirements) · [Installation](../README.md#installation)
+[Model file requirements](../../README.md#model-file-requirements) · [Installation](../../README.md#installation)
 
 Noise suppression for clean speech output. Three model families are supported via `denoiserType`:
 

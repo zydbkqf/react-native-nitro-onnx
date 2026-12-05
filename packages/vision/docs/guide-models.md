@@ -35,6 +35,32 @@
 | `ImageEmbedder` | image-to-vector | flat vector or reducible tensor |
 | `FaceRecognizer` | ArcFace backbone | face embedding vector |
 
+## Model sources
+
+Prefer the official source; the prebuilt ONNX column lists ready-to-use ONNX
+weights (an author release or a community mirror) when one is available.
+
+| Family (`type`) | Official source | Prebuilt ONNX |
+| --- | --- | --- |
+| `yolo` detector; YOLOv8/v11-seg segmenter | Ultralytics YOLOv8 <https://docs.ultralytics.com/models/yolov8/> · YOLO11 <https://docs.ultralytics.com/models/yolo11/>; weights ship as `.pt`, export ONNX with `yolo export format=onnx` | YOLOv8n-seg: <https://hf-mirror.com/mobilint/YOLOv8n-seg/resolve/main/yolov8n-seg.onnx> |
+| `paddle-db` (PP-OCRv5 det), PP-OCRv5 cls/rec | PaddleOCR PP-OCRv5 <https://github.com/PaddlePaddle/PaddleOCR/blob/main/docs/version3.x/algorithm/PP-OCRv5/PP-OCRv5.md> · model list <https://github.com/PaddlePaddle/PaddleOCR/blob/main/docs/version3.x/model_list.md> · convert to ONNX: <https://github.com/PaddlePaddle/PaddleOCR/blob/main/docs/version3.x/inference_deployment/others/obtaining_onnx_models.md> | — |
+| RapidOCR PP-OCRv4 mobile pack (det/cls/rec) | RapidAI/RapidOCR <https://github.com/RapidAI/RapidOCR> · ModelScope pack <https://www.modelscope.cn/models/RapidAI/RapidOCR>; same `paddle-db` + CTC decoders as PP-OCRv5 | det: <https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv4/det/ch_PP-OCRv4_det_mobile.onnx> · rec: <https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv4/rec/ch_PP-OCRv4_rec_mobile.onnx> · cls: <https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv4/cls/ch_ppocr_mobile_v2.0_cls_mobile.onnx> · dict: <https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/paddle/PP-OCRv4/rec/ch_PP-OCRv4_rec_mobile/ppocr_keys_v1.txt> |
+| `document-quad` | Contract-only synthetic fixture; no public weights. | — |
+| `document-mask` (DocTR DB) | DocTR <https://github.com/mindee/doctr>; official weights ship as PyTorch. | DB MobileNetV3-Large: <https://hf-mirror.com/Felix92/onnxtr-db-mobilenet-v3-large/resolve/main/model.onnx> |
+| `blazeface` | MediaPipe BlazeFace <https://github.com/google/mediapipe>; official ships TF/TFLite. | Short-range: <https://hf-mirror.com/unity/inference-engine-blaze-face/resolve/main/models/blaze_face_short_range.onnx> |
+| `movenet` | MoveNet Lightning, TF Hub <https://tfhub.dev/google/movenet/singlepose/lightning/4> | ONNX mirror: <https://hf-mirror.com/Xenova/movenet-singlepose-lightning/resolve/main/onnx/model.onnx> |
+| CTC recognizer (`Ocr`) | PaddleOCR recognition models in the list above; any CTC graph with a matching charset. | — |
+| image-to-vector embedder | Bring your own backbone; no fixed vendor source. | — |
+| ArcFace backbone (`FaceRecognizer`) | InsightFace <https://github.com/deepinsight/insightface> · ArcFace model zoo <https://github.com/deepinsight/insightface/tree/master/recognition/arcface_torch> | — |
+
+- Official weights are often `.pt`, `.tflite`, `.pdmodel` or TF Hub snapshots;
+  convert or export to ONNX before loading.
+- Prebuilt ONNX entries are third-party HuggingFace conversions mirrored through
+  hf-mirror.com. Re-check the license, input shape and output semantics on-device;
+  this package does not redistribute them.
+- `—` means neither an official ONNX nor a verified community ONNX was listed for
+  that family.
+
 ## Input configuration
 
 `input` overrides what the model declares in its metadata; omit fields to inherit

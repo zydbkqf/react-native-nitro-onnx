@@ -4,8 +4,8 @@ This is the gate before tagging `vision` at its release version. It consolidates
 the P6-D packaging audit and the P6-E validation matrix. No CI automation is wired
 in this phase; each item below is a manual check a release owner signs off on.
 
-Reference: [API.md](./API.md) · [API_COMPATIBILITY.md](./API_COMPATIBILITY.md) ·
-[ARCHITECTURE.md](./ARCHITECTURE.md) · [scope contract](./p6-scope.md)
+Reference: [API.md](../../packages/vision/docs/API.md) · [API_COMPATIBILITY.md](../../packages/vision/docs/API_COMPATIBILITY.md) ·
+[ARCHITECTURE.md](../../packages/vision/docs/ARCHITECTURE.md) · [scope contract](./p6-scope.md)
 
 ---
 
@@ -143,7 +143,7 @@ Host: standalone consumer app `VisionConsumer` (RN 0.88.1, react 19.3.1,
   the on-device E2E finished green.
 
 Task families exercised on both: YOLO v8n / v10n / 11n detection, v8-seg
-segmentation, PP-OCRv5 + v4 detection/classify/recognize, 180° rotated OCR,
+segmentation, PP-OCRv5 + RapidOCR PP-OCRv4 detection/classify/recognize, 180° rotated OCR,
 Quad + `createQuadFromBox` boundary validation, document quad / rectify /
 mask, DocTR DB, BlazeFace landmarks, generic embedder, face recognizer
 cosine separation, MoveNet pose, segmenter unload, load-after-unload rejection,
@@ -229,13 +229,13 @@ release and E9 iOS release), with a lawfully licensed or caller-supplied model.
 
 | # | Example | Load | Input | Result check |
 | --- | --- | --- | --- | --- |
-| X1 | [YOLO detection](./examples/01-yolo-detection.md) | `loadFromFile` | file / decoded `Image` | Boxes in source pixels; label from `labels` |
-| X2 | [Segmentation](./examples/02-image-segmentation.md) | `loadFromFile` | decoded `Image` | Box + cropped mask; mask scale mapping correct |
-| X3 | [PaddleOCR](./examples/03-paddleocr.md) | recognizer + optional classifier | shared decoded `Image`, detector regions | Text, score, box, `rotation` |
-| X4 | [Document processing](./examples/04-document-processing.md) | `document-quad` | decoded `Image` | Quad produced; `rectifyDocument` returns flat image |
-| X5 | [Face recognition](./examples/05-face-recognition.md) | detector + recognizer | decoded `Image`, landmarks/box | Embeddings returned; cosine computed in JS |
-| X6 | [Generic embedding](./examples/06-generic-image-embedding.md) | `loadFromFile` | single + batch images | Vector length matches `dimensions`; batch order preserved |
-| X7 | [MoveNet pose](./examples/07-movenet-pose.md) | `movenet` | decoded `Image` | 17 joints with name/score/coordinates |
+| X1 | [YOLO detection](../../packages/vision/docs/examples/01-yolo-detection.md) | `loadFromFile` | file / decoded `Image` | Boxes in source pixels; label from `labels` |
+| X2 | [Segmentation](../../packages/vision/docs/examples/02-image-segmentation.md) | `loadFromFile` | decoded `Image` | Box + cropped mask; mask scale mapping correct |
+| X3 | [PaddleOCR](../../packages/vision/docs/examples/03-paddleocr.md) | recognizer + optional classifier | shared decoded `Image`, detector regions | Text, score, box, `rotation` |
+| X4 | [Document processing](../../packages/vision/docs/examples/04-document-processing.md) | `document-quad` | decoded `Image` | Quad produced; `rectifyDocument` returns flat image |
+| X5 | [Face recognition](../../packages/vision/docs/examples/05-face-recognition.md) | detector + recognizer | decoded `Image`, landmarks/box | Embeddings returned; cosine computed in JS |
+| X6 | [Generic embedding](../../packages/vision/docs/examples/06-generic-image-embedding.md) | `loadFromFile` | single + batch images | Vector length matches `dimensions`; batch order preserved |
+| X7 | [MoveNet pose](../../packages/vision/docs/examples/07-movenet-pose.md) | `movenet` | decoded `Image` | 17 joints with name/score/coordinates |
 
 Cross-checks for every example:
 
@@ -270,8 +270,9 @@ Cross-checks for every example:
 
 ### 2.4 Known risk to exercise explicitly
 
-- [ ] **Routed hybrid on the real bridge.** The JS entry wraps Nitro hybrid
-      objects through a Proxy so async rejections carry the `VisionError` code.
+- [ ] **Routed hybrid on the real bridge.** The JS entry shadows methods on each
+      native hybrid object in place (no Proxy, so `NativeState` and object
+      identity are preserved) so async rejections carry the `VisionError` code.
       macOS native tests cover the C++ path but not the RN bridge; at least one
       E2 install (E2 or E9) must exercise a successful load/inference and a
       forced rejection on a real device/simulator to confirm the wrapper and the

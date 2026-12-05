@@ -9,9 +9,9 @@ Scope is the **vision package only**. `core`, `runtime-*` and `speech` are not
 audited or changed in this phase.
 
 > This file is the scope and acceptance contract. The frozen reference lives in
-> [`API.md`](./API.md); compatibility rules in
-> [`API_COMPATIBILITY.md`](./API_COMPATIBILITY.md); internal layout in
-> [`ARCHITECTURE.md`](./ARCHITECTURE.md).
+> [`API.md`](../../packages/vision/docs/API.md); compatibility rules in
+> [`API_COMPATIBILITY.md`](../../packages/vision/docs/API_COMPATIBILITY.md); internal layout in
+> [`ARCHITECTURE.md`](../../packages/vision/docs/ARCHITECTURE.md).
 
 ## Locked decisions
 
@@ -23,7 +23,7 @@ audited or changed in this phase.
 | Error contract | Structured errors: TS declares an `ErrorCode` union and a `VisionError`; the native code carries a code across the boundary and the JS surface reconstructs a typed rejection |
 | OCR entry points | Keep `recognizeImage(image, boxes)` only; no `recognizeFromFile/Bytes` in this freeze. The constraint (boxes come from the Detector, one shared decode) is documented |
 | Quad accessors | Keep both `p0..p3` and `x0..y3` frozen; the flat accessors are documented as compatibility aliases, removable in a future major |
-| Examples | Markdown tutorials following the `speech/example/` pattern; no standalone example app |
+| Examples | Markdown tutorials following the `speech/docs/examples/` pattern; no standalone example app |
 | QNN runtime | Not an automatic dependency; manual install steps and current support tier are documented |
 | Release validation | Produce a checklist document only; no GitHub Actions matrix in this phase |
 
@@ -167,7 +167,7 @@ weights; research-only weights are never bundled.
 
 ## P6-E — Release Validation
 
-Produce `docs/RELEASE_CHECKLIST.md` only; no CI automation in this phase. The
+Produce `dev/vision/RELEASE_CHECKLIST.md` only; no CI automation in this phase. The
 matrix covers:
 
 - Android real device and emulator; iOS real device and simulator.

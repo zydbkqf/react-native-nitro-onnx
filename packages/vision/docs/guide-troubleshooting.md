@@ -70,5 +70,3 @@ try {
 3. A single decode succeeds and reports sane `width` / `height` / `format`.
 4. One inference returns a result (even an empty one).
 5. Swap/unload does not leave the session holding memory.
-
-See the release checklist for the full device × build × install matrix.

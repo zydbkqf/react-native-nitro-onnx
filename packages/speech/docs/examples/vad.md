@@ -1,8 +1,8 @@
 # VAD example
 
-Part of [`@react-native-nitro-onnx/speech`](../README.md). Streaming voice activity detection with a sliding pre-buffer.
+Part of [`@react-native-nitro-onnx/speech`](../../README.md). Streaming voice activity detection with a sliding pre-buffer.
 
-[Model file requirements](../README.md#model-file-requirements) · [Installation](../README.md#installation)
+[Model file requirements](../../README.md#model-file-requirements) · [Installation](../../README.md#installation)
 
 ```typescript
 const vad = speech.createVad();

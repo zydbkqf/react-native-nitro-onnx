@@ -27,7 +27,7 @@ Engine coverage in `speech`: ASR (offline and streaming, hotword biasing), TTS, 
 spotting, voice cloning, speaker identification and diarization, spoken language identification,
 speech enhancement, audio tagging, source separation, forced alignment and punctuation. Details,
 model requirements and per-engine examples live in the [speech README](packages/speech/README.md)
-and its [`example/`](packages/speech/example) directory.
+and its [`docs/examples/`](packages/speech/docs/examples) directory.
 
 ## Installation
 
@@ -57,8 +57,8 @@ downloaded or compiled at install time.
 
 The Qualcomm QAIRT runtime (`libQnnHtp.so` and friends) is never bundled — Qualcomm's license does
 not allow redistribution. Point `QNN_ROOT` at your own QAIRT install instead; see
-[`runtime-android-qnn`](packages/runtime-android-qnn/README.md) and
-[`docs/qnn-android-npu-integration.md`](docs/qnn-android-npu-integration.md).
+[`runtime-android-qnn`](packages/runtime-android-qnn/README.md), including the
+[NPU vs CPU trade-off note](packages/runtime-android-qnn/README.md#npu-acceleration-can-be-slower-than-cpu--measure-first).
 
 ## Quick start
 

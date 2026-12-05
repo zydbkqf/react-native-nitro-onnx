@@ -132,5 +132,5 @@ compatibility ranges; the listed minimums are the tested floors.
 - Accuracy or numerical parity across providers: a provider that accepts a graph
   may partition and run it differently. Numerical drift between EPs is an
   implementation detail unless a documented contract says otherwise.
-- Performance numbers: timelines and speedups in evidence notes are observations,
+- Performance numbers: reported timelines and speedups are observations,
   not stability commitments.

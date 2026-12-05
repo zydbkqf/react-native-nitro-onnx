@@ -17,9 +17,9 @@ helpers, `TensorView` / `NativeResult` and the native API version — is built a
 that subdirectory directly, so an image-only CMake build never resolves ONNX
 Runtime.
 
-## P0 scope
+## Surface
 
-| Area | P0 |
+| Area | Surface |
 | --- | --- |
 | `Environment` | Process-wide, created lazily, deliberately never destroyed |
 | `Session` | Load from path or memory, run synchronously, report metadata |
@@ -60,11 +60,11 @@ modified by accident.
 - a dimension of `0` is accepted and yields `byteSize() == 0`;
 - bool uses ONNX Runtime's layout: one byte per element, non-zero means true.
 
-**Not supported in P0:** String, BFloat16, Complex, Float8, Sequence, Map, Optional and
+**Not supported:** String, BFloat16, Complex, Float8, Sequence, Map, Optional and
 Sparse tensors. A model input/output using one of them fails with `UnsupportedType`
 instead of being partially parsed.
 
-**`activeProviders()` is evidence, not an audit.** It reports the execution provider
+**`activeProviders()` is informational, not an audit.** It reports the execution provider
 devices ONNX Runtime attributes to the model's *inputs and outputs*
 (`SessionGetEpDeviceForInputs/Outputs`). A model partitioned between QNN and CPU may
 list both, and an intermediate partition is not attributed. An empty list means ONNX
@@ -80,9 +80,9 @@ destroying it during static destruction races with other global destructors. Its
 level is fixed at `Warning` when it is created; ONNX Runtime 1.28 has no API to change
 it. Use `SessionOptions::logSeverity` for per-session verbosity.
 
-**No cancellation in P0.** `RunOptions` is intentionally absent: cancelling a run
+**No cancellation.** `RunOptions` is intentionally absent: cancelling a run
 involves races between `RunOptionsSetTerminate`, the running `run()` and session
-destruction that are not defined yet. It arrives in P1 together with the thread pool.
+destruction that are not defined yet. Cancellation lands together with the thread pool.
 
 ## Execution providers
 
@@ -91,8 +91,8 @@ destruction that are not defined yet. It arrives in P1 together with the thread 
 
 - `CPUExecutionProvider` — always available.
 - `XNNPACKExecutionProvider` — available when the runtime was built with XNNPACK. No
-  device or external library is involved; ONNX Runtime itself is the only evidence, so
-  the probe appends the provider to a throwaway session options and checks the status.
+  device or external library is involved; the probe appends the provider to a
+  throwaway session options and checks the status.
   Option: `intra_op_num_threads` (`0` keeps the session thread count).
 - `CoreMLExecutionProvider` — Apple only, requires a build that compiled CoreML in.
 - `NnapiExecutionProvider` — Android only, requires the provider compiled in and

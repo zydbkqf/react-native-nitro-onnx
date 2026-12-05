@@ -1,8 +1,8 @@
 # Audio Tagging (environmental sound classification)
 
-Part of [`@react-native-nitro-onnx/speech`](../README.md). AudioSet sound-event classification to gate ASR or route files.
+Part of [`@react-native-nitro-onnx/speech`](../../README.md). AudioSet sound-event classification to gate ASR or route files.
 
-[Model file requirements](../README.md#model-file-requirements) · [Installation](../README.md#installation)
+[Model file requirements](../../README.md#model-file-requirements) · [Installation](../../README.md#installation)
 
 Classifies a whole recording into AudioSet labels such as `Speech`, `Music`,
 `Dog bark`, `White noise`. Useful for gating ASR ("is there speech at all?"),

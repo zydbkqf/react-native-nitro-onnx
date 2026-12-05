@@ -67,5 +67,5 @@ Add it only when you want the Qualcomm HTP EP:
 ## Verifying a clean install
 
 After install in a fresh template, the first end-to-end check is: load one model,
-decode one image, run one inference, and read a result back. The release checklist
-covers the full new-install and upgrade matrix.
+decode one image, run one inference, and read a result back. Repeat the check on
+a clean install and after an upgrade before shipping.

@@ -9,7 +9,7 @@ iOS sherpa binary. The Android binaries live in two sibling packages,
 `@react-native-nitro-onnx/speech-android-qnn` (CPU + QNN for the Hexagon NPU).
 They are not alternatives: install both and the build picks the arm64-v8a
 variant that matches the app's `QNN_ROOT` — see [Installation](#installation).
-Examples for every engine are in [`example/`](example/).
+Examples for every engine are in [`docs/examples/`](docs/examples/).
 
 - **ASR** (Automatic Speech Recognition) - offline and streaming, with **hotword biasing**
 - **TTS** (Text-to-Speech)
@@ -35,6 +35,12 @@ across armeabi-v7a, x86, x86_64 and arm64-v8a.
 > The ONNX Runtime binaries these engines link against are published separately as
 > `@react-native-nitro-onnx/runtime-ios`, `runtime-android` and `runtime-android-qnn`,
 > and arrive automatically as dependencies of this package.
+
+## Documentation
+
+- [API reference](docs/API.md)
+- [Examples](docs/examples/)
+- [Model downloads & file requirements](#model-file-requirements)
 
 ## Table of Contents
 
@@ -318,7 +324,7 @@ python3 scripts/build-lexicon.py \
 - `--report skipped.txt` records every skipped word with the reason, `--strict` turns any skip into a non-zero exit, `--dry-run` only counts.
 - Nothing is written unless every generated phone exists in `tokens.txt`, so the result always loads.
 
-If you would rather not maintain a lexicon at all, `Tts.synthesizePhonemes()` accepts pre-phonemized codepoints directly (see [Text to Speech](#text-to-speech)); that bypasses the lexicon entirely but needs your own G2P and is unsupported by the Pocket model.
+If you would rather not maintain a lexicon at all, `Tts.synthesizePhonemes()` accepts pre-phonemized codepoints directly (see [TTS](#tts)); that bypasses the lexicon entirely but needs your own G2P and is unsupported by the Pocket model.
 
 ### Silero VAD
 
@@ -590,54 +596,54 @@ Every engine has a runnable example; each page states the model files it needs a
 
 | Feature | Example |
 | --- | --- |
-| Load a model and transcribe audio with createOfflineAsr | [`example/asr.md`](example/asr.md) |
-| Kokoro / VITS / Matcha / Pocket / ZipVoice synthesis, incremental playback and WAV export | [`example/tts.md`](example/tts.md) |
-| Streaming voice activity detection with a sliding pre-buffer | [`example/vad.md`](example/vad.md) |
-| One-shot silence removal that keeps the original timeline mapping | [`example/vad-silence-trimming.md`](example/vad-silence-trimming.md) |
-| Bias the decoder toward product names, contacts and other domain terms | [`example/hotwords.md`](example/hotwords.md) |
-| Streaming wake-word detection with sherpa-onnx's keyword spotter | [`example/keyword-spotting.md`](example/keyword-spotting.md) |
-| Restore punctuation and case, and apply FST-based inverse text normalization | [`example/punctuation.md`](example/punctuation.md) |
-| Word-level timestamps for a known transcript (MFA TextGrid) | [`example/forced-alignment.md`](example/forced-alignment.md) |
-| Enroll speakers and clone voices with Pocket / ZipVoice prompt audio | [`example/voice-cloning.md`](example/voice-cloning.md) |
-| 1:N search and 1:1 verification over enrolled speaker embeddings | [`example/speaker-identification.md`](example/speaker-identification.md) |
-| Who spoke when: offline clustering, streaming turns and progress reporting | [`example/speaker-diarization.md`](example/speaker-diarization.md) |
-| Incremental diarization over microphone chunks | [`example/speaker-diarization-streaming.md`](example/speaker-diarization-streaming.md) |
-| Detect the language of an utterance with a Whisper-based SLID model | [`example/language-identification.md`](example/language-identification.md) |
-| Noise suppression (GTCRN / DPDFNet) and VoxLock target-speaker extraction | [`example/speech-enhancement.md`](example/speech-enhancement.md) |
-| Split music into stems with Spleeter or a UVR / MDX-Net model | [`example/source-separation.md`](example/source-separation.md) |
-| AudioSet sound-event classification to gate ASR or route files | [`example/audio-tagging.md`](example/audio-tagging.md) |
+| Load a model and transcribe audio with createOfflineAsr | [`docs/examples/asr.md`](docs/examples/asr.md) |
+| Kokoro / VITS / Matcha / Pocket / ZipVoice synthesis, incremental playback and WAV export | [`docs/examples/tts.md`](docs/examples/tts.md) |
+| Streaming voice activity detection with a sliding pre-buffer | [`docs/examples/vad.md`](docs/examples/vad.md) |
+| One-shot silence removal that keeps the original timeline mapping | [`docs/examples/vad-silence-trimming.md`](docs/examples/vad-silence-trimming.md) |
+| Bias the decoder toward product names, contacts and other domain terms | [`docs/examples/hotwords.md`](docs/examples/hotwords.md) |
+| Streaming wake-word detection with sherpa-onnx's keyword spotter | [`docs/examples/keyword-spotting.md`](docs/examples/keyword-spotting.md) |
+| Restore punctuation and case, and apply FST-based inverse text normalization | [`docs/examples/punctuation.md`](docs/examples/punctuation.md) |
+| Word-level timestamps for a known transcript (MFA TextGrid) | [`docs/examples/forced-alignment.md`](docs/examples/forced-alignment.md) |
+| Enroll speakers and clone voices with Pocket / ZipVoice prompt audio | [`docs/examples/voice-cloning.md`](docs/examples/voice-cloning.md) |
+| 1:N search and 1:1 verification over enrolled speaker embeddings | [`docs/examples/speaker-identification.md`](docs/examples/speaker-identification.md) |
+| Who spoke when: offline clustering, streaming turns and progress reporting | [`docs/examples/speaker-diarization.md`](docs/examples/speaker-diarization.md) |
+| Incremental diarization over microphone chunks | [`docs/examples/speaker-diarization-streaming.md`](docs/examples/speaker-diarization-streaming.md) |
+| Detect the language of an utterance with a Whisper-based SLID model | [`docs/examples/language-identification.md`](docs/examples/language-identification.md) |
+| Noise suppression (GTCRN / DPDFNet) and VoxLock target-speaker extraction | [`docs/examples/speech-enhancement.md`](docs/examples/speech-enhancement.md) |
+| Split music into stems with Spleeter or a UVR / MDX-Net model | [`docs/examples/source-separation.md`](docs/examples/source-separation.md) |
+| AudioSet sound-event classification to gate ASR or route files | [`docs/examples/audio-tagging.md`](docs/examples/audio-tagging.md) |
 
 ### VAD example
 
-See [`example/vad.md`](example/vad.md).
+See [`docs/examples/vad.md`](docs/examples/vad.md).
 
 ### Silence trimming example
 
-See [`example/vad-silence-trimming.md`](example/vad-silence-trimming.md).
+See [`docs/examples/vad-silence-trimming.md`](docs/examples/vad-silence-trimming.md).
 
 ### Streaming diarization example
 
-See [`example/speaker-diarization-streaming.md`](example/speaker-diarization-streaming.md).
+See [`docs/examples/speaker-diarization-streaming.md`](docs/examples/speaker-diarization-streaming.md).
 
 ### Forced alignment example
 
-See [`example/forced-alignment.md`](example/forced-alignment.md).
+See [`docs/examples/forced-alignment.md`](docs/examples/forced-alignment.md).
 
 ### TTS example
 
-See [`example/tts.md`](example/tts.md).
+See [`docs/examples/tts.md`](docs/examples/tts.md).
 
 ## Hotwords
 
-See [`example/hotwords.md`](example/hotwords.md).
+See [`docs/examples/hotwords.md`](docs/examples/hotwords.md).
 
 ## Keyword Spotting
 
-See [`example/keyword-spotting.md`](example/keyword-spotting.md).
+See [`docs/examples/keyword-spotting.md`](docs/examples/keyword-spotting.md).
 
 ## Punctuation and ITN
 
-See [`example/punctuation.md`](example/punctuation.md).
+See [`docs/examples/punctuation.md`](docs/examples/punctuation.md).
 
 ## Execution Providers
 
@@ -822,31 +828,31 @@ The result is that no speech frames are lost between detection and JS delivery.
 
 ## Voice Cloning
 
-See [`example/voice-cloning.md`](example/voice-cloning.md).
+See [`docs/examples/voice-cloning.md`](docs/examples/voice-cloning.md).
 
 ## Speaker Identification
 
-See [`example/speaker-identification.md`](example/speaker-identification.md).
+See [`docs/examples/speaker-identification.md`](docs/examples/speaker-identification.md).
 
 ## Speaker Diarization
 
-See [`example/speaker-diarization.md`](example/speaker-diarization.md).
+See [`docs/examples/speaker-diarization.md`](docs/examples/speaker-diarization.md).
 
 ## Spoken Language Identification
 
-See [`example/language-identification.md`](example/language-identification.md).
+See [`docs/examples/language-identification.md`](docs/examples/language-identification.md).
 
 ## Speech Enhancement
 
-See [`example/speech-enhancement.md`](example/speech-enhancement.md).
+See [`docs/examples/speech-enhancement.md`](docs/examples/speech-enhancement.md).
 
 ## Source Separation (music stems)
 
-See [`example/source-separation.md`](example/source-separation.md).
+See [`docs/examples/source-separation.md`](docs/examples/source-separation.md).
 
 ## Audio Tagging (environmental sound classification)
 
-See [`example/audio-tagging.md`](example/audio-tagging.md).
+See [`docs/examples/audio-tagging.md`](docs/examples/audio-tagging.md).
 
 ## Threading
 

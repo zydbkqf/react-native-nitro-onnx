@@ -1,8 +1,8 @@
 # Keyword Spotting
 
-Part of [`@react-native-nitro-onnx/speech`](../README.md). Streaming wake-word detection with sherpa-onnx's keyword spotter.
+Part of [`@react-native-nitro-onnx/speech`](../../README.md). Streaming wake-word detection with sherpa-onnx's keyword spotter.
 
-[Model file requirements](../README.md#model-file-requirements) · [Installation](../README.md#installation)
+[Model file requirements](../../README.md#model-file-requirements) · [Installation](../../README.md#installation)
 
 Streaming wake-word / keyword detection. Feed microphone chunks continuously; `onKeyword` fires when a keyword triggers. Backed by sherpa-onnx's keyword spotter (`SherpaOnnxCreateKeywordSpotter`).
 

@@ -1,8 +1,8 @@
 # Hotwords
 
-Part of [`@react-native-nitro-onnx/speech`](../README.md). Bias the decoder toward product names, contacts and other domain terms.
+Part of [`@react-native-nitro-onnx/speech`](../../README.md). Bias the decoder toward product names, contacts and other domain terms.
 
-[Model file requirements](../README.md#model-file-requirements) · [Installation](../README.md#installation)
+[Model file requirements](../../README.md#model-file-requirements) · [Installation](../../README.md#installation)
 
 Hotword biasing nudges the decoder toward domain-specific terms (product names, contact names, etc). It is supported on both offline and streaming ASR and **requires `decodingMethod: "modified_beam_search"`** — the native layer rejects hotwords configured under `greedy_search` with an error rather than silently ignoring them.
 

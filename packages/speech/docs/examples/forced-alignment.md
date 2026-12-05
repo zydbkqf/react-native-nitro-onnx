@@ -1,8 +1,8 @@
 # Forced alignment example
 
-Part of [`@react-native-nitro-onnx/speech`](../README.md). Word-level timestamps for a known transcript (MFA TextGrid).
+Part of [`@react-native-nitro-onnx/speech`](../../README.md). Word-level timestamps for a known transcript (MFA TextGrid).
 
-[Model file requirements](../README.md#model-file-requirements) · [Installation](../README.md#installation)
+[Model file requirements](../../README.md#model-file-requirements) · [Installation](../../README.md#installation)
 
 ```typescript
 const aligner = speech.createForcedAligner();

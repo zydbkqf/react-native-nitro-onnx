@@ -1,8 +1,8 @@
 # Speaker Diarization
 
-Part of [`@react-native-nitro-onnx/speech`](../README.md). Who spoke when: offline clustering, streaming turns and progress reporting.
+Part of [`@react-native-nitro-onnx/speech`](../../README.md). Who spoke when: offline clustering, streaming turns and progress reporting.
 
-[Model file requirements](../README.md#model-file-requirements) · [Installation](../README.md#installation)
+[Model file requirements](../../README.md#model-file-requirements) · [Installation](../../README.md#installation)
 
 Offline speaker diarization answers "who spoke when". It uses a segmentation model (e.g. pyannote) plus a speaker embedding extractor and a clustering stage.
 

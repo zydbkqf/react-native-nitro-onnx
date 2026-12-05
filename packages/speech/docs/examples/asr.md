@@ -1,8 +1,8 @@
 # Offline ASR
 
-Part of [`@react-native-nitro-onnx/speech`](../README.md). Load a model and transcribe audio with `createOfflineAsr()`.
+Part of [`@react-native-nitro-onnx/speech`](../../README.md). Load a model and transcribe audio with `createOfflineAsr()`.
 
-[Model file requirements](../README.md#model-file-requirements) · [Installation](../README.md#installation) · [Hotwords](hotwords.md)
+[Model file requirements](../../README.md#model-file-requirements) · [Installation](../../README.md#installation) · [Hotwords](hotwords.md)
 
 ```typescript
 import { getOnnxSpeech, DEFAULT_AUDIO_FORMAT } from "@react-native-nitro-onnx/speech";

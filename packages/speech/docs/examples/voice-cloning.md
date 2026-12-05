@@ -1,14 +1,14 @@
 # Voice Cloning
 
-Part of [`@react-native-nitro-onnx/speech`](../README.md). Enroll speakers and clone voices with Pocket / ZipVoice prompt audio.
+Part of [`@react-native-nitro-onnx/speech`](../../README.md). Enroll speakers and clone voices with Pocket / ZipVoice prompt audio.
 
-[Model file requirements](../README.md#model-file-requirements) · [Installation](../README.md#installation)
+[Model file requirements](../../README.md#model-file-requirements) · [Installation](../../README.md#installation)
 
 Registered speakers are stored under the platform document directory (`Application Support` on iOS — excluded from iCloud backup — and `filesDir` on Android) as `<documentDir>/speakers/<id>.bin`. The record holds the embedding and, for `registerSpeakerFromFile`, the reference audio used by zero-shot TTS.
 
 Two voice-cloning paths are exposed:
 
-1. **Speaker embedding registration** — compute an embedding from reference audio, store it locally. Embeddings are kept for identity / search; they are not a model speaker index. This path requires a **speaker embedding model** (e.g. `3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx`) to be loaded via `SpeakerManager.load()` — see [Speaker embedding](#speaker-embedding-voice-cloning--identification).
+1. **Speaker embedding registration** — compute an embedding from reference audio, store it locally. Embeddings are kept for identity / search; they are not a model speaker index. This path requires a **speaker embedding model** (e.g. `3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx`) to be loaded via `SpeakerManager.load()` — see [Speaker embedding](../../README.md#speaker-embedding-voice-cloning--identification).
 2. **Reference-audio TTS** — models that support prompt-based or zero-shot synthesis (Pocket, ZipVoice) receive reference audio during synthesis. Either pass it inline via `synthesize(text, speed, reference)` (no embedding model needed), or register with `registerSpeakerFromFile` so the reference audio is kept alongside the embedding and reused through `synthesizeWithSpeaker`.
 
 > **Note:** `registerSpeakerFromFile` always runs the embedding model, because the stored record holds both the embedding and the reference audio. If you only want Pocket/ZipVoice prompt cloning and no speaker identification, use `tts.synthesize(..., reference)` directly and skip `SpeakerManager` entirely.
