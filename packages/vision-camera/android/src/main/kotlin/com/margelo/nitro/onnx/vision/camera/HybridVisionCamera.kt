@@ -106,7 +106,6 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
       pipelineWorker = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "vc-pipeline").apply { isDaemon = true }
       }
-      latest = this
     }
   }
 
@@ -436,7 +435,6 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
      * VisionCamera output, an ImageAnalysis analyzer) needs to reach the same
      * camera JS configured, and Nitro gives no way to look one up by name.
      */
-    @Volatile var latest: HybridVisionCamera? = null
 
     private val EMPTY_STATS = CameraStats(
       0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,

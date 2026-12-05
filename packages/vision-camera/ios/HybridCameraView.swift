@@ -61,10 +61,10 @@ final class HybridCameraView: HybridCameraViewSpec {
   }
   var onResult: ((_ resultJson: String) -> Void)?
   var onPayloads: ((_ resultJson: String, _ payloads: [PipelinePayload]) -> Void)?
+  // The controller is configured from the start, so a pipeline change never
+  // waits for the async capture bind: the two lifetimes are independent.
   var pipeline: [PipelineEntry]? {
-    didSet {
-      if started { applyPipeline() }
-    }
+    didSet { applyPipeline() }
   }
 
   override init() {
@@ -202,11 +202,14 @@ final class HybridCameraView: HybridCameraViewSpec {
 
     attachListener(target)
     if !target.running { try? target.start() }
-    // Installed before the first frame: the session may deliver as soon as it binds.
-    applyPipeline()
     sessionQueue.async { [weak self] in
       guard let self else { return }
-      self.configureIfNeeded()
+      // No input means no camera: starting the session and marking it started
+      // would be a success the preview and the pipeline never actually get.
+      guard self.configureIfNeeded() else {
+        NSLog("[CameraView] capture input unavailable; session left stopped")
+        return
+      }
       if !self.session.isRunning { self.session.startRunning() }
       DispatchQueue.main.async {
         self.started = true
@@ -249,8 +252,12 @@ final class HybridCameraView: HybridCameraViewSpec {
     _ = camera.submitFrame(buffer, timestampNs: timestampNs)
   }
 
-  private func configureIfNeeded() {
-    guard !configured else { return }
+  private var configuredReady = false
+
+  /** True only when the session has an input and an output; a missing camera or
+   * a refused permission returns false instead of a started-but-empty session. */
+  private func configureIfNeeded() -> Bool {
+    if configured { return configuredReady }
     configured = true
     session.beginConfiguration()
     session.sessionPreset = .hd1280x720
@@ -260,7 +267,7 @@ final class HybridCameraView: HybridCameraViewSpec {
           session.canAddInput(input) else {
       session.commitConfiguration()
       NSLog("[CameraView] no back camera available")
-      return
+      return false
     }
     session.addInput(input)
     self.device = device
@@ -272,9 +279,11 @@ final class HybridCameraView: HybridCameraViewSpec {
     dataOutput.alwaysDiscardsLateVideoFrames = true
     frameOutput.owner = self
     dataOutput.setSampleBufferDelegate(frameOutput, queue: outputQueue)
+    var addedOutput = false
     if session.canAddOutput(dataOutput) {
       session.addOutput(dataOutput)
       output = dataOutput
+      addedOutput = true
       // 90 degrees turns the sensor's landscape buffer upright, matching the
       // preview layer; the overlay then needs no extra rotation.
       if let connection = dataOutput.connection(with: .video) {
@@ -287,6 +296,8 @@ final class HybridCameraView: HybridCameraViewSpec {
     if let connection = previewLayer.connection {
       rotate(connection, toUpright: true)
     }
+    configuredReady = addedOutput
+    return configuredReady
   }
 }
 

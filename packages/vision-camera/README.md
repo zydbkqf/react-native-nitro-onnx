@@ -192,6 +192,8 @@ with the last result. Nothing per-frame crosses JavaScript.
 - `active` is the only switch; mounting does not start the camera by itself.
 - `pipeline` is replaced as a whole; the controller underneath runs with the
   defaults (`latest`, 30 fps, 2 in flight) and is configured once on mount.
+  A change is installed immediately, even while the capture session is still
+  binding: pipeline and capture are independent lifetimes.
 - `showOverlay` defaults to `true`. Turning it off keeps the frames flowing.
 - `onResult` carries the same JSON as `setResultListener`, without tensors.
 - `onPayloads` carries the bytes that belong to that JSON: `embedding`, masks.
@@ -200,6 +202,9 @@ with the last result. Nothing per-frame crosses JavaScript.
 - The result slot belongs to the view while it is mounted. `getController()` is
   the escape hatch for `stats` or a processor; `setResultListener` on it would
   fight the view, so it is deliberately not the recommended path.
+- The controller lives exactly as long as the view: Android disposes it in
+  `onDropView()` and iOS releases it with the view's `deinit`. A reference kept
+  past unmount is dead — do not cache it.
 - The overlay is derived natively from the result context (`overlay::describe`);
   the JSON gains an `overlay: [{kind, points, text?, score, classId, rotation?}]`
   array whose points are **source pixels**. The view maps them with the preview's

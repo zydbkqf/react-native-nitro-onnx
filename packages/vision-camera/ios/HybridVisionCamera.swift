@@ -36,10 +36,6 @@ public class HybridVisionCamera: HybridVisionCameraSpec {
     droppedNoPipeline: 0, failed: 0, resultDropped: 0, queued: 0, inFlight: 0,
     p50ElapsedNs: 0, p95ElapsedNs: 0, p99ElapsedNs: 0, elapsedSamples: 0, windowNs: 0)
 
-  /// The newest instance. A platform adapter needs to reach the camera JS
-  /// configured, and Nitro gives no way to look one up by name.
-  public static var latest: HybridVisionCamera?
-
   public override init() {
     handle = nil
   }
@@ -63,7 +59,6 @@ public class HybridVisionCamera: HybridVisionCameraSpec {
                             minDeadlineNs, maxDeadlineNs)
     applied = true
     self.maxDeadlineNs = maxDeadlineNs > 0 ? UInt64(maxDeadlineNs) : 1_000_000
-    HybridVisionCamera.latest = self
   }
 
   public func start() throws {

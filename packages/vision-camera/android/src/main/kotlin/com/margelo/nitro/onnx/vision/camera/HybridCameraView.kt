@@ -54,6 +54,7 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
   private var control: CameraControl? = null
   private var info: CameraInfo? = null
   private var tapDetector: GestureDetector? = null
+  private var controllerDisposed = false
 
   // Depth-1 UI slot. The native slot frees as soon as a result is taken, so
   // without this a busy UI thread would queue one closure per frame; drawing
@@ -96,10 +97,13 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
       overlay.setOverlayVisible(value != false)
     }
 
+  // The controller is configured from the start, so a pipeline change never
+  // depends on the async camera bind: capture lifecycle and pipeline install
+  // are independent.
   override var pipeline: Array<PipelineEntry>? = null
     set(value) {
       field = value
-      if (started) applyPipeline()
+      applyPipeline()
     }
 
   override var onResult: ((resultJson: String) -> Unit)? = null
@@ -231,8 +235,6 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
     attachListener(target)
     // The scheduler has to accept frames before CameraX can deliver any.
     if (!target.running) target.start()
-    // Installed before the first frame: the session may deliver as soon as it binds.
-    applyPipeline()
     val current = ++generation
     val future = ProcessCameraProvider.getInstance(reactContext)
     future.addListener({
@@ -299,5 +301,11 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
   override fun onDropView() {
     active = false
     detachListener()
+    // A native-created HybridObject has no JS owner, so nothing else would ever
+    // call dispose(): the Kotlin object alone is not enough to free the handle.
+    if (!controllerDisposed) {
+      controllerDisposed = true
+      camera.dispose()
+    }
   }
 }
