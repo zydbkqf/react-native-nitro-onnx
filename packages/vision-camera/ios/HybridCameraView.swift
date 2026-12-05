@@ -2,11 +2,13 @@ import AVFoundation
 import UIKit
 
 /**
- The preview half of the camera: it owns the capture session, hands every frame
- to `controller` and draws the primitives that came back with the last result.
+ The preview half of the camera: it owns a `VisionCamera` controller and the
+ capture session, feeds every frame through `pipeline` and draws the primitives
+ that came back with the last result.
 
- One process has one session, so `start()` on a controller that already runs
- headless throws rather than opening a second binding.
+ The controller is private to the view — `getController()` hands it out for
+ `stats` or a processor, but the view keeps the result slot. One process has one
+ session, so a controller that already runs headless must be stopped first.
  */
 final class HybridCameraView: HybridCameraViewSpec {
   let view: UIView = UIView()
@@ -20,7 +22,14 @@ final class HybridCameraView: HybridCameraViewSpec {
   private let frameOutput = CameraFrameOutput()
   private var configured = false
   private var started = false
-  private var camera: HybridVisionCamera?
+  // Defaults a view cannot expose as props; one `active` state manages both the
+  // session and the pipeline.
+  private let camera: HybridVisionCamera = {
+    let instance = HybridVisionCamera()
+    try? instance.configure(policy: .latest, maxFps: 30, maxInFlight: 2,
+                            deadlineFactor: 0, minDeadlineNs: 0, maxDeadlineNs: 0)
+    return instance
+  }()
   private var device: AVCaptureDevice?
   private var gesturesInstalled = false
   private let tapTarget = CameraTapTarget()
@@ -31,6 +40,7 @@ final class HybridCameraView: HybridCameraViewSpec {
   private var generation = 0
   private let resultLock = NSLock()
   private var pendingResultJson: String?
+  private var pendingPayloads: [PipelinePayload] = []
   private var resultDrainPending = false
 
   // Props
@@ -50,20 +60,12 @@ final class HybridCameraView: HybridCameraViewSpec {
     didSet { tapTarget.enabled = tapToFocus != false }
   }
   var onResult: ((_ resultJson: String) -> Void)?
-  var controller: any HybridVisionCameraSpec {
-    // A read before React set the prop is a bug, not a state to paper over.
-    get { controllerStorage ?? { fatalError("CameraView.controller read before it was set") }() }
-    set {
-      if let current = controllerStorage, current === newValue { return }
-      stopSession()
-      detachListener()
-      controllerStorage = newValue
-      camera = newValue as? HybridVisionCamera
-      if active { startSession() }
+  var onPayloads: ((_ resultJson: String, _ payloads: [PipelinePayload]) -> Void)?
+  var pipeline: [PipelineEntry]? {
+    didSet {
+      if started { applyPipeline() }
     }
   }
-
-  private var controllerStorage: (any HybridVisionCameraSpec)?
 
   override init() {
     view.backgroundColor = .black
@@ -104,8 +106,22 @@ final class HybridCameraView: HybridCameraViewSpec {
     device.unlockForConfiguration()
   }
 
-  func getMaxZoom() throws -> Double {
+  public func getMaxZoom() throws -> Double {
     Double(device?.maxAvailableVideoZoomFactor ?? 1)
+  }
+
+  public func getController() throws -> any HybridVisionCameraSpec {
+    camera
+  }
+
+  /** A failed install already surfaced at mount time; per-frame it would only
+   * repeat the same exception, and frames keep flowing without a pipeline. */
+  private func applyPipeline() {
+    do {
+      try camera.setPipeline(entries: pipeline ?? [])
+    } catch {
+      NSLog("[CameraView] setPipeline failed: \(error)")
+    }
   }
 
   /** Clamped to the lens's own range; the prop never dictates the bounds. */
@@ -137,14 +153,15 @@ final class HybridCameraView: HybridCameraViewSpec {
 
   private func attachListener(_ target: HybridVisionCamera) {
     // The view owns the controller's single result slot while mounted.
-    try? target.setResultListener { [weak self] json, _ in
-      self?.publishResult(json)
+    try? target.setResultListener { [weak self] json, payloads in
+      self?.publishResult(json, payloads)
     }
   }
 
-  private func publishResult(_ json: String) {
+  private func publishResult(_ json: String, _ payloads: [PipelinePayload]) {
     resultLock.lock()
     pendingResultJson = json
+    pendingPayloads = payloads
     if resultDrainPending {
       resultLock.unlock()
       return
@@ -161,25 +178,23 @@ final class HybridCameraView: HybridCameraViewSpec {
     resultLock.lock()
     resultDrainPending = false
     let json = pendingResultJson
+    let payloads = pendingPayloads
     pendingResultJson = nil
+    pendingPayloads = []
     resultLock.unlock()
 
     guard let json, scheduledGeneration == generation, active else { return }
     overlay.accept(json)
     onResult?(json)
+    onPayloads?(json, payloads)
   }
 
   private func detachListener() {
-    camera?.detachResultListener()
-    camera = nil
+    camera.detachResultListener()
   }
 
   private func startSession() {
-    guard let target = camera ?? (controllerStorage as? HybridVisionCamera) else {
-      NSLog("[CameraView] no VisionCamera controller; nothing to bind")
-      return
-    }
-    camera = target
+    let target = camera
     if target.running {
       NSLog("[CameraView] controller is running headless; stop() it before mounting")
       return
@@ -187,6 +202,8 @@ final class HybridCameraView: HybridCameraViewSpec {
 
     attachListener(target)
     if !target.running { try? target.start() }
+    // Installed before the first frame: the session may deliver as soon as it binds.
+    applyPipeline()
     sessionQueue.async { [weak self] in
       guard let self else { return }
       self.configureIfNeeded()
@@ -203,6 +220,7 @@ final class HybridCameraView: HybridCameraViewSpec {
     generation += 1
     resultLock.lock()
     pendingResultJson = nil
+    pendingPayloads = []
     resultLock.unlock()
     sessionQueue.async { [weak self] in
       guard let self else { return }
@@ -210,7 +228,7 @@ final class HybridCameraView: HybridCameraViewSpec {
       DispatchQueue.main.async { self.started = false }
     }
     // A frame already in flight settles; nothing new is accepted.
-    try? camera?.stop()
+    try? camera.stop()
   }
 
   private func rotate(_ connection: AVCaptureConnection, toUpright: Bool) {
@@ -228,7 +246,7 @@ final class HybridCameraView: HybridCameraViewSpec {
     DispatchQueue.main.async { [weak self] in
       self?.overlay.setFrameGeometry(width: width, height: height, rotationDegrees: 0, mirrored: false)
     }
-    _ = camera?.submitFrame(buffer, timestampNs: timestampNs)
+    _ = camera.submitFrame(buffer, timestampNs: timestampNs)
   }
 
   private func configureIfNeeded() {

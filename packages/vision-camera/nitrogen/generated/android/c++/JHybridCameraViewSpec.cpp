@@ -7,17 +7,35 @@
 
 #include "JHybridCameraViewSpec.hpp"
 
+// Forward declaration of `PipelineEntry` to properly resolve imports.
+namespace margelo::nitro::onnx::vision::camera { struct PipelineEntry; }
+// Forward declaration of `PipelinePayload` to properly resolve imports.
+namespace margelo::nitro::onnx::vision::camera { struct PipelinePayload; }
+// Forward declaration of `PipelinePayloadDtype` to properly resolve imports.
+namespace margelo::nitro::onnx::vision::camera { enum class PipelinePayloadDtype; }
 // Forward declaration of `HybridVisionCameraSpec` to properly resolve imports.
 namespace margelo::nitro::onnx::vision::camera { class HybridVisionCameraSpec; }
 
-#include <memory>
-#include "HybridVisionCameraSpec.hpp"
-#include "JHybridVisionCameraSpec.hpp"
+#include "PipelineEntry.hpp"
+#include <vector>
 #include <optional>
+#include "JPipelineEntry.hpp"
+#include <NitroModules/AnyMap.hpp>
+#include <NitroModules/JAnyMap.hpp>
 #include <string>
 #include <functional>
 #include "JFunc_void_std__string.hpp"
 #include <NitroModules/JNICallable.hpp>
+#include "PipelinePayload.hpp"
+#include "JFunc_void_std__string_std__vector_PipelinePayload_.hpp"
+#include "JPipelinePayload.hpp"
+#include "PipelinePayloadDtype.hpp"
+#include "JPipelinePayloadDtype.hpp"
+#include <NitroModules/ArrayBuffer.hpp>
+#include <NitroModules/JArrayBuffer.hpp>
+#include <memory>
+#include "HybridVisionCameraSpec.hpp"
+#include "JHybridVisionCameraSpec.hpp"
 
 namespace margelo::nitro::onnx::vision::camera {
 
@@ -58,14 +76,32 @@ namespace margelo::nitro::onnx::vision::camera {
     static const auto method = _javaPart->javaClassStatic()->getMethod<void(jboolean /* active */)>("setActive");
     method(_javaPart, active);
   }
-  std::shared_ptr<HybridVisionCameraSpec> JHybridCameraViewSpec::getController() {
-    static const auto method = _javaPart->javaClassStatic()->getMethod<jni::local_ref<JHybridVisionCameraSpec::JavaPart>()>("getController");
+  std::optional<std::vector<PipelineEntry>> JHybridCameraViewSpec::getPipeline() {
+    static const auto method = _javaPart->javaClassStatic()->getMethod<jni::local_ref<jni::JArrayClass<JPipelineEntry>>()>("getPipeline");
     auto __result = method(_javaPart);
-    return __result->getJHybridVisionCameraSpec();
+    return __result != nullptr ? std::make_optional([&](auto&& __input) {
+      size_t __size = __input->size();
+      std::vector<PipelineEntry> __vector;
+      __vector.reserve(__size);
+      for (size_t __i = 0; __i < __size; __i++) {
+        auto __element = __input->getElement(__i);
+        __vector.push_back(__element->toCpp());
+      }
+      return __vector;
+    }(__result)) : std::nullopt;
   }
-  void JHybridCameraViewSpec::setController(const std::shared_ptr<HybridVisionCameraSpec>& controller) {
-    static const auto method = _javaPart->javaClassStatic()->getMethod<void(jni::alias_ref<JHybridVisionCameraSpec::JavaPart> /* controller */)>("setController");
-    method(_javaPart, std::dynamic_pointer_cast<JHybridVisionCameraSpec>(controller)->getJavaPart());
+  void JHybridCameraViewSpec::setPipeline(const std::optional<std::vector<PipelineEntry>>& pipeline) {
+    static const auto method = _javaPart->javaClassStatic()->getMethod<void(jni::alias_ref<jni::JArrayClass<JPipelineEntry>> /* pipeline */)>("setPipeline");
+    method(_javaPart, pipeline.has_value() ? [&](auto&& __input) {
+      size_t __size = __input.size();
+      jni::local_ref<jni::JArrayClass<JPipelineEntry>> __array = jni::JArrayClass<JPipelineEntry>::newArray(__size);
+      for (size_t __i = 0; __i < __size; __i++) {
+        const auto& __element = __input[__i];
+        auto __elementJni = JPipelineEntry::fromCpp(__element);
+        __array->setElement(__i, *__elementJni);
+      }
+      return __array;
+    }(pipeline.value()) : nullptr);
   }
   std::optional<bool> JHybridCameraViewSpec::getShowOverlay() {
     static const auto method = _javaPart->javaClassStatic()->getMethod<jni::local_ref<jni::JBoolean>()>("getShowOverlay");
@@ -111,6 +147,23 @@ namespace margelo::nitro::onnx::vision::camera {
     static const auto method = _javaPart->javaClassStatic()->getMethod<void(jni::alias_ref<JFunc_void_std__string::javaobject> /* onResult */)>("setOnResult_cxx");
     method(_javaPart, onResult.has_value() ? JFunc_void_std__string_cxx::fromCpp(onResult.value()) : nullptr);
   }
+  std::optional<std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>> JHybridCameraViewSpec::getOnPayloads() {
+    static const auto method = _javaPart->javaClassStatic()->getMethod<jni::local_ref<JFunc_void_std__string_std__vector_PipelinePayload_::javaobject>()>("getOnPayloads_cxx");
+    auto __result = method(_javaPart);
+    return __result != nullptr ? std::make_optional([&]() -> std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)> {
+      if (__result->isInstanceOf(JFunc_void_std__string_std__vector_PipelinePayload__cxx::javaClassStatic())) [[likely]] {
+        auto downcast = jni::static_ref_cast<JFunc_void_std__string_std__vector_PipelinePayload__cxx::javaobject>(__result);
+        return downcast->cthis()->getFunction();
+      } else {
+        auto __resultRef = jni::make_global(__result);
+        return JNICallable<JFunc_void_std__string_std__vector_PipelinePayload_, void(std::string, std::vector<PipelinePayload>)>(std::move(__resultRef));
+      }
+    }()) : std::nullopt;
+  }
+  void JHybridCameraViewSpec::setOnPayloads(const std::optional<std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>>& onPayloads) {
+    static const auto method = _javaPart->javaClassStatic()->getMethod<void(jni::alias_ref<JFunc_void_std__string_std__vector_PipelinePayload_::javaobject> /* onPayloads */)>("setOnPayloads_cxx");
+    method(_javaPart, onPayloads.has_value() ? JFunc_void_std__string_std__vector_PipelinePayload__cxx::fromCpp(onPayloads.value()) : nullptr);
+  }
 
   // Methods
   void JHybridCameraViewSpec::focusAt(double x, double y) {
@@ -121,6 +174,11 @@ namespace margelo::nitro::onnx::vision::camera {
     static const auto method = _javaPart->javaClassStatic()->getMethod<double()>("getMaxZoom");
     auto __result = method(_javaPart);
     return __result;
+  }
+  std::shared_ptr<HybridVisionCameraSpec> JHybridCameraViewSpec::getController() {
+    static const auto method = _javaPart->javaClassStatic()->getMethod<jni::local_ref<JHybridVisionCameraSpec::JavaPart>()>("getController");
+    auto __result = method(_javaPart);
+    return __result->getJHybridVisionCameraSpec();
   }
 
 } // namespace margelo::nitro::onnx::vision::camera

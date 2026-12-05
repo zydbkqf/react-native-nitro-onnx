@@ -173,15 +173,15 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
   }
 
   /**
-   * AnyMap only holds JSON values, so the text form is exact. Null values are
-   * dropped: `JSONObject.put(key, null)` deletes the key, and a stage that finds
-   * no key behaves the same as one reading an explicit null.
+   * AnyMap only holds JSON values, so the text form is exact. An explicit null
+   * is encoded as `null` rather than dropped: `PipelineValue` allows it, and a
+   * stage may distinguish "absent" from "set to null".
    */
   private fun encodeContext(context: AnyMap): String {
     val map = context.toHashMap()
     val json = JSONObject()
     for ((key, value) in map) {
-      if (value != null) json.put(key, value)
+      json.put(key, value ?: JSONObject.NULL)
     }
     return json.toString()
   }

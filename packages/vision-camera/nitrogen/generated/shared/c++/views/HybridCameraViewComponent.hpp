@@ -17,11 +17,13 @@
 
 #include <string>
 
-#include <memory>
-#include "HybridVisionCameraSpec.hpp"
+#include "PipelineEntry.hpp"
+#include <vector>
 #include <optional>
 #include <string>
 #include <functional>
+#include "PipelinePayload.hpp"
+#include <memory>
 #include "HybridCameraViewSpec.hpp"
 
 namespace margelo::nitro::onnx::vision::camera::views {
@@ -45,32 +47,35 @@ namespace margelo::nitro::onnx::vision::camera::views {
 
   public:
     nitro::ReactProp<bool> active;
-    nitro::ReactProp<std::shared_ptr<HybridVisionCameraSpec>> controller;
+    nitro::ReactProp<std::optional<std::vector<PipelineEntry>>> pipeline;
     nitro::ReactProp<std::optional<bool>> showOverlay;
     nitro::ReactProp<std::optional<double>> zoom;
     nitro::ReactProp<std::optional<bool>> tapToFocus;
     nitro::ReactProp<std::optional<std::function<void(const std::string& /* resultJson */)>>> onResult;
+    nitro::ReactProp<std::optional<std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>>> onPayloads;
     nitro::ReactProp<std::optional<std::function<void(const std::shared_ptr<HybridCameraViewSpec>& /* ref */)>>> hybridRef;
 
     [[nodiscard]]
     bool hasSameProps(const HybridCameraViewProps& other) const noexcept {
       return active.hasSameValue(other.active) &&
-             controller.hasSameValue(other.controller) &&
+             pipeline.hasSameValue(other.pipeline) &&
              showOverlay.hasSameValue(other.showOverlay) &&
              zoom.hasSameValue(other.zoom) &&
              tapToFocus.hasSameValue(other.tapToFocus) &&
              onResult.hasSameValue(other.onResult) &&
+             onPayloads.hasSameValue(other.onPayloads) &&
              hybridRef.hasSameValue(other.hybridRef);
     }
 
     [[nodiscard]]
     bool hasAnyProvidedProps() const noexcept {
       return active.isProvided() ||
-             controller.isProvided() ||
+             pipeline.isProvided() ||
              showOverlay.isProvided() ||
              zoom.isProvided() ||
              tapToFocus.isProvided() ||
              onResult.isProvided() ||
+             onPayloads.isProvided() ||
              hybridRef.isProvided();
     }
 

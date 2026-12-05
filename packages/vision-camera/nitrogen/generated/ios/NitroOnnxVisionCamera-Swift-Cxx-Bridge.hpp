@@ -57,17 +57,31 @@ namespace NitroOnnxVisionCamera { class HybridVisionCameraSpec_cxx; }
  */
 namespace margelo::nitro::onnx::vision::camera::bridge::swift {
 
-  // pragma MARK: std::shared_ptr<HybridVisionCameraSpec>
+  // pragma MARK: std::vector<PipelineEntry>
   /**
-   * Specialized version of `std::shared_ptr<HybridVisionCameraSpec>`.
+   * Specialized version of `std::vector<PipelineEntry>`.
    */
-  using std__shared_ptr_HybridVisionCameraSpec_ = std::shared_ptr<HybridVisionCameraSpec>;
-  std::shared_ptr<HybridVisionCameraSpec> create_std__shared_ptr_HybridVisionCameraSpec_(void* NON_NULL swiftUnsafePointer) noexcept;
-  void* NON_NULL get_std__shared_ptr_HybridVisionCameraSpec_(std__shared_ptr_HybridVisionCameraSpec_ cppType);
+  using std__vector_PipelineEntry_ = std::vector<PipelineEntry>;
+  inline std::vector<PipelineEntry> create_std__vector_PipelineEntry_(size_t size) noexcept {
+    std::vector<PipelineEntry> vector;
+    vector.reserve(size);
+    return vector;
+  }
   
-  // pragma MARK: std::weak_ptr<HybridVisionCameraSpec>
-  using std__weak_ptr_HybridVisionCameraSpec_ = std::weak_ptr<HybridVisionCameraSpec>;
-  inline std__weak_ptr_HybridVisionCameraSpec_ weakify_std__shared_ptr_HybridVisionCameraSpec_(const std::shared_ptr<HybridVisionCameraSpec>& strong) noexcept { return strong; }
+  // pragma MARK: std::optional<std::vector<PipelineEntry>>
+  /**
+   * Specialized version of `std::optional<std::vector<PipelineEntry>>`.
+   */
+  using std__optional_std__vector_PipelineEntry__ = std::optional<std::vector<PipelineEntry>>;
+  inline std::optional<std::vector<PipelineEntry>> create_std__optional_std__vector_PipelineEntry__(const std::vector<PipelineEntry>& value) noexcept {
+    return std::optional<std::vector<PipelineEntry>>(value);
+  }
+  inline bool has_value_std__optional_std__vector_PipelineEntry__(const std::optional<std::vector<PipelineEntry>>& optional) noexcept {
+    return optional.has_value();
+  }
+  inline std::vector<PipelineEntry> get_std__optional_std__vector_PipelineEntry__(const std::optional<std::vector<PipelineEntry>>& optional) noexcept {
+    return optional.value();
+  }
   
   // pragma MARK: std::optional<bool>
   /**
@@ -136,6 +150,66 @@ namespace margelo::nitro::onnx::vision::camera::bridge::swift {
     return optional.value();
   }
   
+  // pragma MARK: std::vector<PipelinePayload>
+  /**
+   * Specialized version of `std::vector<PipelinePayload>`.
+   */
+  using std__vector_PipelinePayload_ = std::vector<PipelinePayload>;
+  inline std::vector<PipelinePayload> create_std__vector_PipelinePayload_(size_t size) noexcept {
+    std::vector<PipelinePayload> vector;
+    vector.reserve(size);
+    return vector;
+  }
+  
+  // pragma MARK: std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>
+  /**
+   * Specialized version of `std::function<void(const std::string&, const std::vector<PipelinePayload>&)>`.
+   */
+  using Func_void_std__string_std__vector_PipelinePayload_ = std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>;
+  /**
+   * Wrapper class for a `std::function<void(const std::string& / * resultJson * /, const std::vector<PipelinePayload>& / * payloads * /)>`, this can be used from Swift.
+   */
+  class Func_void_std__string_std__vector_PipelinePayload__Wrapper final {
+  public:
+    explicit Func_void_std__string_std__vector_PipelinePayload__Wrapper(std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>&& func): _function(std::make_unique<std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>>(std::move(func))) {}
+    inline void call(std::string resultJson, std::vector<PipelinePayload> payloads) const noexcept {
+      _function->operator()(resultJson, payloads);
+    }
+  private:
+    std::unique_ptr<std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>> _function;
+  } SWIFT_NONCOPYABLE;
+  Func_void_std__string_std__vector_PipelinePayload_ create_Func_void_std__string_std__vector_PipelinePayload_(void* NON_NULL swiftClosureWrapper) noexcept;
+  inline Func_void_std__string_std__vector_PipelinePayload__Wrapper wrap_Func_void_std__string_std__vector_PipelinePayload_(Func_void_std__string_std__vector_PipelinePayload_ value) noexcept {
+    return Func_void_std__string_std__vector_PipelinePayload__Wrapper(std::move(value));
+  }
+  
+  // pragma MARK: std::optional<std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>>
+  /**
+   * Specialized version of `std::optional<std::function<void(const std::string& / * resultJson * /, const std::vector<PipelinePayload>& / * payloads * /)>>`.
+   */
+  using std__optional_std__function_void_const_std__string_____resultJson_____const_std__vector_PipelinePayload______payloads______ = std::optional<std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>>;
+  inline std::optional<std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>> create_std__optional_std__function_void_const_std__string_____resultJson_____const_std__vector_PipelinePayload______payloads______(const std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>& value) noexcept {
+    return std::optional<std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>>(value);
+  }
+  inline bool has_value_std__optional_std__function_void_const_std__string_____resultJson_____const_std__vector_PipelinePayload______payloads______(const std::optional<std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>>& optional) noexcept {
+    return optional.has_value();
+  }
+  inline std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)> get_std__optional_std__function_void_const_std__string_____resultJson_____const_std__vector_PipelinePayload______payloads______(const std::optional<std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>>& optional) noexcept {
+    return optional.value();
+  }
+  
+  // pragma MARK: std::shared_ptr<HybridVisionCameraSpec>
+  /**
+   * Specialized version of `std::shared_ptr<HybridVisionCameraSpec>`.
+   */
+  using std__shared_ptr_HybridVisionCameraSpec_ = std::shared_ptr<HybridVisionCameraSpec>;
+  std::shared_ptr<HybridVisionCameraSpec> create_std__shared_ptr_HybridVisionCameraSpec_(void* NON_NULL swiftUnsafePointer) noexcept;
+  void* NON_NULL get_std__shared_ptr_HybridVisionCameraSpec_(std__shared_ptr_HybridVisionCameraSpec_ cppType);
+  
+  // pragma MARK: std::weak_ptr<HybridVisionCameraSpec>
+  using std__weak_ptr_HybridVisionCameraSpec_ = std::weak_ptr<HybridVisionCameraSpec>;
+  inline std__weak_ptr_HybridVisionCameraSpec_ weakify_std__shared_ptr_HybridVisionCameraSpec_(const std::shared_ptr<HybridVisionCameraSpec>& strong) noexcept { return strong; }
+  
   // pragma MARK: std::shared_ptr<HybridCameraViewSpec>
   /**
    * Specialized version of `std::shared_ptr<HybridCameraViewSpec>`.
@@ -164,6 +238,15 @@ namespace margelo::nitro::onnx::vision::camera::bridge::swift {
   }
   inline Result_double_ create_Result_double_(const std::exception_ptr& error) noexcept {
     return Result<double>::withError(error);
+  }
+  
+  // pragma MARK: Result<std::shared_ptr<HybridVisionCameraSpec>>
+  using Result_std__shared_ptr_HybridVisionCameraSpec__ = Result<std::shared_ptr<HybridVisionCameraSpec>>;
+  inline Result_std__shared_ptr_HybridVisionCameraSpec__ create_Result_std__shared_ptr_HybridVisionCameraSpec__(const std::shared_ptr<HybridVisionCameraSpec>& value) noexcept {
+    return Result<std::shared_ptr<HybridVisionCameraSpec>>::withValue(value);
+  }
+  inline Result_std__shared_ptr_HybridVisionCameraSpec__ create_Result_std__shared_ptr_HybridVisionCameraSpec__(const std::exception_ptr& error) noexcept {
+    return Result<std::shared_ptr<HybridVisionCameraSpec>>::withError(error);
   }
   
   // pragma MARK: std::shared_ptr<HybridCameraFrameSpec>
@@ -289,50 +372,6 @@ namespace margelo::nitro::onnx::vision::camera::bridge::swift {
   Func_void_std__shared_ptr_Promise_void__ create_Func_void_std__shared_ptr_Promise_void__(void* NON_NULL swiftClosureWrapper) noexcept;
   inline Func_void_std__shared_ptr_Promise_void___Wrapper wrap_Func_void_std__shared_ptr_Promise_void__(Func_void_std__shared_ptr_Promise_void__ value) noexcept {
     return Func_void_std__shared_ptr_Promise_void___Wrapper(std::move(value));
-  }
-  
-  // pragma MARK: std::vector<PipelineEntry>
-  /**
-   * Specialized version of `std::vector<PipelineEntry>`.
-   */
-  using std__vector_PipelineEntry_ = std::vector<PipelineEntry>;
-  inline std::vector<PipelineEntry> create_std__vector_PipelineEntry_(size_t size) noexcept {
-    std::vector<PipelineEntry> vector;
-    vector.reserve(size);
-    return vector;
-  }
-  
-  // pragma MARK: std::vector<PipelinePayload>
-  /**
-   * Specialized version of `std::vector<PipelinePayload>`.
-   */
-  using std__vector_PipelinePayload_ = std::vector<PipelinePayload>;
-  inline std::vector<PipelinePayload> create_std__vector_PipelinePayload_(size_t size) noexcept {
-    std::vector<PipelinePayload> vector;
-    vector.reserve(size);
-    return vector;
-  }
-  
-  // pragma MARK: std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>
-  /**
-   * Specialized version of `std::function<void(const std::string&, const std::vector<PipelinePayload>&)>`.
-   */
-  using Func_void_std__string_std__vector_PipelinePayload_ = std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>;
-  /**
-   * Wrapper class for a `std::function<void(const std::string& / * resultJson * /, const std::vector<PipelinePayload>& / * payloads * /)>`, this can be used from Swift.
-   */
-  class Func_void_std__string_std__vector_PipelinePayload__Wrapper final {
-  public:
-    explicit Func_void_std__string_std__vector_PipelinePayload__Wrapper(std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>&& func): _function(std::make_unique<std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>>(std::move(func))) {}
-    inline void call(std::string resultJson, std::vector<PipelinePayload> payloads) const noexcept {
-      _function->operator()(resultJson, payloads);
-    }
-  private:
-    std::unique_ptr<std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>> _function;
-  } SWIFT_NONCOPYABLE;
-  Func_void_std__string_std__vector_PipelinePayload_ create_Func_void_std__string_std__vector_PipelinePayload_(void* NON_NULL swiftClosureWrapper) noexcept;
-  inline Func_void_std__string_std__vector_PipelinePayload__Wrapper wrap_Func_void_std__string_std__vector_PipelinePayload_(Func_void_std__string_std__vector_PipelinePayload_ value) noexcept {
-    return Func_void_std__string_std__vector_PipelinePayload__Wrapper(std::move(value));
   }
 
 } // namespace margelo::nitro::onnx::vision::camera::bridge::swift

@@ -104,11 +104,11 @@ using namespace margelo::nitro::onnx::vision::camera::views;
           : !newViewProps.active.hasSameValue(oldViewProps->active)) {
       swiftPart.setActive(newViewProps.active.get());
     }
-    // controller: hybrid-object
+    // pipeline: optional
     if (oldViewProps == nullptr
-          ? newViewProps.controller.isProvided()
-          : !newViewProps.controller.hasSameValue(oldViewProps->controller)) {
-      swiftPart.setController(newViewProps.controller.get());
+          ? newViewProps.pipeline.isProvided()
+          : !newViewProps.pipeline.hasSameValue(oldViewProps->pipeline)) {
+      swiftPart.setPipeline(newViewProps.pipeline.get());
     }
     // showOverlay: optional
     if (oldViewProps == nullptr
@@ -133,6 +133,12 @@ using namespace margelo::nitro::onnx::vision::camera::views;
           ? newViewProps.onResult.isProvided()
           : !newViewProps.onResult.hasSameValue(oldViewProps->onResult)) {
       swiftPart.setOnResult(newViewProps.onResult.get());
+    }
+    // onPayloads: optional
+    if (oldViewProps == nullptr
+          ? newViewProps.onPayloads.isProvided()
+          : !newViewProps.onPayloads.hasSameValue(oldViewProps->onPayloads)) {
+      swiftPart.setOnPayloads(newViewProps.onPayloads.get());
     }
 
     // Update hybridRef if it changed

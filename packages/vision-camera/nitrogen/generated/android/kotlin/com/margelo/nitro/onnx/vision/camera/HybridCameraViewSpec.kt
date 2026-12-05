@@ -37,7 +37,7 @@ abstract class HybridCameraViewSpec: HybridView() {
   @get:Keep
   @set:DoNotStrip
   @set:Keep
-  abstract var controller: HybridVisionCameraSpec
+  abstract var pipeline: Array<PipelineEntry>?
   
   @get:DoNotStrip
   @get:Keep
@@ -70,6 +70,20 @@ abstract class HybridCameraViewSpec: HybridView() {
     set(value) {
       onResult = value?.let { it }
     }
+  
+  abstract var onPayloads: ((resultJson: String, payloads: Array<PipelinePayload>) -> Unit)?
+  
+  private var onPayloads_cxx: Func_void_std__string_std__vector_PipelinePayload_?
+    @Keep
+    @DoNotStrip
+    get() {
+      return onPayloads?.let { Func_void_std__string_std__vector_PipelinePayload__java(it) }
+    }
+    @Keep
+    @DoNotStrip
+    set(value) {
+      onPayloads = value?.let { it }
+    }
 
   // Methods
   @DoNotStrip
@@ -79,6 +93,10 @@ abstract class HybridCameraViewSpec: HybridView() {
   @DoNotStrip
   @Keep
   abstract fun getMaxZoom(): Double
+  
+  @DoNotStrip
+  @Keep
+  abstract fun getController(): HybridVisionCameraSpec
 
   // Default implementation of `HybridObject.toString()`
   override fun toString(): String {

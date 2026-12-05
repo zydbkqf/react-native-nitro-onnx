@@ -36,8 +36,13 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
   private val preview = PreviewView(reactContext)
   private val overlay = CameraOverlayView(reactContext)
 
-  private var controllerRef: HybridVisionCameraSpec? = null
-  private var camera: HybridVisionCamera? = null
+  // The view owns the controller: one `active` state manages the session and
+  // the pipeline, and `getController()` is only an escape hatch for callers that
+  // need `stats` or a processor. It is configured here with the defaults a view
+  // cannot expose as props.
+  private val camera = HybridVisionCamera().apply {
+    configure(FramePolicy.LATEST, 30.0, 2.0, 0.0, 0.0, 0.0)
+  }
   private var started = false
   private var provider: ProcessCameraProvider? = null
   // Only our own use cases are unbound: the provider is process-wide, and
@@ -55,6 +60,7 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
   // only ever needs the newest one.
   private val resultLock = Any()
   private var pendingResultJson: String? = null
+  private var pendingPayloads: Array<PipelinePayload> = emptyArray()
   private var resultDrainPending = false
 
   override val view: View get() = root
@@ -84,24 +90,21 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
       if (value) startSession() else stopSession()
     }
 
-  override var controller: HybridVisionCameraSpec
-    get() = controllerRef ?: throw IllegalStateException("CameraView has no controller yet")
-    set(value) {
-      if (controllerRef === value) return
-      if (started) stopSession()
-      detachListener()
-      controllerRef = value
-      camera = value as? HybridVisionCamera
-      if (active) startSession()
-    }
-
   override var showOverlay: Boolean? = true
     set(value) {
       field = value
       overlay.setOverlayVisible(value != false)
     }
 
+  override var pipeline: Array<PipelineEntry>? = null
+    set(value) {
+      field = value
+      if (started) applyPipeline()
+    }
+
   override var onResult: ((resultJson: String) -> Unit)? = null
+
+  override var onPayloads: ((resultJson: String, payloads: Array<PipelinePayload>) -> Unit)? = null
 
   override var zoom: Double? = null
     set(value) {
@@ -142,6 +145,18 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
 
   override fun getMaxZoom(): Double = (info?.zoomState?.value?.maxZoomRatio ?: 1f).toDouble()
 
+  override fun getController(): HybridVisionCameraSpec = camera
+
+  /** A failed install already surfaced at mount time; per-frame it would only
+   * repeat the same exception, and the frames keep flowing without a pipeline. */
+  private fun applyPipeline() {
+    try {
+      camera.setPipeline(pipeline ?: emptyArray())
+    } catch (error: Throwable) {
+      android.util.Log.e("CameraView", "setPipeline failed: ${error.message}")
+    }
+  }
+
   private val touchListener = View.OnTouchListener { _, event ->
     tapDetector?.onTouchEvent(event) == true
   }
@@ -152,13 +167,14 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
   private fun attachListener(target: HybridVisionCamera) {
     // The view takes the controller's single result slot while mounted: a second
     // listener would overwrite it, and drawing cannot depend on JS being awake.
-    target.setResultListener { resultJson, _ -> publishResult(resultJson) }
+    target.setResultListener { resultJson, payloads -> publishResult(resultJson, payloads) }
   }
 
-  private fun publishResult(json: String) {
+  private fun publishResult(json: String, payloads: Array<PipelinePayload>) {
     val scheduledGeneration: Int
     synchronized(resultLock) {
       pendingResultJson = json
+      pendingPayloads = payloads
       if (resultDrainPending) return
       resultDrainPending = true
       scheduledGeneration = generation
@@ -167,17 +183,21 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
   }
 
   private fun drainResult(scheduledGeneration: Int) {
-    val json = synchronized(resultLock) {
+    val (json, payloads) = synchronized(resultLock) {
       resultDrainPending = false
       val value = pendingResultJson
+      val bytes = pendingPayloads
       pendingResultJson = null
-      value
-    } ?: return
+      pendingPayloads = emptyArray()
+      value to bytes
+    }
+    if (json == null) return
     // A stop or unmount bumps generation: whatever was queued before it must not
     // reach JS or paint over a newer state.
     if (scheduledGeneration != generation || !active) return
     overlay.accept(json, null)
     onResult?.invoke(json)
+    onPayloads?.invoke(json, payloads)
   }
 
   private fun unbindOwnUseCases(instance: ProcessCameraProvider) {
@@ -191,16 +211,14 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
   }
 
   private fun detachListener() {
-    camera?.detachResultListener()
-    camera = null
+    camera.detachResultListener()
   }
 
   private fun lifecycleOwner(): LifecycleOwner? =
     reactContext.currentActivity as? LifecycleOwner
 
   private fun startSession() {
-    val target = camera ?: controllerRef?.let { it as? HybridVisionCamera }?.also { camera = it }
-      ?: throw IllegalStateException("CameraView needs a VisionCamera controller")
+    val target = camera
 
     // `running` means the headless path already started the session; a preview
     // would be the second binding, which CameraX refuses and the app cannot see.
@@ -213,6 +231,8 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
     attachListener(target)
     // The scheduler has to accept frames before CameraX can deliver any.
     if (!target.running) target.start()
+    // Installed before the first frame: the session may deliver as soon as it binds.
+    applyPipeline()
     val current = ++generation
     val future = ProcessCameraProvider.getInstance(reactContext)
     future.addListener({
@@ -244,7 +264,7 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
       if (bound == null) {
         unbindOwnUseCases(instance)
         analysisUseCase = null
-        camera?.stop()
+        camera.stop()
         started = false
         return@addListener
       }
@@ -259,12 +279,13 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
     generation++
     synchronized(resultLock) {
       pendingResultJson = null
+      pendingPayloads = emptyArray()
     }
     analyzerExecutor?.shutdown()
     analyzerExecutor = null
     provider?.let { unbindOwnUseCases(it) }
     // A frame already in flight settles; nothing new is accepted.
-    camera?.stop()
+    camera.stop()
     started = false
   }
 

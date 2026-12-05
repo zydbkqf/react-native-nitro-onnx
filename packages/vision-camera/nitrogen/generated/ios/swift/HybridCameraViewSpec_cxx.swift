@@ -132,20 +132,32 @@ open class HybridCameraViewSpec_cxx {
     }
   }
   
-  public final var controller: bridge.std__shared_ptr_HybridVisionCameraSpec_ {
+  public final var pipeline: bridge.std__optional_std__vector_PipelineEntry__ {
     @inline(__always)
     get {
-      return { () -> bridge.std__shared_ptr_HybridVisionCameraSpec_ in
-        let __cxxWrapped = self.__implementation.controller.getCxxWrapper()
-        return __cxxWrapped.getCxxPart()
+      return { () -> bridge.std__optional_std__vector_PipelineEntry__ in
+        if let __unwrappedValue = self.__implementation.pipeline {
+          return bridge.create_std__optional_std__vector_PipelineEntry__({ () -> bridge.std__vector_PipelineEntry_ in
+            var __vector = bridge.create_std__vector_PipelineEntry_(__unwrappedValue.count)
+            for __item in __unwrappedValue {
+              __vector.push_back(__item)
+            }
+            return __vector
+          }())
+        } else {
+          return .init()
+        }
       }()
     }
     @inline(__always)
     set {
-      self.__implementation.controller = { () -> any HybridVisionCameraSpec in
-        let __unsafePointer = bridge.get_std__shared_ptr_HybridVisionCameraSpec_(newValue)
-        let __instance = HybridVisionCameraSpec_cxx.fromUnsafe(__unsafePointer)
-        return __instance.getHybridVisionCameraSpec()
+      self.__implementation.pipeline = { () -> [PipelineEntry]? in
+        if bridge.has_value_std__optional_std__vector_PipelineEntry__(newValue) {
+          let __unwrapped = bridge.get_std__optional_std__vector_PipelineEntry__(newValue)
+          return __unwrapped.map({ __item in __item })
+        } else {
+          return nil
+        }
       }()
     }
   }
@@ -253,6 +265,44 @@ open class HybridCameraViewSpec_cxx {
       }()
     }
   }
+  
+  public final var onPayloads: bridge.std__optional_std__function_void_const_std__string_____resultJson_____const_std__vector_PipelinePayload______payloads______ {
+    @inline(__always)
+    get {
+      return { () -> bridge.std__optional_std__function_void_const_std__string_____resultJson_____const_std__vector_PipelinePayload______payloads______ in
+        if let __unwrappedValue = self.__implementation.onPayloads {
+          return bridge.create_std__optional_std__function_void_const_std__string_____resultJson_____const_std__vector_PipelinePayload______payloads______({ () -> bridge.Func_void_std__string_std__vector_PipelinePayload_ in
+            let __closureWrapper = Func_void_std__string_std__vector_PipelinePayload_(__unwrappedValue)
+            return bridge.create_Func_void_std__string_std__vector_PipelinePayload_(__closureWrapper.toUnsafe())
+          }())
+        } else {
+          return .init()
+        }
+      }()
+    }
+    @inline(__always)
+    set {
+      self.__implementation.onPayloads = { () -> ((_ resultJson: String, _ payloads: [PipelinePayload]) -> Void)? in
+        if bridge.has_value_std__optional_std__function_void_const_std__string_____resultJson_____const_std__vector_PipelinePayload______payloads______(newValue) {
+          let __unwrapped = bridge.get_std__optional_std__function_void_const_std__string_____resultJson_____const_std__vector_PipelinePayload______payloads______(newValue)
+          return { () -> (String, [PipelinePayload]) -> Void in
+            let __wrappedFunction = bridge.wrap_Func_void_std__string_std__vector_PipelinePayload_(__unwrapped)
+            return { (__resultJson: String, __payloads: [PipelinePayload]) -> Void in
+              __wrappedFunction.call(std.string(__resultJson), { () -> bridge.std__vector_PipelinePayload_ in
+                var __vector = bridge.create_std__vector_PipelinePayload_(__payloads.count)
+                for __item in __payloads {
+                  __vector.push_back(__item)
+                }
+                return __vector
+              }())
+            }
+          }()
+        } else {
+          return nil
+        }
+      }()
+    }
+  }
 
   // Methods
   @inline(__always)
@@ -275,6 +325,21 @@ open class HybridCameraViewSpec_cxx {
     } catch (let __error) {
       let __exceptionPtr = __error.toCpp()
       return bridge.create_Result_double_(__exceptionPtr)
+    }
+  }
+  
+  @inline(__always)
+  public final func getController() -> bridge.Result_std__shared_ptr_HybridVisionCameraSpec__ {
+    do {
+      let __result = try self.__implementation.getController()
+      let __resultCpp = { () -> bridge.std__shared_ptr_HybridVisionCameraSpec_ in
+        let __cxxWrapped = __result.getCxxWrapper()
+        return __cxxWrapped.getCxxPart()
+      }()
+      return bridge.create_Result_std__shared_ptr_HybridVisionCameraSpec__(__resultCpp)
+    } catch (let __error) {
+      let __exceptionPtr = __error.toCpp()
+      return bridge.create_Result_std__shared_ptr_HybridVisionCameraSpec__(__exceptionPtr)
     }
   }
   

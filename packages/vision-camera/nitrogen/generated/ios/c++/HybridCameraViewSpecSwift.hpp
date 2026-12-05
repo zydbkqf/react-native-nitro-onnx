@@ -12,14 +12,29 @@
 // Forward declaration of `HybridCameraViewSpec_cxx` to properly resolve imports.
 namespace NitroOnnxVisionCamera { class HybridCameraViewSpec_cxx; }
 
+// Forward declaration of `PipelineEntry` to properly resolve imports.
+namespace margelo::nitro::onnx::vision::camera { struct PipelineEntry; }
+// Forward declaration of `PipelinePayload` to properly resolve imports.
+namespace margelo::nitro::onnx::vision::camera { struct PipelinePayload; }
+// Forward declaration of `PipelinePayloadDtype` to properly resolve imports.
+namespace margelo::nitro::onnx::vision::camera { enum class PipelinePayloadDtype; }
+// Forward declaration of `ArrayBufferHolder` to properly resolve imports.
+namespace NitroModules { class ArrayBufferHolder; }
 // Forward declaration of `HybridVisionCameraSpec` to properly resolve imports.
 namespace margelo::nitro::onnx::vision::camera { class HybridVisionCameraSpec; }
 
-#include <memory>
-#include "HybridVisionCameraSpec.hpp"
+#include "PipelineEntry.hpp"
+#include <vector>
 #include <optional>
+#include <NitroModules/AnyMap.hpp>
 #include <string>
 #include <functional>
+#include "PipelinePayload.hpp"
+#include "PipelinePayloadDtype.hpp"
+#include <NitroModules/ArrayBuffer.hpp>
+#include <NitroModules/ArrayBufferHolder.hpp>
+#include <memory>
+#include "HybridVisionCameraSpec.hpp"
 
 #include "NitroOnnxVisionCamera-Swift-Cxx-Umbrella.hpp"
 
@@ -73,12 +88,12 @@ namespace margelo::nitro::onnx::vision::camera {
     inline void setActive(bool active) noexcept override {
       _swiftPart.setActive(std::forward<decltype(active)>(active));
     }
-    inline std::shared_ptr<HybridVisionCameraSpec> getController() noexcept override {
-      auto __result = _swiftPart.getController();
+    inline std::optional<std::vector<PipelineEntry>> getPipeline() noexcept override {
+      auto __result = _swiftPart.getPipeline();
       return __result;
     }
-    inline void setController(const std::shared_ptr<HybridVisionCameraSpec>& controller) noexcept override {
-      _swiftPart.setController(controller);
+    inline void setPipeline(const std::optional<std::vector<PipelineEntry>>& pipeline) noexcept override {
+      _swiftPart.setPipeline(pipeline);
     }
     inline std::optional<bool> getShowOverlay() noexcept override {
       auto __result = _swiftPart.getShowOverlay();
@@ -108,6 +123,13 @@ namespace margelo::nitro::onnx::vision::camera {
     inline void setOnResult(const std::optional<std::function<void(const std::string& /* resultJson */)>>& onResult) noexcept override {
       _swiftPart.setOnResult(onResult);
     }
+    inline std::optional<std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>> getOnPayloads() noexcept override {
+      auto __result = _swiftPart.getOnPayloads();
+      return __result;
+    }
+    inline void setOnPayloads(const std::optional<std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>>& onPayloads) noexcept override {
+      _swiftPart.setOnPayloads(onPayloads);
+    }
 
   public:
     // Methods
@@ -119,6 +141,14 @@ namespace margelo::nitro::onnx::vision::camera {
     }
     inline double getMaxZoom() override {
       auto __result = _swiftPart.getMaxZoom();
+      if (__result.hasError()) [[unlikely]] {
+        std::rethrow_exception(__result.error());
+      }
+      auto __value = std::move(__result.value());
+      return __value;
+    }
+    inline std::shared_ptr<HybridVisionCameraSpec> getController() override {
+      auto __result = _swiftPart.getController();
       if (__result.hasError()) [[unlikely]] {
         std::rethrow_exception(__result.error());
       }

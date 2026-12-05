@@ -59,9 +59,9 @@ void JHybridCameraViewStateUpdater::updateViewProps(jni::alias_ref<jni::JClass> 
     hybridView->setActive(newProps->active.get());
   }
   if (oldProps == nullptr
-        ? newProps->controller.isProvided()
-        : !newProps->controller.hasSameValue(oldProps->controller)) {
-    hybridView->setController(newProps->controller.get());
+        ? newProps->pipeline.isProvided()
+        : !newProps->pipeline.hasSameValue(oldProps->pipeline)) {
+    hybridView->setPipeline(newProps->pipeline.get());
   }
   if (oldProps == nullptr
         ? newProps->showOverlay.isProvided()
@@ -82,6 +82,11 @@ void JHybridCameraViewStateUpdater::updateViewProps(jni::alias_ref<jni::JClass> 
         ? newProps->onResult.isProvided()
         : !newProps->onResult.hasSameValue(oldProps->onResult)) {
     hybridView->setOnResult(newProps->onResult.get());
+  }
+  if (oldProps == nullptr
+        ? newProps->onPayloads.isProvided()
+        : !newProps->onPayloads.hasSameValue(oldProps->onPayloads)) {
+    hybridView->setOnPayloads(newProps->onPayloads.get());
   }
 
   // Update hybridRef if it changed

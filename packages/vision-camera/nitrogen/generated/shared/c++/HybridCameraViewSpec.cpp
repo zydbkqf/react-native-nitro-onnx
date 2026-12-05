@@ -16,8 +16,8 @@ namespace margelo::nitro::onnx::vision::camera {
     registerHybrids(this, [](Prototype& prototype) {
       prototype.registerHybridGetter("active", &HybridCameraViewSpec::getActive);
       prototype.registerHybridSetter("active", &HybridCameraViewSpec::setActive);
-      prototype.registerHybridGetter("controller", &HybridCameraViewSpec::getController);
-      prototype.registerHybridSetter("controller", &HybridCameraViewSpec::setController);
+      prototype.registerHybridGetter("pipeline", &HybridCameraViewSpec::getPipeline);
+      prototype.registerHybridSetter("pipeline", &HybridCameraViewSpec::setPipeline);
       prototype.registerHybridGetter("showOverlay", &HybridCameraViewSpec::getShowOverlay);
       prototype.registerHybridSetter("showOverlay", &HybridCameraViewSpec::setShowOverlay);
       prototype.registerHybridGetter("zoom", &HybridCameraViewSpec::getZoom);
@@ -26,8 +26,11 @@ namespace margelo::nitro::onnx::vision::camera {
       prototype.registerHybridSetter("tapToFocus", &HybridCameraViewSpec::setTapToFocus);
       prototype.registerHybridGetter("onResult", &HybridCameraViewSpec::getOnResult);
       prototype.registerHybridSetter("onResult", &HybridCameraViewSpec::setOnResult);
+      prototype.registerHybridGetter("onPayloads", &HybridCameraViewSpec::getOnPayloads);
+      prototype.registerHybridSetter("onPayloads", &HybridCameraViewSpec::setOnPayloads);
       prototype.registerHybridMethod("focusAt", &HybridCameraViewSpec::focusAt);
       prototype.registerHybridMethod("getMaxZoom", &HybridCameraViewSpec::getMaxZoom);
+      prototype.registerHybridMethod("getController", &HybridCameraViewSpec::getController);
     });
   }
 

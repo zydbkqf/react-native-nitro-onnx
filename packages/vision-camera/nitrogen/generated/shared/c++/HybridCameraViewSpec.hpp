@@ -13,14 +13,21 @@
 #error NitroModules cannot be found! Are you sure you installed NitroModules properly?
 #endif
 
+// Forward declaration of `PipelineEntry` to properly resolve imports.
+namespace margelo::nitro::onnx::vision::camera { struct PipelineEntry; }
+// Forward declaration of `PipelinePayload` to properly resolve imports.
+namespace margelo::nitro::onnx::vision::camera { struct PipelinePayload; }
 // Forward declaration of `HybridVisionCameraSpec` to properly resolve imports.
 namespace margelo::nitro::onnx::vision::camera { class HybridVisionCameraSpec; }
 
-#include <memory>
-#include "HybridVisionCameraSpec.hpp"
+#include "PipelineEntry.hpp"
+#include <vector>
 #include <optional>
 #include <string>
 #include <functional>
+#include "PipelinePayload.hpp"
+#include <memory>
+#include "HybridVisionCameraSpec.hpp"
 
 namespace margelo::nitro::onnx::vision::camera {
 
@@ -51,8 +58,8 @@ namespace margelo::nitro::onnx::vision::camera {
       // Properties
       virtual bool getActive() = 0;
       virtual void setActive(bool active) = 0;
-      virtual std::shared_ptr<HybridVisionCameraSpec> getController() = 0;
-      virtual void setController(const std::shared_ptr<HybridVisionCameraSpec>& controller) = 0;
+      virtual std::optional<std::vector<PipelineEntry>> getPipeline() = 0;
+      virtual void setPipeline(const std::optional<std::vector<PipelineEntry>>& pipeline) = 0;
       virtual std::optional<bool> getShowOverlay() = 0;
       virtual void setShowOverlay(std::optional<bool> showOverlay) = 0;
       virtual std::optional<double> getZoom() = 0;
@@ -61,11 +68,14 @@ namespace margelo::nitro::onnx::vision::camera {
       virtual void setTapToFocus(std::optional<bool> tapToFocus) = 0;
       virtual std::optional<std::function<void(const std::string& /* resultJson */)>> getOnResult() = 0;
       virtual void setOnResult(const std::optional<std::function<void(const std::string& /* resultJson */)>>& onResult) = 0;
+      virtual std::optional<std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>> getOnPayloads() = 0;
+      virtual void setOnPayloads(const std::optional<std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>>& onPayloads) = 0;
 
     public:
       // Methods
       virtual void focusAt(double x, double y) = 0;
       virtual double getMaxZoom() = 0;
+      virtual std::shared_ptr<HybridVisionCameraSpec> getController() = 0;
 
     protected:
       // Hybrid Setup

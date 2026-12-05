@@ -176,13 +176,16 @@ public class HybridVisionCamera: HybridVisionCameraSpec {
   }
 
   /**
-   * AnyMap only holds JSON values, so the text form is exact. Null values are
-   * dropped: a missing key and an explicit null read the same way from a stage.
+   * AnyMap only holds JSON values, so the text form is exact. `getAny` returns
+   * nil for an explicit null, which is why `isNull` is asked first: null is a
+   * value, not a missing key.
    */
   private static func encodeContext(_ context: AnyMap) throws -> String {
     var dictionary: [String: Any] = [:]
     for key in context.getAllKeys() {
-      if let value = context.getAny(key: key) {
+      if context.isNull(key: key) {
+        dictionary[key] = NSNull()
+      } else if let value = context.getAny(key: key) {
         dictionary[key] = value
       }
     }

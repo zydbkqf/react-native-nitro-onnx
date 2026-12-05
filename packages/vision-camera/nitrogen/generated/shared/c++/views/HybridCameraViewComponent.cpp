@@ -22,11 +22,12 @@ namespace margelo::nitro::onnx::vision::camera::views {
                                                const react::RawProps& rawProps):
     react::ViewProps(context, sourceProps, rawProps, filterObjectKeys),
     active(nitro::ReactProp<bool>::fromRawValue("CameraView", "active", rawProps, sourceProps.active)),
-    controller(nitro::ReactProp<std::shared_ptr<HybridVisionCameraSpec>>::fromRawValue("CameraView", "controller", rawProps, sourceProps.controller)),
+    pipeline(nitro::ReactProp<std::optional<std::vector<PipelineEntry>>>::fromRawValue("CameraView", "pipeline", rawProps, sourceProps.pipeline)),
     showOverlay(nitro::ReactProp<std::optional<bool>>::fromRawValue("CameraView", "showOverlay", rawProps, sourceProps.showOverlay)),
     zoom(nitro::ReactProp<std::optional<double>>::fromRawValue("CameraView", "zoom", rawProps, sourceProps.zoom)),
     tapToFocus(nitro::ReactProp<std::optional<bool>>::fromRawValue("CameraView", "tapToFocus", rawProps, sourceProps.tapToFocus)),
     onResult(nitro::ReactProp<std::optional<std::function<void(const std::string& /* resultJson */)>>>::fromRawValue("CameraView", "onResult", rawProps, sourceProps.onResult)),
+    onPayloads(nitro::ReactProp<std::optional<std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>>>::fromRawValue("CameraView", "onPayloads", rawProps, sourceProps.onPayloads)),
     hybridRef(nitro::ReactProp<std::optional<std::function<void(const std::shared_ptr<HybridCameraViewSpec>& /* ref */)>>>::fromRawValue("CameraView", "hybridRef", rawProps, sourceProps.hybridRef)) {
 #ifdef ANDROID
     nitro::RawPropsCompat::initializeDynamicProps(*this, sourceProps, rawProps, filterObjectKeys);
@@ -36,11 +37,12 @@ namespace margelo::nitro::onnx::vision::camera::views {
   bool HybridCameraViewProps::filterObjectKeys(const std::string& propName) {
     switch (hashString(propName)) {
       case hashString("active"): return true;
-      case hashString("controller"): return true;
+      case hashString("pipeline"): return true;
       case hashString("showOverlay"): return true;
       case hashString("zoom"): return true;
       case hashString("tapToFocus"): return true;
       case hashString("onResult"): return true;
+      case hashString("onPayloads"): return true;
       case hashString("hybridRef"): return true;
       default: return false;
     }

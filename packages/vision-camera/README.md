@@ -61,7 +61,10 @@ runs the chain or is refused, never both.
 
 - **`context`** — static parameters for that stage. Merged into a fresh map per
   frame, values copied, so a stage that appends to an array gets this frame's
-  array and the assembled seed stays untouched.
+  array and the assembled seed stays untouched. The map is shared, so a later
+  stage overwrites an earlier key; namespace stage config (`detector.threshold`,
+  `ocr.threshold`) instead of relying on merge order. `null` is a value, not a
+  missing key: it survives the jump to native.
 - **`outputs: string[]`** — which result keys travel back to the listener. Declared
   once, stripped from the seed before any stage sees the map. Keys not listed do
   not leave native.
@@ -169,26 +172,34 @@ and a stage that needs a key nobody wrote fails that frame instead of guessing.
 
 ## The CameraView component
 
-`CameraView` is a Nitro HybridView: it opens the capture session, hands every
-frame to the controller you give it and draws the overlay that came back with the
-last result. Nothing per-frame crosses JavaScript.
+`CameraView` is a Nitro HybridView: it owns the controller, opens the capture
+session, feeds every frame through `pipeline` and draws the overlay that came back
+with the last result. Nothing per-frame crosses JavaScript.
 
 ```tsx
-const camera = vision.createCamera();          // same controller as headless use
 <CameraView
   active={running}
-  controller={camera}
+  pipeline={[
+    { stageHandle: detector.stageHandle, context: { outputs: ["detections"] } },
+  ]}
   showOverlay
   onResult={(json) => console.log(parsePipelineResult(json).status)}
+  onPayloads={(json, payloads) => console.log(payloads.map((p) => p.key))}
   style={{ flex: 1 }}
 />
 ```
 
 - `active` is the only switch; mounting does not start the camera by itself.
+- `pipeline` is replaced as a whole; the controller underneath runs with the
+  defaults (`latest`, 30 fps, 2 in flight) and is configured once on mount.
 - `showOverlay` defaults to `true`. Turning it off keeps the frames flowing.
-- `onResult` carries the same JSON as `setResultListener`, without tensors. The
-  view owns the controller's single result slot while mounted, so use
-  `getController().setResultListener` for tensors and don't use both at once.
+- `onResult` carries the same JSON as `setResultListener`, without tensors.
+- `onPayloads` carries the bytes that belong to that JSON: `embedding`, masks.
+  It receives the same JSON string as `onResult` for the same frame, so a
+  listener that only wants tensors ignores the first argument.
+- The result slot belongs to the view while it is mounted. `getController()` is
+  the escape hatch for `stats` or a processor; `setResultListener` on it would
+  fight the view, so it is deliberately not the recommended path.
 - The overlay is derived natively from the result context (`overlay::describe`);
   the JSON gains an `overlay: [{kind, points, text?, score, classId, rotation?}]`
   array whose points are **source pixels**. The view maps them with the preview's

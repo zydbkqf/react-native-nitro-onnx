@@ -16,6 +16,22 @@
 
 namespace margelo::nitro::onnx::vision::camera::bridge::swift {
 
+  // pragma MARK: std::function<void(const std::string& /* resultJson */)>
+  Func_void_std__string create_Func_void_std__string(void* NON_NULL swiftClosureWrapper) noexcept {
+    auto swiftClosure = NitroOnnxVisionCamera::Func_void_std__string::fromUnsafe(swiftClosureWrapper);
+    return [swiftClosure = std::move(swiftClosure)](const std::string& resultJson) mutable -> void {
+      swiftClosure.call(resultJson);
+    };
+  }
+  
+  // pragma MARK: std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>
+  Func_void_std__string_std__vector_PipelinePayload_ create_Func_void_std__string_std__vector_PipelinePayload_(void* NON_NULL swiftClosureWrapper) noexcept {
+    auto swiftClosure = NitroOnnxVisionCamera::Func_void_std__string_std__vector_PipelinePayload_::fromUnsafe(swiftClosureWrapper);
+    return [swiftClosure = std::move(swiftClosure)](const std::string& resultJson, const std::vector<PipelinePayload>& payloads) mutable -> void {
+      swiftClosure.call(resultJson, payloads);
+    };
+  }
+  
   // pragma MARK: std::shared_ptr<HybridVisionCameraSpec>
   std::shared_ptr<HybridVisionCameraSpec> create_std__shared_ptr_HybridVisionCameraSpec_(void* NON_NULL swiftUnsafePointer) noexcept {
     NitroOnnxVisionCamera::HybridVisionCameraSpec_cxx swiftPart = NitroOnnxVisionCamera::HybridVisionCameraSpec_cxx::fromUnsafe(swiftUnsafePointer);
@@ -30,14 +46,6 @@ namespace margelo::nitro::onnx::vision::camera::bridge::swift {
     #endif
     NitroOnnxVisionCamera::HybridVisionCameraSpec_cxx& swiftPart = swiftWrapper->getSwiftPart();
     return swiftPart.toUnsafe();
-  }
-  
-  // pragma MARK: std::function<void(const std::string& /* resultJson */)>
-  Func_void_std__string create_Func_void_std__string(void* NON_NULL swiftClosureWrapper) noexcept {
-    auto swiftClosure = NitroOnnxVisionCamera::Func_void_std__string::fromUnsafe(swiftClosureWrapper);
-    return [swiftClosure = std::move(swiftClosure)](const std::string& resultJson) mutable -> void {
-      swiftClosure.call(resultJson);
-    };
   }
   
   // pragma MARK: std::shared_ptr<HybridCameraViewSpec>
@@ -102,14 +110,6 @@ namespace margelo::nitro::onnx::vision::camera::bridge::swift {
     auto swiftClosure = NitroOnnxVisionCamera::Func_void_std__shared_ptr_Promise_void__::fromUnsafe(swiftClosureWrapper);
     return [swiftClosure = std::move(swiftClosure)](const std::shared_ptr<Promise<void>>& result) mutable -> void {
       swiftClosure.call(result);
-    };
-  }
-  
-  // pragma MARK: std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>
-  Func_void_std__string_std__vector_PipelinePayload_ create_Func_void_std__string_std__vector_PipelinePayload_(void* NON_NULL swiftClosureWrapper) noexcept {
-    auto swiftClosure = NitroOnnxVisionCamera::Func_void_std__string_std__vector_PipelinePayload_::fromUnsafe(swiftClosureWrapper);
-    return [swiftClosure = std::move(swiftClosure)](const std::string& resultJson, const std::vector<PipelinePayload>& payloads) mutable -> void {
-      swiftClosure.call(resultJson, payloads);
     };
   }
 

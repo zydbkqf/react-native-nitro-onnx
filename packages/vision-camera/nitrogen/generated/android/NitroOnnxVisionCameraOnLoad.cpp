@@ -17,11 +17,11 @@
 
 #include "JHybridCameraViewSpec.hpp"
 #include "JFunc_void_std__string.hpp"
+#include "JFunc_void_std__string_std__vector_PipelinePayload_.hpp"
 #include "views/JHybridCameraViewStateUpdater.hpp"
 #include "JHybridCameraFrameSpec.hpp"
 #include "JHybridVisionCameraSpec.hpp"
 #include "JFunc_std__shared_ptr_Promise_std__shared_ptr_Promise_void_____std__shared_ptr_HybridCameraFrameSpec_.hpp"
-#include "JFunc_void_std__string_std__vector_PipelinePayload_.hpp"
 #include <NitroModules/DefaultConstructableObject.hpp>
 
 namespace margelo::nitro::onnx::vision::camera {
@@ -64,11 +64,11 @@ void registerAllNatives() {
   // Register native JNI methods
   margelo::nitro::onnx::vision::camera::JHybridCameraViewSpec::CxxPart::registerNatives();
   margelo::nitro::onnx::vision::camera::JFunc_void_std__string_cxx::registerNatives();
+  margelo::nitro::onnx::vision::camera::JFunc_void_std__string_std__vector_PipelinePayload__cxx::registerNatives();
   margelo::nitro::onnx::vision::camera::views::JHybridCameraViewStateUpdater::registerNatives();
   margelo::nitro::onnx::vision::camera::JHybridCameraFrameSpec::CxxPart::registerNatives();
   margelo::nitro::onnx::vision::camera::JHybridVisionCameraSpec::CxxPart::registerNatives();
   margelo::nitro::onnx::vision::camera::JFunc_std__shared_ptr_Promise_std__shared_ptr_Promise_void_____std__shared_ptr_HybridCameraFrameSpec__cxx::registerNatives();
-  margelo::nitro::onnx::vision::camera::JFunc_void_std__string_std__vector_PipelinePayload__cxx::registerNatives();
 
   // Register Nitro Hybrid Objects
   HybridObjectRegistry::registerHybridObjectConstructor(

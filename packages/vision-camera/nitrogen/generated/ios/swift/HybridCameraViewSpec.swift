@@ -11,15 +11,17 @@ import NitroModules
 public protocol HybridCameraViewSpec_protocol: HybridObject, HybridView {
   // Properties
   var active: Bool { get set }
-  var controller: (any HybridVisionCameraSpec) { get set }
+  var pipeline: [PipelineEntry]? { get set }
   var showOverlay: Bool? { get set }
   var zoom: Double? { get set }
   var tapToFocus: Bool? { get set }
   var onResult: ((_ resultJson: String) -> Void)? { get set }
+  var onPayloads: ((_ resultJson: String, _ payloads: [PipelinePayload]) -> Void)? { get set }
 
   // Methods
   func focusAt(x: Double, y: Double) throws -> Void
   func getMaxZoom() throws -> Double
+  func getController() throws -> (any HybridVisionCameraSpec)
 }
 
 public extension HybridCameraViewSpec_protocol {

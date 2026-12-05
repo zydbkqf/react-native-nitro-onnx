@@ -52,8 +52,8 @@ namespace margelo::nitro::onnx::vision::camera {
     // Properties
     bool getActive() override;
     void setActive(bool active) override;
-    std::shared_ptr<HybridVisionCameraSpec> getController() override;
-    void setController(const std::shared_ptr<HybridVisionCameraSpec>& controller) override;
+    std::optional<std::vector<PipelineEntry>> getPipeline() override;
+    void setPipeline(const std::optional<std::vector<PipelineEntry>>& pipeline) override;
     std::optional<bool> getShowOverlay() override;
     void setShowOverlay(std::optional<bool> showOverlay) override;
     std::optional<double> getZoom() override;
@@ -62,11 +62,14 @@ namespace margelo::nitro::onnx::vision::camera {
     void setTapToFocus(std::optional<bool> tapToFocus) override;
     std::optional<std::function<void(const std::string& /* resultJson */)>> getOnResult() override;
     void setOnResult(const std::optional<std::function<void(const std::string& /* resultJson */)>>& onResult) override;
+    std::optional<std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>> getOnPayloads() override;
+    void setOnPayloads(const std::optional<std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>>& onPayloads) override;
 
   public:
     // Methods
     void focusAt(double x, double y) override;
     double getMaxZoom() override;
+    std::shared_ptr<HybridVisionCameraSpec> getController() override;
 
   private:
     jni::global_ref<JHybridCameraViewSpec::JavaPart> _javaPart;
