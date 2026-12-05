@@ -1,0 +1,15 @@
+{
+  "uiViewClassName": "CameraView",
+  "supportsRawText": false,
+  "bubblingEventTypes": {},
+  "directEventTypes": {},
+  "validAttributes": {
+    "active": true,
+    "controller": true,
+    "showOverlay": true,
+    "zoom": true,
+    "tapToFocus": true,
+    "onResult": true,
+    "hybridRef": true
+  }
+}

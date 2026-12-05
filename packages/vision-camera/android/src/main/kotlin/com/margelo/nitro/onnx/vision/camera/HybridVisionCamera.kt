@@ -1,0 +1,448 @@
+package com.margelo.nitro.onnx.vision.camera
+
+import androidx.annotation.Keep
+import androidx.camera.core.ImageProxy
+import com.facebook.proguard.annotations.DoNotStrip
+import com.margelo.nitro.core.AnyMap
+import com.margelo.nitro.core.ArrayBuffer
+import com.margelo.nitro.core.Promise
+import org.json.JSONObject
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * The camera bridge. Everything that decides whether a frame runs lives in the
+ * native scheduler behind this handle; this class only translates the Nitro
+ * surface into calls on it.
+ *
+ * Business state (running, queue, in-flight) and the promise listener chain are
+ * tracked separately: [stop] ends the business state synchronously and detaches
+ * the listener chain without waiting for any JS promise to settle.
+ */
+@Keep
+@DoNotStrip
+class HybridVisionCamera : HybridVisionCameraSpec() {
+  private val stateLock = Any()
+  private var handle: Long = 0L
+  private var applied = false
+  private var processor: ((frame: HybridCameraFrameSpec) -> Promise<Promise<Unit>>)? = null
+  private val sequence = AtomicLong(0)
+  private val abandoned = AtomicLong(0)
+
+  // One task at a time: `draining` gates admission, `activeTask` is what stop()
+  // detaches when the listener chain has to go away early.
+  private var draining = false
+  private var activeTask: CameraTask? = null
+  private var maxDeadlineNs: Long = 0L
+  private var ticker: ScheduledExecutorService? = null
+
+  // Pipeline mode replaces the processor for every frame once installed. Inference
+  // is synchronous native work, so it runs on its own thread: the camera thread
+  // that calls submitFrame must never wait for a stage.
+  private var pipelineInstalled = false
+  private var resultListener: ((resultJson: String, payloads: Array<PipelinePayload>) -> Unit)? = null
+  private var pipelineWorker: ExecutorService? = null
+
+  /**
+   * Options are applied once: a second call cannot resize a queue that already
+   * holds frames, so it is ignored rather than silently changing behaviour.
+   * Zero bounds keep the native defaults (33ms / 1000ms).
+   */
+  override fun configure(
+    policy: FramePolicy,
+    maxFps: Double,
+    maxInFlight: Double,
+    deadlineFactor: Double,
+    minDeadlineNs: Double,
+    maxDeadlineNs: Double,
+  ) {
+    synchronized(stateLock) {
+      if (applied) return
+      handle = nativeCreate(
+        policy.value, maxFps, maxInFlight, deadlineFactor, minDeadlineNs, maxDeadlineNs,
+      )
+      applied = true
+      this.maxDeadlineNs = if (maxDeadlineNs > 0.0) maxDeadlineNs.toLong() else 1_000_000L
+      pipelineWorker = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "vc-pipeline").apply { isDaemon = true }
+      }
+      latest = this
+    }
+  }
+
+  override fun start() {
+    val h = synchronized(stateLock) { handle }
+    if (h == 0L) return
+    nativeStart(h)
+    startTicker()
+  }
+
+  /**
+   * Synchronous native state switch only (§10.3): no new frames, queue cleared,
+   * tasks marked cancelled. In-flight inference keeps running and the promise
+   * listener chain is detached here without waiting for it to settle.
+   */
+  override fun stop() {
+    val h = synchronized(stateLock) { handle }
+    if (h == 0L) return
+    nativeStop(h)
+    stopTicker()
+    abandonActiveTask()
+  }
+
+  override val running: Boolean
+    get() = handle != 0L && nativeRunning(handle)
+
+  override val stats: CameraStats
+    get() {
+      if (handle == 0L) return EMPTY_STATS
+      val values = nativeStats(handle)
+      return CameraStats(
+        values[0], values[1], values[2], values[3], values[4], values[5], values[6],
+        values[7], values[8], values[9], values[10], values[11], values[12], values[13],
+        values[14], values[15], values[16], values[17], values[18],
+      )
+    }
+
+  override fun setProcessor(processor: (frame: HybridCameraFrameSpec) -> Promise<Promise<Unit>>) {
+    this.processor = processor
+  }
+
+  /**
+   * Installs the native pipeline. A context that cannot be encoded, or a handle
+   * that no longer resolves, throws here: a pipeline that would fail every frame
+   * must not look installed.
+   */
+  override fun setPipeline(entries: Array<PipelineEntry>) {
+    val h = synchronized(stateLock) { handle }
+    if (h == 0L) throw IllegalStateException("configure() must be called before setPipeline()")
+
+    val handles = DoubleArray(entries.size) { entries[it].stageHandle }
+    val contexts = Array(entries.size) { encodeContext(entries[it].context).toByteArray(Charsets.UTF_8) }
+    val installed = nativeSetPipeline(h, handles, contexts)
+    val stageCount = installed[0].toInt()
+    val missing = installed[1].toInt()
+    when {
+      missing == -2 -> throw IllegalArgumentException("a pipeline context is not JSON-serializable")
+      missing >= 0 -> throw IllegalArgumentException("stage $missing no longer resolves (it was released)")
+    }
+    synchronized(stateLock) { pipelineInstalled = stageCount > 0 }
+  }
+
+  override fun setResultListener(listener: (resultJson: String, payloads: Array<PipelinePayload>) -> Unit) {
+    resultListener = listener
+  }
+
+  /** Frees the slot a mounted view installed, so JS can listen again. */
+  fun detachResultListener() {
+    resultListener = null
+  }
+
+  /**
+   * AnyMap only holds JSON values, so the text form is exact. Null values are
+   * dropped: `JSONObject.put(key, null)` deletes the key, and a stage that finds
+   * no key behaves the same as one reading an explicit null.
+   */
+  private fun encodeContext(context: AnyMap): String {
+    val map = context.toHashMap()
+    val json = JSONObject()
+    for ((key, value) in map) {
+      if (value != null) json.put(key, value)
+    }
+    return json.toString()
+  }
+
+  /**
+   * Frame entry for a host adapter (CameraX ImageAnalysis, or a VisionCamera
+   * output). Returns 0 when accepted, otherwise a drop code: notRunning(1),
+   * fpsLimit(2), backpressure(3), released(4), unsupportedLayout(5),
+   * invalidView(6). A refused frame is closed by the native layer, so the
+   * adapter must not touch or close it again.
+   */
+  fun submitFrame(image: ImageProxy, timestampNs: Long): Int {
+    val h = synchronized(stateLock) { handle }
+    if (h == 0L) {
+      image.close()
+      return 1
+    }
+    val result = nativeSubmitFrame(h, image, timestampNs, sequence.incrementAndGet())
+    if (result == 0) drain()
+    return result
+  }
+
+  /**
+   * Pumps one task at a time. Called from the adapter thread after a frame was
+   * accepted and again when a task settles; never blocks on the task itself.
+   */
+  private fun drain() {
+    val h: Long
+    val pipeline: Boolean
+    synchronized(stateLock) {
+      if (draining) return
+      draining = true
+      h = handle
+      pipeline = pipelineInstalled
+    }
+
+    if (h == 0L) {
+      releaseAdmission()
+      return
+    }
+    if (pipeline) {
+      submitPipeline(h)
+      return
+    }
+
+    while (true) {
+      val handle = synchronized(stateLock) { this.handle }
+      if (handle == 0L) {
+        releaseAdmission()
+        return
+      }
+      val pointer = nativeTake(handle)
+      if (pointer == 0L) {
+        releaseAdmission()
+        return
+      }
+
+      val info = nativeFrameInfo(pointer)
+      val frame = HybridCameraFrame(pointer, info[0], info[1], info[2], info[3])
+      val callback = processor
+      if (callback == null) {
+        // No processor: the task is over before it started.
+        frame.close()
+        nativeComplete(handle)
+        continue
+      }
+
+      val task = CameraTask(this, frame)
+      synchronized(stateLock) { activeTask = task }
+      try {
+        // Outer promise: did the callback get scheduled. Inner promise: did the
+        // work finish. Both paths must free the slot exactly once.
+        callback(frame)
+          .then { inner -> inner.then { task.settle() }.catch { task.settle() } }
+          .catch { task.settle() }
+      } catch (t: Throwable) {
+        task.settle()
+      }
+      return
+    }
+  }
+
+  /**
+   * One frame through the native pipeline on the worker thread. `draining` stays
+   * held for the whole run, so a burst of frames queues in the scheduler instead
+   * of piling up stage calls.
+   */
+  private fun submitPipeline(handle: Long) {
+    val worker = synchronized(stateLock) { pipelineWorker }
+    if (worker == null) {
+      releaseAdmission()
+      return
+    }
+
+    worker.execute {
+      try {
+        // 0..4: a frame ran (completed or not). 5: nothing was queued.
+        val status = nativeRunPipeline(handle)
+        if (status in 0..4) {
+          val packed = nativeTakeResult(handle)
+          if (packed != null) {
+            val json = String(packed[0] as ByteArray, Charsets.UTF_8)
+            resultListener?.invoke(json, decodePayloads(packed))
+          }
+        }
+      } catch (t: Throwable) {
+        // A throwing listener must not wedge the pump; the native slot is already
+        // taken, and the next frame starts fresh.
+      } finally {
+        releaseAdmission()
+        // Frames accepted while this one ran still need a pump.
+        drain()
+      }
+    }
+  }
+
+  /**
+   * Unpacks the native result batch into Nitro structs.
+   *
+   * Every payload becomes an owning `ArrayBuffer` over a direct buffer: the
+   * floats were already copied across JNI, so this is the one copy JS never
+   * sees. Owning matters — a non-owning buffer is only safe on the JS thread
+   * inside the synchronous call, and this one outlives that by design.
+   */
+  private fun decodePayloads(packed: Array<Any>): Array<PipelinePayload> {
+    val keys = packed[1] as Array<String>
+    val types = packed[2] as Array<String>
+    val shapes = packed[3] as IntArray
+    val bytes = packed[4] as ByteArray
+
+    val out = Array(keys.size) { index ->
+      val rows = shapes[index * 2]
+      val dims = shapes[index * 2 + 1]
+      val kind = if (types[index] == "uint8") PipelinePayloadDtype.UINT8 else PipelinePayloadDtype.FLOAT32
+      val byteCount = rows * dims * if (kind == PipelinePayloadDtype.UINT8) 1 else 4
+      val direct = ByteBuffer.allocateDirect(byteCount).order(ByteOrder.nativeOrder())
+      if (byteCount > 0) {
+        // A byte offset, not a per-payload index: the payloads share one flat
+        // byte array in element order, so each slice starts where the previous
+        // one ended — 4 bytes per float, 1 per mask pixel.
+        direct.put(bytes, byteOffset(shapes, types, index), byteCount)
+      }
+      PipelinePayload(keys[index], rows.toDouble(), dims.toDouble(), kind, ArrayBuffer.wrap(direct))
+    }
+    return out
+  }
+
+  private fun byteOffset(shapes: IntArray, types: Array<String>, index: Int): Int {
+    var sum = 0
+    for (before in 0 until index) {
+      val count = shapes[before * 2] * shapes[before * 2 + 1]
+      sum += count * if (types[before] == "uint8") 1 else 4
+    }
+    return sum
+  }
+
+  private fun releaseAdmission() {
+    synchronized(stateLock) { draining = false }
+  }
+
+  /** Called by [CameraTask.settle] once a task is over, whatever the outcome. */
+  internal fun completeTask(task: CameraTask) {
+    synchronized(stateLock) {
+      if (activeTask === task) activeTask = null
+      if (handle != 0L) nativeComplete(handle)
+      draining = false
+    }
+    drain()
+  }
+
+  /** A task was disconnected without settling; the JS promise may stay pending. */
+  internal fun countAbandoned() {
+    abandoned.incrementAndGet()
+  }
+
+  /** How many promises native gave up waiting for. Diagnostics only. */
+  val abandonedCount: Long
+    get() = abandoned.get()
+
+  private fun abandonActiveTask() {
+    val task = synchronized(stateLock) {
+      val current = activeTask
+      activeTask = null
+      draining = false
+      current
+    }
+    // Detach the listener chain without touching the frame or the slot: native
+    // stop() already cleared the queue, and an in-flight frame is closed by its
+    // deadline (or by the adapter when the task returns).
+    task?.abandon()
+  }
+
+  private fun startTicker() {
+    stopTicker()
+    val periodMs = maxOf(8L, minOf(50L, maxDeadlineNs / 4_000_000L))
+    val exec = Executors.newSingleThreadScheduledExecutor { runnable ->
+      Thread(runnable, "vc-deadline").apply { isDaemon = true }
+    }
+    ticker = exec
+    exec.scheduleAtFixedRate({
+      val h = synchronized(stateLock) { handle }
+      if (h != 0L) nativeTick(h)
+    }, periodMs, periodMs, TimeUnit.MILLISECONDS)
+  }
+
+  private fun stopTicker() {
+    val exec = synchronized(stateLock) {
+      val current = ticker
+      ticker = null
+      current
+    }
+    exec?.shutdownNow()
+  }
+
+  override fun dispose() {
+    stopTicker()
+    abandonActiveTask()
+    val worker = synchronized(stateLock) {
+      val current = pipelineWorker
+      pipelineWorker = null
+      pipelineInstalled = false
+      resultListener = null
+      current
+    }
+    worker?.shutdownNow()
+    synchronized(stateLock) {
+      if (handle != 0L) {
+        nativeDestroy(handle)
+        handle = 0L
+      }
+    }
+    super.dispose()
+  }
+
+  companion object {
+    /**
+     * The newest instance. A platform adapter created on the Kotlin side (a
+     * VisionCamera output, an ImageAnalysis analyzer) needs to reach the same
+     * camera JS configured, and Nitro gives no way to look one up by name.
+     */
+    @Volatile var latest: HybridVisionCamera? = null
+
+    private val EMPTY_STATS = CameraStats(
+      0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+      0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+      0.0, 0.0, 0.0, 0.0, 0.0,
+    )
+
+    @JvmStatic private external fun nativeCreate(
+      policy: Int,
+      maxFps: Double,
+      maxInFlight: Double,
+      deadlineFactor: Double,
+      minDeadlineNs: Double,
+      maxDeadlineNs: Double,
+    ): Long
+
+    @JvmStatic private external fun nativeDestroy(handle: Long)
+
+    @JvmStatic private external fun nativeStart(handle: Long)
+
+    @JvmStatic private external fun nativeStop(handle: Long)
+
+    @JvmStatic private external fun nativeTick(handle: Long)
+
+    @JvmStatic private external fun nativeRunning(handle: Long): Boolean
+
+    @JvmStatic private external fun nativeStats(handle: Long): DoubleArray
+
+    @JvmStatic private external fun nativeSubmitFrame(
+      handle: Long, image: ImageProxy, timestampNs: Long, sequence: Long,
+    ): Int
+
+    @JvmStatic private external fun nativeTake(handle: Long): Long
+
+    @JvmStatic private external fun nativeComplete(handle: Long)
+
+    @JvmStatic private external fun nativeFrameInfo(pointer: Long): DoubleArray
+
+    /**
+     * `contextsUtf8` is one JSON document per stage, encoded by [encodeContext]:
+     * the native side parses it back into an AnyMap, so no per-key JNI converter
+     * is needed for a value domain that is already JSON's.
+     */
+    @JvmStatic private external fun nativeSetPipeline(
+      handle: Long, stageHandles: DoubleArray, contextsUtf8: Array<ByteArray>,
+    ): DoubleArray
+
+    @JvmStatic private external fun nativeRunPipeline(handle: Long): Int
+
+    @JvmStatic private external fun nativeTakeResult(handle: Long): Array<Any>?
+  }
+}

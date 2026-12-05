@@ -1,0 +1,320 @@
+# @react-native-nitro-onnx/vision-camera
+
+Feeds camera frames into the native Vision pipeline. JavaScript holds a
+`CameraFrame` handle, never pixels — which is the whole reason the work runs
+through `setPipeline` instead of a JS `processor(frame)`.
+
+## The native pipeline
+
+```ts
+import { getOnnxVision } from "@react-native-nitro-onnx/vision";
+import {
+  getVisionCamera,
+  parsePipelineResult,
+} from "@react-native-nitro-onnx/vision-camera";
+
+const vision = getOnnxVision();
+const detector = vision.createDetector();
+await detector.loadFromFile(modelPath, { type: "yolo", labels });
+
+const camera = getVisionCamera({ framePolicy: "latest", maxFps: 30 });
+
+// Assembly in JS, execution in native. `stageHandle` names a stage the detector
+// registered; `context` is a static seed copied into every frame's own map.
+camera.setPipeline([
+  {
+    stageHandle: detector.stageHandle,
+    context: { outputs: ["detections"] },
+  },
+]);
+
+// Two arguments: the JSON (structure) and the tensors (bytes). They are
+// published and taken as one batch, so the vectors always belong to this JSON.
+camera.setResultListener((json, payloads) => {
+  const result = parsePipelineResult(json);
+  if (result.status === "completed") {
+    for (const box of result.context.detections) draw(box);
+  } else if (result.error) {
+    // `code` is an Error::Code name, not an ordinal.
+    console.warn(result.error.code, result.error.message);
+  }
+  // result.payloadKeys lists what the second argument carries; [] means none.
+});
+
+camera.start();
+```
+
+`start()` only registers consumption of frames; capture stays with the host app.
+`stop()` ends consumption synchronously — it does not wait for the frame running
+right now, `release()` is what waits.
+
+### Why not `processor(frame)`?
+
+A `CameraFrame` carries metadata and a lifetime, no pixel accessor: the pixels
+never enter JS. `setProcessor` still exists, but only for work that needs nothing
+but the metadata (counters, logging, timing). A model call cannot go through it,
+and while a pipeline is installed the processor is not called at all — a frame
+runs the chain or is refused, never both.
+
+### Stage contract
+
+- **`context`** — static parameters for that stage. Merged into a fresh map per
+  frame, values copied, so a stage that appends to an array gets this frame's
+  array and the assembled seed stays untouched.
+- **`outputs: string[]`** — which result keys travel back to the listener. Declared
+  once, stripped from the seed before any stage sees the map. Keys not listed do
+  not leave native.
+- **Result slot** — depth 1, newest wins. Native never blocks on a slow listener;
+  a result replaced before it was taken is counted in `stats.resultDropped`.
+  With the listener serialized behind the frame loop this stays 0, and the slot
+  only matters when the JS side stalls.
+- **`status`** — `completed`, `noPipeline`, `stageMissing`, `stageFailed`,
+  `frameUnavailable`. `stageIndex` is the stage that stopped the frame, `-1` when
+  nothing did.
+- **`error`** — only for `stageFailed` / `stageMissing`, `{ code, message }`.
+  `code` is `core::Error::Code` by name (`InvalidArgument`, `InferenceFailed`,
+  `OutOfMemory`, …); an unknown value degrades to `"Unknown"` instead of forcing
+  JS to read a number.
+- **Released handle** — assembly resolves each handle once. If a detector dies
+  while its pipeline is installed, every frame reports `stageMissing` with
+  `stageCount` intact, until a new pipeline is installed. A partial chain is never
+  run: its result would look complete and be wrong.
+
+Five stages exist today, each one an adapter over a model object:
+
+| Stage | Reads | Writes | Value shape |
+| --- | --- | --- | --- |
+| `Detector` | — | `detections`, `imageWidth`, `imageHeight` | `{ classId, score, x0, y0, x1, y1, quad?, keypoints? }` |
+| `Ocr` | `detections` | `text` | `{ text, score, x0, y0, x1, y1, rotation }` (one per line) |
+| `Segmenter` | — | `segments` | `{ classId, score, x0, y0, x1, y1, width, height, mask }` |
+| `FaceRecognizer` | `detections` | `faces` + payload `faces` | `{ classId, score, x0, y0, x1, y1, embeddingRow }` |
+| `ImageEmbedder` | — | payload `embedding` | tensor (no JSON entry) |
+
+`segments[].mask` is **base64** of a `width × height` byte array: JSON has no byte
+type, and a 512×512 mask is 262,144 numbers as a plain array versus 350 kB as
+base64. Lower `maxMaskExtent` on the segmenter (128×128 → 22 kB) if that is too
+much per frame; it is the only lever. A mask that fails to decode or whose
+length does not match `width × height` is dropped whole — half a mask is worse
+than none.
+
+`faces[]` carries the box and a **row index**, not the vector itself: the
+embedding is a tensor beside the JSON (see below). `embeddingRow` is the row of
+`faces[i]` in the `faces` payload; `-1` means that face has no usable vector (it
+failed, or its dimension differs from the first one — a ragged set is never
+truncated to fit). With no payload sink every row is `-1`: the JSON never claims
+a row that does not exist.
+
+### Tensors travel beside the JSON
+
+Anything that is a dense array of floats is shipped as an `ArrayBuffer` in the
+listener's second argument, not through `context`:
+
+```ts
+import { findPayload, payloadFloats, payloadRow } from "@react-native-nitro-onnx/vision-camera";
+
+camera.setResultListener((json, payloads) => {
+  const result = parsePipelineResult(json);
+  for (const face of result.context.faces ?? []) {
+    if (face.embeddingRow < 0) continue;
+    const vector = payloadRow(findPayload(payloads, "faces")!, face.embeddingRow); // Float32Array
+  }
+  const whole = findPayload(payloads, "embedding");
+  if (whole) compare(payloadFloats(whole));  // zero-copy view of whole.data
+});
+```
+
+- `PipelinePayload = { key, rows, dims, dtype, data: ArrayBuffer }`. `dtype` is
+  `float32` (little-endian, row-major) or `uint8` (one byte per pixel). Both
+  views are zero-copy: `payloadFloats(p)` is `new Float32Array(p.data)`,
+  `payloadBytes(p)` is `new Uint8Array(p.data)`. 512 floats cost 2 kB instead of
+  a 10 kB JSON string plus 512 boxed numbers; a mask costs one byte per pixel
+  instead of 1.33× in base64.
+- `segments` masks ride as `dtype: 'uint8'`: each JSON item has `width/height`
+  and `maskRow` (`-1` when that mask was ragged or missing). A missing mask is
+  never truncated — a truncated mask is a wrong value.
+
+```ts
+const mask = payloadByteRow(findPayload(payloads, "segments")!, segment.maskRow);
+```
+- `result.payloadKeys` says which tensors this frame produced. A missing key is
+  normal (no faces, no vector); a key listed but absent from `payloads` is a bug.
+- Tensors are native-allocated and owning on both platforms, so the callback may
+  hold them past the frame.
+- `outputs` filters tensors by the same rule as context keys: a tensor nobody
+  declared does not leave native.
+
+Installing the OCR stage
+without a detector in front fails that frame with `InvalidArgument` instead of
+guessing a region, so a wrong pipeline says so on the first frame rather than
+quietly returning one line of garbage.
+
+```ts
+const ocr = vision.createOcr();
+await ocr.loadFromFile(recModelPath, { charset });
+camera.setPipeline([
+  { stageHandle: detector.stageHandle, context: { outputs: ["detections", "text"] } },
+  { stageHandle: ocr.stageHandle, context: {} },
+]);
+```
+
+The camera package has no stage-specific code path: any subset in any order works,
+and a stage that needs a key nobody wrote fails that frame instead of guessing.
+
+## The CameraView component
+
+`CameraView` is a Nitro HybridView: it opens the capture session, hands every
+frame to the controller you give it and draws the overlay that came back with the
+last result. Nothing per-frame crosses JavaScript.
+
+```tsx
+const camera = vision.createCamera();          // same controller as headless use
+<CameraView
+  active={running}
+  controller={camera}
+  showOverlay
+  onResult={(json) => console.log(parsePipelineResult(json).status)}
+  style={{ flex: 1 }}
+/>
+```
+
+- `active` is the only switch; mounting does not start the camera by itself.
+- `showOverlay` defaults to `true`. Turning it off keeps the frames flowing.
+- `onResult` carries the same JSON as `setResultListener`, without tensors. The
+  view owns the controller's single result slot while mounted, so use
+  `getController().setResultListener` for tensors and don't use both at once.
+- The overlay is derived natively from the result context (`overlay::describe`);
+  the JSON gains an `overlay: [{kind, points, text?, score, classId, rotation?}]`
+  array whose points are **source pixels**. The view maps them with the preview's
+  own cover/rotation matrix.
+- One process has one capture session: calling the headless `start()` while a
+  `CameraView` is mounted throws instead of opening a second binding.
+- The preview is a `SurfaceView` (`PreviewView` PERFORMANCE mode); the overlay and
+  React children are window content above it. `setZOrderOnTop` is never used.
+- `zoom` sets the lens ratio (`CameraControl.setZoomRatio` / `videoZoomFactor`),
+  clamped to what the device reports; read `getMaxZoom()` before building a
+  slider. A pinch changes the device, not the prop, so the prop is re-applied on
+  every update.
+- A single tap focuses and meters exposure where you tapped. Pass
+  `tapToFocus={false}` when JS owns the gesture, and call
+  `ref.current.focusAt(x, y)` with view coordinates 0..1 instead.
+
+```tsx
+const ref = useRef<HybridView<CameraViewProps, CameraViewMethods>>(null);
+<CameraView hybridRef={callback((v) => { ref.current = v })} active zoom={2} />
+```
+
+- On iOS the pod links `AVFoundation` and `UIKit`; the app still needs
+  `NSCameraUsageDescription` (see the Info.plist section).
+
+## What is implemented
+
+| Piece | State |
+| --- | --- |
+| `CameraView` (spec, Android/iOS implementations, JS wrapper) | done; both platforms compile; simulator smoke not run |
+| Overlay (`overlay::describe` + native renderers) | done; host assertions on primitives |
+| `FrameScheduler` — `latest` / `none`, FPS gate, bounded queue, deadline | done; scheduler host tests |
+| `CameraFrame` — handle lifetime, idempotent `close()`, expiry | done |
+| Android adapter (CameraX `ImageProxy` → lease) | done; compile-level + scheduler host tests |
+| iOS adapter (`CVPixelBuffer` → lease) | done; compile-level + bridge host tests |
+| Native pipeline (`setPipeline` + `setResultListener`, 19 stats, tensor payloads) | done; bridge + runner host tests, iOS simulator run, both platforms compile |
+| Latency distribution (P50/P95/P99, measurement window) | done; histogram + window + teardown host tests, runs on the iOS simulator |
+| Processor task / double-layer Promise observation | done; debug-only, superseded by the pipeline |
+| Nitrogen binding (`HybridVisionCamera` + `HybridCameraFrame`) | generated; Kotlin on Android, Swift on iOS |
+
+The shared `FrameScheduler` / `CameraFrame` C++ is an **internal library**, not a
+hybrid object: the hybrid objects are platform-native (Kotlin / Swift) because
+frame capture is platform-native. They reach the scheduler through a thin JNI
+(on Android) / ObjC++ (on iOS) shim, so the tested scheduling logic is not
+reimplemented per platform.
+
+The frame contract itself lives in `@react-native-nitro-onnx/vision`
+(`frame_source.hpp`): this package never redefines `IFrameLease` or `FrameAccess`.
+
+## The app must also install vision
+
+This package links against `@react-native-nitro-onnx/vision` — the frame contract,
+the stage registry and the pixel kernels — through that package's prefab package,
+so there is exactly one stage table per process. React Native autolinking only
+walks the app's *direct* dependencies, so the transitive install is not enough:
+
+```json
+{
+  "dependencies": {
+    "@react-native-nitro-onnx/vision": "^0.3.16",
+    "@react-native-nitro-onnx/vision-camera": "^0.3.16"
+  }
+}
+```
+
+Without the `vision` entry the Android build stops at a readable `GradleException`
+instead of linking against a `.so` that is never packaged.
+
+## Android manifest
+
+The library contributes `android.permission.CAMERA` and, with `required="false"`,
+`android.hardware.camera`, `camera.any`, `camera.front`, `camera.autofocus`,
+`camera.flash`, `camera.capability.manual_focus`. Nothing here filters devices:
+apps that genuinely need one of these should declare it themselves with
+`required="true"`, and `camera.any` is the better base if front-only devices must
+stay installable.
+
+## iOS Info.plist
+
+A pod cannot write the host app's `Info.plist`, so the app has to declare the
+usage strings itself. Accessing the camera without
+`NSCameraUsageDescription` crashes on iOS and fails App Store review:
+
+```xml
+<key>NSCameraUsageDescription</key>
+<string>Camera frames are analyzed on device.</string>
+```
+
+Add `NSMicrophoneUsageDescription` only if the host records audio — this package
+never touches the microphone.
+
+## Build the host tests
+
+```bash
+cmake -S packages/vision-camera -B packages/vision-camera/build-vision-camera \
+  -DNITRO_ONNX_VISION_CAMERA_BUILD_PIPELINE_TESTS=ON \
+  -DNITRO_NITRO_MODULES_CPP_DIR=node_modules/react-native-nitro-modules/cpp
+cmake --build packages/vision-camera/build-vision-camera -j8
+./packages/vision-camera/build-vision-camera/nitro_onnx_vision_camera_scheduler_tests
+./packages/vision-camera/build-vision-camera/nitro_onnx_vision_camera_pipeline_tests
+./packages/vision-camera/build-vision-camera/nitro_onnx_vision_camera_bridge_tests
+```
+
+The bridge target needs `react-native-nitro-modules` sources only (for `AnyMap`),
+not a device.
+
+## Reading `stats`
+
+The first fourteen counters are **lifetime totals** — `start()` does not clear
+them, because "this camera dropped 400 frames since it was created" should not
+change depending on when you asked. The last five describe the **current
+measurement window** and are cleared by every `start()`: a P95 that mixes two
+runs on different models describes neither of them.
+
+```ts
+import { completedPerSecond, elapsedPercentilesMs } from "@react-native-nitro-onnx/vision-camera";
+
+const fps = completedPerSecond(camera.stats);          // NaN before start(), not 0
+const percentiles = elapsedPercentilesMs(camera.stats); // undefined until a frame ran
+```
+
+Latency is bucketed by powers of two from 1 µs to 1.07 s, so a percentile is
+reported as the bucket's **upper edge**: `p95 = 16` ms reads "95 % of frames
+finished within 16 ms". Over-reporting is deliberate — an optimistic P95 hides
+the frames that miss the deadline.
+
+`windowNs` is 0 before the first `start()` and again immediately after one, which
+is why `completedPerSecond` returns `NaN` there: showing 0 fps would read as
+"the pipeline is stalled" when the truth is "the clock has not started".
+
+## Dropping frames is the point
+
+`admit()` runs before the adapter retains anything, so a frame refused by the
+FPS gate or by backpressure costs no platform buffer. `latest` only ever gives
+up a *queued* frame — never the one already running. Frames that arrive with no
+pipeline installed are counted in `stats.droppedNoPipeline` rather than queued
+forever.

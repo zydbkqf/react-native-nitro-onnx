@@ -1,0 +1,174 @@
+package com.margelo.nitro.onnx.vision.camera
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Path
+import android.view.View
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.math.max
+
+/**
+ * Draws the primitives the pipeline put in `overlay` and nothing else: it never
+ * learns what a detection or a text line is, so a new task type needs no change
+ * here as long as `overlay::describe` maps it to one of the five shapes.
+ *
+ * Points are source pixels. One matrix — cover scale, sensor rotation and the
+ * front mirror — maps them onto the preview, which is the only place that knows
+ * the view's size.
+ */
+internal class CameraOverlayView(context: Context) : View(context) {
+  private data class Primitive(
+    val kind: String,
+    val points: FloatArray,
+    val text: String,
+    val rotation: Float,
+  )
+
+  private val primitives = ArrayList<Primitive>()
+  private var imageWidth = 0
+  private var imageHeight = 0
+  private var rotationDegrees = 0
+  private var mirrored = false
+  private var visible = true
+
+  private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.STROKE
+    strokeWidth = 3f
+    color = Color.rgb(0, 220, 130)
+  }
+  private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.STROKE
+    strokeWidth = 6f
+    color = Color.rgb(255, 190, 40)
+  }
+  private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    textSize = 32f
+    color = Color.WHITE
+  }
+  private val matrix = Matrix()
+
+  /** Frame geometry comes from the analyzer, which sees every buffer first. */
+  fun setFrameGeometry(width: Int, height: Int, rotation: Int, mirrored: Boolean) {
+    if (this.imageWidth == width && this.imageHeight == height &&
+      this.rotationDegrees == rotation && this.mirrored == mirrored
+    ) {
+      return
+    }
+    this.imageWidth = width
+    this.imageHeight = height
+    this.rotationDegrees = rotation
+    this.mirrored = mirrored
+    invalidate()
+  }
+
+  fun setOverlayVisible(value: Boolean) {
+    if (visible == value) return
+    visible = value
+    invalidate()
+  }
+
+  /** Takes the result JSON; the primitives are already flattened by native code. */
+  fun accept(resultJson: String, contextObject: JSONObject?) {
+    val root = runCatching { JSONObject(resultJson) }.getOrNull() ?: return
+    val context = contextObject ?: root.optJSONObject("context")
+    if (context != null) {
+      val width = context.optInt("imageWidth", 0)
+      val height = context.optInt("imageHeight", 0)
+      if (width > 0 && height > 0) {
+        imageWidth = width
+        imageHeight = height
+      }
+    }
+    val array: JSONArray = root.optJSONArray("overlay") ?: JSONArray()
+    primitives.clear()
+    for (index in 0 until array.length()) {
+      val item = array.optJSONObject(index) ?: continue
+      val pointsJson = item.optJSONArray("points") ?: JSONArray()
+      // A malformed shape is skipped, never drawn as a degenerate box.
+      if (pointsJson.length() < 2) continue
+      val points = FloatArray(pointsJson.length()) { pointsJson.optDouble(it, 0.0).toFloat() }
+      primitives.add(
+        Primitive(
+          kind = item.optString("kind"),
+          points = points,
+          text = item.optString("text"),
+          rotation = item.optDouble("rotation", 0.0).toFloat(),
+        )
+      )
+    }
+    // posted from the pipeline thread; the draw itself stays on the UI thread.
+    postInvalidate()
+  }
+
+  override fun onDraw(canvas: Canvas) {
+    super.onDraw(canvas)
+    if (!visible || primitives.isEmpty() || imageWidth <= 0 || imageHeight <= 0) return
+    canvas.save()
+    canvas.concat(computeMatrix())
+    for (primitive in primitives) {
+      when (primitive.kind) {
+        "rect" -> drawRect(canvas, primitive.points)
+        "polygon" -> drawPolygon(canvas, primitive.points)
+        "line" -> drawLine(canvas, primitive.points)
+        "point" -> drawPoint(canvas, primitive.points)
+        "text" -> drawText(canvas, primitive)
+      }
+    }
+    canvas.restore()
+  }
+
+  private fun computeMatrix(): Matrix {
+    val rotated = rotationDegrees % 180 != 0
+    val sourceWidth = if (rotated) imageHeight else imageWidth
+    val sourceHeight = if (rotated) imageWidth else imageHeight
+    val scale = max(width.toFloat() / sourceWidth, height.toFloat() / sourceHeight)
+    matrix.reset()
+    matrix.postTranslate(-imageWidth / 2f, -imageHeight / 2f)
+    matrix.postRotate(rotationDegrees.toFloat())
+    matrix.postScale(scale, scale)
+    matrix.postTranslate(width / 2f, height / 2f)
+    if (mirrored) matrix.postScale(-1f, 1f, width / 2f, height / 2f)
+    return matrix
+  }
+
+  private fun drawRect(canvas: Canvas, points: FloatArray) {
+    if (points.size < 4) return
+    canvas.drawRect(points[0], points[1], points[2], points[3], stroke)
+  }
+
+  private fun drawPolygon(canvas: Canvas, points: FloatArray) {
+    if (points.size < 6) return
+    val path = Path()
+    path.moveTo(points[0], points[1])
+    var index = 2
+    while (index + 1 < points.size) {
+      path.lineTo(points[index], points[index + 1])
+      index += 2
+    }
+    path.close()
+    canvas.drawPath(path, stroke)
+  }
+
+  private fun drawLine(canvas: Canvas, points: FloatArray) {
+    if (points.size < 4) return
+    canvas.drawLine(points[0], points[1], points[2], points[3], fill)
+  }
+
+  private fun drawPoint(canvas: Canvas, points: FloatArray) {
+    if (points.size < 2) return
+    canvas.drawCircle(points[0], points[1], 6f, fill)
+  }
+
+  private fun drawText(canvas: Canvas, primitive: Primitive) {
+    if (primitive.points.size < 2 || primitive.text.isEmpty()) return
+    canvas.save()
+    // `rotation` is counter-clockwise degrees; Android's canvas turns clockwise.
+    canvas.rotate(-primitive.rotation, primitive.points[0], primitive.points[1])
+    canvas.drawText(primitive.text, primitive.points[0], primitive.points[1], label)
+    canvas.restore()
+  }
+}

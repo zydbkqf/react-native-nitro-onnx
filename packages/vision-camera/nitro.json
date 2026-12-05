@@ -1,0 +1,55 @@
+{
+  "cxxNamespace": [
+    "onnx",
+    "vision",
+    "camera"
+  ],
+  "ios": {
+    "iosModuleName": "NitroOnnxVisionCamera"
+  },
+  "android": {
+    "androidNamespace": [
+      "onnx",
+      "vision",
+      "camera"
+    ],
+    "androidCxxLibName": "NitroOnnxVisionCamera"
+  },
+  "autolinking": {
+    "VisionCamera": {
+      "android": {
+        "language": "kotlin",
+        "implementationClassName": "HybridVisionCamera"
+      },
+      "ios": {
+        "language": "swift",
+        "implementationClassName": "HybridVisionCamera"
+      }
+    },
+    "CameraFrame": {
+      "android": {
+        "language": "kotlin",
+        "implementationClassName": "HybridCameraFrame"
+      },
+      "ios": {
+        "language": "swift",
+        "implementationClassName": "HybridCameraFrame"
+      }
+    },
+    "CameraView": {
+      "android": {
+        "language": "kotlin",
+        "implementationClassName": "HybridCameraView"
+      },
+      "ios": {
+        "language": "swift",
+        "implementationClassName": "HybridCameraView"
+      }
+    }
+  },
+  "ignorePaths": [
+    "node_modules",
+    "lib",
+    "build-vision-camera"
+  ]
+}

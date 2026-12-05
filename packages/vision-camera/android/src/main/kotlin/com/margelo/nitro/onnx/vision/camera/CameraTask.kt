@@ -1,0 +1,54 @@
+package com.margelo.nitro.onnx.vision.camera
+
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * One processor task, in the three states §7.6 asks for.
+ *
+ * [Phase.Armed] means the callback was handed out and its promise may still settle.
+ * [Phase.Draining] means a settle arrived and the frame/slot is being released.
+ * [Phase.Detached] means the listener chain is gone: every later callback is
+ * discarded and never touches native state.
+ *
+ * `Detached` says nothing about the JS promise having settled. A promise that stays
+ * pending forever leaves the JS side pending; what is guaranteed here is only that
+ * its late resolve/reject cannot reach a released handle.
+ */
+internal class CameraTask(
+  private val camera: HybridVisionCamera,
+  val frame: HybridCameraFrame,
+) {
+  private enum class Phase { Armed, Draining, Detached }
+
+  private val phase = AtomicReference(Phase.Armed)
+  private val settled = AtomicBoolean(false)
+
+  /**
+   * Called from the resolve and the reject path. Safe to call after [abandon]:
+   * once detached it returns without touching the frame or the camera.
+   */
+  fun settle() {
+    if (phase.get() == Phase.Detached) return
+    if (!settled.compareAndSet(false, true)) return
+    phase.set(Phase.Draining)
+    frame.close()
+    camera.completeTask(this)
+    phase.set(Phase.Detached)
+  }
+
+  /**
+   * Native gives up waiting: stop(), release(), or a deadline sweep. The promise
+   * may still be pending, so this only disconnects the listener chain; it does not
+   * claim the promise was destroyed.
+   */
+  fun abandon() {
+    val previous = phase.getAndSet(Phase.Detached)
+    if (previous == Phase.Detached) return
+    // The slot is released by the scheduler's own stop() (queue cleared) or by the
+    // deadline sweep, so nothing is completed here on purpose.
+    camera.countAbandoned()
+  }
+
+  fun isDetached(): Boolean = phase.get() == Phase.Detached
+}

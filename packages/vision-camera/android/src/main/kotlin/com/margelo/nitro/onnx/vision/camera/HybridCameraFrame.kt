@@ -1,0 +1,50 @@
+package com.margelo.nitro.onnx.vision.camera
+
+import androidx.annotation.Keep
+import com.facebook.proguard.annotations.DoNotStrip
+
+/**
+ * A frame handle. The pixels stay behind a native lease; this object carries the
+ * metadata and the address, so closing it is one native call and never a copy.
+ */
+@Keep
+@DoNotStrip
+class HybridCameraFrame(
+  private val nativePointer: Long,
+  override val width: Double,
+  override val height: Double,
+  override val timestamp: Double,
+  override val sequence: Double,
+) : HybridCameraFrameSpec() {
+  private var closed = false
+
+  override val expired: Boolean
+    get() = closed
+
+  /** Nitro disposes the handle when JS drops it; the lease must go with it. */
+  override fun dispose() {
+    close()
+    super.dispose()
+  }
+
+  override fun close() {
+    if (closed) return
+    closed = true
+    if (nativePointer != 0L) nativeReleaseFrame(nativePointer)
+  }
+
+  /**
+   * Reads one byte of the plane at (x, y). Returns -1 when the frame is closed or
+   * past its deadline, so a caller never dereferences a released buffer.
+   */
+  fun sample(plane: Int, x: Int, y: Int): Int {
+    if (closed) return -1
+    return nativeSample(nativePointer, plane, x, y)
+  }
+
+  companion object {
+    @JvmStatic private external fun nativeReleaseFrame(pointer: Long)
+
+    @JvmStatic private external fun nativeSample(pointer: Long, plane: Int, x: Int, y: Int): Int
+  }
+}

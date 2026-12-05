@@ -1,0 +1,81 @@
+import Foundation
+import NitroModules
+
+/**
+ * One processor task, in the three states §7.6 asks for.
+ *
+ * `.armed` means the callback was handed out and its promise may still settle.
+ * `.draining` means a settle arrived and the frame/slot is being released.
+ * `.detached` means the listener chain is gone: every later callback is
+ * discarded and never touches native state.
+ *
+ * `detached` says nothing about the JS promise having settled. A promise that
+ * stays pending forever leaves the JS side pending; what is guaranteed here is
+ * only that its late resolve/reject cannot reach a released handle.
+ */
+final class CameraTask {
+  enum Phase {
+    case armed
+    case draining
+    case detached
+  }
+
+  private let lock = NSLock()
+  private var phase: Phase = .armed
+  private var didSettle = false
+  private weak var camera: HybridVisionCamera?
+  let frame: HybridCameraFrame
+
+  init(camera: HybridVisionCamera, frame: HybridCameraFrame) {
+    self.camera = camera
+    self.frame = frame
+  }
+
+  /**
+   * Called from the resolve and the reject path. Safe to call after `abandon`:
+   * once detached it returns without touching the frame or the camera.
+   */
+  func settle() {
+    lock.lock()
+    if phase == .detached {
+      lock.unlock()
+      return
+    }
+    if didSettle {
+      lock.unlock()
+      return
+    }
+    didSettle = true
+    phase = .draining
+    lock.unlock()
+
+    try? frame.close()
+    camera?.completeTask(self)
+
+    lock.lock()
+    phase = .detached
+    lock.unlock()
+  }
+
+  /**
+   * Native gives up waiting: stop(), release(), or a deadline sweep. The promise
+   * may still be pending, so this only disconnects the listener chain; it does
+   * not claim the promise was destroyed.
+   */
+  func abandon() {
+    lock.lock()
+    let previous = phase
+    phase = .detached
+    lock.unlock()
+    if previous == .detached { return }
+    // The slot is released by the scheduler's own stop() (queue cleared) or by
+    // the deadline sweep, so nothing is completed here on purpose.
+    camera?.countAbandoned()
+  }
+
+  var isDetached: Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return phase == .detached
+  }
+}

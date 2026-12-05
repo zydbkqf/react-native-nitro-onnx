@@ -1,0 +1,62 @@
+{
+  "name": "@react-native-nitro-onnx/vision-camera",
+  "version": "0.3.16",
+  "description": "VisionCamera frame bridge for react-native-nitro-onnx: camera frames reach the native Vision pipeline without passing through JavaScript",
+  "license": "MIT",
+  "author": {
+    "name": "Denis Cheung",
+    "email": "zydbkqf@gmail.com"
+  },
+  "homepage": "https://github.com/zydbkqf/react-native-nitro-onnx",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zydbkqf/react-native-nitro-onnx.git",
+    "directory": "packages/vision-camera"
+  },
+  "dependencies": {
+    "@react-native-nitro-onnx/vision": "0.3.16"
+  },
+  "peerDependencies": {
+    "react": "*",
+    "react-native": ">=0.78.0",
+    "react-native-nitro-modules": ">=0.35.8"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "source": "src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    }
+  },
+  "files": [
+    "ios",
+    "src",
+    "lib",
+    "include",
+    "cpp",
+    "!cpp/tests",
+    "!cpp/build*",
+    "nitrogen",
+    "react-native.config.js",
+    "nitro.json",
+    "CMakeLists.txt",
+    "android",
+    "!android/build",
+    "!android/.cxx",
+    "NitroOnnxVisionCamera.podspec",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "specs": "nitrogen"
+  },
+  "devDependencies": {
+    "typescript": "^5.7"
+  },
+  "react-native": "src/index"
+}

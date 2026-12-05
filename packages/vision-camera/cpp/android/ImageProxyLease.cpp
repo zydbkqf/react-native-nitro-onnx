@@ -1,0 +1,269 @@
+// CameraX ImageProxy -> frame lease. This is the only Android-specific pixel
+// code in the package: everything downstream (scheduler, deadline, view checks)
+// is shared C++ that the host tests already cover.
+//
+// Measured rules carried over from the P7-B probe:
+//   * the readable span is rowStride x rows, never the ByteBuffer capacity (the
+//     4K lane reports capacity = rowStride*rows - 16);
+//   * PlaneProxy is an interface, so its methods are looked up on the concrete
+//     implementation class (GetMethodID on the interface returns nullptr and the
+//     following Call*Method segfaults);
+//   * close() and the global ref are both released by the lease deleter, on
+//     whatever thread drops the last reference.
+
+#include <jni.h>
+
+#include <chrono>
+#include <cstdint>
+#include <memory>
+
+#include "nitro_onnx/vision/yuv_layout.hpp"
+#include "nitro_onnx/vision_camera/frame_scheduler.hpp"
+#include "ImageProxyLease.hpp"
+#include "../bridge/SchedulerHandle.hpp"
+
+namespace vc = nitro_onnx::vision_camera;
+namespace nv = nitro_onnx::vision;
+
+namespace nitro_onnx::vision_camera::android {
+
+// Return codes for submit() live in the header: Kotlin maps them to the JS
+// FrameDropReason union, and both sides must agree on the numbers.
+namespace {
+
+struct ProxyJni {
+  JavaVM* vm = nullptr;
+  jclass imageProxyClass = nullptr;  // androidx/camera/core/ImageProxy (interface)
+  jclass planeClass = nullptr;       // concrete PlaneProxy implementation
+  jmethodID getWidth = nullptr;
+  jmethodID getHeight = nullptr;
+  jmethodID getFormat = nullptr;
+  jmethodID getPlanes = nullptr;
+  jmethodID close = nullptr;
+  jmethodID planeRowStride = nullptr;
+  jmethodID planePixelStride = nullptr;
+  jmethodID planeBuffer = nullptr;
+};
+
+ProxyJni g_proxy;
+
+JNIEnv* attach(JNIEnv* env, bool* attachedHere) {
+  *attachedHere = false;
+  if (env != nullptr) return env;
+  if (g_proxy.vm == nullptr) return nullptr;
+  JNIEnv* out = nullptr;
+  if (g_proxy.vm->GetEnv(reinterpret_cast<void**>(&out), JNI_VERSION_1_6) == JNI_OK) return out;
+  if (g_proxy.vm->AttachCurrentThread(&out, nullptr) != JNI_OK) return nullptr;
+  *attachedHere = true;
+  return out;
+}
+
+void closeNow(JNIEnv* env, jobject proxy) {
+  if (proxy == nullptr || g_proxy.close == nullptr) return;
+  env->CallVoidMethod(proxy, g_proxy.close);
+  if (env->ExceptionCheck() != JNI_FALSE) env->ExceptionClear();
+}
+
+// Lease deleter: close the ImageProxy, then drop the global reference. Runs on
+// whichever thread released the last access.
+void releaseGlobalProxy(void* raw) {
+  jobject proxy = static_cast<jobject>(raw);
+  bool attachedHere = false;
+  JNIEnv* env = attach(nullptr, &attachedHere);
+  if (env != nullptr) {
+    closeNow(env, proxy);
+    env->DeleteGlobalRef(proxy);
+    if (attachedHere) g_proxy.vm->DetachCurrentThread();
+  }
+}
+
+std::uint64_t steadyNowNs() {
+  return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                        std::chrono::steady_clock::now().time_since_epoch())
+                                        .count());
+}
+
+jint codeFor(vc::DropReason reason) {
+  switch (reason) {
+    case vc::DropReason::None:
+      return static_cast<jint>(SubmitResult::Accepted);
+    case vc::DropReason::NotRunning:
+      return static_cast<jint>(SubmitResult::NotRunning);
+    case vc::DropReason::FpsLimit:
+      return static_cast<jint>(SubmitResult::FpsLimit);
+    case vc::DropReason::Backpressure:
+    case vc::DropReason::Replaced:
+    case vc::DropReason::Released:
+      return static_cast<jint>(SubmitResult::Backpressure);
+  }
+  return static_cast<jint>(SubmitResult::Backpressure);
+}
+
+// Looks up the concrete plane class and cache every method on it. Called once,
+// from the analyzer thread, with exclive ownership of the cache.
+bool ensureMethods(JNIEnv* env) {
+  if (g_proxy.getPlanes != nullptr) return true;
+  if (g_proxy.imageProxyClass == nullptr) return false;
+
+  g_proxy.getWidth = env->GetMethodID(g_proxy.imageProxyClass, "getWidth", "()I");
+  g_proxy.getHeight = env->GetMethodID(g_proxy.imageProxyClass, "getHeight", "()I");
+  g_proxy.getFormat = env->GetMethodID(g_proxy.imageProxyClass, "getFormat", "()I");
+  if (g_proxy.getWidth == nullptr || g_proxy.getHeight == nullptr || g_proxy.getFormat == nullptr) {
+    env->ExceptionClear();
+    return false;
+  }
+  // getPlanes() is declared on the interface and returns PlaneProxy[]; the
+  // interface lookup itself is fine for ImageProxy (unlike PlaneProxy's own
+  // methods, which is why those go through the implementation class below).
+  g_proxy.getPlanes = env->GetMethodID(g_proxy.imageProxyClass, "getPlanes",
+                                       "()[Landroidx/camera/core/ImageProxy$PlaneProxy;");
+  if (g_proxy.getPlanes == nullptr) {
+    env->ExceptionClear();
+    return false;
+  }
+  return true;
+}
+
+bool ensurePlaneMethods(JNIEnv* env, jobject firstPlane) {
+  if (g_proxy.planeClass != nullptr) return true;
+  jclass impl = env->GetObjectClass(firstPlane);
+  if (impl == nullptr) return false;
+  g_proxy.planeRowStride = env->GetMethodID(impl, "getRowStride", "()I");
+  g_proxy.planePixelStride = env->GetMethodID(impl, "getPixelStride", "()I");
+  g_proxy.planeBuffer = env->GetMethodID(impl, "getBuffer", "()Ljava/nio/ByteBuffer;");
+  if (g_proxy.planeRowStride == nullptr || g_proxy.planePixelStride == nullptr ||
+      g_proxy.planeBuffer == nullptr) {
+    env->ExceptionClear();
+    env->DeleteLocalRef(impl);
+    return false;
+  }
+  g_proxy.planeClass = static_cast<jclass>(env->NewGlobalRef(impl));
+  env->DeleteLocalRef(impl);
+  return g_proxy.planeClass != nullptr;
+}
+
+bool ensureClose(JNIEnv* env, jobject proxy) {
+  if (g_proxy.close != nullptr) return true;
+  jclass impl = env->GetObjectClass(proxy);
+  if (impl == nullptr) return false;
+  g_proxy.close = env->GetMethodID(impl, "close", "()V");
+  env->DeleteLocalRef(impl);
+  if (g_proxy.close == nullptr) {
+    env->ExceptionClear();
+    return false;
+  }
+  return true;
+}
+
+}  // namespace
+
+// Monotonic clock shared with the scheduler and the deadline math.
+std::uint64_t nowNs() { return steadyNowNs(); }
+
+void initialize(JNIEnv* env, JavaVM* vm) {
+  g_proxy.vm = vm;
+  if (env == nullptr) return;
+  jclass imageProxy = env->FindClass("androidx/camera/core/ImageProxy");
+  if (imageProxy != nullptr) {
+    g_proxy.imageProxyClass = static_cast<jclass>(env->NewGlobalRef(imageProxy));
+    env->DeleteLocalRef(imageProxy);
+  } else {
+    env->ExceptionClear();
+  }
+}
+
+jint submit(JNIEnv* env, bridge::SchedulerHandle& handle, jobject proxy, jlong timestampNs,
+            jlong sequence) {
+  const std::uint64_t now = steadyNowNs();
+  const vc::Admission admission = handle.scheduler.admit(now);
+  if (!admission.accepted) {
+    // Refused before anything was retained: the cheap drop.
+    if (ensureClose(env, proxy)) closeNow(env, proxy);
+    return codeFor(admission.reason);
+  }
+
+  if (!ensureMethods(env) || !ensureClose(env, proxy)) {
+    closeNow(env, proxy);
+    return static_cast<jint>(SubmitResult::InvalidView);
+  }
+
+  const jint width = env->CallIntMethod(proxy, g_proxy.getWidth);
+  const jint height = env->CallIntMethod(proxy, g_proxy.getHeight);
+  if (width <= 0 || height <= 0) {
+    closeNow(env, proxy);
+    return static_cast<jint>(SubmitResult::InvalidView);
+  }
+
+  jobjectArray planes = static_cast<jobjectArray>(env->CallObjectMethod(proxy, g_proxy.getPlanes));
+  if (planes == nullptr || env->GetArrayLength(planes) < 3) {
+    if (planes != nullptr) env->DeleteLocalRef(planes);
+    closeNow(env, proxy);
+    return static_cast<jint>(SubmitResult::InvalidView);
+  }
+  jobject firstPlane = env->GetObjectArrayElement(planes, 0);
+  if (!ensurePlaneMethods(env, firstPlane)) {
+    if (firstPlane != nullptr) env->DeleteLocalRef(firstPlane);
+    env->DeleteLocalRef(planes);
+    closeNow(env, proxy);
+    return static_cast<jint>(SubmitResult::InvalidView);
+  }
+  if (firstPlane != nullptr) env->DeleteLocalRef(firstPlane);
+
+  nv::YuvPlaneDesc desc[3];
+  for (int i = 0; i < 3; ++i) {
+    jobject plane = env->GetObjectArrayElement(planes, i);
+    if (plane == nullptr) {
+      env->DeleteLocalRef(planes);
+      closeNow(env, proxy);
+      return static_cast<jint>(SubmitResult::InvalidView);
+    }
+    const jint rowStride = env->CallIntMethod(plane, g_proxy.planeRowStride);
+    const jint pixelStride = env->CallIntMethod(plane, g_proxy.planePixelStride);
+    jobject buffer = env->CallObjectMethod(plane, g_proxy.planeBuffer);
+    const void* address = buffer != nullptr ? env->GetDirectBufferAddress(buffer) : nullptr;
+    // Chroma planes are half height; the span is stride x rows, not capacity.
+    const std::size_t rows =
+        i == 0 ? static_cast<std::size_t>(height) : static_cast<std::size_t>((height + 1) / 2);
+    desc[i] = {static_cast<const std::uint8_t*>(address),
+               static_cast<std::size_t>(rowStride) * rows,
+               static_cast<std::size_t>(rowStride), static_cast<std::size_t>(pixelStride)};
+    if (buffer != nullptr) env->DeleteLocalRef(buffer);
+    env->DeleteLocalRef(plane);
+  }
+  env->DeleteLocalRef(planes);
+
+  const nv::YuvMapping mapping = nv::mapYuv420(width, height, desc);
+  if (mapping.layout == nv::YuvLayout::Unsupported) {
+    closeNow(env, proxy);
+    return static_cast<jint>(SubmitResult::UnsupportedLayout);
+  }
+  const nv::ViewCheck check = checkView(mapping.view);
+  if (!check.ok()) {
+    closeNow(env, proxy);
+    return static_cast<jint>(SubmitResult::InvalidView);
+  }
+
+  nv::FrameMetadata metadata;
+  metadata.width = width;
+  metadata.height = height;
+  metadata.format = mapping.view.format;
+  metadata.timestampNs = static_cast<std::uint64_t>(timestampNs);
+  metadata.sequence = static_cast<std::uint64_t>(sequence);
+
+  jobject global = env->NewGlobalRef(proxy);
+  if (global == nullptr) {
+    closeNow(env, proxy);
+    return static_cast<jint>(SubmitResult::InvalidView);
+  }
+
+  auto lease = std::make_unique<nv::FrameLeaseSource>(
+      std::shared_ptr<void>(global, &releaseGlobalProxy), mapping.view, metadata);
+
+  if (!handle.scheduler.submit(std::move(lease), metadata, now)) {
+    // Replaced or refused: submit destroyed the lease, which closed the proxy.
+    return static_cast<jint>(SubmitResult::Backpressure);
+  }
+  return static_cast<jint>(SubmitResult::Accepted);
+}
+
+}  // namespace nitro_onnx::vision_camera::android

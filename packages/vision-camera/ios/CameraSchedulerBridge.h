@@ -1,0 +1,72 @@
+// Plain C surface over the C++ scheduler, so Swift can call it without seeing
+// a single std:: type. Handles are opaque: the frame handle owns one shared_ptr
+// to a CameraFrame, exactly like the Android bridge does.
+#import <CoreVideo/CoreVideo.h>
+#include <stdbool.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef void* VCCameraHandle;
+typedef void* VCFrameHandle;
+
+VCCameraHandle VCCameraCreate(int policy, double maxFps, double maxInFlight, double deadlineFactor,
+                              double minDeadlineNs, double maxDeadlineNs);
+void VCCameraDestroy(VCCameraHandle handle);
+void VCCameraStart(VCCameraHandle handle);
+void VCCameraStop(VCCameraHandle handle);
+/// Drives the expiry sweep; expires frames whose deadline has passed.
+void VCCameraTick(VCCameraHandle handle);
+bool VCCameraRunning(VCCameraHandle handle);
+/// Writes 19 counters, in CameraStats field order.
+void VCCameraStats(VCCameraHandle handle, double* outValues);
+
+/// Installs the pipeline: one handle and one UTF-8 JSON context per stage.
+/// Returns the 0-based index of the first handle that did not resolve, or -1
+/// when every handle did; -2 means a context failed to parse, and nothing was
+/// installed. Runnable stage count comes back through outStageCount.
+int VCCameraInstallPipeline(VCCameraHandle handle, int count, const double* stageHandles,
+                            const char* const* jsonContexts, int* outStageCount);
+/// Runs one frame. Returns PipelineStatus (0 completed, 1 noPipeline, 2 stageMissing,
+/// 3 stageFailed, 4 frameUnavailable), or 5 when nothing was queued.
+int VCCameraRunPipeline(VCCameraHandle handle);
+/// The newest result: JSON plus the tensors that do not fit in it. NULL when the
+/// slot is empty. Free the whole thing with `VCFreeResult`.
+///
+/// One call for text and bytes: they describe the same frame, and fetching them
+/// in two calls would let a frame land in between.
+typedef struct VCCameraResult {
+  /// malloc'd UTF-8 JSON, NUL-terminated.
+  char* json;
+  int payloadCount;
+  /// `payloadCount` NUL-terminated keys (malloc'd array of malloc'd strings).
+  const char** payloadKeys;
+  /// `payloadCount` element types, "float32" or "uint8".
+  const char** payloadTypes;
+  /// Two ints per payload: rows, dims.
+  const int* payloadShapes;
+  /// Every payload's bytes, row-major, back to back. Floats are little-endian
+  /// float32, a mask is one byte per pixel.
+  const uint8_t* payloadBytes;
+  long long payloadByteCount;
+} VCCameraResult;
+
+VCCameraResult* VCCameraTakeResult(VCCameraHandle handle);
+void VCFreeResult(VCCameraResult* result);
+
+/// Returns 0 on accept, otherwise notRunning(1), fpsLimit(2), backpressure(3),
+/// unsupportedLayout(5), invalidView(6). A refused pixel buffer is released by
+/// the bridge, so the caller must not unlock or release it again.
+int VCCameraSubmit(VCCameraHandle handle, CVPixelBufferRef pixelBuffer, long long timestampNs,
+                   long long sequence);
+VCFrameHandle VCCameraTake(VCCameraHandle handle);
+void VCCameraComplete(VCCameraHandle handle);
+
+void VCFrameRelease(VCFrameHandle frame);
+void VCFrameInfo(VCFrameHandle frame, double* outValues);
+int VCFrameSample(VCFrameHandle frame, int plane, int x, int y);
+
+#ifdef __cplusplus
+}  // extern "C"
+#endif

@@ -1,0 +1,71 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(NitroOnnxVisionCamera)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+set(NITRO_ONNX_VISION_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../vision" CACHE PATH
+    "Path to the sibling vision package")
+
+# AGP unpacks the dependency AAR's prefab package under the Gradle project name,
+# not under the CMake target name.
+find_package(react-native-nitro-onnx_vision REQUIRED CONFIG)
+
+# Core's ORT-free half is stateless and sits behind vision's hidden visibility,
+# so it is compiled here too: a namespace-scoped `toString` is not worth exporting.
+if(NOT TARGET nitro_onnx_core_common)
+  add_subdirectory("${NITRO_ONNX_VISION_ROOT}/../core/common"
+                   "${CMAKE_CURRENT_BINARY_DIR}/core-common")
+endif()
+
+# Vision's stateless halves (image, YUV, frame source) are compiled straight in,
+# exactly like packages/vision/android does: they hold no state, so a second copy
+# costs size and buys nothing. Its stage registry is the opposite — a table — and
+# that one comes from libNitroOnnxVision.so through the exported API, never compiled
+# here. Two tables would mean a handle registered by a detector can never resolve
+# in the camera.
+add_library(NitroOnnxVisionCamera SHARED
+  ../cpp/CameraFrame.cpp
+  ../cpp/FrameScheduler.cpp
+  ../cpp/pipeline/PipelineRunner.cpp
+  ../cpp/pipeline/PipelineJson.cpp
+  ../cpp/jni/SchedulerBridge.cpp
+  ../cpp/android/JNIOnLoad.cpp
+  ../cpp/android/ImageProxyLease.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/Error.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/ImageBuffer.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/ImageGeometry.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/FrameInfo.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/PixelFormat.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/PreprocessPlan.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/TensorBuffer.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/Warp.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/YuvLayout.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/frame_source.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/NativeAccess.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/internal/allocation_probe.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/internal/fused_kernel.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/internal/resample.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/internal/yuv.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/internal/yuv_color.cpp
+)
+target_include_directories(NitroOnnxVisionCamera PUBLIC
+  ../include
+)
+# Vision's internal kernels include their headers relative to cpp/, same as the
+# vision package's own Android build.
+target_include_directories(NitroOnnxVisionCamera PRIVATE
+  ${NITRO_ONNX_VISION_ROOT}/cpp
+)
+target_compile_definitions(NitroOnnxVisionCamera PRIVATE NITRO_ONNX_VISION_CAMERA_BUILD=1)
+target_link_libraries(NitroOnnxVisionCamera
+  log
+  nitro_onnx_core_common
+  # Interface headers (vision's and core's public ones) plus the exported stage
+  # registry: resolveStage / stageHandleOf / releaseStage.
+  react-native-nitro-onnx_vision::NitroOnnxVision
+)
+
+# Generates the HybridObject registry, the JNI specs and the fbjni/ReactAndroid
+# link line. It must stay last: it appends sources to this target.
+include(${CMAKE_SOURCE_DIR}/../nitrogen/generated/android/NitroOnnxVisionCamera+autolinking.cmake)

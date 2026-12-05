@@ -1,0 +1,269 @@
+import AVFoundation
+import UIKit
+
+/**
+ The preview half of the camera: it owns the capture session, hands every frame
+ to `controller` and draws the primitives that came back with the last result.
+
+ One process has one session, so `start()` on a controller that already runs
+ headless throws rather than opening a second binding.
+ */
+final class HybridCameraView: HybridCameraViewSpec {
+  let view: UIView = UIView()
+
+  private let previewLayer = AVCaptureVideoPreviewLayer()
+  private let overlay = CameraOverlayView()
+  private let session = AVCaptureSession()
+  private let outputQueue = DispatchQueue(label: "onnx.vision.camera.output")
+  private let sessionQueue = DispatchQueue(label: "onnx.vision.camera.session")
+  private var output: AVCaptureVideoDataOutput?
+  private let frameOutput = CameraFrameOutput()
+  private var configured = false
+  private var started = false
+  private var camera: HybridVisionCamera?
+  private var device: AVCaptureDevice?
+  private var gesturesInstalled = false
+  private let tapTarget = CameraTapTarget()
+
+  // Props
+  var active: Bool = false {
+    didSet {
+      guard active != oldValue else { return }
+      active ? startSession() : stopSession()
+    }
+  }
+  var showOverlay: Bool? = true {
+    didSet { overlay.isHidden = showOverlay == false }
+  }
+  var zoom: Double? {
+    didSet { applyZoom() }
+  }
+  var tapToFocus: Bool? = true {
+    didSet { tapTarget.enabled = tapToFocus != false }
+  }
+  var onResult: ((_ resultJson: String) -> Void)?
+  var controller: any HybridVisionCameraSpec {
+    // A read before React set the prop is a bug, not a state to paper over.
+    get { controllerStorage ?? { fatalError("CameraView.controller read before it was set") }() }
+    set {
+      if let current = controllerStorage, current === newValue { return }
+      stopSession()
+      detachListener()
+      controllerStorage = newValue
+      camera = newValue as? HybridVisionCamera
+      if active { startSession() }
+    }
+  }
+
+  private var controllerStorage: (any HybridVisionCameraSpec)?
+
+  override init() {
+    view.backgroundColor = .black
+    previewLayer.videoGravity = .resizeAspectFill
+    view.layer.addSublayer(previewLayer)
+    overlay.frame = view.bounds
+    overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    view.addSubview(overlay)
+  }
+
+  /** Installed after `super.init`: a gesture target is `self`, which is not
+   * usable until the base init has run. */
+  private func installGesturesIfNeeded() {
+    guard !gesturesInstalled else { return }
+    gesturesInstalled = true
+    tapTarget.owner = self
+    let tap = UITapGestureRecognizer(target: tapTarget, action: #selector(CameraTapTarget.handle(_:)))
+    view.addGestureRecognizer(tap)
+  }
+
+  func focusAt(x: Double, y: Double) throws {
+    guard let device else { return }
+    let width = view.bounds.width, height = view.bounds.height
+    guard width > 0, height > 0 else { return }
+    // View point in, sensor point out: `captureDevicePointConverted` owns the
+    // crop between the two, so no math is repeated here.
+    let layerPoint = CGPoint(x: CGFloat(x.clampedUnit()) * width, y: CGFloat(y.clampedUnit()) * height)
+    let point = previewLayer.captureDevicePointConverted(fromLayerPoint: layerPoint)
+    try device.lockForConfiguration()
+    if device.isFocusPointOfInterestSupported {
+      device.focusPointOfInterest = point
+      device.focusMode = .autoFocus
+    }
+    if device.isExposurePointOfInterestSupported {
+      device.exposurePointOfInterest = point
+      device.exposureMode = .autoExpose
+    }
+    device.unlockForConfiguration()
+  }
+
+  func getMaxZoom() throws -> Double {
+    Double(device?.maxAvailableVideoZoomFactor ?? 1)
+  }
+
+  /** Clamped to the lens's own range; the prop never dictates the bounds. */
+  func applyZoom() {
+    guard let device, let target = zoom else { return }
+    let clamped = min(max(target, Double(device.minAvailableVideoZoomFactor)),
+                      Double(device.maxAvailableVideoZoomFactor))
+    guard (try? device.lockForConfiguration()) != nil else { return }
+    device.videoZoomFactor = CGFloat(clamped)
+    device.unlockForConfiguration()
+  }
+
+  func layout() {
+    previewLayer.frame = view.bounds
+  }
+
+  // Props arrive as one batch; the overlay and the session are read after it lands.
+  func afterUpdate() {
+    installGesturesIfNeeded()
+    overlay.isHidden = showOverlay == false
+    layout()
+    if active && !started { startSession() }
+  }
+
+  func onDropView() {
+    active = false
+    detachListener()
+  }
+
+  private func attachListener(_ target: HybridVisionCamera) {
+    // The view owns the controller's single result slot while mounted.
+    try? target.setResultListener { [weak self] json, _ in
+      DispatchQueue.main.async {
+        guard let self else { return }
+        self.overlay.accept(json)
+        self.onResult?(json)
+      }
+    }
+  }
+
+  private func detachListener() {
+    camera?.detachResultListener()
+    camera = nil
+  }
+
+  private func startSession() {
+    guard let target = camera ?? (controllerStorage as? HybridVisionCamera) else {
+      NSLog("[CameraView] no VisionCamera controller; nothing to bind")
+      return
+    }
+    camera = target
+    if target.running {
+      NSLog("[CameraView] controller is running headless; stop() it before mounting")
+      return
+    }
+
+    attachListener(target)
+    if !target.running { try? target.start() }
+    sessionQueue.async { [weak self] in
+      guard let self else { return }
+      self.configureIfNeeded()
+      if !self.session.isRunning { self.session.startRunning() }
+      DispatchQueue.main.async {
+        self.started = true
+        self.applyZoom()
+      }
+    }
+  }
+
+  private func stopSession() {
+    sessionQueue.async { [weak self] in
+      guard let self else { return }
+      if self.session.isRunning { self.session.stopRunning() }
+      DispatchQueue.main.async { self.started = false }
+    }
+    // A frame already in flight settles; nothing new is accepted.
+    try? camera?.stop()
+  }
+
+  private func rotate(_ connection: AVCaptureConnection, toUpright: Bool) {
+    if #available(iOS 17.0, *) {
+      if connection.isVideoRotationAngleSupported(90) { connection.videoRotationAngle = 90 }
+    } else if connection.isVideoOrientationSupported {
+      connection.videoOrientation = .portrait
+    }
+  }
+
+  /** One buffer from the output queue; the session is already running. */
+  fileprivate func submit(buffer: CVPixelBuffer, timestampNs: Int64) {
+    let width = CVPixelBufferGetWidth(buffer)
+    let height = CVPixelBufferGetHeight(buffer)
+    DispatchQueue.main.async { [weak self] in
+      self?.overlay.setFrameGeometry(width: width, height: height, rotationDegrees: 0, mirrored: false)
+    }
+    _ = camera?.submitFrame(buffer, timestampNs: timestampNs)
+  }
+
+  private func configureIfNeeded() {
+    guard !configured else { return }
+    configured = true
+    session.beginConfiguration()
+    session.sessionPreset = .hd1280x720
+
+    guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back),
+          let input = try? AVCaptureDeviceInput(device: device),
+          session.canAddInput(input) else {
+      session.commitConfiguration()
+      NSLog("[CameraView] no back camera available")
+      return
+    }
+    session.addInput(input)
+    self.device = device
+
+    let dataOutput = AVCaptureVideoDataOutput()
+    dataOutput.videoSettings = [
+      kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
+    ]
+    dataOutput.alwaysDiscardsLateVideoFrames = true
+    frameOutput.owner = self
+    dataOutput.setSampleBufferDelegate(frameOutput, queue: outputQueue)
+    if session.canAddOutput(dataOutput) {
+      session.addOutput(dataOutput)
+      output = dataOutput
+      // 90 degrees turns the sensor's landscape buffer upright, matching the
+      // preview layer; the overlay then needs no extra rotation.
+      if let connection = dataOutput.connection(with: .video) {
+        rotate(connection, toUpright: true)
+      }
+    }
+    session.commitConfiguration()
+
+    previewLayer.session = session
+    if let connection = previewLayer.connection {
+      rotate(connection, toUpright: true)
+    }
+  }
+}
+
+private extension Double {
+  func clampedUnit() -> Double { Swift.min(Swift.max(self, 0), 1) }
+}
+
+/** Taps need an ObjC target, which a HybridView cannot be. */
+final class CameraTapTarget: NSObject {
+  weak var owner: HybridCameraView?
+  var enabled = true
+
+  @objc func handle(_ recognizer: UITapGestureRecognizer) {
+    guard enabled, let owner, recognizer.state == .ended else { return }
+    let size = owner.view.bounds.size
+    guard size.width > 0, size.height > 0 else { return }
+    let point = recognizer.location(in: owner.view)
+    try? owner.focusAt(x: Double(point.x / size.width), y: Double(point.y / size.height))
+  }
+}
+
+/** The sample-buffer delegate has to be an NSObject, which a HybridView is not. */
+final class CameraFrameOutput: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
+  weak var owner: HybridCameraView?
+
+  func captureOutput(_ output: AVCaptureOutput,
+                     didOutput sampleBuffer: CMSampleBuffer,
+                     from connection: AVCaptureConnection) {
+    guard let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+    let timestampNs = Int64(CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds * 1_000_000_000)
+    owner?.submit(buffer: buffer, timestampNs: timestampNs)
+  }
+}
+
