@@ -61,9 +61,17 @@ class JsStage final : public vision::IPipelineStage {
     // No pixels: the JS function only sees the context map. That is what keeps
     // ImageProxy/PixelBuffer lifetimes out of the JS thread entirely.
     // The cancellation is the camera's own: another camera stopping must not
-    // cancel this frame. Null outside a run, which is a plain unit-test call.
+    // cancel this frame. The generation comes from the frame's RunGuard, not
+    // from the live counter, so a stop() that landed while an earlier native
+    // stage was working still cancels this stage. Null outside a run, which is
+    // a plain unit-test call.
     const RunCancellation* run = currentRun();
-    const std::uint64_t generation = run != nullptr ? run->generation() : 0;
+    const std::uint64_t generation = currentRunGeneration();
+    if (run != nullptr && run->generation() != generation) {
+      // stop() landed while an earlier stage was working. Nothing was dispatched
+      // yet, so the door is free and the JS runtime sees no useless call.
+      return core::NativeError{core::Error::Code::Cancelled, "js stage cancelled"};
+    }
 
     auto slot = std::make_shared<JsSlot>();
     const std::shared_ptr<JsDoor> door = door_;

@@ -126,8 +126,11 @@ What it guarantees, and what it deliberately does not:
   policy — there is no JS queue to pile up.
 - **`stageFailed` with `Timeout`** when the function does not answer in time, and
   with `Cancelled` when this camera's `stop()` (or its controller `release()`)
-  withdraws the frame while it waits. Cancellation is per camera: another
-  `CameraView` stopping does not touch this frame. The late result is discarded,
+  withdraws the frame while it waits. Cancellation is per camera and covers the
+  whole frame: the generation is frozen when the frame starts, so a `stop()` that
+  lands while an earlier native stage is still working also cancels the JS stage
+  that comes after it — and a stage that is already cancelled never reaches the
+  JS runtime at all. Stopping another `CameraView` does not touch this frame. The late result is discarded,
   and `release()` cancels too instead of leaving the worker to sit out the
   timeout.
 - **One outstanding callback.** A stage dispatches at most one function call at a

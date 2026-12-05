@@ -252,11 +252,11 @@ std::vector<Detection> decodeRaw(const core::TensorView& output,
   for (std::int64_t anchor = 0; anchor < anchors; ++anchor) {
     std::int64_t bestClass = -1;
     float bestScore = -std::numeric_limits<float>::infinity();
-    // The best class is chosen among the requested ones: an anchor whose
-    // strongest score belongs to a class the caller did not ask for still
-    // carries a usable score for one it did, and picking the global maximum
-    // first would throw that detection away.
-    auto consider = [&](std::int64_t c) {
+    // The model's own verdict decides the class: take the global maximum, then
+    // check it against the whitelist. Choosing the best score *among* the
+    // requested ids would re-label an anchor whose strongest class was not
+    // asked for, reporting a weak second class as if the model had predicted it.
+    for (std::int64_t c = 0; c < classes; ++c) {
       const float score = valueAt(4 + c, anchor);
       if (!std::isfinite(score)) {
         throw Error(Error::Code::UnsupportedOutput,
@@ -266,15 +266,15 @@ std::vector<Detection> decodeRaw(const core::TensorView& output,
         bestScore = score;
         bestClass = c;
       }
-    };
-    if (filtered) {
-      for (const std::int32_t wanted : options.classes) {
-        if (wanted >= 0 && wanted < classes) consider(wanted);
-      }
-    } else {
-      for (std::int64_t c = 0; c < classes; ++c) consider(c);
     }
     if (bestClass < 0 || bestScore < options.scoreThreshold) {
+      continue;
+    }
+    // Still ahead of NMS and maxDetections: dropping an unwanted anchor here
+    // keeps a rare requested class from being squeezed out by scored boxes of
+    // a class nobody asked for.
+    if (filtered && !std::binary_search(options.classes.begin(), options.classes.end(),
+                                        static_cast<std::int32_t>(bestClass))) {
       continue;
     }
 

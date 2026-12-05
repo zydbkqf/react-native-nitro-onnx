@@ -131,11 +131,13 @@ const people = await detector.detectFromFile(imagePath, { classes: [0] });
 
 Ids index `labels`, so the meaning is whatever the model's label list says. Omitted
 or empty accepts every class; a per-call `classes` replaces the load default
-outright, so `{ classes: [] }` clears it. The filter is part of the decoder, not
-something applied to its output: on the raw YOLO head the best class is picked
-among the requested ids and the survivors go through NMS and `maxDetections`
-together, so a rare requested class is not squeezed out by 300 high-scoring boxes
-of a class you did not ask for. `maxDetections` therefore counts the boxes you
+outright, so `{ classes: [] }` clears it. The filter is a whitelist applied inside
+the decoder, not to its output, and it never re-labels a box: the raw YOLO head
+still takes the model's own highest-scoring class for each anchor and only then
+asks whether that class was requested, so an anchor whose best class is 0 comes
+back as nothing when you ask for `[5]` rather than as a weak class-5 box. The
+survivors go through NMS and `maxDetections` together, so a rare requested class
+is not squeezed out by 300 high-scoring boxes of a class you did not ask for. `maxDetections` therefore counts the boxes you
 actually receive. On an end-to-end `[1, N, 6]` head the rows are filtered before
 the cap; there the model's own NMS ran first, so a class the model dropped is not
 recoverable. Families with no class notion (Paddle DB, document, face, pose) are

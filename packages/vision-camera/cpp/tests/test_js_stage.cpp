@@ -117,6 +117,29 @@ void cancels() {
   vc::releaseJsStage(handle);
 }
 
+// stop() during an earlier native stage has to reach the JS stage after it: the
+// frame's generation is frozen at start, not read when the stage happens to run.
+void stopBeforeTheJsStageStillCancelsTheFrame() {
+  std::atomic<int> dispatched{0};
+  const auto handle = vc::registerJsStage(
+      [&dispatched](const std::shared_ptr<margelo::nitro::AnyMap>&, const vc::JsStageDone& done) {
+        dispatched.fetch_add(1, std::memory_order_relaxed);
+        done(makeMap(7));
+      },
+      100);
+
+  vc::RunCancellation camera;
+  vc::RunGuard guard(&camera);
+  // Stands in for the detector that was running when the user stopped.
+  camera.cancel();
+  const auto status = vc::resolveJsStage(handle)->run(nullptr, makeMap(1), nullptr);
+  const auto* error = std::get_if<nitro_onnx::core::NativeError>(&status);
+  check(error != nullptr && error->code == nitro_onnx::core::Error::Code::Cancelled,
+        "a stop before the stage still cancels it");
+  check(dispatched.load() == 0, "the cancelled stage never reached the JS runtime");
+  vc::releaseJsStage(handle);
+}
+
 // Another camera's stop() must not withdraw this frame.
 void cancellationIsPerCamera() {
   const auto handle = vc::registerJsStage(
@@ -200,6 +223,7 @@ int main() {
   completes();
   timesOut();
   cancels();
+  stopBeforeTheJsStageStillCancelsTheFrame();
   cancellationIsPerCamera();
   callbackQueueIsBounded();
   registryCounts();

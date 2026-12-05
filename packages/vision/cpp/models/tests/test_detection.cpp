@@ -354,22 +354,22 @@ int main() {
 
   // ---- class filter runs before the cap, not after it ----------------------
   {
-    // 300 anchors of class 0 at 0.9, one of class 5 at 0.4, maxDetections 300.
-    // A post-cap filter would come back empty, which is exactly what a user
-    // asking for class 5 must not get.
+    // 300 anchors of class 0 at 0.9, one of class 5 also at 0.9, maxDetections
+    // 300. A post-cap filter would come back empty, which is exactly what a
+    // user asking for class 5 must not get.
     // Six classes, so class 5 exists in the output.
     constexpr std::int64_t channels = 4 + 6;
     constexpr std::int64_t anchors = 301;
     std::vector<float> data(static_cast<std::size_t>(channels) * anchors, 0.0f);
     const std::vector<float> highClassZero = {0.9f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
-    const std::vector<float> lowClassFive = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.4f};
+    const std::vector<float> highClassFive = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.9f};
     for (std::int64_t anchor = 0; anchor < 300; ++anchor) {
       // Inside the 400x400 source, and far enough apart not to suppress each
       // other: the point is the cap, not NMS.
       putChannelFirst(data, channels, anchors, anchor, 10.0f + static_cast<float>(anchor) * 1.2f,
                       10.0f, 1.0f, 1.0f, highClassZero);
     }
-    putChannelFirst(data, channels, anchors, 300, 200.0f, 200.0f, 20.0f, 20.0f, lowClassFive);
+    putChannelFirst(data, channels, anchors, 300, 200.0f, 200.0f, 20.0f, 20.0f, highClassFive);
 
     DetectionOptions options;
     options.maxDetections = 300;
@@ -377,13 +377,35 @@ int main() {
     const auto detections = detectYolo(viewOf(data, {1, channels, anchors}), identity(400, 400),
                                        options);
     check(detections.size() == 1, "the requested class survives the cap");
-    check(detections[0].classId == 5 && near(detections[0].score, 0.4f),
-          "the best score is chosen among requested classes only");
+    check(detections[0].classId == 5, "the surviving box keeps its class");
 
     // Without a filter the cap behaves as before: 300 class-0 boxes fill it.
     options.classes.clear();
     const auto all = detectYolo(viewOf(data, {1, channels, anchors}), identity(400, 400), options);
     check(all.size() == 300, "an unfiltered decode still caps at maxDetections");
+  }
+
+  // ---- the filter is a whitelist, it never re-labels an anchor ------------
+  {
+    // One anchor whose strongest class is 0 at 0.9 and whose class 5 scores
+    // 0.4. Asking for class 5 must produce nothing: the model said class 0.
+    // The anchor axis has to stay the longer one for the channel heuristic.
+    constexpr std::int64_t channels = 4 + 6;
+    constexpr std::int64_t anchors = 32;
+    std::vector<float> data(static_cast<std::size_t>(channels) * anchors, 0.0f);
+    putChannelFirst(data, channels, anchors, 0, 20.0f, 20.0f, 10.0f, 10.0f,
+                    {0.9f, 0.0f, 0.0f, 0.0f, 0.0f, 0.4f});
+
+    DetectionOptions options;
+    options.classes = {5};
+    const auto detections = detectYolo(viewOf(data, {1, channels, anchors}), identity(100, 100),
+                                       options);
+    check(detections.empty(), "a weaker requested class does not rescue the anchor");
+
+    options.classes = {0};
+    const auto zeros = detectYolo(viewOf(data, {1, channels, anchors}), identity(100, 100), options);
+    check(zeros.size() == 1 && zeros[0].classId == 0 && near(zeros[0].score, 0.9f),
+          "the model's own class still comes through with its own score");
   }
 
   // ---- the end-to-end path filters rows before its cap ---------------------
