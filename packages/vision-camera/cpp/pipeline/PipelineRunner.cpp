@@ -136,6 +136,11 @@ PipelineOutcome PipelineRunner::run(vc::FrameAccess access) const {
   outcome.elapsedNs = nowNs() - started;
   outcome.status = PipelineStatus::Completed;
 
+  // The overlay reads the whole frame: a pipeline that only exports `embedding`
+  // still has detections to draw, and filtering them away for JS must not empty
+  // the preview.
+  outcome.overlayContext = frame;
+
   // Only declared keys travel back. Everything else stayed between stages.
   auto result = margelo::nitro::AnyMap::make(snapshot_->outputs_.size());
   for (const auto& key : snapshot_->outputs_) {

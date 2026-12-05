@@ -744,32 +744,19 @@ std::vector<TextLine> OcrObject::recognize(
   return lines;
 }
 
-OcrObject::StageBackend::StageBackend(std::weak_ptr<State> state): state_(std::move(state)) {}
+OcrObject::StageBackend::StageBackend(std::shared_ptr<Loaded> loaded,
+                                      std::shared_ptr<ClassifierLoaded> classifier)
+    : loaded_(std::move(loaded)), classifier_(std::move(classifier)) {}
 
 core::NativeResult<std::vector<models::RecognizedLine>> OcrObject::StageBackend::recognize(
     const std::shared_ptr<nv::NativeImage>& image, const std::vector<nv::BoxF>& regions) {
-  const auto state = state_.lock();
-  if (state == nullptr) {
-    return core::NativeError{core::Error::Code::InternalError,
-                             "ocr stage backend outlived its recogniser"};
+  if (loaded_ == nullptr) {
+    return core::NativeError{core::Error::Code::InvalidArgument,
+                             "ocr is not ready; call loadFromFile/loadFromBytes first"};
   }
 
-  std::shared_ptr<Loaded> loaded;
-  std::shared_ptr<ClassifierLoaded> classifier;
-  {
-    std::lock_guard<std::mutex> guard(state->mutex);
-    if (state->state != DetectorState::READY || state->loaded == nullptr) {
-      return core::NativeError{core::Error::Code::InvalidArgument,
-                               "ocr is not ready; call loadFromFile/loadFromBytes first"};
-    }
-    if (state->classifierState != DetectorState::IDLE &&
-        state->classifierState != DetectorState::READY) {
-      return core::NativeError{core::Error::Code::InvalidArgument,
-                               "classifier is not ready; fix the classifier load or remove it"};
-    }
-    loaded = state->loaded;
-    classifier = state->classifier;
-  }
+  const std::shared_ptr<Loaded> loaded = loaded_;
+  const std::shared_ptr<ClassifierLoaded> classifier = classifier_;
 
   if (image == nullptr) {
     return core::NativeError{core::Error::Code::InvalidArgument, "ocr stage got a null image"};
@@ -809,9 +796,27 @@ core::NativeResult<std::vector<models::RecognizedLine>> OcrObject::StageBackend:
 }
 
 double OcrObject::getStageHandle() {
+  std::shared_ptr<Loaded> loaded;
+  std::shared_ptr<ClassifierLoaded> classifier;
+  {
+    std::lock_guard<std::mutex> guard(state_->mutex);
+    if (state_->state != DetectorState::READY || state_->loaded == nullptr) {
+      return 0.0;
+    }
+    if (state_->classifierState != DetectorState::IDLE &&
+        state_->classifierState != DetectorState::READY) {
+      return 0.0;
+    }
+    loaded = state_->loaded;
+    classifier = state_->classifier;
+  }
+
   std::lock_guard<std::mutex> guard(stageMutex);
-  if (stageHandle_ == 0) {
-    stage = std::make_shared<ni::OcrStage>(std::make_shared<StageBackend>(state_));
+  if (stageHandle_ == 0 || stageLoaded_ != loaded || stageClassifier_ != classifier) {
+    stage = std::make_shared<ni::OcrStage>(
+        std::make_shared<StageBackend>(loaded, classifier));
+    stageLoaded_ = std::move(loaded);
+    stageClassifier_ = std::move(classifier);
     stageHandle_ = nv::stageHandleOf(stage);
   }
   return static_cast<double>(stageHandle_);

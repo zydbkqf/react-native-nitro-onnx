@@ -110,19 +110,22 @@ class OcrObject final : public HybridOcrSpec {
   // stage that outlived the hybrid would run a session nobody owns.
   class StageBackend final : public nitro_onnx::integration::IOcrBackend {
    public:
-    explicit StageBackend(std::weak_ptr<State> state);
+    StageBackend(std::shared_ptr<Loaded> loaded, std::shared_ptr<ClassifierLoaded> classifier);
 
     nitro_onnx::core::NativeResult<std::vector<nitro_onnx::models::RecognizedLine>> recognize(
         const std::shared_ptr<nitro_onnx::vision::NativeImage>& image,
         const std::vector<nitro_onnx::vision::BoxF>& regions) override;
 
    private:
-    std::weak_ptr<State> state_;
+    std::shared_ptr<Loaded> loaded_;
+    std::shared_ptr<ClassifierLoaded> classifier_;
   };
 
   // Owned, not temporary: `stageHandleOf` only stores a weak reference.
   std::mutex stageMutex;
   std::shared_ptr<nitro_onnx::integration::OcrStage> stage;
+  std::shared_ptr<Loaded> stageLoaded_;
+  std::shared_ptr<ClassifierLoaded> stageClassifier_;
   std::uint64_t stageHandle_ = 0;
 };
 

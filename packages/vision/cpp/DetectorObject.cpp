@@ -677,28 +677,20 @@ std::shared_ptr<Promise<std::vector<Detection>>> DetectorObject::detect(
       });
 }
 
-DetectorObject::StageBackend::StageBackend(std::weak_ptr<State> state): state_(std::move(state)) {}
+DetectorObject::StageBackend::StageBackend(std::shared_ptr<Loaded> loaded)
+    : loaded_(std::move(loaded)) {}
 
 core::NativeResult<std::vector<models::Detection>> DetectorObject::StageBackend::detect(
     const std::shared_ptr<nv::NativeImage>& image) {
-  const auto state = state_.lock();
-  if (state == nullptr) {
-    return core::NativeError{core::Error::Code::InternalError,
-                             "detector stage: the detector was released"};
+  if (loaded_ == nullptr) {
+    return core::NativeError{core::Error::Code::InvalidArgument,
+                             "detector stage: detector is not ready"};
   }
   if (image == nullptr) {
     return core::NativeError{core::Error::Code::InvalidArgument, "detector stage: image is null"};
   }
 
-  std::shared_ptr<Loaded> loaded;
-  {
-    std::lock_guard<std::mutex> guard(state->mutex);
-    if (state->state != DetectorState::READY || state->loaded == nullptr) {
-      return core::NativeError{core::Error::Code::InvalidArgument,
-                               "detector stage: detector is not ready"};
-    }
-    loaded = state->loaded;
-  }
+  const std::shared_ptr<Loaded> loaded = loaded_;
 
   // The stage carries no per-call options of its own: those are JS decisions and
   // the map is for frame values. The defaults captured at load are what a stage
@@ -714,9 +706,23 @@ core::NativeResult<std::vector<models::Detection>> DetectorObject::StageBackend:
 }
 
 double DetectorObject::getStageHandle() {
+  std::shared_ptr<Loaded> loaded;
+  {
+    std::lock_guard<std::mutex> guard(state_->mutex);
+    if (state_->state == DetectorState::READY && state_->loaded != nullptr) {
+      loaded = state_->loaded;
+    }
+  }
+  if (loaded == nullptr) {
+    // No model, no handle: installing 0 reports the stage as missing instead of
+    // failing every frame with "not ready".
+    return 0.0;
+  }
+
   std::lock_guard<std::mutex> guard(stageMutex);
-  if (stageHandle_ == 0) {
-    stage = std::make_shared<ni::DetectorStage>(std::make_shared<StageBackend>(state_));
+  if (stageHandle_ == 0 || stageLoaded_ != loaded) {
+    stage = std::make_shared<ni::DetectorStage>(std::make_shared<StageBackend>(loaded));
+    stageLoaded_ = std::move(loaded);
     stageHandle_ = nv::stageHandleOf(stage);
   }
   return static_cast<double>(stageHandle_);

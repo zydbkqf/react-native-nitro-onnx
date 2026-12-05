@@ -433,9 +433,9 @@ export interface Detector extends HybridObject<VisionPlatforms> {
   /**
    * Handle of this detector as a camera pipeline stage, for
    * `VisionCamera.setPipeline`. The camera package cannot name another package's
-   * hybrid types, so a number travels instead of the object. The handle stays
-   * valid only while this detector is alive — the registry holds it weakly, so
-   * releasing the detector makes the stage disappear rather than dangle.
+   * hybrid types, so a number travels instead of the object. 0 when no model is
+   * loaded; a reload returns a new handle, and an installed pipeline keeps
+   * running the model it resolved.
    */
   readonly stageHandle: number;
   detectFromFile(path: string, options?: DetectOptions): Promise<Detection[]>;

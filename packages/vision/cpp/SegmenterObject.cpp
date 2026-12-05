@@ -463,29 +463,20 @@ std::shared_ptr<Promise<std::vector<Segmentation>>> SegmenterObject::segment(
       });
 }
 
-SegmenterObject::StageBackend::StageBackend(std::weak_ptr<State> state)
-    : state_(std::move(state)) {}
+SegmenterObject::StageBackend::StageBackend(std::shared_ptr<Loaded> loaded)
+    : loaded_(std::move(loaded)) {}
 
 core::NativeResult<std::vector<models::Segmentation>> SegmenterObject::StageBackend::segment(
     const std::shared_ptr<nv::NativeImage>& image) {
-  const auto state = state_.lock();
-  if (state == nullptr) {
-    return core::NativeError{core::Error::Code::InternalError,
-                             "segmenter stage: the segmenter was released"};
+  if (loaded_ == nullptr) {
+    return core::NativeError{core::Error::Code::InvalidArgument,
+                             "segmenter stage: segmenter is not ready"};
   }
   if (image == nullptr) {
     return core::NativeError{core::Error::Code::InvalidArgument, "segmenter stage: image is null"};
   }
 
-  std::shared_ptr<Loaded> loaded;
-  {
-    std::lock_guard<std::mutex> guard(state->mutex);
-    if (state->state != DetectorState::READY || state->loaded == nullptr) {
-      return core::NativeError{core::Error::Code::InvalidArgument,
-                               "segmenter stage: segmenter is not ready"};
-    }
-    loaded = state->loaded;
-  }
+  const std::shared_ptr<Loaded> loaded = loaded_;
 
   // Defaults captured at load, same rule as the detector stage: per-call options
   // are JS decisions, and the context is for frame values, not knobs.
@@ -500,9 +491,21 @@ core::NativeResult<std::vector<models::Segmentation>> SegmenterObject::StageBack
 }
 
 double SegmenterObject::getStageHandle() {
+  std::shared_ptr<Loaded> loaded;
+  {
+    std::lock_guard<std::mutex> guard(state_->mutex);
+    if (state_->state == DetectorState::READY && state_->loaded != nullptr) {
+      loaded = state_->loaded;
+    }
+  }
+  if (loaded == nullptr) {
+    return 0.0;
+  }
+
   std::lock_guard<std::mutex> guard(stageMutex);
-  if (stageHandle_ == 0) {
-    stage = std::make_shared<ni::SegmenterStage>(std::make_shared<StageBackend>(state_));
+  if (stageHandle_ == 0 || stageLoaded_ != loaded) {
+    stage = std::make_shared<ni::SegmenterStage>(std::make_shared<StageBackend>(loaded));
+    stageLoaded_ = std::move(loaded);
     stageHandle_ = nv::stageHandleOf(stage);
   }
   return static_cast<double>(stageHandle_);

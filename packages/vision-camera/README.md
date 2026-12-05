@@ -19,8 +19,9 @@ await detector.loadFromFile(modelPath, { type: "yolo", labels });
 
 const camera = getVisionCamera({ framePolicy: "latest", maxFps: 30 });
 
-// Assembly in JS, execution in native. `stageHandle` names a stage the detector
-// registered; `context` is a static seed copied into every frame's own map.
+// Assembly in JS, execution in native. `stageHandle` names the stage of the
+// model loaded right now — it is 0 before load, and a reload returns a new one;
+// `context` is a static seed copied into every frame's own map.
 camera.setPipeline([
   {
     stageHandle: detector.stageHandle,
@@ -75,10 +76,16 @@ runs the chain or is refused, never both.
   `code` is `core::Error::Code` by name (`InvalidArgument`, `InferenceFailed`,
   `OutOfMemory`, …); an unknown value degrades to `"Unknown"` instead of forcing
   JS to read a number.
-- **Released handle** — assembly resolves each handle once. If a detector dies
-  while its pipeline is installed, every frame reports `stageMissing` with
-  `stageCount` intact, until a new pipeline is installed. A partial chain is never
-  run: its result would look complete and be wrong.
+- **Model snapshot** — assembly resolves each handle to the model loaded at that
+  moment. The installed pipeline keeps running that model: `loadFromFile` again
+  produces a new handle and you install a new pipeline to switch, while `unload()`
+  leaves the old model alive for the frames already in flight. Installing a
+  handle that no longer exists (never loaded, or an object that was disposed)
+  makes every frame report `stageMissing` with `stageCount` intact; a partial
+  chain is never run, because its result would look complete and be wrong.
+- **`outputs` vs overlay** — `outputs` only decides what leaves native. Native
+  drawing reads the whole frame, so `outputs: ["embedding"]` still paints the
+  detections the detector found.
 
 Five stages exist today, each one an adapter over a model object:
 

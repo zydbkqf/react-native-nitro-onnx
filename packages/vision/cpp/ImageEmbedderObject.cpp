@@ -297,29 +297,20 @@ std::shared_ptr<Promise<Embedding>> ImageEmbedderObject::embed(
       });
 }
 
-ImageEmbedderObject::StageBackend::StageBackend(std::weak_ptr<State> state)
-    : state_(std::move(state)) {}
+ImageEmbedderObject::StageBackend::StageBackend(std::shared_ptr<EmbeddingEngine> engine)
+    : engine_(std::move(engine)) {}
 
 core::NativeResult<std::vector<float>> ImageEmbedderObject::StageBackend::embed(
     const std::shared_ptr<nv::NativeImage>& image) {
-  const auto state = state_.lock();
-  if (state == nullptr) {
-    return core::NativeError{core::Error::Code::InternalError,
-                             "embedder stage: the embedder was released"};
+  if (engine_ == nullptr) {
+    return core::NativeError{core::Error::Code::InvalidArgument,
+                             "embedder stage: embedder is not ready"};
   }
   if (image == nullptr) {
     return core::NativeError{core::Error::Code::InvalidArgument, "embedder stage: image is null"};
   }
 
-  std::shared_ptr<EmbeddingEngine> engine;
-  {
-    std::lock_guard<std::mutex> guard(state->mutex);
-    if (state->engine == nullptr) {
-      return core::NativeError{core::Error::Code::InvalidArgument,
-                               "embedder stage: embedder is not ready"};
-    }
-    engine = state->engine;
-  }
+  const std::shared_ptr<EmbeddingEngine> engine = engine_;
 
   try {
     // No crop: the model sees the frame. Preprocessing (size, colour order,
@@ -332,9 +323,19 @@ core::NativeResult<std::vector<float>> ImageEmbedderObject::StageBackend::embed(
 }
 
 double ImageEmbedderObject::getStageHandle() {
+  std::shared_ptr<EmbeddingEngine> engine;
+  {
+    std::lock_guard<std::mutex> guard(state_->mutex);
+    engine = state_->engine;
+  }
+  if (engine == nullptr) {
+    return 0.0;
+  }
+
   std::lock_guard<std::mutex> guard(stageMutex);
-  if (stageHandle_ == 0) {
-    stage = std::make_shared<ni::EmbedderStage>(std::make_shared<StageBackend>(state_));
+  if (stageHandle_ == 0 || stageEngine_ != engine) {
+    stage = std::make_shared<ni::EmbedderStage>(std::make_shared<StageBackend>(engine));
+    stageEngine_ = std::move(engine);
     stageHandle_ = nv::stageHandleOf(stage);
   }
   return static_cast<double>(stageHandle_);

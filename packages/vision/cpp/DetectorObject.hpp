@@ -121,24 +121,25 @@ class DetectorObject final : public HybridDetectorSpec {
 
   std::shared_ptr<State> state_ = std::make_shared<State>();
 
-  // What the stage asks of this object. It holds the state weakly on purpose: a
-  // stage that outlived the hybrid would be a stage running a session nobody
-  // owns, which is exactly the failure the handle registry is there to prevent.
+  // The stage owns the model it was built from. A reload creates a new stage and
+  // a new handle; pipelines already installed keep running the old model until
+  // they are replaced, instead of silently picking up the new weights.
   class StageBackend final : public nitro_onnx::integration::IDetectorBackend {
    public:
-    explicit StageBackend(std::weak_ptr<State> state);
+    explicit StageBackend(std::shared_ptr<Loaded> loaded);
 
     nitro_onnx::core::NativeResult<std::vector<nitro_onnx::models::Detection>> detect(
         const std::shared_ptr<nitro_onnx::vision::NativeImage>& image) override;
 
    private:
-    std::weak_ptr<State> state_;
+    std::shared_ptr<Loaded> loaded_;
   };
 
   // Owned, not temporary: `stageHandleOf` only stores a weak reference, so an
   // object that dropped this immediately would hand out a dead handle.
   std::mutex stageMutex;
   std::shared_ptr<nitro_onnx::integration::DetectorStage> stage;
+  std::shared_ptr<Loaded> stageLoaded_;
   std::uint64_t stageHandle_ = 0;
 };
 

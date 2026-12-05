@@ -63,6 +63,9 @@ struct NITRO_ONNX_VISION_CAMERA_API PipelineOutcome {
   std::uint64_t elapsedNs = 0;
   /** The filtered result map: only keys a stage declared as outputs. */
   std::shared_ptr<margelo::nitro::AnyMap> context;
+  /** The full frame context, kept for the native overlay only. `outputs` decides
+   *  what leaves for JS; whether the preview can draw must not depend on it. */
+  std::shared_ptr<margelo::nitro::AnyMap> overlayContext;
   /** The filtered tensors: same rule as `context`, by key. Empty is normal. */
   std::vector<PipelinePayload> payloads;
 };

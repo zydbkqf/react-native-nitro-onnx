@@ -347,30 +347,21 @@ std::shared_ptr<Promise<std::vector<Embedding>>> FaceRecognizerObject::recognize
       });
 }
 
-FaceRecognizerObject::StageBackend::StageBackend(std::weak_ptr<State> state)
-    : state_(std::move(state)) {}
+FaceRecognizerObject::StageBackend::StageBackend(std::shared_ptr<EmbeddingEngine> engine)
+    : engine_(std::move(engine)) {}
 
 core::NativeResult<std::vector<models::FaceEmbedding>>
 FaceRecognizerObject::StageBackend::recognize(const std::shared_ptr<nv::NativeImage>& image,
                                               const std::vector<nv::BoxF>& regions) {
-  const auto state = state_.lock();
-  if (state == nullptr) {
-    return core::NativeError{core::Error::Code::InternalError,
-                             "face stage: the recogniser was released"};
+  if (engine_ == nullptr) {
+    return core::NativeError{core::Error::Code::InvalidArgument,
+                             "face stage: recogniser is not ready"};
   }
   if (image == nullptr) {
     return core::NativeError{core::Error::Code::InvalidArgument, "face stage: image is null"};
   }
 
-  std::shared_ptr<EmbeddingEngine> engine;
-  {
-    std::lock_guard<std::mutex> guard(state->mutex);
-    if (state->engine == nullptr) {
-      return core::NativeError{core::Error::Code::InvalidArgument,
-                               "face stage: recogniser is not ready"};
-    }
-    engine = state->engine;
-  }
+  const std::shared_ptr<EmbeddingEngine> engine = engine_;
 
   std::vector<models::FaceEmbedding> faces;
   if (regions.empty()) {
@@ -423,9 +414,19 @@ FaceRecognizerObject::StageBackend::recognize(const std::shared_ptr<nv::NativeIm
 }
 
 double FaceRecognizerObject::getStageHandle() {
+  std::shared_ptr<EmbeddingEngine> engine;
+  {
+    std::lock_guard<std::mutex> guard(state_->mutex);
+    engine = state_->engine;
+  }
+  if (engine == nullptr) {
+    return 0.0;
+  }
+
   std::lock_guard<std::mutex> guard(stageMutex);
-  if (stageHandle_ == 0) {
-    stage = std::make_shared<ni::FaceStage>(std::make_shared<StageBackend>(state_));
+  if (stageHandle_ == 0 || stageEngine_ != engine) {
+    stage = std::make_shared<ni::FaceStage>(std::make_shared<StageBackend>(engine));
+    stageEngine_ = std::move(engine);
     stageHandle_ = nv::stageHandleOf(stage);
   }
   return static_cast<double>(stageHandle_);

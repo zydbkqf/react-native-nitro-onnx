@@ -25,6 +25,14 @@ final class HybridCameraView: HybridCameraViewSpec {
   private var gesturesInstalled = false
   private let tapTarget = CameraTapTarget()
 
+  // Depth-1 main-queue slot: the native slot frees when a result is taken, so a
+  // busy JS thread would otherwise queue one closure per frame. Drawing only
+  // needs the newest result, and a stale generation must not reach JS at all.
+  private var generation = 0
+  private let resultLock = NSLock()
+  private var pendingResultJson: String?
+  private var resultDrainPending = false
+
   // Props
   var active: Bool = false {
     didSet {
@@ -130,12 +138,35 @@ final class HybridCameraView: HybridCameraViewSpec {
   private func attachListener(_ target: HybridVisionCamera) {
     // The view owns the controller's single result slot while mounted.
     try? target.setResultListener { [weak self] json, _ in
-      DispatchQueue.main.async {
-        guard let self else { return }
-        self.overlay.accept(json)
-        self.onResult?(json)
-      }
+      self?.publishResult(json)
     }
+  }
+
+  private func publishResult(_ json: String) {
+    resultLock.lock()
+    pendingResultJson = json
+    if resultDrainPending {
+      resultLock.unlock()
+      return
+    }
+    resultDrainPending = true
+    let scheduledGeneration = generation
+    resultLock.unlock()
+    DispatchQueue.main.async { [weak self] in
+      self?.drainResult(scheduledGeneration)
+    }
+  }
+
+  private func drainResult(_ scheduledGeneration: Int) {
+    resultLock.lock()
+    resultDrainPending = false
+    let json = pendingResultJson
+    pendingResultJson = nil
+    resultLock.unlock()
+
+    guard let json, scheduledGeneration == generation, active else { return }
+    overlay.accept(json)
+    onResult?(json)
   }
 
   private func detachListener() {
@@ -168,6 +199,11 @@ final class HybridCameraView: HybridCameraViewSpec {
   }
 
   private func stopSession() {
+    // Anything queued for the main thread before this stop is stale.
+    generation += 1
+    resultLock.lock()
+    pendingResultJson = nil
+    resultLock.unlock()
     sessionQueue.async { [weak self] in
       guard let self else { return }
       if self.session.isRunning { self.session.stopRunning() }

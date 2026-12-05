@@ -96,19 +96,20 @@ class SegmenterObject final : public HybridSegmenterSpec {
 
   class StageBackend final : public nitro_onnx::integration::ISegmenterBackend {
    public:
-    explicit StageBackend(std::weak_ptr<State> state);
+    explicit StageBackend(std::shared_ptr<Loaded> loaded);
 
     nitro_onnx::core::NativeResult<std::vector<nitro_onnx::models::Segmentation>> segment(
         const std::shared_ptr<nitro_onnx::vision::NativeImage>& image) override;
 
    private:
-    std::weak_ptr<State> state_;
+    std::shared_ptr<Loaded> loaded_;
   };
 
   // Owned, not temporary: `stageHandleOf` only stores a weak reference, so an
   // object that dropped this immediately would hand out a dead handle.
   std::mutex stageMutex;
   std::shared_ptr<nitro_onnx::integration::SegmenterStage> stage;
+  std::shared_ptr<Loaded> stageLoaded_;
   std::uint64_t stageHandle_ = 0;
 
   std::shared_ptr<State> state_ = std::make_shared<State>();

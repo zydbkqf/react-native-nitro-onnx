@@ -40,11 +40,22 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
   private var camera: HybridVisionCamera? = null
   private var started = false
   private var provider: ProcessCameraProvider? = null
+  // Only our own use cases are unbound: the provider is process-wide, and
+  // unbindAll() would also detach a scanner or capture flow owned by the host.
+  private var previewUseCase: Preview? = null
+  private var analysisUseCase: ImageAnalysis? = null
   private var analyzerExecutor: ExecutorService? = null
   private var generation = 0
   private var control: CameraControl? = null
   private var info: CameraInfo? = null
   private var tapDetector: GestureDetector? = null
+
+  // Depth-1 UI slot. The native slot frees as soon as a result is taken, so
+  // without this a busy UI thread would queue one closure per frame; drawing
+  // only ever needs the newest one.
+  private val resultLock = Any()
+  private var pendingResultJson: String? = null
+  private var resultDrainPending = false
 
   override val view: View get() = root
 
@@ -141,12 +152,42 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
   private fun attachListener(target: HybridVisionCamera) {
     // The view takes the controller's single result slot while mounted: a second
     // listener would overwrite it, and drawing cannot depend on JS being awake.
-    target.setResultListener { resultJson, _ ->
-      reactContext.runOnUiQueueThread {
-        overlay.accept(resultJson, null)
-        onResult?.invoke(resultJson)
-      }
+    target.setResultListener { resultJson, _ -> publishResult(resultJson) }
+  }
+
+  private fun publishResult(json: String) {
+    val scheduledGeneration: Int
+    synchronized(resultLock) {
+      pendingResultJson = json
+      if (resultDrainPending) return
+      resultDrainPending = true
+      scheduledGeneration = generation
     }
+    reactContext.runOnUiQueueThread { drainResult(scheduledGeneration) }
+  }
+
+  private fun drainResult(scheduledGeneration: Int) {
+    val json = synchronized(resultLock) {
+      resultDrainPending = false
+      val value = pendingResultJson
+      pendingResultJson = null
+      value
+    } ?: return
+    // A stop or unmount bumps generation: whatever was queued before it must not
+    // reach JS or paint over a newer state.
+    if (scheduledGeneration != generation || !active) return
+    overlay.accept(json, null)
+    onResult?.invoke(json)
+  }
+
+  private fun unbindOwnUseCases(instance: ProcessCameraProvider) {
+    val previewCase = previewUseCase
+    val analysisCase = analysisUseCase
+    if (previewCase != null || analysisCase != null) {
+      instance.unbind(previewCase, analysisCase)
+    }
+    previewUseCase = null
+    analysisUseCase = null
   }
 
   private fun detachListener() {
@@ -178,7 +219,7 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
       // A prop flip while the provider was warming up cancels this start.
       if (current != generation || !active) return@addListener
       val instance = runCatching { future.get() }.getOrNull() ?: return@addListener
-      provider?.unbindAll()
+      provider?.let { unbindOwnUseCases(it) }
       provider = instance
       val executor = Executors.newSingleThreadExecutor()
       analyzerExecutor = executor
@@ -189,11 +230,24 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
       analysis.setAnalyzer(executor, VisionCameraAnalyzer(target) { width, height, rotation ->
         overlay.setFrameGeometry(width, height, rotation, mirrored = false)
       })
-      val previewUseCase = Preview.Builder().build().apply {
+      val previewCase = Preview.Builder().build().apply {
         surfaceProvider = preview.surfaceProvider
       }
-      instance.unbindAll()
-      val bound = instance.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, previewUseCase, analysis)
+      unbindOwnUseCases(instance)
+      previewUseCase = previewCase
+      analysisUseCase = analysis
+      val bound = runCatching {
+        instance.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, previewCase, analysis)
+      }.onFailure { error ->
+        android.util.Log.e("CameraView", "bindToLifecycle failed: ${error.message}")
+      }.getOrNull()
+      if (bound == null) {
+        unbindOwnUseCases(instance)
+        analysisUseCase = null
+        camera?.stop()
+        started = false
+        return@addListener
+      }
       control = bound.cameraControl
       info = bound.cameraInfo
       applyZoom()
@@ -203,9 +257,12 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
 
   private fun stopSession() {
     generation++
+    synchronized(resultLock) {
+      pendingResultJson = null
+    }
     analyzerExecutor?.shutdown()
     analyzerExecutor = null
-    provider?.unbindAll()
+    provider?.let { unbindOwnUseCases(it) }
     // A frame already in flight settles; nothing new is accepted.
     camera?.stop()
     started = false

@@ -521,7 +521,7 @@ std::string pipelineResultJson(const PipelineOutcome& outcome, std::uint64_t seq
   out.push_back(']');
   out.push_back(',');
   appendKey(out, "overlay");
-  writeOverlay(out, outcome.context);
+  writeOverlay(out, outcome.overlayContext != nullptr ? outcome.overlayContext : outcome.context);
   if (outcome.status == PipelineStatus::StageFailed || outcome.status == PipelineStatus::StageMissing) {
     out.push_back(',');
     appendKey(out, "error");

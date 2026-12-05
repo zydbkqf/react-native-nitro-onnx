@@ -145,6 +145,21 @@ void testResultJson() {
         "rect keeps the detection's pixels");
   check(drawnText.find("\"classId\":0") != std::string::npos, "class id travels with the rect");
 
+  // `outputs` only decides what leaves native. Drawing must keep working when
+  // the caller asked for the embedding alone, so overlay reads overlayContext.
+  PipelineOutcome filtered;
+  filtered.status = PipelineStatus::Completed;
+  filtered.context = parsePipelineContext(R"({"embedding":[0.5,0.25]})");
+  filtered.overlayContext = parsePipelineContext(
+      R"({"imageWidth":640,"imageHeight":480,"detections":[{"classId":0,"score":0.9,"x0":10,"y0":20,"x1":100,"y1":200}]})");
+  const std::string filteredText = pipelineResultJson(filtered, 10, 102);
+  check(filteredText.find("\"kind\":\"rect\"") != std::string::npos,
+        "overlay survives an outputs filter that drops detections");
+  check(filteredText.find("\"detections\"") == std::string::npos,
+        "detections stay out of the filtered context");
+  check(filteredText.find("\"embedding\":[0.5,0.25]") != std::string::npos,
+        "the requested output is still in the context");
+
   PipelineOutcome failed;
   failed.status = PipelineStatus::StageFailed;
   failed.stageIndex = 1;

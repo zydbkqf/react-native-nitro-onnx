@@ -29,6 +29,12 @@ import java.util.concurrent.atomic.AtomicLong
 class HybridVisionCamera : HybridVisionCameraSpec() {
   private val stateLock = Any()
   private var handle: Long = 0L
+  // A native call can outlive the JS object: inference does not answer to
+  // Thread.interrupt(). Every unit of work takes a lease, and dispose() only
+  // retires the handle — the last lease to exit destroys it. Nothing else is
+  // safe, because `shutdownNow()` cannot prove a JNI call has returned.
+  private var handleUsers = 0
+  private var handleRetired = false
   private var applied = false
   private var processor: ((frame: HybridCameraFrameSpec) -> Promise<Promise<Unit>>)? = null
   private val sequence = AtomicLong(0)
@@ -47,6 +53,35 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
   private var pipelineInstalled = false
   private var resultListener: ((resultJson: String, payloads: Array<PipelinePayload>) -> Unit)? = null
   private var pipelineWorker: ExecutorService? = null
+
+  /** Takes one lease; 0 means the handle is gone and the caller must stop. */
+  private fun acquireLease(): Long = synchronized(stateLock) {
+    if (handle == 0L || handleRetired) return 0L
+    handleUsers += 1
+    handle
+  }
+
+  private fun releaseLease() {
+    var destroy = 0L
+    synchronized(stateLock) {
+      handleUsers -= 1
+      if (handleUsers == 0 && handleRetired && handle != 0L) {
+        destroy = handle
+        handle = 0L
+      }
+    }
+    if (destroy != 0L) nativeDestroy(destroy)
+  }
+
+  private inline fun <T> withHandle(block: (Long) -> T): T? {
+    val h = acquireLease()
+    if (h == 0L) return null
+    return try {
+      block(h)
+    } finally {
+      releaseLease()
+    }
+  }
 
   /**
    * Options are applied once: a second call cannot resize a queue that already
@@ -76,9 +111,7 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
   }
 
   override fun start() {
-    val h = synchronized(stateLock) { handle }
-    if (h == 0L) return
-    nativeStart(h)
+    if (withHandle { nativeStart(it) } == null) return
     startTicker()
   }
 
@@ -88,20 +121,17 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
    * listener chain is detached here without waiting for it to settle.
    */
   override fun stop() {
-    val h = synchronized(stateLock) { handle }
-    if (h == 0L) return
-    nativeStop(h)
+    withHandle { nativeStop(it) }
     stopTicker()
     abandonActiveTask()
   }
 
   override val running: Boolean
-    get() = handle != 0L && nativeRunning(handle)
+    get() = withHandle { nativeRunning(it) } ?: false
 
   override val stats: CameraStats
     get() {
-      if (handle == 0L) return EMPTY_STATS
-      val values = nativeStats(handle)
+      val values = withHandle { nativeStats(it) } ?: return EMPTY_STATS
       return CameraStats(
         values[0], values[1], values[2], values[3], values[4], values[5], values[6],
         values[7], values[8], values[9], values[10], values[11], values[12], values[13],
@@ -119,12 +149,11 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
    * must not look installed.
    */
   override fun setPipeline(entries: Array<PipelineEntry>) {
-    val h = synchronized(stateLock) { handle }
-    if (h == 0L) throw IllegalStateException("configure() must be called before setPipeline()")
-
-    val handles = DoubleArray(entries.size) { entries[it].stageHandle }
-    val contexts = Array(entries.size) { encodeContext(entries[it].context).toByteArray(Charsets.UTF_8) }
-    val installed = nativeSetPipeline(h, handles, contexts)
+    val installed = withHandle { h ->
+      val handles = DoubleArray(entries.size) { entries[it].stageHandle }
+      val contexts = Array(entries.size) { encodeContext(entries[it].context).toByteArray(Charsets.UTF_8) }
+      nativeSetPipeline(h, handles, contexts)
+    } ?: throw IllegalStateException("configure() must be called before setPipeline()")
     val stageCount = installed[0].toInt()
     val missing = installed[1].toInt()
     when {
@@ -165,12 +194,11 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
    * adapter must not touch or close it again.
    */
   fun submitFrame(image: ImageProxy, timestampNs: Long): Int {
-    val h = synchronized(stateLock) { handle }
-    if (h == 0L) {
+    val result = withHandle { h -> nativeSubmitFrame(h, image, timestampNs, sequence.incrementAndGet()) }
+    if (result == null) {
       image.close()
       return 1
     }
-    val result = nativeSubmitFrame(h, image, timestampNs, sequence.incrementAndGet())
     if (result == 0) drain()
     return result
   }
@@ -199,13 +227,16 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
     }
 
     while (true) {
-      val handle = synchronized(stateLock) { this.handle }
+      // The lease covers the frame until the task settles: the scheduler and the
+      // frame pointer must not die under a JS callback that is still running.
+      val handle = acquireLease()
       if (handle == 0L) {
         releaseAdmission()
         return
       }
       val pointer = nativeTake(handle)
       if (pointer == 0L) {
+        releaseLease()
         releaseAdmission()
         return
       }
@@ -217,10 +248,11 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
         // No processor: the task is over before it started.
         frame.close()
         nativeComplete(handle)
+        releaseLease()
         continue
       }
 
-      val task = CameraTask(this, frame)
+      val task = CameraTask(this, frame, holdsLease = true)
       synchronized(stateLock) { activeTask = task }
       try {
         // Outer promise: did the callback get scheduled. Inner promise: did the
@@ -249,14 +281,14 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
 
     worker.execute {
       try {
-        // 0..4: a frame ran (completed or not). 5: nothing was queued.
-        val status = nativeRunPipeline(handle)
-        if (status in 0..4) {
-          val packed = nativeTakeResult(handle)
-          if (packed != null) {
-            val json = String(packed[0] as ByteArray, Charsets.UTF_8)
-            resultListener?.invoke(json, decodePayloads(packed))
-          }
+        val packed = withHandle { h ->
+          // 0..4: a frame ran (completed or not). 5: nothing was queued.
+          val status = nativeRunPipeline(h)
+          if (status in 0..4) nativeTakeResult(h) else null
+        }
+        if (packed != null) {
+          val json = String(packed[0] as ByteArray, Charsets.UTF_8)
+          resultListener?.invoke(json, decodePayloads(packed))
         }
       } catch (t: Throwable) {
         // A throwing listener must not wedge the pump; the native slot is already
@@ -315,12 +347,20 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
 
   /** Called by [CameraTask.settle] once a task is over, whatever the outcome. */
   internal fun completeTask(task: CameraTask) {
+    // Native complete runs under its own lease; the task's lease is released
+    // afterwards, so a dispose() in between always waits for this call.
+    withHandle { nativeComplete(it) }
     synchronized(stateLock) {
       if (activeTask === task) activeTask = null
-      if (handle != 0L) nativeComplete(handle)
       draining = false
     }
+    if (task.holdsLease) releaseLease()
     drain()
+  }
+
+  /** Closes a detached task's lease without touching the scheduler. */
+  internal fun releaseTaskLease() {
+    releaseLease()
   }
 
   /** A task was disconnected without settling; the JS promise may stay pending. */
@@ -353,8 +393,7 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
     }
     ticker = exec
     exec.scheduleAtFixedRate({
-      val h = synchronized(stateLock) { handle }
-      if (h != 0L) nativeTick(h)
+      withHandle { nativeTick(it) }
     }, periodMs, periodMs, TimeUnit.MILLISECONDS)
   }
 
@@ -370,20 +409,24 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
   override fun dispose() {
     stopTicker()
     abandonActiveTask()
-    val worker = synchronized(stateLock) {
-      val current = pipelineWorker
+    var worker: ExecutorService? = null
+    var destroyNow = 0L
+    synchronized(stateLock) {
+      worker = pipelineWorker
       pipelineWorker = null
       pipelineInstalled = false
       resultListener = null
-      current
-    }
-    worker?.shutdownNow()
-    synchronized(stateLock) {
-      if (handle != 0L) {
-        nativeDestroy(handle)
+      // Retire, do not free: a worker can be inside nativeRunPipeline right now.
+      handleRetired = true
+      if (handleUsers == 0 && handle != 0L) {
+        destroyNow = handle
         handle = 0L
       }
     }
+    // shutdown() refuses new work but lets the running JNI call return; the
+    // destroy happens in releaseLease, on the thread that held the last lease.
+    worker?.shutdown()
+    if (destroyNow != 0L) nativeDestroy(destroyNow)
     super.dispose()
   }
 

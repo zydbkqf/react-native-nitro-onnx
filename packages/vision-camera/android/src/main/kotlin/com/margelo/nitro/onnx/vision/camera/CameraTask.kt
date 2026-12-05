@@ -18,6 +18,8 @@ import java.util.concurrent.atomic.AtomicReference
 internal class CameraTask(
   private val camera: HybridVisionCamera,
   val frame: HybridCameraFrame,
+  /** The drain loop holds a native lease for this frame until it settles. */
+  val holdsLease: Boolean,
 ) {
   private enum class Phase { Armed, Draining, Detached }
 
@@ -46,7 +48,9 @@ internal class CameraTask(
     val previous = phase.getAndSet(Phase.Detached)
     if (previous == Phase.Detached) return
     // The slot is released by the scheduler's own stop() (queue cleared) or by the
-    // deadline sweep, so nothing is completed here on purpose.
+    // deadline sweep, so nothing is completed here on purpose. The lease still has
+    // to go: a detached task will never call completeTask().
+    if (holdsLease) camera.releaseTaskLease()
     camera.countAbandoned()
   }
 

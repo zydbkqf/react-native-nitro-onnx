@@ -59,20 +59,21 @@ class FaceRecognizerObject final : public HybridFaceRecognizerSpec {
 
   class StageBackend final : public nitro_onnx::integration::IFaceBackend {
    public:
-    explicit StageBackend(std::weak_ptr<State> state);
+    explicit StageBackend(std::shared_ptr<EmbeddingEngine> engine);
 
     nitro_onnx::core::NativeResult<std::vector<nitro_onnx::models::FaceEmbedding>> recognize(
         const std::shared_ptr<nitro_onnx::vision::NativeImage>& image,
         const std::vector<nitro_onnx::vision::BoxF>& regions) override;
 
    private:
-    std::weak_ptr<State> state_;
+    std::shared_ptr<EmbeddingEngine> engine_;
   };
 
   // Owned, not temporary: `stageHandleOf` only stores a weak reference, so an
   // object that dropped this immediately would hand out a dead handle.
   std::mutex stageMutex;
   std::shared_ptr<nitro_onnx::integration::FaceStage> stage;
+  std::shared_ptr<EmbeddingEngine> stageEngine_;
   std::uint64_t stageHandle_ = 0;
 
   std::shared_ptr<State> state_ = std::make_shared<State>();
