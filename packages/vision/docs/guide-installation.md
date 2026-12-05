@@ -45,6 +45,31 @@ The Gradle module exposes the prebuilt `.so` files through `sourceSets.main.jniL
 do not point your app module at individual ABI folders or apply the QNN plugin a
 second time.
 
+`@react-native-nitro-onnx/core` ships its own Gradle module since 0.3.16: it builds
+`libNitroOnnxCore.so` and publishes it as the prefab package
+`react-native-nitro-onnx_core`. Every native package links against that one
+library, so the process has a single ONNX Runtime `Environment`, a single
+`EpRegistry` and a single session gate; `nitro_onnx::core::Session` can cross
+module boundaries because `typeid` and the ORT objects refer to the same
+addresses. React Native autolinking only walks the app's direct dependencies,
+so name `core` explicitly:
+
+```json
+{
+  "dependencies": {
+    "@react-native-nitro-onnx/core": "0.3.16",
+    "@react-native-nitro-onnx/vision": "0.3.16"
+  }
+}
+```
+
+Without that entry Gradle fails with a readable `GradleException` telling you the
+`react-native-nitro-onnx_core` project is missing, rather than failing later at
+`dlopen`. All three packages must resolve to the same version: two copies of a
+differently-versioned `libNitroOnnxCore.so` under `node_modules` (the usual
+result of a mixed pnpm graph) load in the same process and the second one's
+symbols win.
+
 ## Optional Qualcomm HTP (Android)
 
 `runtime-android-qnn` is an opt-in package and is **not** installed automatically.

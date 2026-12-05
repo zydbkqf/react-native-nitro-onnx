@@ -13,10 +13,17 @@ set(NITRO_ONNX_CORE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../core")
 # expected to accept encoded bytes, and hand-rolled decoding is not an option.
 add_subdirectory(${NITRO_ONNX_VISION_ROOT}/thirdparty ${CMAKE_CURRENT_BINARY_DIR}/thirdparty)
 
-# One shared library for the whole package: the Nitro binding, the image and
-# model layers, and the inference layers compiled straight from the core sources
-# sources. Gradle builds one .so per ABI, so splitting them into prefab modules
-# would only add indirection.
+# One shared library for the package: the Nitro binding, the image and model
+# layers. Core is not compiled in here any more — it is its own prefab module
+# (libNitroOnnxCore.so), so the process has one ORT Environment and one session
+# gate no matter how many packages consume core.
+# Core ships as its own prefab module now. The lookup has to succeed: without it
+# Vision would have no Session type at all, and silently compiling a second copy
+# is exactly what this module boundary exists to prevent.
+# AGP names the prefab package after the Gradle project, not after the CMake
+# target, and core's module is `NitroOnnxCore` inside it.
+find_package(react-native-nitro-onnx_core REQUIRED CONFIG)
+
 add_library(
   NitroOnnxVision SHARED
   # JNI entry point
@@ -65,9 +72,6 @@ add_library(
   ${NITRO_ONNX_VISION_ROOT}/cpp/models/BlazeFace.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/models/MoveNet.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/models/Segmentation.cpp
-  # Native session facade (owned by core, no JS face)
-  ${NITRO_ONNX_CORE_ROOT}/cpp/session/CoreBackedSession.cpp
-  ${NITRO_ONNX_CORE_ROOT}/cpp/session/SerializedSession.cpp
   # Integration
   ${NITRO_ONNX_VISION_ROOT}/cpp/integration/ImageInput.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/integration/RunOnImage.cpp
@@ -79,20 +83,6 @@ add_library(
   ${NITRO_ONNX_VISION_ROOT}/cpp/integration/OverlayDescribe.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/integration/FaceStage.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/integration/EmbedderStage.cpp
-  # ORT-free core half
-  ${NITRO_ONNX_CORE_COMMON_ROOT}/cpp/common/DtypeNames.cpp
-  ${NITRO_ONNX_CORE_COMMON_ROOT}/cpp/common/Error.cpp
-  ${NITRO_ONNX_CORE_COMMON_ROOT}/cpp/common/NativeVersion.cpp
-  ${NITRO_ONNX_CORE_COMMON_ROOT}/cpp/common/Parallel.cpp
-  ${NITRO_ONNX_CORE_COMMON_ROOT}/cpp/common/TensorView.cpp
-  # Inference core
-  ${NITRO_ONNX_CORE_ROOT}/cpp/Api.cpp
-  ${NITRO_ONNX_CORE_ROOT}/cpp/Dtype.cpp
-  ${NITRO_ONNX_CORE_ROOT}/cpp/Environment.cpp
-  ${NITRO_ONNX_CORE_ROOT}/cpp/EpRegistry.cpp
-  ${NITRO_ONNX_CORE_ROOT}/cpp/Metadata.cpp
-  ${NITRO_ONNX_CORE_ROOT}/cpp/Session.cpp
-  ${NITRO_ONNX_CORE_ROOT}/cpp/Tensor.cpp
 )
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/../nitrogen/generated/android/NitroOnnxVision+autolinking.cmake)
@@ -161,6 +151,7 @@ target_link_libraries(
   ${LOG_LIB}
   ${Z_LIB}
   android
+  react-native-nitro-onnx_core::NitroOnnxCore
   onnxruntime
   jpeg-static
   png_static

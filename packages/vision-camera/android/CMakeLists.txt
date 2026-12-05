@@ -11,12 +11,11 @@ set(NITRO_ONNX_VISION_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../vision" CACHE PATH
 # not under the CMake target name.
 find_package(react-native-nitro-onnx_vision REQUIRED CONFIG)
 
-# Core's ORT-free half is stateless and sits behind vision's hidden visibility,
-# so it is compiled here too: a namespace-scoped `toString` is not worth exporting.
-if(NOT TARGET nitro_onnx_core_common)
-  add_subdirectory("${NITRO_ONNX_VISION_ROOT}/../core/common"
-                   "${CMAKE_CURRENT_BINARY_DIR}/core-common")
-endif()
+# Core is one shared library per process. Compiling its ORT-free half in here
+# used to be defensible as "stateless", but core::Error's identity is part of the
+# contract now: a type thrown by core must be catchable here, and one gate must
+# serve both packages.
+find_package(react-native-nitro-onnx_core REQUIRED CONFIG)
 
 # Vision's stateless halves (image, YUV, frame source) are compiled straight in,
 # exactly like packages/vision/android does: they hold no state, so a second copy
@@ -62,7 +61,7 @@ target_include_directories(NitroOnnxVisionCamera PRIVATE
 target_compile_definitions(NitroOnnxVisionCamera PRIVATE NITRO_ONNX_VISION_CAMERA_BUILD=1)
 target_link_libraries(NitroOnnxVisionCamera
   log
-  nitro_onnx_core_common
+  react-native-nitro-onnx_core::NitroOnnxCore
   # Interface headers (vision's and core's public ones) plus the exported stage
   # registry: resolveStage / stageHandleOf / releaseStage.
   react-native-nitro-onnx_vision::NitroOnnxVision

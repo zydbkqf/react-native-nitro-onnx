@@ -63,10 +63,24 @@ def resolveSibling = { String pkg, String monorepoPath ->
 def runtimeAndroidDir = resolveSibling("@react-native-nitro-onnx/runtime-android", "../../runtime-android")
 def ortSharedDir = new File(runtimeAndroidDir, "android/src/main/jniLibs")
 
+// Autolinking only walks the app's direct dependencies, so a transitive core
+// install never becomes a Gradle project. Failing here with a readable message
+// beats a missing prefab package at CMake time or a missing .so at runtime.
+if (findProject(':react-native-nitro-onnx_core') == null) {
+  throw new GradleException(
+    "@react-native-nitro-onnx/vision links against @react-native-nitro-onnx/core. " +
+    "Add \"@react-native-nitro-onnx/core\" to the app's package.json dependencies: " +
+    "autolinking does not follow transitive dependencies.")
+}
+
 dependencies {
   //noinspection GradleDynamicVersion
   implementation "com.facebook.react:react-native:+"
   implementation project(":react-native-nitro-modules")
+  // The Environment, the EP registry and the session facade live in core, and
+  // they must exist once per process: this dependency is a prefab module, not
+  // sources compiled into this .so.
+  implementation project(':react-native-nitro-onnx_core')
   // Platform ExifInterface only reads JPEG/RAW; PNG eXIf and WebP need this one.
   implementation "androidx.exifinterface:exifinterface:1.4.1"
 }
@@ -112,10 +126,8 @@ android {
   // target: libNitroOnnxVision.so.
   prefab {
     create("NitroOnnxVision") {
-      // prefab accepts one header directory, and this library exposes two
-      // packages' headers: its own `include/` plus core's. Core has no Android
-      // artifact — its sources are compiled into this .so — so its headers have
-      // to travel with ours. See stagePrefabHeaders below.
+      // prefab accepts one header directory. Vision's own headers are all that
+      // travels here; core's now ship with core's own prefab module.
       headers = "${buildDir}/prefab-include"
     }
   }
@@ -186,13 +198,12 @@ repositories {
   google()
 }
 
-// One header directory for prefab: our own public headers plus core's, which our
-// headers include by package-relative path ("nitro_onnx/core/..."). Nitrogen's
+// One header directory for prefab: our own public headers. Core's headers come
+// from its own prefab module, so they are not copied here any more. Nitrogen's
 // generated headers are deliberately left out: two nitro packages in one app
 // both ship a `HybridImageSpec.hpp` and the first match on the include path wins.
 tasks.register("stagePrefabHeaders", Sync) {
   from "${projectDir}/../include"
-  from "${projectDir}/../../core/include"
   into "${buildDir}/prefab-include"
 }
 

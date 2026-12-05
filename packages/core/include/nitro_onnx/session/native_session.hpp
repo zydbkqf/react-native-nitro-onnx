@@ -8,6 +8,7 @@
 #include "nitro_onnx/core/native_result.hpp"
 #include "nitro_onnx/core/tensor.hpp"
 #include "nitro_onnx/core/tensor_view.hpp"
+#include "nitro_onnx/session/export.hpp"
 
 namespace nitro_onnx::core {
 class Session;
@@ -48,6 +49,6 @@ class NativeSession {
 
 // Wraps a live core::Session so callers depend on this interface, not on the
 // concrete implementation or on core::Session's layout.
-std::shared_ptr<NativeSession> coreBackedSession(std::shared_ptr<core::Session> session);
+NITRO_ONNX_SESSION_API std::shared_ptr<NativeSession> coreBackedSession(std::shared_ptr<core::Session> session);
 
 }  // namespace nitro_onnx::session

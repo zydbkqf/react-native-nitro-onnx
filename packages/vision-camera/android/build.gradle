@@ -66,6 +66,13 @@ if (findProject(':react-native-nitro-onnx_vision') == null) {
     "autolinking does not follow transitive dependencies.")
 }
 
+if (findProject(':react-native-nitro-onnx_core') == null) {
+  throw new GradleException(
+    "@react-native-nitro-onnx/vision-camera links against @react-native-nitro-onnx/core. " +
+    "Add \"@react-native-nitro-onnx/core\" to the app's package.json dependencies: " +
+    "autolinking does not follow transitive dependencies.")
+}
+
 dependencies {
   implementation "com.facebook.react:react-android"
   implementation project(':react-native-nitro-modules')
@@ -73,6 +80,9 @@ dependencies {
   // Linking its AAR means one definition per type in one .so: a handle written
   // by a detector resolves in the table the camera reads from.
   implementation project(':react-native-nitro-onnx_vision')
+  // core::Error, the session facade and the single inference gate, from core's
+  // own prefab module instead of a second copy of its sources.
+  implementation project(':react-native-nitro-onnx_core')
   // Only ImageProxy is referenced; the host app brings the CameraX version it
   // already depends on, so this package does not pin one.
   compileOnly "androidx.camera:camera-core:1.4.2"

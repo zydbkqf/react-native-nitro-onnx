@@ -1,0 +1,108 @@
+buildscript {
+  ext.safeExtGet = { prop, fallback ->
+    rootProject.ext.has(prop) ? rootProject.ext.get(prop) : fallback
+  }
+}
+
+def reactNativeArchitectures() {
+  def value = rootProject.getProperties().get("reactNativeArchitectures")
+  return value ? value.split(",") : ["armeabi-v7a", "x86", "x86_64", "arm64-v8a"]
+}
+
+apply plugin: 'com.android.library'
+
+// ONNX Runtime is shipped by runtime-android, the same way runtime-ios supplies
+// it on iOS. Resolved through Node so pnpm and nested node_modules layouts work,
+// with the monorepo layout as the fallback.
+def resolveSibling = { String pkg, String monorepoPath ->
+  try {
+    def out = providers.exec {
+      workingDir projectDir
+      commandLine "node", "-e",
+        "const p=require('path'),f=require('fs');" +
+        "const dirs=['${projectDir}',process.cwd()].map(d=>{try{return f.realpathSync(d)}catch(e){return d}});" +
+        "process.stdout.write(p.dirname(require.resolve('${pkg}/package.json',{paths:dirs})))"
+      ignoreExitValue = true
+    }
+    def text = out.standardOutput.asText.get().trim()
+    if (out.result.get().exitValue == 0 && text) {
+      return new File(text)
+    }
+  } catch (Exception ignored) {
+  }
+  return file(monorepoPath)
+}
+
+def runtimeAndroidDir = resolveSibling("@react-native-nitro-onnx/runtime-android", "../../runtime-android")
+def ortSharedDir = new File(runtimeAndroidDir, "android/src/main/jniLibs")
+
+android {
+  namespace "com.margelo.nitro.onnx.core"
+  compileSdk safeExtGet("compileSdkVersion", 34)
+  ndkVersion safeExtGet("ndkVersion", "28.2.13676358")
+
+  defaultConfig {
+    minSdk safeExtGet("minSdkVersion", 26)
+
+    externalNativeBuild {
+      cmake {
+        // A plain -L/-l inside CMake against this directory: importing the .so
+        // would make CMake copy it into this module, and runtime-android already
+        // owns libonnxruntime.so in the APK.
+        arguments "-DANDROID_STL=c++_shared",
+                  "-DNITRO_ONNX_ORT_SHARED_DIR=" + ortSharedDir.absolutePath
+        cppFlags "-fexceptions -frtti -std=c++20 -fvisibility=hidden"
+        abiFilters(*reactNativeArchitectures())
+      }
+    }
+  }
+
+  externalNativeBuild {
+    cmake {
+      path file("CMakeLists.txt")
+    }
+  }
+
+  // Vision and text link this module through prefab instead of compiling the
+  // same sources into their own libraries: two copies would mean two ORT
+  // environments and two session gates, and the whole point of core owning
+  // sessions is that there is exactly one.
+  prefab {
+    create("NitroOnnxCore") {
+      headers = "${projectDir}/../include"
+    }
+  }
+
+  buildFeatures {
+    prefab true
+    prefabPublishing true
+    buildConfig false
+  }
+
+  packagingOptions {
+    excludes = [
+            "META-INF",
+            "META-INF/**",
+            // The app links one run-time from the RN runtime; a copy inside this
+            // AAR would be a second definition of the same C++ symbols.
+            "**/libc++_shared.so"
+    ]
+  }
+
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_17
+    targetCompatibility JavaVersion.VERSION_17
+  }
+}
+
+dependencies {
+  // Only the empty ReactPackage below touches React Native: it is what makes
+  // autolinking pick this module up, so consumers can link the prefab module.
+  implementation "com.facebook.react:react-android"
+  implementation "androidx.annotation:annotation:1.9.1"
+}
+
+repositories {
+  google()
+  mavenCentral()
+}

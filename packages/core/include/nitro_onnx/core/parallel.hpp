@@ -23,7 +23,7 @@ namespace nitro_onnx::core {
 //    seconds, so a process that never resamples never pays for threads.
 //
 // NITRO_ONNX_CORE_API
-void parallelFor(std::size_t n, const std::function<void(std::size_t)>& fn);
+NITRO_ONNX_CORE_API void parallelFor(std::size_t n, const std::function<void(std::size_t)>& fn);
 
 // Same as above for [begin, end), with each work item covering a contiguous
 // run of `grain` indices. A zero grain is treated as one.

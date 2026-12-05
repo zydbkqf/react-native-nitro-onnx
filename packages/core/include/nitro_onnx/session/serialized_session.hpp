@@ -12,6 +12,6 @@ namespace nitro_onnx::session {
 // guarantee it. Batch and queues provide throughput; a second session is the
 // explicit way to run two inferences in parallel. The wrapper is safe to hand
 // to several worker threads: the mutex is inside the session, not the caller.
-std::shared_ptr<NativeSession> serializedSession(std::shared_ptr<NativeSession> session);
+NITRO_ONNX_SESSION_API std::shared_ptr<NativeSession> serializedSession(std::shared_ptr<NativeSession> session);
 
 }  // namespace nitro_onnx::session

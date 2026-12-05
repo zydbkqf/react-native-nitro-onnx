@@ -3,6 +3,12 @@ project(NitroOnnxCore LANGUAGES CXX)
 
 option(NITRO_ONNX_CORE_BUILD_TESTS "Build the standalone core tests" OFF)
 
+# Static by default: host builds and the iOS pod want one archive. Android
+# overrides this with SHARED so the process has exactly one Environment, one
+# execution-provider registry and one session gate across vision and text.
+set(NITRO_ONNX_CORE_LIBRARY_TYPE "STATIC" CACHE STRING
+    "Library type for nitro_onnx_core: STATIC or SHARED")
+
 set(NITRO_ONNX_ORT_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/onnxruntime/include"
     CACHE PATH "ONNX Runtime C API headers")
 
@@ -15,7 +21,9 @@ if(NOT TARGET nitro_onnx_core_common)
                    "${CMAKE_CURRENT_BINARY_DIR}/common")
 endif()
 
-add_library(nitro_onnx_core STATIC
+# The target name is the prefab module name on Android, and the host tests link
+# it through the `nitro_onnx_core` alias below.
+add_library(NitroOnnxCore ${NITRO_ONNX_CORE_LIBRARY_TYPE}
   cpp/Api.cpp
   cpp/Dtype.cpp
   cpp/Environment.cpp
@@ -28,9 +36,27 @@ add_library(nitro_onnx_core STATIC
   cpp/session/SerializedSession.cpp
 )
 
-target_link_libraries(nitro_onnx_core PUBLIC nitro_onnx_core_common)
+add_library(nitro_onnx_core ALIAS NitroOnnxCore)
 
-target_include_directories(nitro_onnx_core
+if(NITRO_ONNX_CORE_LIBRARY_TYPE STREQUAL "SHARED")
+  # A shared library cannot leave the ORT-free half in a static archive: nothing
+  # inside core references those objects, so the linker drops them and every
+  # consumer ends up with undefined core::toString / parallelFor / TensorView.
+  # Compiling them in is what makes one .so self-contained.
+  include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/native_version.cmake")
+  target_sources(NitroOnnxCore PRIVATE
+    cpp/common/DtypeNames.cpp
+    cpp/common/Error.cpp
+    cpp/common/NativeVersion.cpp
+    cpp/common/Parallel.cpp
+    cpp/common/TensorView.cpp)
+  target_compile_definitions(NitroOnnxCore PRIVATE
+    NITRO_ONNX_NATIVE_API_VERSION="${NITRO_ONNX_NATIVE_API_VERSION}")
+else()
+  target_link_libraries(NitroOnnxCore PUBLIC nitro_onnx_core_common)
+endif()
+
+target_include_directories(NitroOnnxCore
   PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>
@@ -39,31 +65,34 @@ target_include_directories(nitro_onnx_core
     ${NITRO_ONNX_ORT_INCLUDE_DIR}
 )
 
-target_compile_features(nitro_onnx_core PUBLIC cxx_std_20)
-target_compile_definitions(nitro_onnx_core PRIVATE NITRO_ONNX_CORE_BUILD=1)
+target_compile_features(NitroOnnxCore PUBLIC cxx_std_20)
+target_compile_definitions(NitroOnnxCore PRIVATE
+  NITRO_ONNX_CORE_BUILD=1
+  NITRO_ONNX_SESSION_BUILD=1)
 
-set_target_properties(nitro_onnx_core PROPERTIES
+set_target_properties(NitroOnnxCore PROPERTIES
   CXX_VISIBILITY_PRESET hidden
   VISIBILITY_INLINES_HIDDEN YES
   POSITION_INDEPENDENT_CODE YES
 )
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-  target_compile_options(nitro_onnx_core PRIVATE -Wall -Wextra)
+  target_compile_options(NitroOnnxCore PRIVATE -Wall -Wextra)
 endif()
 
 # ONNX Runtime linkage. A consumer that already owns an imported target passes
 # NITRO_ONNX_ORT_TARGET; standalone builds pass an archive or a per-ABI
 # directory of libonnxruntime.so.
 if(DEFINED NITRO_ONNX_ORT_TARGET)
-  target_link_libraries(nitro_onnx_core PUBLIC ${NITRO_ONNX_ORT_TARGET})
+  target_link_libraries(NitroOnnxCore PUBLIC ${NITRO_ONNX_ORT_TARGET})
 elseif(DEFINED NITRO_ONNX_ORT_LIBRARY)
-  target_link_libraries(nitro_onnx_core PUBLIC ${NITRO_ONNX_ORT_LIBRARY})
+  target_link_libraries(NitroOnnxCore PUBLIC ${NITRO_ONNX_ORT_LIBRARY})
 elseif(DEFINED NITRO_ONNX_ORT_SHARED_DIR)
-  add_library(nitro_onnx_ort SHARED IMPORTED)
-  set_target_properties(nitro_onnx_ort PROPERTIES
-    IMPORTED_LOCATION "${NITRO_ONNX_ORT_SHARED_DIR}/${ANDROID_ABI}/libonnxruntime.so")
-  target_link_libraries(nitro_onnx_core PUBLIC nitro_onnx_ort)
+  # A plain -L/-l instead of an IMPORTED target: CMake copies imported shared
+  # libraries into the build output, which would put a second libonnxruntime.so
+  # into this module's artifacts next to the one runtime-android ships.
+  target_link_directories(NitroOnnxCore PUBLIC "${NITRO_ONNX_ORT_SHARED_DIR}/${ANDROID_ABI}")
+  target_link_libraries(NitroOnnxCore PUBLIC onnxruntime)
 else()
   message(FATAL_ERROR
     "ONNX Runtime linkage is required. Set NITRO_ONNX_ORT_TARGET, "
@@ -92,8 +121,10 @@ if(NITRO_ONNX_CORE_BUILD_TESTS)
     ${NITRO_ONNX_ORT_INCLUDE_DIR})
   if(APPLE)
     # ONNX Runtime's bundled abseil time zone code touches CoreFoundation.
-    target_link_libraries(nitro_onnx_core_tests PRIVATE "-framework CoreFoundation"
-                        "-framework Foundation")
+    foreach(_test nitro_onnx_core_tests nitro_onnx_serialized_session_tests)
+      target_link_libraries(${_test} PRIVATE "-framework CoreFoundation"
+                          "-framework Foundation")
+    endforeach()
   endif()
   if(DEFINED NITRO_ONNX_ORT_SHARED_DIR AND NOT DEFINED NITRO_ONNX_ORT_TARGET
      AND NOT DEFINED NITRO_ONNX_ORT_LIBRARY)

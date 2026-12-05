@@ -20,6 +20,7 @@
     "thirdparty/onnxruntime/include",
     "cmake",
     "CMakeLists.txt",
+    "android",
     "RNNitroOnnxCore.podspec",
     "Package.swift",
     "manifest.json",

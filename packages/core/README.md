@@ -161,25 +161,40 @@ no structured error kind.
 iOS: the core is its own pod / SwiftPM target so it is compiled once and shared by
 every consumer. CocoaPods consumers declare `s.dependency "RNNitroOnnxCore"`.
 
-Android: the core is a static CMake target today. There is deliberately no `android/`
-module here — core has no Java, JNI or shared library of its own, so a Gradle module
-would only produce an empty AAR and make autolinking treat it as a native module.
-Gradle stays in the consuming package; it resolves the core's directory through Node
-(so pnpm layouts work too) and passes it to CMake. A consumer adds the package directory
-and links it:
+Android: since 0.3.16 the core is its own Gradle module (`android/build.gradle`) that
+builds `libNitroOnnxCore.so` and publishes it as the prefab package
+`react-native-nitro-onnx_core` (one CMake target, `NitroOnnxCore`). Consumers do not
+compile core sources; they link the shared library:
 
 ```cmake
-add_subdirectory(${NITRO_ONNX_CORE_DIR} ${CMAKE_BINARY_DIR}/nitro_onnx_core)
-target_link_libraries(${PROJECT_NAME} PRIVATE nitro_onnx_core)
+find_package(react-native-nitro-onnx_core REQUIRED CONFIG)
+target_link_libraries(${PROJECT_NAME} PRIVATE react-native-nitro-onnx_core::NitroOnnxCore)
 ```
 
-Once text also consumes the core, it must become a shared library
-(`libnitro_onnx_core.so`) owned by exactly one module. Two RN modules statically
-embedding it would give the process two environments, two provider registries and two
-QNN initializations. The `NITRO_ONNX_CORE_API` export macro and hidden visibility are
-already in place for that switch.
+Gradle side the consumer adds `implementation project(':react-native-nitro-onnx_core')`
+and guards it with a readable exception, because autolinking only walks the app's
+direct dependencies — an app that installs `vision` without `core` gives no module.
 
-ABI contract for that switch: same NDK/Clang, libc++, C++20, exceptions and RTTI on.
+Why a shared library rather than a static target compiled into each consumer: `core`
+owns the process-wide state, and there must be exactly one copy of it. Two modules
+statically embedding core would give two ORT `Environment` objects, two `EpRegistry`
+instances (QNN initializes its HTP context once per process) and `typeid` across the
+boundary would stop matching, so a `core::Session` created by one module could not be
+handed to another. Single-threaded JS serialization is not enough: camera frames enter
+native from another thread. Session admission control has to live next to the sessions,
+which means one native library.
+
+The cost, accepted deliberately: ABI becomes a runtime concern, so every package must
+resolve to the same `core` version — two differently-versioned copies of the same
+`libNitroOnnxCore.so` under `node_modules` both load and the second one's symbols win.
+Keep the versions pinned exactly. The empty `NitroOnnxCorePackage` ReactPackage exists
+only so autolinking treats `core` as a Gradle project; it registers no modules.
+
+iOS keeps the static pod: a static framework per consumer is fine there because the
+linker only pulls the pods that are actually referenced, and pods are compiled once
+through the Pods project rather than once per module.
+
+ABI contract: same NDK/Clang, libc++, C++20, exceptions and RTTI on.
 
 ## Building and testing
 

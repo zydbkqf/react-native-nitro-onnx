@@ -315,6 +315,7 @@ walks the app's *direct* dependencies, so the transitive install is not enough:
 ```json
 {
   "dependencies": {
+    "@react-native-nitro-onnx/core": "0.3.16",
     "@react-native-nitro-onnx/vision": "^0.3.16",
     "@react-native-nitro-onnx/vision-camera": "^0.3.16"
   }
@@ -322,7 +323,9 @@ walks the app's *direct* dependencies, so the transitive install is not enough:
 ```
 
 Without the `vision` entry the Android build stops at a readable `GradleException`
-instead of linking against a `.so` that is never packaged.
+instead of linking against a `.so` that is never packaged. The `core` entry has the
+same reason: `libNitroOnnxCore.so` is produced by `core`'s own Gradle module and
+linked through its prefab package, and autolinking only walks direct dependencies.
 
 ## Android manifest
 

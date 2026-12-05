@@ -44,6 +44,6 @@ private:
   int ortErrorCode_;
 };
 
-const char* toString(Error::Code code) noexcept;
+NITRO_ONNX_CORE_API const char* toString(Error::Code code) noexcept;
 
 }  // namespace nitro_onnx::core

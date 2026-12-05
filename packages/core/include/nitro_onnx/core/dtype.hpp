@@ -1,5 +1,6 @@
 #pragma once
 
+#include "nitro_onnx/core/export.hpp"
 #include <cstddef>
 
 namespace nitro_onnx::core {
@@ -23,8 +24,8 @@ enum class DType {
 
 // Size of one element in bytes. Bool follows ONNX Runtime's layout: one byte
 // per element, 0 means false and any non-zero value means true.
-size_t elementSize(DType dtype) noexcept;
+NITRO_ONNX_CORE_API size_t elementSize(DType dtype) noexcept;
 
-const char* toString(DType dtype) noexcept;
+NITRO_ONNX_CORE_API const char* toString(DType dtype) noexcept;
 
 }  // namespace nitro_onnx::core

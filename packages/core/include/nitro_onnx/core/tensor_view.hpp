@@ -30,11 +30,11 @@ struct TensorView {
   // Dense byte size the shape and dtype imply. Returns false when a dimension
   // is negative or the product would overflow, which is also a validation
   // failure: a size that cannot be represented cannot be checked.
-  bool byteSize(std::size_t& out) const;
+  NITRO_ONNX_CORE_API bool byteSize(std::size_t& out) const;
 
   // Checks dtype, shape, byte count and the null/zero agreement. On failure
   // fills `why` with one readable line naming both sides of the mismatch.
-  bool validate(std::string& why) const;
+  NITRO_ONNX_CORE_API bool validate(std::string& why) const;
 
 };
 
