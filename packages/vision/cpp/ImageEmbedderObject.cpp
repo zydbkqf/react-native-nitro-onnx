@@ -27,6 +27,7 @@ namespace margelo::nitro::onnx::vision {
 
 namespace core = nitro_onnx::core;
 namespace nv = nitro_onnx::vision;
+namespace ni = nitro_onnx::integration;
 
 namespace {
 
@@ -294,6 +295,49 @@ std::shared_ptr<Promise<Embedding>> ImageEmbedderObject::embed(
         }
         return toJs(engine->embed(*concrete->nativeImage()));
       });
+}
+
+ImageEmbedderObject::StageBackend::StageBackend(std::weak_ptr<State> state)
+    : state_(std::move(state)) {}
+
+core::NativeResult<std::vector<float>> ImageEmbedderObject::StageBackend::embed(
+    const std::shared_ptr<nv::NativeImage>& image) {
+  const auto state = state_.lock();
+  if (state == nullptr) {
+    return core::NativeError{core::Error::Code::InternalError,
+                             "embedder stage: the embedder was released"};
+  }
+  if (image == nullptr) {
+    return core::NativeError{core::Error::Code::InvalidArgument, "embedder stage: image is null"};
+  }
+
+  std::shared_ptr<EmbeddingEngine> engine;
+  {
+    std::lock_guard<std::mutex> guard(state->mutex);
+    if (state->engine == nullptr) {
+      return core::NativeError{core::Error::Code::InvalidArgument,
+                               "embedder stage: embedder is not ready"};
+    }
+    engine = state->engine;
+  }
+
+  try {
+    // No crop: the model sees the frame. Preprocessing (size, colour order,
+    // normalize) is compiled into the engine once per source extent, so a loop
+    // of 30 fps frames at a fixed size allocates nothing per call.
+    return engine->embed(*image);
+  } catch (const std::exception& error) {
+    return core::NativeError{core::Error::Code::InternalError, error.what()};
+  }
+}
+
+double ImageEmbedderObject::getStageHandle() {
+  std::lock_guard<std::mutex> guard(stageMutex);
+  if (stageHandle_ == 0) {
+    stage = std::make_shared<ni::EmbedderStage>(std::make_shared<StageBackend>(state_));
+    stageHandle_ = nv::stageHandleOf(stage);
+  }
+  return static_cast<double>(stageHandle_);
 }
 
 }  // namespace margelo::nitro::onnx::vision

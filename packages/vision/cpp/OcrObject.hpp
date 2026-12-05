@@ -9,6 +9,7 @@
 
 #include "HybridOcrSpec.hpp"
 
+#include "nitro_onnx/integration/ocr_stage.hpp"
 #include "nitro_onnx/session/native_session.hpp"
 #include "nitro_onnx/vision/native_access.hpp"
 #include "nitro_onnx/vision/preprocess.hpp"
@@ -41,6 +42,10 @@ class OcrObject final : public HybridOcrSpec {
   std::shared_ptr<Promise<std::vector<TextLine>>> recognizeImage(
       const std::shared_ptr<HybridImageSpec>& image,
       const std::vector<TextRegion>& boxes) override;
+
+  // Handle of this recogniser as a pipeline stage, same shape as the detector's:
+  // a number, registered lazily on first read, held weakly by the registry.
+  double getStageHandle() override;
 
  private:
   struct InputShape {
@@ -100,6 +105,25 @@ class OcrObject final : public HybridOcrSpec {
   };
 
   std::shared_ptr<State> state_ = std::make_shared<State>();
+
+  // What the stage asks of this object. The state is held weakly on purpose: a
+  // stage that outlived the hybrid would run a session nobody owns.
+  class StageBackend final : public nitro_onnx::integration::IOcrBackend {
+   public:
+    explicit StageBackend(std::weak_ptr<State> state);
+
+    nitro_onnx::core::NativeResult<std::vector<nitro_onnx::models::RecognizedLine>> recognize(
+        const std::shared_ptr<nitro_onnx::vision::NativeImage>& image,
+        const std::vector<nitro_onnx::vision::BoxF>& regions) override;
+
+   private:
+    std::weak_ptr<State> state_;
+  };
+
+  // Owned, not temporary: `stageHandleOf` only stores a weak reference.
+  std::mutex stageMutex;
+  std::shared_ptr<nitro_onnx::integration::OcrStage> stage;
+  std::uint64_t stageHandle_ = 0;
 };
 
 }  // namespace margelo::nitro::onnx::vision

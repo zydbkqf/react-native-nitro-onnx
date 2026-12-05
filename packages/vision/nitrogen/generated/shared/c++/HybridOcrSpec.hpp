@@ -70,6 +70,7 @@ namespace margelo::nitro::onnx::vision {
       virtual DetectorState getClassifierState() = 0;
       virtual std::vector<std::string> getCharset() = 0;
       virtual std::vector<std::string> getClassifierLabels() = 0;
+      virtual double getStageHandle() = 0;
 
     public:
       // Methods

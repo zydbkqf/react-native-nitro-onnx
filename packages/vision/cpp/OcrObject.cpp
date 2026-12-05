@@ -40,6 +40,7 @@ namespace margelo::nitro::onnx::vision {
 
 namespace core = nitro_onnx::core;
 namespace nv = nitro_onnx::vision;
+namespace ni = nitro_onnx::integration;
 namespace ns = nitro_onnx::session;
 namespace models = nitro_onnx::models;
 
@@ -741,6 +742,79 @@ std::vector<TextLine> OcrObject::recognize(
     lines.push_back(std::move(line));
   }
   return lines;
+}
+
+OcrObject::StageBackend::StageBackend(std::weak_ptr<State> state): state_(std::move(state)) {}
+
+core::NativeResult<std::vector<models::RecognizedLine>> OcrObject::StageBackend::recognize(
+    const std::shared_ptr<nv::NativeImage>& image, const std::vector<nv::BoxF>& regions) {
+  const auto state = state_.lock();
+  if (state == nullptr) {
+    return core::NativeError{core::Error::Code::InternalError,
+                             "ocr stage backend outlived its recogniser"};
+  }
+
+  std::shared_ptr<Loaded> loaded;
+  std::shared_ptr<ClassifierLoaded> classifier;
+  {
+    std::lock_guard<std::mutex> guard(state->mutex);
+    if (state->state != DetectorState::READY || state->loaded == nullptr) {
+      return core::NativeError{core::Error::Code::InvalidArgument,
+                               "ocr is not ready; call loadFromFile/loadFromBytes first"};
+    }
+    if (state->classifierState != DetectorState::IDLE &&
+        state->classifierState != DetectorState::READY) {
+      return core::NativeError{core::Error::Code::InvalidArgument,
+                               "classifier is not ready; fix the classifier load or remove it"};
+    }
+    loaded = state->loaded;
+    classifier = state->classifier;
+  }
+
+  if (image == nullptr) {
+    return core::NativeError{core::Error::Code::InvalidArgument, "ocr stage got a null image"};
+  }
+
+  // The stage speaks in plain boxes; recognition speaks in the generated
+  // TextRegion, whose quad stays empty because a detector's box is axis-aligned.
+  std::vector<TextRegion> boxes;
+  boxes.reserve(regions.size());
+  for (const auto& region : regions) {
+    boxes.emplace_back(region.x0, region.y0, region.x1, region.y1, std::nullopt);
+  }
+
+  try {
+    // Qualified: `StageBackend::recognize` shadows the outer class's static
+    // recognise, and an unqualified call resolves to the one being defined.
+    const std::vector<TextLine> lines = OcrObject::recognize(loaded, classifier, image, boxes);
+    std::vector<models::RecognizedLine> converted;
+    converted.reserve(lines.size());
+    for (const auto& line : lines) {
+      models::RecognizedLine entry;
+      entry.text = line.text;
+      entry.score = static_cast<float>(line.score);
+      entry.box.x0 = static_cast<float>(line.box.x0);
+      entry.box.y0 = static_cast<float>(line.box.y0);
+      entry.box.x1 = static_cast<float>(line.box.x1);
+      entry.box.y1 = static_cast<float>(line.box.y1);
+      entry.rotation = static_cast<std::int32_t>(line.rotation);
+      converted.push_back(std::move(entry));
+    }
+    return converted;
+  } catch (const std::exception& error) {
+    // Never throw across the stage boundary: this runs on the camera worker,
+    // which has no JS frame to reject.
+    return core::NativeError{core::Error::Code::InternalError, error.what()};
+  }
+}
+
+double OcrObject::getStageHandle() {
+  std::lock_guard<std::mutex> guard(stageMutex);
+  if (stageHandle_ == 0) {
+    stage = std::make_shared<ni::OcrStage>(std::make_shared<StageBackend>(state_));
+    stageHandle_ = nv::stageHandleOf(stage);
+  }
+  return static_cast<double>(stageHandle_);
 }
 
 }  // namespace margelo::nitro::onnx::vision

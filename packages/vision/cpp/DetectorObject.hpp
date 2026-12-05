@@ -9,6 +9,7 @@
 
 #include "HybridDetectorSpec.hpp"
 
+#include "nitro_onnx/integration/detector_stage.hpp"
 #include "nitro_onnx/models/document.hpp"
 #include "nitro_onnx/session/native_session.hpp"
 #include "nitro_onnx/vision/native_access.hpp"
@@ -28,6 +29,15 @@ class DetectorObject final : public HybridDetectorSpec {
 
   DetectorState getState() override;
   std::vector<std::string> getLabels() override;
+
+  // The camera pipeline carries this number, not the hybrid object: a Nitro
+  // spec method table cannot name another package's types. The registry keeps a
+  // weak reference, so the stage — and the session it runs on — dies with this
+  // object. Registered lazily on first read, then reused.
+  // double, not uint64_t: a Nitro `number` maps to double, and the override must
+  // match the generated signature. Handles are a monotonic counter that never
+  // reaches 2^53, so nothing is lost in the cast.
+  double getStageHandle() override;
 
   std::shared_ptr<Promise<std::vector<Detection>>> detectFromFile(
       const std::string& path, const std::optional<DetectOptions>& options) override;
@@ -81,6 +91,13 @@ class DetectorObject final : public HybridDetectorSpec {
 
   static DetectParams resolveParams(const Loaded& loaded,
                                     const std::optional<DetectOptions>& options);
+  // The decoder's own result. Static for the same reason as runDetect, and split
+  // from it so a pipeline stage gets the boxes without the hybrid wrappers.
+  static nitro_onnx::core::NativeResult<std::vector<nitro_onnx::models::Detection>>
+  decodeDetections(const std::shared_ptr<Loaded>& loaded,
+                   const std::shared_ptr<nitro_onnx::vision::NativeImage>& image,
+                   const DetectParams& params);
+
   // Static: a running detect must not depend on the JS-visible object staying
   // alive. Everything it needs is in `loaded`, `image` and `params`.
   static std::vector<Detection> runDetect(
@@ -104,6 +121,25 @@ class DetectorObject final : public HybridDetectorSpec {
 
   std::shared_ptr<State> state_ = std::make_shared<State>();
 
+  // What the stage asks of this object. It holds the state weakly on purpose: a
+  // stage that outlived the hybrid would be a stage running a session nobody
+  // owns, which is exactly the failure the handle registry is there to prevent.
+  class StageBackend final : public nitro_onnx::integration::IDetectorBackend {
+   public:
+    explicit StageBackend(std::weak_ptr<State> state);
+
+    nitro_onnx::core::NativeResult<std::vector<nitro_onnx::models::Detection>> detect(
+        const std::shared_ptr<nitro_onnx::vision::NativeImage>& image) override;
+
+   private:
+    std::weak_ptr<State> state_;
+  };
+
+  // Owned, not temporary: `stageHandleOf` only stores a weak reference, so an
+  // object that dropped this immediately would hand out a dead handle.
+  std::mutex stageMutex;
+  std::shared_ptr<nitro_onnx::integration::DetectorStage> stage;
+  std::uint64_t stageHandle_ = 0;
 };
 
 }  // namespace margelo::nitro::onnx::vision

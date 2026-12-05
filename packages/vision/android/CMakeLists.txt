@@ -37,6 +37,7 @@ add_library(
   ${NITRO_ONNX_VISION_ROOT}/cpp/internal/yuv_color.cpp
   # Nitro binding
   ${NITRO_ONNX_VISION_ROOT}/cpp/NativeAccess.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/PipelineStage.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/Decoder.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/NativeBridge.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/ImageObject.cpp
@@ -72,6 +73,12 @@ add_library(
   ${NITRO_ONNX_VISION_ROOT}/cpp/integration/RunOnImage.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/integration/NativeRunOnImage.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/integration/NativeDetect.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/integration/DetectorStage.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/integration/OcrStage.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/integration/SegmenterStage.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/integration/OverlayDescribe.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/integration/FaceStage.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/integration/EmbedderStage.cpp
   # ORT-free core half
   ${NITRO_ONNX_CORE_COMMON_ROOT}/cpp/common/DtypeNames.cpp
   ${NITRO_ONNX_CORE_COMMON_ROOT}/cpp/common/Error.cpp
@@ -125,6 +132,7 @@ target_compile_definitions(
   NITRO_ONNX_VISION_BUILD=1
   NITRO_ONNX_SESSION_BUILD=1
   NITRO_ONNX_INTEGRATION_BUILD=1
+  NITRO_ONNX_INTEGRATION_HAVE_ANYMAP=1
   NITRO_ONNX_MODELS_BUILD=1
   NITRO_ONNX_CORE_COMMON_BUILD=1
   NITRO_ONNX_CORE_BUILD=1

@@ -506,7 +506,9 @@ DetectorObject::DetectParams DetectorObject::resolveParams(
   return params;
 }
 
-std::vector<Detection> DetectorObject::runDetect(
+// The decoder's own result, before it is wrapped for JS. A pipeline stage needs
+// the boxes, not the hybrid objects, so both paths share this one decode.
+core::NativeResult<std::vector<models::Detection>> DetectorObject::decodeDetections(
     const std::shared_ptr<Loaded>& loaded,
     const std::shared_ptr<nv::NativeImage>& image, const DetectParams& params) {
   std::shared_ptr<nv::NativePipeline> pipeline;
@@ -561,7 +563,8 @@ std::vector<Detection> DetectorObject::runDetect(
     case DetectorType::BLAZEFACE:
       native.mode = ni::NativeDetectOptions::Mode::BlazeFace;
       if (loaded->outputName.empty() || loaded->auxOutputName.empty()) {
-        throw reject("blazeface needs outputName and auxOutputName");
+        return core::NativeError{core::Error::Code::InvalidArgument,
+                               "blazeface needs outputName and auxOutputName"};
       }
       native.run.outputNames = {loaded->outputName, loaded->auxOutputName};
       break;
@@ -575,11 +578,23 @@ std::vector<Detection> DetectorObject::runDetect(
 
   auto result = ni::runOnImageDetect(*pipeline, *image, scratch, *loaded->session, native);
   if (const core::NativeError* error = std::get_if<core::NativeError>(&result)) {
-    throw reject(error->message);
+    return *error;
   }
 
+  return std::get<std::vector<models::Detection>>(result);
+}
+
+std::vector<Detection> DetectorObject::runDetect(
+    const std::shared_ptr<Loaded>& loaded,
+    const std::shared_ptr<nv::NativeImage>& image, const DetectParams& params) {
+  const auto decoded = decodeDetections(loaded, image, params);
+  if (const core::NativeError* error = std::get_if<core::NativeError>(&decoded)) {
+    // The JS-facing detect path keeps its throw: it runs on the caller's thread,
+    // where a rejected promise is the natural place for the message to land.
+    throw reject(error->message);
+  }
   const std::vector<models::Detection>& decodedBoxes =
-      std::get<std::vector<models::Detection>>(result);
+      std::get<std::vector<models::Detection>>(decoded);
   std::vector<Detection> detections;
   detections.reserve(decodedBoxes.size());
   for (const models::Detection& box : decodedBoxes) {
@@ -660,6 +675,51 @@ std::shared_ptr<Promise<std::vector<Detection>>> DetectorObject::detect(
         auto handle = imageFromBytes(frame);
         return runDetect(loaded, handle->nativeImage(), params);
       });
+}
+
+DetectorObject::StageBackend::StageBackend(std::weak_ptr<State> state): state_(std::move(state)) {}
+
+core::NativeResult<std::vector<models::Detection>> DetectorObject::StageBackend::detect(
+    const std::shared_ptr<nv::NativeImage>& image) {
+  const auto state = state_.lock();
+  if (state == nullptr) {
+    return core::NativeError{core::Error::Code::InternalError,
+                             "detector stage: the detector was released"};
+  }
+  if (image == nullptr) {
+    return core::NativeError{core::Error::Code::InvalidArgument, "detector stage: image is null"};
+  }
+
+  std::shared_ptr<Loaded> loaded;
+  {
+    std::lock_guard<std::mutex> guard(state->mutex);
+    if (state->state != DetectorState::READY || state->loaded == nullptr) {
+      return core::NativeError{core::Error::Code::InvalidArgument,
+                               "detector stage: detector is not ready"};
+    }
+    loaded = state->loaded;
+  }
+
+  // The stage carries no per-call options of its own: those are JS decisions and
+  // the map is for frame values. The defaults captured at load are what a stage
+  // runs with, so its output cannot differ from a detectImage without options.
+  const DetectParams params = resolveParams(*loaded, std::nullopt);
+  try {
+    return decodeDetections(loaded, image, params);
+  } catch (const std::exception& error) {
+    // The stage contract is a returned error, never a thrown one: a throw here
+    // would cross into the camera's frame loop, which has no JS frame to reject.
+    return core::NativeError{core::Error::Code::InternalError, error.what()};
+  }
+}
+
+double DetectorObject::getStageHandle() {
+  std::lock_guard<std::mutex> guard(stageMutex);
+  if (stageHandle_ == 0) {
+    stage = std::make_shared<ni::DetectorStage>(std::make_shared<StageBackend>(state_));
+    stageHandle_ = nv::stageHandleOf(stage);
+  }
+  return static_cast<double>(stageHandle_);
 }
 
 }  // namespace margelo::nitro::onnx::vision

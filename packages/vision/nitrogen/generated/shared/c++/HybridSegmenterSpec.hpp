@@ -64,6 +64,7 @@ namespace margelo::nitro::onnx::vision {
     public:
       // Properties
       virtual DetectorState getState() = 0;
+      virtual double getStageHandle() = 0;
 
     public:
       // Methods

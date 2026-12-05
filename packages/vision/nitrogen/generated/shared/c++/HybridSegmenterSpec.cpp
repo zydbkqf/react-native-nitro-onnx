@@ -15,6 +15,7 @@ namespace margelo::nitro::onnx::vision {
     // load custom methods/properties
     registerHybrids(this, [](Prototype& prototype) {
       prototype.registerHybridGetter("state", &HybridSegmenterSpec::getState);
+      prototype.registerHybridGetter("stageHandle", &HybridSegmenterSpec::getStageHandle);
       prototype.registerHybridMethod("loadFromFile", &HybridSegmenterSpec::loadFromFile);
       prototype.registerHybridMethod("loadFromBytes", &HybridSegmenterSpec::loadFromBytes);
       prototype.registerHybridMethod("unload", &HybridSegmenterSpec::unload);

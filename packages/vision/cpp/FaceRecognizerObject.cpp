@@ -20,6 +20,8 @@
 #include <vector>
 
 #include "ImageObject.hpp"
+
+#include "nitro_onnx/models/face.hpp"
 #include "SessionOptions.hpp"
 #include "VisionConversions.hpp"
 #include "VisionDecode.hpp"
@@ -30,6 +32,8 @@ namespace margelo::nitro::onnx::vision {
 
 namespace core = nitro_onnx::core;
 namespace nv = nitro_onnx::vision;
+namespace ni = nitro_onnx::integration;
+namespace models = nitro_onnx::models;
 
 namespace {
 
@@ -104,11 +108,11 @@ EmbeddingEngine::Options toOptions(const std::optional<FaceRecognizerConfig>& co
 }
 
 
-std::array<nv::PointF, 5> pointsFromBox(const Box& box) {
-  const double left = box.x;
-  const double top = box.y;
-  const double width = box.width;
-  const double height = box.height;
+std::array<nv::PointF, 5> pointsFromBoxF(const nv::BoxF& box) {
+  const double left = box.x0;
+  const double top = box.y0;
+  const double width = static_cast<double>(box.x1) - left;
+  const double height = static_cast<double>(box.y1) - top;
   if (!std::isfinite(left) || !std::isfinite(top) || !std::isfinite(width) ||
       !std::isfinite(height) || width <= 0.0 || height <= 0.0) {
     throw std::invalid_argument("face box must have finite coordinates and positive extents");
@@ -123,6 +127,12 @@ std::array<nv::PointF, 5> pointsFromBox(const Box& box) {
       {static_cast<float>(left + width * 0.38), static_cast<float>(top + height * 0.78)},
       {static_cast<float>(left + width * 0.62), static_cast<float>(top + height * 0.78)},
   }};
+}
+
+std::array<nv::PointF, 5> pointsFromBox(const Box& box) {
+  return pointsFromBoxF(nv::BoxF{static_cast<float>(box.x), static_cast<float>(box.y),
+                                 static_cast<float>(box.x + box.width),
+                                 static_cast<float>(box.y + box.height)});
 }
 
 std::array<nv::PointF, 5> requireLandmarks(const FaceRegion& region) {
@@ -335,6 +345,90 @@ std::shared_ptr<Promise<std::vector<Embedding>>> FaceRecognizerObject::recognize
         }
         return results;
       });
+}
+
+FaceRecognizerObject::StageBackend::StageBackend(std::weak_ptr<State> state)
+    : state_(std::move(state)) {}
+
+core::NativeResult<std::vector<models::FaceEmbedding>>
+FaceRecognizerObject::StageBackend::recognize(const std::shared_ptr<nv::NativeImage>& image,
+                                              const std::vector<nv::BoxF>& regions) {
+  const auto state = state_.lock();
+  if (state == nullptr) {
+    return core::NativeError{core::Error::Code::InternalError,
+                             "face stage: the recogniser was released"};
+  }
+  if (image == nullptr) {
+    return core::NativeError{core::Error::Code::InvalidArgument, "face stage: image is null"};
+  }
+
+  std::shared_ptr<EmbeddingEngine> engine;
+  {
+    std::lock_guard<std::mutex> guard(state->mutex);
+    if (state->engine == nullptr) {
+      return core::NativeError{core::Error::Code::InvalidArgument,
+                               "face stage: recogniser is not ready"};
+    }
+    engine = state->engine;
+  }
+
+  std::vector<models::FaceEmbedding> faces;
+  if (regions.empty()) {
+    // A frame with no faces is a normal frame. The key still gets written with
+    // an empty array, so "ran and found nothing" stays distinguishable from
+    // "never ran" without the model being invoked for nothing.
+    return faces;
+  }
+
+  try {
+    std::vector<std::array<nv::PointF, 5>> points;
+    points.reserve(regions.size());
+    for (const nv::BoxF& box : regions) {
+      points.push_back(pointsFromBoxF(box));
+    }
+
+    if (engine->supportsBatch() && points.size() > 1) {
+      std::vector<std::shared_ptr<nv::NativeImage>> aligned;
+      aligned.reserve(points.size());
+      for (const auto& five : points) {
+        nv::ImageBuffer crop =
+            nv::alignFace(image->view(), five, engine->inputWidth(), engine->inputHeight());
+        aligned.push_back(nv::nativeImage(std::make_shared<nv::ImageBuffer>(std::move(crop))));
+      }
+      const std::vector<std::vector<float>> vectors = engine->embedBatch(aligned);
+      faces.reserve(vectors.size());
+      for (std::size_t index = 0; index < vectors.size(); ++index) {
+        models::FaceEmbedding face;
+        face.box = index < regions.size() ? regions[index] : regions.back();
+        face.embedding = vectors[index];
+        faces.push_back(std::move(face));
+      }
+      return faces;
+    }
+
+    faces.reserve(points.size());
+    for (std::size_t index = 0; index < points.size(); ++index) {
+      nv::ImageBuffer aligned = nv::alignFace(image->view(), points[index],
+                                              engine->inputWidth(), engine->inputHeight());
+      auto buffer = std::make_shared<nv::ImageBuffer>(std::move(aligned));
+      models::FaceEmbedding face;
+      face.box = regions[index];
+      face.embedding = engine->embed(*nv::nativeImage(buffer));
+      faces.push_back(std::move(face));
+    }
+    return faces;
+  } catch (const std::exception& error) {
+    return core::NativeError{core::Error::Code::InternalError, error.what()};
+  }
+}
+
+double FaceRecognizerObject::getStageHandle() {
+  std::lock_guard<std::mutex> guard(stageMutex);
+  if (stageHandle_ == 0) {
+    stage = std::make_shared<ni::FaceStage>(std::make_shared<StageBackend>(state_));
+    stageHandle_ = nv::stageHandleOf(stage);
+  }
+  return static_cast<double>(stageHandle_);
 }
 
 }  // namespace margelo::nitro::onnx::vision

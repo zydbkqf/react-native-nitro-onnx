@@ -430,6 +430,14 @@ export interface Detector extends HybridObject<VisionPlatforms> {
   unload(): void;
   readonly state: DetectorState;
   readonly labels: string[];
+  /**
+   * Handle of this detector as a camera pipeline stage, for
+   * `VisionCamera.setPipeline`. The camera package cannot name another package's
+   * hybrid types, so a number travels instead of the object. The handle stays
+   * valid only while this detector is alive — the registry holds it weakly, so
+   * releasing the detector makes the stage disappear rather than dangle.
+   */
+  readonly stageHandle: number;
   detectFromFile(path: string, options?: DetectOptions): Promise<Detection[]>;
   detectFromBytes(bytes: ArrayBuffer, options?: DetectOptions): Promise<Detection[]>;
   /** Runs on a decoded frame, so a detector and a recognizer share one decode. */
@@ -539,6 +547,12 @@ export interface Ocr extends HybridObject<VisionPlatforms> {
   readonly classifierState: DetectorState;
   readonly charset: string[];
   readonly classifierLabels: string[];
+  /**
+   * Handle of this recogniser as a camera pipeline stage. It reads the
+   * `detections` a detector wrote and adds `text`; installing it without a
+   * detector in front fails the frame instead of guessing a region.
+   */
+  readonly stageHandle: number;
   recognizeImage(image: Image, boxes: TextRegion[]): Promise<TextLine[]>;
 }
 
@@ -587,6 +601,12 @@ export interface SegmentOptions {
 /** YOLOv8-seg: boxes plus per-instance cropped masks. */
 export interface Segmenter extends HybridObject<VisionPlatforms> {
   readonly state: DetectorState;
+  /**
+   * Handle of this segmenter as a camera pipeline stage. It reads nothing and
+   * writes `segments`; masks travel as base64 because the frame context is a
+   * JSON value domain, so a 512x512 mask is ~350 kB of characters per instance.
+   */
+  readonly stageHandle: number;
   loadFromFile(path: string, config?: SegmenterConfig): Promise<void>;
   loadFromBytes(bytes: ArrayBuffer, config?: SegmenterConfig): Promise<void>;
   unload(): void;
@@ -645,6 +665,12 @@ export interface Embedding {
  * Cosine similarity, thresholds and galleries stay in JavaScript.
  */
 export interface ImageEmbedder extends HybridObject<VisionPlatforms> {
+  /**
+   * Handle of this embedder as a camera pipeline stage. It reads nothing and
+   * writes `embedding`, one vector per frame — no crop, the model sees the
+   * frame.
+   */
+  readonly stageHandle: number;
   loadFromFile(path: string, config?: EmbedderConfig): Promise<void>;
   loadFromBytes(bytes: ArrayBuffer, config?: EmbedderConfig): Promise<void>;
   readonly state: DetectorState;
@@ -695,6 +721,12 @@ export interface FaceRecognizerConfig {
  * matching, thresholds and the face gallery are caller-side.
  */
 export interface FaceRecognizer extends HybridObject<VisionPlatforms> {
+  /**
+   * Handle of this recogniser as a camera pipeline stage. It reads
+   * `detections` and writes `faces`; regions are passed as boxes, because
+   * BlazeFace's six keypoints are not the five points this model crops with.
+   */
+  readonly stageHandle: number;
   loadFromFile(path: string, config?: FaceRecognizerConfig): Promise<void>;
   loadFromBytes(bytes: ArrayBuffer, config?: FaceRecognizerConfig): Promise<void>;
   readonly state: DetectorState;

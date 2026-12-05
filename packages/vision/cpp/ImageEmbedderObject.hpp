@@ -11,6 +11,8 @@
 
 #include "EmbeddingEngine.hpp"
 
+#include "nitro_onnx/integration/embedder_stage.hpp"
+
 namespace margelo::nitro::onnx::vision {
 
 class ImageEmbedderObject final : public HybridImageEmbedderSpec {
@@ -25,6 +27,10 @@ class ImageEmbedderObject final : public HybridImageEmbedderSpec {
   DetectorState getState() override;
   void unload() override;
   double getDimensions() override;
+
+  // double, not uint64_t: a Nitro `number` maps to double and the override must
+  // match the generated signature. Registered lazily, then reused.
+  double getStageHandle() override;
 
   std::shared_ptr<Promise<Embedding>> embedImage(
       const std::shared_ptr<HybridImageSpec>& image) override;
@@ -48,6 +54,23 @@ class ImageEmbedderObject final : public HybridImageEmbedderSpec {
                                             std::shared_ptr<HybridImageSpec> image);
 
   static Embedding toJs(const std::vector<float>& values);
+
+  class StageBackend final : public nitro_onnx::integration::IEmbedderBackend {
+   public:
+    explicit StageBackend(std::weak_ptr<State> state);
+
+    nitro_onnx::core::NativeResult<std::vector<float>> embed(
+        const std::shared_ptr<nitro_onnx::vision::NativeImage>& image) override;
+
+   private:
+    std::weak_ptr<State> state_;
+  };
+
+  // Owned, not temporary: `stageHandleOf` only stores a weak reference, so an
+  // object that dropped this immediately would hand out a dead handle.
+  std::mutex stageMutex;
+  std::shared_ptr<nitro_onnx::integration::EmbedderStage> stage;
+  std::uint64_t stageHandle_ = 0;
 
   std::shared_ptr<State> state_ = std::make_shared<State>();
 };

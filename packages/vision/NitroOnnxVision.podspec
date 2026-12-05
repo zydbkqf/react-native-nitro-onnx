@@ -15,7 +15,7 @@ Pod::Spec.new do |s|
   s.authors      = package["author"] || { "Denis Cheung" => "zydbkqf@gmail.com" }
   s.homepage     = package["homepage"]
   s.source       = { :git => package["homepage"], :tag => "v#{s.version}" }
-  s.platforms    = { :ios => "15.0" }
+  s.platforms    = { :ios => "15.1" }
   s.static_framework = true
 
   # Production translation units only, listed one by one: `cpp/tests`, `cpp/bench`
@@ -35,12 +35,19 @@ Pod::Spec.new do |s|
     "cpp/PreprocessPlan.cpp",
     "cpp/TensorBuffer.cpp",
     "cpp/Warp.cpp",
+    # The frame lease contract: FrameLeaseSource and the YUV mapping are what
+    # camera adapters hand pixels through, so they ship with Vision.
+    "cpp/frame_source.cpp",
+    "cpp/YuvLayout.cpp",
     "cpp/internal/allocation_probe.cpp",
     "cpp/internal/fused_kernel.cpp",
     "cpp/internal/resample.cpp",
     "cpp/internal/yuv.cpp",
     "cpp/internal/yuv_color.cpp",
     "cpp/NativeAccess.cpp",
+    # Stage handles: weak-only registry, no Nitro types, so it belongs to the
+    # pixel library rather than to the binding layer.
+    "cpp/PipelineStage.cpp",
     # Decoder.cpp compiles without the codec macros: it still defines
     # vision::decode for CodecObject and reports the format as unsupported.
     "cpp/Decoder.cpp",
@@ -67,6 +74,15 @@ Pod::Spec.new do |s|
     "cpp/integration/RunOnImage.cpp",
     "cpp/integration/NativeRunOnImage.cpp",
     "cpp/integration/NativeDetect.cpp",
+    # Stage protocol: the one integration file that reads and writes context
+    # values, so it is the one that needs Nitro's AnyMap headers.
+    "cpp/integration/DetectorStage.cpp",
+    # OCR stage: reads the detector's boxes, writes text.
+    "cpp/integration/OcrStage.cpp",
+    "cpp/integration/SegmenterStage.cpp",
+    "cpp/integration/OverlayDescribe.cpp",
+    "cpp/integration/FaceStage.cpp",
+    "cpp/integration/EmbedderStage.cpp",
     # Model task layer: ORT-free, compiles on its own.
     "cpp/models/Error.cpp",
     "cpp/models/ModelPreprocess.cpp",
@@ -114,8 +130,12 @@ Pod::Spec.new do |s|
   s.pod_target_xcconfig = {
     "CLANG_CXX_LANGUAGE_STANDARD" => "c++20",
     "CLANG_CXX_LIBRARY" => "libc++",
+    # Nitro's Swift sources import C++ headers through the clang importer; that
+    # needs the ObjC++ interop mode, same as the NitroModules pod itself.
+    "SWIFT_OBJC_INTEROP_MODE" => "objcxx",
     "GCC_PREPROCESSOR_DEFINITIONS" =>
-      "$(inherited) NITRO_ONNX_INTEGRATION_BUILD=1 NITRO_ONNX_MODELS_BUILD=1",
+      "$(inherited) NITRO_ONNX_INTEGRATION_BUILD=1 NITRO_ONNX_MODELS_BUILD=1 " \
+      "NITRO_ONNX_INTEGRATION_HAVE_ANYMAP=1",
     # xcconfig strips plain quotes from macros, so version strings have to travel
     # as an escaped C literal; in GCC_PREPROCESSOR_DEFINITIONS the compiler would
     # see 0.3.16 and reject it as a floating constant suffix.

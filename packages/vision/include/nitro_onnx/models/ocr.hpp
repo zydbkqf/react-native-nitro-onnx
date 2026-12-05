@@ -6,6 +6,7 @@
 
 #include "nitro_onnx/core/tensor_view.hpp"
 #include "nitro_onnx/models/export.hpp"
+#include "nitro_onnx/vision/image_geometry.hpp"
 
 namespace nitro_onnx::models {
 
@@ -22,6 +23,18 @@ struct Recognition {
   // mean raw maximum, which is only a confidence when the graph already emits
   // probabilities (PaddleOCR exports do).
   float score = 0.0f;
+};
+
+// One recognized line plus the region it was actually read from. The recogniser
+// clips a box to the image and records that clipped rect, so a caller pairs text
+// with the geometry that was sampled rather than with what it passed in.
+struct RecognizedLine {
+  std::string text;
+  float score = 0.0f;
+  // xyxy, source pixels.
+  vision::BoxF box;
+  // 0 or 180, set by the optional per-crop classifier.
+  std::int32_t rotation = 0;
 };
 
 struct RecognitionOptions {

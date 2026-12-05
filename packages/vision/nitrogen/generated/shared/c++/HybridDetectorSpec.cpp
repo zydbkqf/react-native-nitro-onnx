@@ -16,6 +16,7 @@ namespace margelo::nitro::onnx::vision {
     registerHybrids(this, [](Prototype& prototype) {
       prototype.registerHybridGetter("state", &HybridDetectorSpec::getState);
       prototype.registerHybridGetter("labels", &HybridDetectorSpec::getLabels);
+      prototype.registerHybridGetter("stageHandle", &HybridDetectorSpec::getStageHandle);
       prototype.registerHybridMethod("loadFromFile", &HybridDetectorSpec::loadFromFile);
       prototype.registerHybridMethod("loadFromBytes", &HybridDetectorSpec::loadFromBytes);
       prototype.registerHybridMethod("unload", &HybridDetectorSpec::unload);

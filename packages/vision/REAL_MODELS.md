@@ -13,6 +13,9 @@ the exact files used for this record.
 | PP-OCRv5 det (DB) | dynamic, 960×960 default | `type: "paddle-db"` | verified | verified |
 | PP-OCRv5 cls (0/180°) | 3×48×192 | `loadClassifierFromFile` | verified | verified |
 | PP-OCRv5 rec (CTC) | dynamic width, 48 px | `charset = dict + " "` | verified | verified |
+| RapidOCR PP-OCRv4 det (DB) | dynamic 960×960 default | `type: "paddle-db"` | verified | verified |
+| RapidOCR PP-OCRv4 cls (0/180°) | 3×48×192 | `loadClassifierFromFile` | verified | verified |
+| RapidOCR PP-OCRv4 rec (CTC) | dynamic width, 48 px | `charset = ppocr_keys_v1 + " "` (6624) | verified | verified |
 | BlazeFace short-range | `[1,128,128,3]` | `type: "blazeface"`, `scoreThreshold: 0.5` | verified | verified |
 | MoveNet Lightning, INT32 | `[1,192,192,3]` INT32 | `type: "movenet"`, `scoreThreshold: 0.3` | verified | verified |
 | YOLOv8n-seg | dynamic `[1,3,H,W]` | `Segmenter` defaults | verified | verified |
@@ -67,6 +70,14 @@ The recogniser charset is the PP-OCRv5 dictionary plus one ASCII space, with
 blank index 0. The classifier is loaded separately and returns the 0/180
 rotation.
 
+### RapidOCR PP-OCRv4 mobile pack
+
+Same Paddle preprocessing as the PP-OCRv5 det/rec models. The recogniser
+dictionary is `ppocr_keys_v1` (6623 entries); append one ASCII space before the
+blank class, giving a 6624-char charset. The v4 pack does not emit an English
+word-boundary space the way v5 does, so adjacent Latin tokens can concatenate
+in the output.
+
 ## Files and hashes
 
 SHA-256 prefixes; full files were used locally.
@@ -80,6 +91,10 @@ SHA-256 prefixes; full files were used locally.
 | `det.onnx` (PP-OCRv5) | 4.6 MB | `4d97c44a20d30a81` | local PP-OCRv5 pack |
 | `cls.onnx` | 569 KB | `f4bb53707100c5f3` | local PP-OCRv5 pack |
 | `rec.onnx` | 16 MB | `5825fc7ebf84ae7a` | local PP-OCRv5 pack |
+| `ch_PP-OCRv4_det_mobile.onnx` | 4.6 MB | `d2a7720d45a54257` | `https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv4/det/ch_PP-OCRv4_det_mobile.onnx` |
+| `ch_PP-OCRv4_rec_mobile.onnx` | 10.4 MB | `48fc40f24f6d2a20` | `https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv4/rec/ch_PP-OCRv4_rec_mobile.onnx` |
+| `ch_ppocr_mobile_v2.0_cls_mobile.onnx` | 572 KB | `e47acedf663230f8` | `https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv4/cls/ch_ppocr_mobile_v2.0_cls_mobile.onnx` |
+| `ppocr_keys_v1.txt` | 26 KB | `28b2362ad4ab2dc3` | `https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/paddle/PP-OCRv4/rec/ch_PP-OCRv4_rec_mobile/ppocr_keys_v1.txt` |
 | `face.jpg` | 135 KB | `d185554898c84b9f` | local fixture |
 | `bus.jpg` | 810×1080 | `c02019c4979c191e` | local fixture |
 | `doc_page.jpg` | 900×1200 | `2757399ba34fc3ec` | synthetic perspective page |
@@ -99,6 +114,10 @@ Android emulator (`nitro-test`, `com.visionconsumer`) and iOS simulator
   `"Hello PaddleOCR"` 0.990, `"你好，世界"` 1.000,
   `"Nitro ONNX Vision"` 0.989. The 180° fixture yields 3 lines with
   `rotation: 180` and non-empty text.
+- RapidOCR PP-OCRv4 mobile: 3 detections both platforms;
+  `v4 ocr ready cls ready chars 6624`; lines `"HelloPaddleOCR"`,
+  `"你好，世界"`, `"Nitro ONNX Vision"`. The merged English token reflects the
+  v4 dictionary/space handling, not a decode failure.
 - BlazeFace: 1 face, 6 landmarks; score 0.505 Android / 0.525 iOS.
 - MoveNet INT32: 1 person, 17-joint output; 16 visible joints above 0.2 on
   Android, 17 on iOS; score 0.398 / 0.399.

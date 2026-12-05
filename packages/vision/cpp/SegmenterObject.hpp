@@ -10,6 +10,7 @@
 #include "HybridSegmenterSpec.hpp"
 #include "ImageObject.hpp"
 
+#include "nitro_onnx/integration/segmenter_stage.hpp"
 #include "nitro_onnx/session/native_session.hpp"
 #include "nitro_onnx/vision/native_access.hpp"
 #include "nitro_onnx/vision/preprocess.hpp"
@@ -28,6 +29,10 @@ class SegmenterObject final : public HybridSegmenterSpec {
   void unload() override;
 
   DetectorState getState() override;
+
+  // double, not uint64_t: a Nitro `number` maps to double and the override must
+  // match the generated signature. Registered lazily, then reused.
+  double getStageHandle() override;
 
   std::shared_ptr<Promise<std::vector<Segmentation>>> segmentImage(
       const std::shared_ptr<HybridImageSpec>& image,
@@ -77,12 +82,34 @@ class SegmenterObject final : public HybridSegmenterSpec {
   std::shared_ptr<Promise<void>> load(std::vector<std::uint8_t> bytes, std::string path,
                                       const std::optional<SegmenterConfig>& config);
   static Params resolveParams(const Loaded& loaded, const std::optional<SegmentOptions>& options);
+  // Native-typed variant: the stage hands this straight to the camera, without
+  // a round trip through the JS-facing struct and its ArrayBuffer.
+  static std::vector<nitro_onnx::models::Segmentation> runSegmentModels(
+      const std::shared_ptr<Loaded>& loaded,
+      const std::shared_ptr<nitro_onnx::vision::NativeImage>& image, const Params& params);
   static std::vector<Segmentation> runSegment(const std::shared_ptr<Loaded>& loaded,
                                               const std::shared_ptr<nitro_onnx::vision::NativeImage>& image,
                                               const Params& params);
   std::shared_ptr<Promise<std::vector<Segmentation>>> segment(
       std::vector<std::uint8_t> bytes, std::string path,
       const std::optional<SegmentOptions>& options);
+
+  class StageBackend final : public nitro_onnx::integration::ISegmenterBackend {
+   public:
+    explicit StageBackend(std::weak_ptr<State> state);
+
+    nitro_onnx::core::NativeResult<std::vector<nitro_onnx::models::Segmentation>> segment(
+        const std::shared_ptr<nitro_onnx::vision::NativeImage>& image) override;
+
+   private:
+    std::weak_ptr<State> state_;
+  };
+
+  // Owned, not temporary: `stageHandleOf` only stores a weak reference, so an
+  // object that dropped this immediately would hand out a dead handle.
+  std::mutex stageMutex;
+  std::shared_ptr<nitro_onnx::integration::SegmenterStage> stage;
+  std::uint64_t stageHandle_ = 0;
 
   std::shared_ptr<State> state_ = std::make_shared<State>();
 };

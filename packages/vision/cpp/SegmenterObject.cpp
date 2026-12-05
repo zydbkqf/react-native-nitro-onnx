@@ -334,9 +334,9 @@ SegmenterObject::Params SegmenterObject::resolveParams(
   return params;
 }
 
-std::vector<Segmentation> SegmenterObject::runSegment(const std::shared_ptr<Loaded>& loaded,
-                                                      const std::shared_ptr<nv::NativeImage>& image,
-                                                      const Params& params) {
+std::vector<models::Segmentation> SegmenterObject::runSegmentModels(
+    const std::shared_ptr<Loaded>& loaded, const std::shared_ptr<nv::NativeImage>& image,
+    const Params& params) {
   std::shared_ptr<nv::NativePipeline> pipeline;
   {
     std::lock_guard<std::mutex> guard(loaded->compileMutex);
@@ -369,9 +369,15 @@ std::vector<Segmentation> SegmenterObject::runSegment(const std::shared_ptr<Load
   if (const core::NativeError* error = std::get_if<core::NativeError>(&result)) {
     throw reject(error->message);
   }
-  const std::vector<models::Segmentation>& decoded =
-      std::get<std::vector<models::Segmentation>>(result);
+  // The native vector is what the stage wants; converting to the JS struct is
+  // the wrapper's job, done once in runSegment below.
+  return std::get<std::vector<models::Segmentation>>(result);
+}
 
+std::vector<Segmentation> SegmenterObject::runSegment(const std::shared_ptr<Loaded>& loaded,
+                                                      const std::shared_ptr<nv::NativeImage>& image,
+                                                      const Params& params) {
+  const std::vector<models::Segmentation> decoded = runSegmentModels(loaded, image, params);
   std::vector<Segmentation> segmentations;
   segmentations.reserve(decoded.size());
   for (const models::Segmentation& item : decoded) {
@@ -455,6 +461,51 @@ std::shared_ptr<Promise<std::vector<Segmentation>>> SegmenterObject::segment(
         auto image = imageFromBytes(decoded);
         return runSegment(loaded, image->nativeImage(), params);
       });
+}
+
+SegmenterObject::StageBackend::StageBackend(std::weak_ptr<State> state)
+    : state_(std::move(state)) {}
+
+core::NativeResult<std::vector<models::Segmentation>> SegmenterObject::StageBackend::segment(
+    const std::shared_ptr<nv::NativeImage>& image) {
+  const auto state = state_.lock();
+  if (state == nullptr) {
+    return core::NativeError{core::Error::Code::InternalError,
+                             "segmenter stage: the segmenter was released"};
+  }
+  if (image == nullptr) {
+    return core::NativeError{core::Error::Code::InvalidArgument, "segmenter stage: image is null"};
+  }
+
+  std::shared_ptr<Loaded> loaded;
+  {
+    std::lock_guard<std::mutex> guard(state->mutex);
+    if (state->state != DetectorState::READY || state->loaded == nullptr) {
+      return core::NativeError{core::Error::Code::InvalidArgument,
+                               "segmenter stage: segmenter is not ready"};
+    }
+    loaded = state->loaded;
+  }
+
+  // Defaults captured at load, same rule as the detector stage: per-call options
+  // are JS decisions, and the context is for frame values, not knobs.
+  const Params params = SegmenterObject::resolveParams(*loaded, std::nullopt);
+  try {
+    return SegmenterObject::runSegmentModels(loaded, image, params);
+  } catch (const std::exception& error) {
+    // A throw here would cross into the camera's frame loop, which has no JS
+    // frame to reject.
+    return core::NativeError{core::Error::Code::InternalError, error.what()};
+  }
+}
+
+double SegmenterObject::getStageHandle() {
+  std::lock_guard<std::mutex> guard(stageMutex);
+  if (stageHandle_ == 0) {
+    stage = std::make_shared<ni::SegmenterStage>(std::make_shared<StageBackend>(state_));
+    stageHandle_ = nv::stageHandleOf(stage);
+  }
+  return static_cast<double>(stageHandle_);
 }
 
 }  // namespace margelo::nitro::onnx::vision

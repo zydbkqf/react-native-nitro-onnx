@@ -14,6 +14,7 @@ namespace margelo::nitro::onnx::vision {
     HybridObject::loadHybridMethods();
     // load custom methods/properties
     registerHybrids(this, [](Prototype& prototype) {
+      prototype.registerHybridGetter("stageHandle", &HybridFaceRecognizerSpec::getStageHandle);
       prototype.registerHybridGetter("state", &HybridFaceRecognizerSpec::getState);
       prototype.registerHybridGetter("dimensions", &HybridFaceRecognizerSpec::getDimensions);
       prototype.registerHybridMethod("loadFromFile", &HybridFaceRecognizerSpec::loadFromFile);

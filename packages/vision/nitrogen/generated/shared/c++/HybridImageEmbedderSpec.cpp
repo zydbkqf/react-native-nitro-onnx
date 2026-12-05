@@ -14,6 +14,7 @@ namespace margelo::nitro::onnx::vision {
     HybridObject::loadHybridMethods();
     // load custom methods/properties
     registerHybrids(this, [](Prototype& prototype) {
+      prototype.registerHybridGetter("stageHandle", &HybridImageEmbedderSpec::getStageHandle);
       prototype.registerHybridGetter("state", &HybridImageEmbedderSpec::getState);
       prototype.registerHybridGetter("dimensions", &HybridImageEmbedderSpec::getDimensions);
       prototype.registerHybridMethod("loadFromFile", &HybridImageEmbedderSpec::loadFromFile);

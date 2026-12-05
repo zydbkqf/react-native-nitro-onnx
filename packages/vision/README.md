@@ -23,9 +23,9 @@ Docs are kept in the repository and are not shipped in the npm tarball:
 - [Pixel formats & NativeImage](https://github.com/zydbkqf/react-native-nitro-onnx/blob/main/packages/vision/docs/guide-pixel-format.md)
 - [Troubleshooting](https://github.com/zydbkqf/react-native-nitro-onnx/blob/main/packages/vision/docs/guide-troubleshooting.md)
 
-## P1 scope
+## Supported formats and types
 
-| Area | P1 |
+| Area | Surface |
 | --- | --- |
 | `PixelFormat` / `PixelFormatInfo` | Gray8, RGB888, BGR888, RGBA8888, BGRA8888, I420, NV12, NV21 |
 | `ImageView` / `MutableImageView` | Fixed-size borrowed views with per-plane stride, trivially copyable |
@@ -34,7 +34,7 @@ Docs are kept in the repository and are not shipped in the npm tarball:
 | `PreprocessPlan` | Crop / Resize (Stretch, Fit, Fill) / Normalize / layout, single public entry |
 | `TensorBuffer` | Contiguous aligned Float32 storage, bridged by the caller |
 | Decoders | JPEG, PNG, WebP, HEIC through the platform decoder (ImageIO / BitmapFactory); vendored JP/PNG/WebP as the fallback |
-| Not in P1 | GPU preprocessing, video, enhancement, rotation/shear/perspective, Lanczos, Area upscale, batch > 1 |
+| Not supported | GPU preprocessing, video, enhancement, rotation/shear/perspective, Lanczos, Area upscale, batch > 1 |
 
 ## Contracts
 
@@ -71,11 +71,9 @@ plane is dropped, because unpremultiplying first would drag semi-transparent
 edges towards black. A straight-alpha source keeps its edge leakage: that is a
 documented limitation, not a stride or interpolation bug.
 
-**YUV.** The colour matrix must be supplied explicitly (`ColorMatrix` has no default: camera metadata is often missing and a wrong guess shows as a colour shift, not an error). On the 8-bit path (`apply()`) I420 / NV12 / NV21 convert to RGB at full resolution before any resize, because resampling three planes with different extents would fold chroma subsampling into the interpolation weights; chroma is upsampled nearest-neighbour. `applyToTensor()` does not: the fused kernel samples luma and chroma at their own coordinates for each output pixel, with chroma left-aligned horizontally and sited half a chroma row lower (§8.3 of the P2 baseline), so no full-resolution RGB intermediate exists and Area interpolation over subsampled data stays on the two-stage path.
+**YUV.** The colour matrix must be supplied explicitly (`ColorMatrix` has no default: camera metadata is often missing and a wrong guess shows as a colour shift, not an error). On the 8-bit path (`apply()`) I420 / NV12 / NV21 convert to RGB at full resolution before any resize, because resampling three planes with different extents would fold chroma subsampling into the interpolation weights; chroma is upsampled nearest-neighbour. `applyToTensor()` does not: the fused kernel samples luma and chroma at their own coordinates for each output pixel, with chroma left-aligned horizontally and sited half a chroma row lower, so no full-resolution RGB intermediate exists and Area interpolation over subsampled data stays on the two-stage path.
 
 **HEIC.** `identify()` recognises the ISO-BMFF brands; `decode()` does not implement it and throws `UnsupportedOperation` pointing at the platform decoder. The detector path always tries the platform decoder first for every format, HEIC included, so all formats share one pixel pipeline; the vendored codecs are only the fallback when no platform decoder exists (the host test suite). On Android the platform decoder is a small Kotlin `BitmapFactory` bridge resolved during `JNI_OnLoad`, because `AImageDecoder` is not exported to the app linker namespace on every ROM. `BitmapFactory` covers JPEG/PNG/WebP on every supported `minSdk`, and HEIC on API 28+. EXIF orientation comes from AndroidX `ExifInterface` because the platform one only reads JPEG/RAW and silently ignores PNG eXIf; the transform is applied in C++ after straight-alpha decode, so a rotated image does not allocate a second bitmap. on older devices HEIC still fails because there is no vendored implementation. Its class and JNI entry points are kept from R8 by `android/consumer-rules.pro`; decoded RGBA is written straight into the native `ImageBuffer` (with a tight scratch only when the 64-byte row alignment needs padding).
-
-Cross-platform decoder precision and the per-alpha RGB tolerances are pinned in [platform-decode-baseline.md](https://github.com/zydbkqf/react-native-nitro-onnx/blob/main/packages/vision/docs/platform-decode-baseline.md).
 
 **`apply()` vs `applyToTensor()`.** `apply(src, dst)` writes an 8-bit
 `ImageBuffer`; `applyToTensor(src, dst)` writes Float32 in the model's layout and
@@ -121,14 +119,10 @@ provider before CPU. Use `session.executionProviders` instead when the provider
 needs options (`{ name: "qnn", options: [{ key: "backend_path", value: "libQnnHtp.so" }] }`)
 or when a fallback order is needed; an explicit list wins over `provider`.
 
-On Android, `provider: "qnn"` currently does not guarantee NPU execution. The
-repository runs ONNX Runtime **1.28.2** (sherpa-onnx v2.0.3); the Maven QNN AARs
-used for the device attempt (`1.28.0` and `1.29.0`) reject HTP V79 at device
-creation on SM8750 and silently fall back to CPU. The product 1.28.2 library
-has not yet been verified on that phone. XNNPACK is absent from the Maven AAR;
-`runtime-android-qnn` declares it but it is unmeasured. Both remain deferred
-until upstream ONNX Runtime can be rebuilt; see
-[`p5-evidence.md`](https://github.com/zydbkqf/react-native-nitro-onnx/blob/main/packages/vision/docs/p5-evidence.md).
+On Android, optional EPs (QNN, NNAPI, XNNPACK) are opt-in; CPU is the
+default guaranteed route. A session that falls back to CPU still reports
+success, so confirm on the target device that the chosen EP actually partitions
+operators and keeps accuracy before relying on it.
 
 A `quad` that comes back from a detector or OCR is a native `Quad`, not a
 plain object. Build one with either factory and convert it to a box in the
@@ -381,8 +375,7 @@ same two prefixes from `nitrogen/spm/include`, a directory of committed links to
 codecs in `thirdparty/` are built by CMake because their headers (`jconfig.h`,
 `pnglibconf.h`) are generated at configure time; a podspec cannot express that
 without a prebuild step, so those platforms get pixels straight from ImageIO /
-`CVPixelBuffer` through `createImage`, which is the path the P2 plan targets
-anyway. Desktop and the test suite keep the codecs. `Decoder.cpp` is still
+`CVPixelBuffer` through `createImage`. Desktop and the test suite keep the codecs. `Decoder.cpp` is still
 compiled on iOS so `vision::decode` exists for `CodecObject`; without the codec
 macros it reports the format as unsupported.
 
@@ -414,11 +407,6 @@ cmake --build build-vision
 ctest --test-dir build-vision
 ```
 
-No third-party runtime is needed for the P1-A tests. The decoders add
+No third-party runtime is needed for the decoder-less tests. The decoders add
 libjpeg-turbo, libpng and libwebp, with full licence text under
 `THIRD_PARTY_LICENSES/` and entries in the root `NOTICE`.
-
-## Design notes
-
-The working design document lives in `dev/p1-design.md`, which is git-ignored:
-it is a local note, not a published contract.

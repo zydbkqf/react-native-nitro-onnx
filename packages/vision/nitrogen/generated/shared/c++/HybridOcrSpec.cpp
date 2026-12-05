@@ -18,6 +18,7 @@ namespace margelo::nitro::onnx::vision {
       prototype.registerHybridGetter("classifierState", &HybridOcrSpec::getClassifierState);
       prototype.registerHybridGetter("charset", &HybridOcrSpec::getCharset);
       prototype.registerHybridGetter("classifierLabels", &HybridOcrSpec::getClassifierLabels);
+      prototype.registerHybridGetter("stageHandle", &HybridOcrSpec::getStageHandle);
       prototype.registerHybridMethod("loadFromFile", &HybridOcrSpec::loadFromFile);
       prototype.registerHybridMethod("loadFromBytes", &HybridOcrSpec::loadFromBytes);
       prototype.registerHybridMethod("loadClassifierFromFile", &HybridOcrSpec::loadClassifierFromFile);
