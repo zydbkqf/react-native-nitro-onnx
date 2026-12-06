@@ -68,6 +68,10 @@ android {
 
   sourceSets {
     main {
+      // Bundled runtime assets (e.g. silero_vad.onnx) live at the package root and
+      // are shared with the iOS podspec; keep a single copy instead of duplicating
+      // it under src/main/assets.
+      assets.srcDirs = ["${project.projectDir}/../assets"]
     }
   }
 
