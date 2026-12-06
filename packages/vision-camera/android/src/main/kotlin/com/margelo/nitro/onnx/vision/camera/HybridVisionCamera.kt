@@ -103,7 +103,9 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
         policy.value, maxFps, maxInFlight, deadlineFactor, minDeadlineNs, maxDeadlineNs,
       )
       applied = true
-      this.maxDeadlineNs = if (maxDeadlineNs > 0.0) maxDeadlineNs.toLong() else 1_000_000L
+      // Nanoseconds, matching the native default. A millisecond-scale fallback
+      // read here as ns used to make the tick period fall to its 8ms floor.
+      this.maxDeadlineNs = if (maxDeadlineNs > 0.0) maxDeadlineNs.toLong() else 1_000_000_000L
       pipelineWorker = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "vc-pipeline").apply { isDaemon = true }
       }
@@ -116,7 +118,7 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
   }
 
   /**
-   * Synchronous native state switch only (§10.3): no new frames, queue cleared,
+   * Synchronous native state switch only: no new frames, queue cleared,
    * tasks marked cancelled. In-flight inference keeps running and the promise
    * listener chain is detached here without waiting for it to settle.
    */

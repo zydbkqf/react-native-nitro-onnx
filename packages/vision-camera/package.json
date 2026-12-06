@@ -58,6 +58,5 @@
   },
   "devDependencies": {
     "typescript": "^5.7"
-  },
-  "react-native": "src/index"
+  }
 }

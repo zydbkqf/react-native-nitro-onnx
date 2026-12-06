@@ -297,15 +297,15 @@ const ref = useRef<HybridView<CameraViewProps, CameraViewMethods>>(null);
 
 | Piece | State |
 | --- | --- |
-| `CameraView` (spec, Android/iOS implementations, JS wrapper) | done; both platforms compile; simulator smoke not run |
-| Overlay (`overlay::describe` + native renderers) | done; host assertions on primitives |
-| `FrameScheduler` — `latest` / `none`, FPS gate, bounded queue, deadline | done; scheduler host tests |
-| `CameraFrame` — handle lifetime, idempotent `close()`, expiry | done |
-| Android adapter (CameraX `ImageProxy` → lease) | done; compile-level + scheduler host tests |
-| iOS adapter (`CVPixelBuffer` → lease) | done; compile-level + bridge host tests |
-| Native pipeline (`setPipeline` + `setResultListener`, 19 stats, tensor payloads) | done; bridge + runner host tests, iOS simulator run, both platforms compile |
-| Latency distribution (P50/P95/P99, measurement window) | done; histogram + window + teardown host tests, runs on the iOS simulator |
-| Processor task / double-layer Promise observation | done; debug-only, superseded by the pipeline |
+| `CameraView` (spec, Android/iOS implementations, JS wrapper) | available |
+| Overlay (`overlay::describe` + native renderers) | available |
+| `FrameScheduler` — `latest` / `none`, FPS gate, bounded queue, deadline | available |
+| `CameraFrame` — handle lifetime, idempotent `close()`, expiry | available |
+| Android adapter (CameraX `ImageProxy` → lease) | available |
+| iOS adapter (`CVPixelBuffer` → lease) | available |
+| Native pipeline (`setPipeline` + `setResultListener`, 19 stats, tensor payloads) | available |
+| Latency distribution (P50/P95/P99, measurement window) | available |
+| Processor task / double-layer Promise observation | available, debug-only, superseded by the pipeline |
 | Nitrogen binding (`HybridVisionCamera` + `HybridCameraFrame`) | generated; Kotlin on Android, Swift on iOS |
 
 The shared `FrameScheduler` / `CameraFrame` C++ is an **internal library**, not a

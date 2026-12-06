@@ -13,7 +13,9 @@ import CoreVideo
  */
 public class HybridVisionCamera: HybridVisionCameraSpec {
   private let stateLock = NSLock()
-  private var handle: VCCameraHandle?
+  // Lease-counted native handle. Everything that may run while `deinit` executes
+  // (a pipeline worker, a tick) takes a lease through this box.
+  private var handleBox: CameraHandleBox?
   private var applied = false
   private var draining = false
   private var activeTask: CameraTask?
@@ -37,13 +39,47 @@ public class HybridVisionCamera: HybridVisionCameraSpec {
     p50ElapsedNs: 0, p95ElapsedNs: 0, p99ElapsedNs: 0, elapsedSamples: 0, windowNs: 0)
 
   public override init() {
-    handle = nil
+    handleBox = nil
   }
 
   deinit {
+    dispose()
+  }
+
+  /// Same contract as the Kotlin `dispose()`: stop, retire, and let the last
+  /// lease destroy the handle. Destroying it here while a worker is inside
+  /// `VCCameraRunPipeline` would free the scheduler under its feet.
+  public func dispose() {
     stopTicker()
-    if let h = handle { VCCameraDestroy(h) }
-    handle = nil
+    abandonActiveTask()
+    let box: CameraHandleBox?
+    stateLock.lock()
+    box = handleBox
+    pipelineInstalled = false
+    resultListener = nil
+    stateLock.unlock()
+    guard let box else { return }
+    let (stop, destroy) = box.retire()
+    // Stop before destroying: a worker waiting out a JS stage timeout is woken
+    // by cancelRun(), and the queue is cleared rather than left to a deadline.
+    if let stop { VCCameraStop(stop) }
+    if let destroy { VCCameraDestroy(destroy) }
+  }
+
+  private func acquireLease() -> VCCameraHandle? {
+    handleBox?.acquire()
+  }
+
+  private func releaseLease() {
+    handleBox?.release()
+  }
+
+  /// Runs `body` under one lease, so a concurrent dispose cannot free the handle
+  /// mid-call. `nil` means the handle is already retired.
+  private func withHandle<T>(_ body: (VCCameraHandle) -> T) -> T? {
+    guard let h = acquireLease() else { return nil }
+    defer { releaseLease() }
+    return body(h)
   }
 
   /// Options take effect once; later calls are ignored. Zero bounds keep the
@@ -55,51 +91,41 @@ public class HybridVisionCamera: HybridVisionCameraSpec {
     defer { stateLock.unlock() }
     if applied { return }
     let policyValue: Int32 = policy == .latest ? 0 : 1
-    handle = VCCameraCreate(policyValue, maxFps, maxInFlight, deadlineFactor,
-                            minDeadlineNs, maxDeadlineNs)
+    handleBox = CameraHandleBox(handle: VCCameraCreate(
+      policyValue, maxFps, maxInFlight, deadlineFactor, minDeadlineNs, maxDeadlineNs))
     applied = true
-    self.maxDeadlineNs = maxDeadlineNs > 0 ? UInt64(maxDeadlineNs) : 1_000_000
+    // Nanoseconds, matching the native default. The value only sets the tick
+    // period today, but a millisecond-scale number read as ns made it 1ms.
+    self.maxDeadlineNs = maxDeadlineNs > 0 ? UInt64(maxDeadlineNs) : 1_000_000_000
   }
 
   public func start() throws {
-    stateLock.lock()
-    let h = handle
-    stateLock.unlock()
-    guard let h else { return }
-    VCCameraStart(h)
+    guard withHandle({ VCCameraStart($0) }) != nil else { return }
     startTicker()
   }
 
-  /// Synchronous native state switch only (§10.3): no new frames, queue cleared,
+  /// Synchronous native state switch only: no new frames, queue cleared,
   /// tasks marked cancelled. In-flight inference keeps running and the listener
   /// chain is detached here without waiting for it to settle.
   public func stop() throws {
-    stateLock.lock()
-    let h = handle
-    stateLock.unlock()
-    guard let h else { return }
-    VCCameraStop(h)
+    guard withHandle({ VCCameraStop($0) }) != nil else { return }
     stopTicker()
     abandonActiveTask()
   }
 
   public var running: Bool {
-    stateLock.lock()
-    let h = handle
-    stateLock.unlock()
-    guard let h else { return false }
-    return VCCameraRunning(h)
+    withHandle { VCCameraRunning($0) } ?? false
   }
 
   public var stats: CameraStats {
-    stateLock.lock()
-    let h = handle
-    stateLock.unlock()
-    guard let h else { return HybridVisionCamera.emptyStats }
-    var values = [Double](repeating: 0, count: 19)
-    values.withUnsafeMutableBufferPointer { buffer in
-      VCCameraStats(h, buffer.baseAddress)
+    let values: [Double]? = withHandle { h in
+      var values = [Double](repeating: 0, count: 19)
+      values.withUnsafeMutableBufferPointer { buffer in
+        VCCameraStats(h, buffer.baseAddress)
+      }
+      return values
     }
+    guard let values else { return HybridVisionCamera.emptyStats }
     return CameraStats(
       admitted: values[0], droppedNotRunning: values[1], droppedFps: values[2],
       droppedBackpressure: values[3], droppedReplaced: values[4], droppedReleased: values[5],
@@ -120,10 +146,10 @@ public class HybridVisionCamera: HybridVisionCameraSpec {
    * must not look installed.
    */
   public func setPipeline(entries: [PipelineEntry]) throws {
-    stateLock.lock()
-    let h = handle
-    stateLock.unlock()
-    guard let h else { throw RuntimeError("configure() must be called before setPipeline()") }
+    guard let h = acquireLease() else {
+      throw RuntimeError("configure() must be called before setPipeline()")
+    }
+    defer { releaseLease() }
 
     // strdup returns a mutable pointer but the C bridge takes `const char* const*`,
     // so the freed copies and the array passed down are kept apart.
@@ -201,13 +227,12 @@ public class HybridVisionCamera: HybridVisionCameraSpec {
   @discardableResult
   public func submitFrame(_ pixelBuffer: CVPixelBuffer, timestampNs: Int64) -> Int32 {
     stateLock.lock()
-    let h = handle
     sequence += 1
     let seq = sequence
     stateLock.unlock()
-    guard let h else { return 1 }
-
+    guard let h = acquireLease() else { return 1 }
     let result = VCCameraSubmit(h, pixelBuffer, timestampNs, seq)
+    releaseLease()
     if result == 0 { drain() }
     return result
   }
@@ -230,28 +255,22 @@ public class HybridVisionCamera: HybridVisionCameraSpec {
       return
     }
     draining = true
-    let current = handle
     let pipelineMode = pipelineInstalled
     stateLock.unlock()
 
-    guard let current else {
+    // One lease for this pump: a dispose during it retires the handle but cannot
+    // free it until the loop below is done.
+    guard let h = acquireLease() else {
       releaseAdmission()
       return
     }
+    defer { releaseLease() }
     if pipelineMode {
-      submitPipeline(current)
+      submitPipeline()
       return
     }
 
     while true {
-      stateLock.lock()
-      let h = handle
-      stateLock.unlock()
-      guard let h else {
-        releaseAdmission()
-        return
-      }
-
       guard let pointer = VCCameraTake(h) else {
         releaseAdmission()
         return
@@ -293,23 +312,41 @@ public class HybridVisionCamera: HybridVisionCameraSpec {
    * held for the whole run, so a burst of frames queues in the scheduler instead
    * of piling up stage calls.
    */
-  private func submitPipeline(_ camera: VCCameraHandle) {
-    pipelineQueue.async { [weak self] in
-      guard let self else { return }
+  private func submitPipeline() {
+    // The worker takes its own lease and releases it from the queue, so the
+    // handle outlives this call even if the bridge is deallocated meanwhile.
+    // `box` is captured strongly on purpose: a lease nobody releases would leak
+    // the handle instead of destroying it.
+    let box = handleBox
+    guard let leased = box?.acquire() else {
+      releaseAdmission()
+      return
+    }
+    pipelineQueue.async { [weak self, box] in
       // 0..4: a frame ran (completed or not). 5: nothing was queued.
-      let status = VCCameraRunPipeline(camera)
+      let status = VCCameraRunPipeline(leased)
       if status >= 0 && status <= 4 {
-        if let pointer = VCCameraTakeResult(camera) {
+        if let pointer = VCCameraTakeResult(leased) {
           defer { VCFreeResult(pointer) }
           let result = pointer.pointee
           let json = String(cString: result.json)
-          self.resultListener?(json, Self.decodePayloads(result))
+          self?.deliverResult(json, HybridVisionCamera.decodePayloads(result))
         }
       }
-      self.releaseAdmission()
+      box?.release()
+      self?.releaseAdmission()
       // Frames accepted while this one ran still need a pump.
-      self.drain()
+      self?.drain()
     }
+  }
+
+  /// Reads the listener under the lock: dispose sets it to nil from another
+  /// thread, and a result arriving after teardown must not resurrect a view.
+  private func deliverResult(_ json: String, _ payloads: [PipelinePayload]) {
+    stateLock.lock()
+    let listener = resultListener
+    stateLock.unlock()
+    listener?(json, payloads)
   }
 
   /**
@@ -373,9 +410,15 @@ public class HybridVisionCamera: HybridVisionCameraSpec {
   func completeTask(_ task: CameraTask) {
     stateLock.lock()
     if activeTask === task { activeTask = nil }
-    if let h = handle { VCCameraComplete(h) }
+    // Lease taken inside the lock to keep "is the handle alive" and "release the
+    // slot" one decision; box has its own lock, taken after this one.
+    let h = acquireLease()
     draining = false
     stateLock.unlock()
+    if let h {
+      VCCameraComplete(h)
+      releaseLease()
+    }
     drain()
   }
 
@@ -406,10 +449,7 @@ public class HybridVisionCamera: HybridVisionCameraSpec {
                    repeating: .milliseconds(periodMs))
     timer.setEventHandler { [weak self] in
       guard let self else { return }
-      self.stateLock.lock()
-      let h = self.handle
-      self.stateLock.unlock()
-      if let h { VCCameraTick(h) }
+      self.withHandle { VCCameraTick($0) }
     }
     timer.resume()
     stateLock.lock()

@@ -67,6 +67,9 @@ void VCFrameRelease(VCFrameHandle frame);
 void VCFrameInfo(VCFrameHandle frame, double* outValues);
 int VCFrameSample(VCFrameHandle frame, int plane, int x, int y);
 
+/// True once closed or past the frame deadline, without opening an access.
+int VCFrameExpired(VCFrameHandle frame);
+
 #ifdef __cplusplus
 }  // extern "C"
 #endif

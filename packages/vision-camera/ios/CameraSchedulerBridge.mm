@@ -158,13 +158,9 @@ int VCCameraSubmit(VCCameraHandle handle, CVPixelBufferRef pixelBuffer, long lon
   auto* h = toHandle(handle);
   if (h == nullptr) return 1;
 
-  const std::uint64_t now = steadyNowNs();
-  const vc::Admission admission = h->scheduler.admit(now);
-  if (!admission.accepted) {
-    // Refused before anything was retained: nothing to unlock.
-    return codeFor(admission.reason);
-  }
-
+  // A buffer the scheduler can never use is rejected before admission: counting
+  // it as admitted would inflate `admitted` and briefly occupy an in-flight slot
+  // for a frame that was never going to run.
   if (pixelBuffer == nullptr) return 6;
 
   // 420v and 420f are both NV12 on iOS (V follows U); anything else is refused
@@ -175,6 +171,13 @@ int VCCameraSubmit(VCCameraHandle handle, CVPixelBufferRef pixelBuffer, long lon
     return 5;
   }
   if (CVPixelBufferGetPlaneCount(pixelBuffer) < 2) return 6;
+
+  const std::uint64_t now = steadyNowNs();
+  const vc::Admission admission = h->scheduler.admit(now);
+  if (!admission.accepted) {
+    // Refused before anything was retained: nothing to unlock.
+    return codeFor(admission.reason);
+  }
 
   CVPixelBufferRetain(pixelBuffer);
   if (CVPixelBufferLockBaseAddress(pixelBuffer, kCVPixelBufferLock_ReadOnly) !=
@@ -261,6 +264,12 @@ void VCFrameInfo(VCFrameHandle frame, double* outValues) {
   outValues[1] = static_cast<double>((*f)->metadata().height);
   outValues[2] = static_cast<double>((*f)->metadata().timestampNs);
   outValues[3] = static_cast<double>((*f)->metadata().sequence);
+}
+
+int VCFrameExpired(VCFrameHandle frame) {
+  auto* f = toFrame(frame);
+  if (f == nullptr || *f == nullptr) return 1;
+  return (*f)->expired(steadyNowNs()) ? 1 : 0;
 }
 
 int VCFrameSample(VCFrameHandle frame, int plane, int x, int y) {

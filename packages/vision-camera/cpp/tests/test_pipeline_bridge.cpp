@@ -84,6 +84,20 @@ void testParseEdges() {
   check(parsePipelineContext(R"({"a":"\q"})") == nullptr, "bad escape is refused");
   check(parsePipelineContext(R"({"a":1,})") == nullptr, "trailing comma is refused");
 
+  // Depth cap: a shallow context still parses, a document deeper than the limit
+  // is refused instead of recursing until the stack runs out.
+  std::string shallow = R"({"a":)";
+  for (int i = 0; i < 8; ++i) shallow += R"({"b":)";
+  shallow += "1";
+  for (int i = 0; i <= 8; ++i) shallow += "}";
+  check(parsePipelineContext(shallow) != nullptr, "a shallow nested context parses");
+
+  std::string deep = R"({"a":)";
+  for (int i = 0; i < 64; ++i) deep += R"({"b":)";
+  deep += "1";
+  for (int i = 0; i <= 64; ++i) deep += "}";
+  check(parsePipelineContext(deep) == nullptr, "a document past the depth cap is refused");
+
   auto big = parsePipelineContext(R"({"n":9007199254740993})");
   check(big != nullptr && big->isInt64("n"), "an integer past 2^53 stays an integer");
   if (big != nullptr) check(big->getInt64("n") == 9007199254740993LL, "int64 magnitude kept");

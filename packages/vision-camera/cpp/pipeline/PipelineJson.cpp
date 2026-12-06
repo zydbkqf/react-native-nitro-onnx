@@ -129,6 +129,11 @@ class Reader final {
  public:
   explicit Reader(const std::string& text) : text_(text) {}
 
+  // Context is shallow JS configuration, so a cap only has to stop the one case
+  // that can hurt: a hostile or accidental deep document blowing the C++ stack
+  // long before the value would be useful.
+  static constexpr int kMaxDepth = 32;
+
   bool parseObject(AnyObject& out) {
     skipSpace();
     if (!expect('{')) return false;
@@ -165,6 +170,7 @@ class Reader final {
   }
 
  private:
+  int depth_ = 0;
 
   char peek() const { return pos_ < text_.size() ? text_[pos_] : '\0'; }
 
@@ -188,14 +194,20 @@ class Reader final {
   bool parseValue(AnyValue& out) {
     switch (peek()) {
       case '{': {
+        if (depth_ >= kMaxDepth) return false;
+        ++depth_;
         AnyObject object;
         if (!parseObject(object)) return false;
+        --depth_;
         out = std::move(object);
         return true;
       }
       case '[': {
+        if (depth_ >= kMaxDepth) return false;
+        ++depth_;
         AnyArray array;
         if (!parseArray(array)) return false;
+        --depth_;
         out = std::move(array);
         return true;
       }

@@ -100,9 +100,12 @@ private:
 };
 
 // The one interface a frame provider has to implement for Vision to accept its
-// frames. Vision owns this type; providers derive from it and may live in
-// another shared library (see dev/p7-a-visibility-audit.md for the visibility
-// rules that make the cross-library dynamic_cast reliable).
+// frames. Vision owns this type and providers may live in another shared library,
+// so the visibility rules are part of the contract: the class is exported
+// (NITRO_ONNX_VISION_API), its destructor is out-of-line so vtable and typeinfo
+// have exactly one definition, and callers must build with the same typeinfo
+// visibility settings — hiding it on one side is what makes a cross-library
+// dynamic_cast fail without a diagnostic.
 class NITRO_ONNX_VISION_API IFrameLease {
 public:
   IFrameLease() = default;

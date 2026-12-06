@@ -3,7 +3,8 @@ package com.margelo.nitro.onnx.vision.camera
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * One processor task, in the three states §7.6 asks for.
+ * One processor task: armed (the callback may still settle), draining (a settle
+ * arrived and the frame is being released), detached (the listener chain is gone).
  *
  * [Phase.Armed] means the callback was handed out and its promise may still settle.
  * [Phase.Draining] means a settle arrived and the frame/slot is being released.

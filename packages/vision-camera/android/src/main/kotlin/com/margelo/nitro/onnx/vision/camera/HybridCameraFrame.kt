@@ -18,8 +18,16 @@ class HybridCameraFrame(
 ) : HybridCameraFrameSpec() {
   private var closed = false
 
+  /**
+   * Closed or past the deadline, whichever came first. The deadline half is
+   * judged natively: only the scheduler's clock and the frame's deadline are
+   * authoritative there, and a JS-side timer would drift from them.
+   */
   override val expired: Boolean
-    get() = closed
+    get() {
+      if (closed) return true
+      return nativeFrameExpired(nativePointer)
+    }
 
   /** Nitro disposes the handle when JS drops it; the lease must go with it. */
   override fun dispose() {
@@ -36,14 +44,19 @@ class HybridCameraFrame(
   /**
    * Reads one byte of the plane at (x, y). Returns -1 when the frame is closed or
    * past its deadline, so a caller never dereferences a released buffer.
+   *
+   * Debug aid, not API: no spec declares it, so third-party code must not rely
+   * on it surviving a version bump.
    */
-  fun sample(plane: Int, x: Int, y: Int): Int {
+  internal fun sample(plane: Int, x: Int, y: Int): Int {
     if (closed) return -1
     return nativeSample(nativePointer, plane, x, y)
   }
 
   companion object {
     @JvmStatic private external fun nativeReleaseFrame(pointer: Long)
+
+    @JvmStatic private external fun nativeFrameExpired(pointer: Long): Boolean
 
     @JvmStatic private external fun nativeSample(pointer: Long, plane: Int, x: Int, y: Int): Int
   }

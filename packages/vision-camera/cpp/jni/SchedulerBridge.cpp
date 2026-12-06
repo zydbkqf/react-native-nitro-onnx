@@ -348,6 +348,16 @@ Java_com_margelo_nitro_onnx_vision_camera_HybridVisionCamera_nativeTakeResult(
   return out;
 }
 
+// Deadline or closed, judged here so the JS-facing property can be honest about
+// both halves of its contract. Asking this never opens an access.
+JNIEXPORT jboolean JNICALL
+Java_com_margelo_nitro_onnx_vision_camera_HybridCameraFrame_nativeFrameExpired(
+    JNIEnv*, jclass, jlong pointer) {
+  auto* handle = reinterpret_cast<std::shared_ptr<vc::CameraFrame>*>(static_cast<intptr_t>(pointer));
+  if (handle == nullptr || *handle == nullptr) return JNI_TRUE;
+  return (*handle)->expired(android::nowNs()) ? JNI_TRUE : JNI_FALSE;
+}
+
 // One byte at (x, y). Opens a fresh access, reads, and closes it again, so the
 // call is safe from the processor thread without holding a guard.
 JNIEXPORT jint JNICALL

@@ -35,14 +35,22 @@ public class HybridCameraFrame: HybridCameraFrameSpec {
     self.sequence = sequence
   }
 
+  /// Closed or past the deadline, whichever came first. The deadline half is
+  /// judged natively, against the scheduler's own clock.
   public var expired: Bool {
     handleLock.lock()
-    defer { handleLock.unlock() }
-    return closed
+    let alreadyClosed = closed
+    let owned = pointer
+    handleLock.unlock()
+    if alreadyClosed { return true }
+    guard let owned else { return true }
+    return VCFrameExpired(owned) != 0
   }
 
-  /** One byte of the plane at (x, y), or -1 once closed or past its deadline. */
-  public func sample(plane: Int32, x: Int32, y: Int32) -> Int32 {
+  /// One byte of the plane at (x, y), or -1 once closed or past its deadline.
+  /// Debug aid, not API: no spec declares it, so third-party code must not rely
+  /// on it surviving a version bump.
+  func sample(plane: Int32, x: Int32, y: Int32) -> Int32 {
     handleLock.lock()
     let live = !closed
     let current = pointer

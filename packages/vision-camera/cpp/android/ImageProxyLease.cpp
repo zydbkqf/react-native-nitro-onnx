@@ -172,6 +172,22 @@ void initialize(JNIEnv* env, JavaVM* vm) {
   }
 }
 
+namespace {
+
+// A pending exception makes every later JNI call in this function undefined
+// behaviour, so each call is followed by this check. The message is dropped on
+// purpose: the frame is refused either way, and reading the throwable would
+// call back into Java from a thread that is already unwinding.
+bool clearException(JNIEnv* env) {
+  if (env->ExceptionCheck()) {
+    env->ExceptionClear();
+    return true;
+  }
+  return false;
+}
+
+}  // namespace
+
 jint submit(JNIEnv* env, bridge::SchedulerHandle& handle, jobject proxy, jlong timestampNs,
             jlong sequence) {
   const std::uint64_t now = steadyNowNs();
@@ -188,13 +204,26 @@ jint submit(JNIEnv* env, bridge::SchedulerHandle& handle, jobject proxy, jlong t
   }
 
   const jint width = env->CallIntMethod(proxy, g_proxy.getWidth);
+  if (clearException(env)) {
+    closeNow(env, proxy);
+    return static_cast<jint>(SubmitResult::InvalidView);
+  }
   const jint height = env->CallIntMethod(proxy, g_proxy.getHeight);
+  if (clearException(env)) {
+    closeNow(env, proxy);
+    return static_cast<jint>(SubmitResult::InvalidView);
+  }
   if (width <= 0 || height <= 0) {
     closeNow(env, proxy);
     return static_cast<jint>(SubmitResult::InvalidView);
   }
 
   jobjectArray planes = static_cast<jobjectArray>(env->CallObjectMethod(proxy, g_proxy.getPlanes));
+  if (clearException(env)) {
+    if (planes != nullptr) env->DeleteLocalRef(planes);
+    closeNow(env, proxy);
+    return static_cast<jint>(SubmitResult::InvalidView);
+  }
   if (planes == nullptr || env->GetArrayLength(planes) < 3) {
     if (planes != nullptr) env->DeleteLocalRef(planes);
     closeNow(env, proxy);
@@ -221,6 +250,16 @@ jint submit(JNIEnv* env, bridge::SchedulerHandle& handle, jobject proxy, jlong t
     const jint pixelStride = env->CallIntMethod(plane, g_proxy.planePixelStride);
     jobject buffer = env->CallObjectMethod(plane, g_proxy.planeBuffer);
     const void* address = buffer != nullptr ? env->GetDirectBufferAddress(buffer) : nullptr;
+    if (clearException(env)) address = nullptr;
+    // A negative stride is refused here rather than widened into a huge
+    // `size_t`: mapYuv420's size check cannot tell a bogus span from a big one.
+    if (rowStride < 0 || pixelStride < 0 || address == nullptr) {
+      if (buffer != nullptr) env->DeleteLocalRef(buffer);
+      env->DeleteLocalRef(plane);
+      env->DeleteLocalRef(planes);
+      closeNow(env, proxy);
+      return static_cast<jint>(SubmitResult::InvalidView);
+    }
     // Chroma planes are half height; the span is stride x rows, not capacity.
     const std::size_t rows =
         i == 0 ? static_cast<std::size_t>(height) : static_cast<std::size_t>((height + 1) / 2);
