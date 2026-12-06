@@ -233,29 +233,33 @@ OfflineAsrEngine::~OfflineAsrEngine() {
 
 void OfflineAsrEngine::load(const AsrEngineConfig& config) {
   validateHotwordsConfig(config);
-  unload();
-  std::lock_guard<std::mutex> lock(mutex_);
-  config_ = config;
-  config_.provider = nitro_onnx::resolveProvider(config_.provider, !config_.qnnBackendLib.empty());
 
-  auto cached = gOfflineRecognizerCache.getOrCreate(config_.cacheSignature(), [this](const std::string&) {
+  // Build the new recognizer before touching the current one. A model load takes
+  // seconds, and clearing first would leave the engine looking unloaded for that
+  // whole window; the swap at the end keeps the previous recognizer serving
+  // until the replacement is ready.
+  AsrEngineConfig resolved = config;
+  resolved.provider =
+      nitro_onnx::resolveProvider(resolved.provider, !resolved.qnnBackendLib.empty());
+
+  auto cached = gOfflineRecognizerCache.getOrCreate(resolved.cacheSignature(), [&resolved](const std::string&) {
     SherpaOnnxOfflineRecognizerConfig c;
     std::memset(&c, 0, sizeof(c));
 
     // All joined paths must outlive the call to CreateOfflineRecognizer.
-    std::string tokens = joinPath(config_.modelDir, config_.tokensPath);
-    std::string whisperEncoder = joinPath(config_.modelDir, config_.whisperEncoder);
-    std::string whisperDecoder = joinPath(config_.modelDir, config_.whisperDecoder);
-    std::string encoder = joinPath(config_.modelDir, config_.encoder);
-    std::string decoder = joinPath(config_.modelDir, config_.decoder);
-    std::string joiner = joinPath(config_.modelDir, config_.joiner);
-    std::string model = joinPath(config_.modelDir, config_.model);
+    std::string tokens = joinPath(resolved.modelDir, resolved.tokensPath);
+    std::string whisperEncoder = joinPath(resolved.modelDir, resolved.whisperEncoder);
+    std::string whisperDecoder = joinPath(resolved.modelDir, resolved.whisperDecoder);
+    std::string encoder = joinPath(resolved.modelDir, resolved.encoder);
+    std::string decoder = joinPath(resolved.modelDir, resolved.decoder);
+    std::string joiner = joinPath(resolved.modelDir, resolved.joiner);
+    std::string model = joinPath(resolved.modelDir, resolved.model);
 
-    switch (config_.type) {
+    switch (resolved.type) {
       case AsrModelType::WHISPER:
         c.model_config.whisper.encoder = whisperEncoder.c_str();
         c.model_config.whisper.decoder = whisperDecoder.c_str();
-        c.model_config.whisper.language = config_.language.c_str();
+        c.model_config.whisper.language = resolved.language.c_str();
         c.model_config.whisper.tail_paddings = 2;
         c.model_config.model_type = "whisper";
         break;
@@ -280,8 +284,8 @@ void OfflineAsrEngine::load(const AsrEngineConfig& config) {
         break;
       case AsrModelType::SENSE_VOICE:
         c.model_config.sense_voice.model = model.c_str();
-        c.model_config.sense_voice.language = config_.language.c_str();
-        c.model_config.sense_voice.use_itn = config_.useItn ? 1 : 0;
+        c.model_config.sense_voice.language = resolved.language.c_str();
+        c.model_config.sense_voice.use_itn = resolved.useItn ? 1 : 0;
         c.model_config.model_type = "sense_voice";
         break;
       case AsrModelType::MOONSHINE:
@@ -309,30 +313,30 @@ void OfflineAsrEngine::load(const AsrEngineConfig& config) {
     }
 
     c.model_config.tokens = tokens.c_str();
-    c.model_config.num_threads = config_.numThreads;
-    c.model_config.debug = config_.debug ? 1 : 0;
-    c.model_config.provider = config_.provider.c_str();
-    c.decoding_method = config_.decodingMethod.c_str();
-    c.max_active_paths = config_.maxActivePaths;
+    c.model_config.num_threads = resolved.numThreads;
+    c.model_config.debug = resolved.debug ? 1 : 0;
+    c.model_config.provider = resolved.provider.c_str();
+    c.decoding_method = resolved.decodingMethod.c_str();
+    c.max_active_paths = resolved.maxActivePaths;
 
     // QNN settings must stay alive until SherpaOnnxCreateOfflineRecognizer.
-    QnnFields qnn = makeQnnFields(config_);
+    QnnFields qnn = makeQnnFields(resolved);
     applyQnnFields(&c.model_config, qnn);
 
     // Optional: an unset name must stay empty (joinPath(dir, "") would hand
     // sherpa a real-but-bogus path); the guard below then leaves hotwords_file
     // nullptr, which is the only "unset" the C config understands.
-    std::string hotwordsFile = optionalModelPath(config_.modelDir, config_.hotwordsFile);
+    std::string hotwordsFile = optionalModelPath(resolved.modelDir, resolved.hotwordsFile);
     // SherpaOnnxOfflineRecognizerConfig has no hotwords_buf — only hotwords_file.
     // Config-level hotwordsBuf is applied at stream creation instead.
-    if (!config_.hotwordsFile.empty()) {
+    if (!resolved.hotwordsFile.empty()) {
       c.hotwords_file = cPathOrNull(hotwordsFile);
     }
-    c.hotwords_score = config_.hotwordsScore;
+    c.hotwords_score = resolved.hotwordsScore;
 
     // Resolved rule lists must outlive the Create call.
-    std::string ruleFsts = resolveRuleList(config_.modelDir, config_.ruleFsts);
-    std::string ruleFars = resolveRuleList(config_.modelDir, config_.ruleFars);
+    std::string ruleFsts = resolveRuleList(resolved.modelDir, resolved.ruleFsts);
+    std::string ruleFars = resolveRuleList(resolved.modelDir, resolved.ruleFars);
     if (!ruleFsts.empty()) {
       c.rule_fsts = ruleFsts.c_str();
     }
@@ -341,17 +345,17 @@ void OfflineAsrEngine::load(const AsrEngineConfig& config) {
     }
 
     const SherpaOnnxOfflineRecognizer* rec = nitro_onnx::createOrNull(
-        config_.provider, [&] { return SherpaOnnxCreateOfflineRecognizer(&c); });
-    if (rec == nullptr && config_.provider != "cpu") {
+        resolved.provider, [&] { return SherpaOnnxCreateOfflineRecognizer(&c); });
+    if (rec == nullptr && resolved.provider != "cpu") {
       // ONNX Runtime throws when the EP cannot initialise (a vendor NNAPI driver
       // that refuses this graph, a QNN HTP binary the device rejects); sherpa
       // turns that into nullptr and never retries on another provider, so retry
       // once on CPU instead of failing the load.
-      nitro_onnx::logProviderDowngrade(config_.provider, "cpu", "session creation failed on it");
-      config_.provider = "cpu";
-      c.model_config.provider = config_.provider.c_str();
+      nitro_onnx::logProviderDowngrade(resolved.provider, "cpu", "session creation failed on it");
+      resolved.provider = "cpu";
+      c.model_config.provider = resolved.provider.c_str();
       rec = nitro_onnx::createOrNull(
-          config_.provider, [&] { return SherpaOnnxCreateOfflineRecognizer(&c); });
+          resolved.provider, [&] { return SherpaOnnxCreateOfflineRecognizer(&c); });
     }
     if (rec == nullptr) {
       throw std::runtime_error("Failed to create offline ASR recognizer");
@@ -360,7 +364,11 @@ void OfflineAsrEngine::load(const AsrEngineConfig& config) {
         rec, SherpaOnnxDestroyOfflineRecognizer);
   });
 
-  recognizer_ = cached;
+  // One swap under the lock: config_ and recognizer_ change together, so a
+  // concurrent recognize() can never pair a new config with the old recognizer.
+  std::lock_guard<std::mutex> lock(mutex_);
+  config_ = std::move(resolved);
+  recognizer_ = std::move(cached);
 }
 
 bool OfflineAsrEngine::isLoaded() const {
@@ -512,23 +520,25 @@ void StreamingAsrEngine::load(
     const AsrEngineConfig& config,
     std::shared_ptr<StreamingAsrListener> listener) {
   validateHotwordsConfig(config);
-  unload();
-  std::lock_guard<std::mutex> lock(mutex_);
-  config_ = config;
-  config_.provider = nitro_onnx::resolveProvider(config_.provider, !config_.qnnBackendLib.empty());
-  listener_ = std::move(listener);
 
-  const std::string key = config_.cacheSignature() + "|streaming";
-  auto cached = gOnlineRecognizerCache.getOrCreate(key, [this](const std::string&) {
+  // Same ordering as the offline engine: load first, swap after. Streaming adds
+  // a stream bound to the recognizer, so that swap also has to happen under the
+  // lock, and the new stream is created only after the old one is released.
+  AsrEngineConfig resolved = config;
+  resolved.provider =
+      nitro_onnx::resolveProvider(resolved.provider, !resolved.qnnBackendLib.empty());
+
+  const std::string key = resolved.cacheSignature() + "|streaming";
+  auto cached = gOnlineRecognizerCache.getOrCreate(key, [&resolved](const std::string&) {
     SherpaOnnxOnlineRecognizerConfig c;
     std::memset(&c, 0, sizeof(c));
 
-    std::string tokens = joinPath(config_.modelDir, config_.tokensPath);
-    std::string encoder = joinPath(config_.modelDir, config_.encoder);
-    std::string decoder = joinPath(config_.modelDir, config_.decoder);
-    std::string joiner = joinPath(config_.modelDir, config_.joiner);
+    std::string tokens = joinPath(resolved.modelDir, resolved.tokensPath);
+    std::string encoder = joinPath(resolved.modelDir, resolved.encoder);
+    std::string decoder = joinPath(resolved.modelDir, resolved.decoder);
+    std::string joiner = joinPath(resolved.modelDir, resolved.joiner);
 
-    switch (config_.type) {
+    switch (resolved.type) {
       case AsrModelType::TRANSDUCER:
       case AsrModelType::ZIPFORMER:
       case AsrModelType::CONFORMER:
@@ -541,30 +551,30 @@ void StreamingAsrEngine::load(
     }
 
     c.model_config.tokens = tokens.c_str();
-    c.model_config.num_threads = config_.numThreads;
-    c.model_config.debug = config_.debug ? 1 : 0;
-    c.model_config.provider = config_.provider.c_str();
-    c.decoding_method = config_.decodingMethod.c_str();
-    c.max_active_paths = config_.maxActivePaths;
+    c.model_config.num_threads = resolved.numThreads;
+    c.model_config.debug = resolved.debug ? 1 : 0;
+    c.model_config.provider = resolved.provider.c_str();
+    c.decoding_method = resolved.decodingMethod.c_str();
+    c.max_active_paths = resolved.maxActivePaths;
     c.enable_endpoint = 1;
 
     // QNN settings must stay alive until SherpaOnnxCreateOnlineRecognizer.
-    QnnFields qnn = makeQnnFields(config_);
+    QnnFields qnn = makeQnnFields(resolved);
     applyQnnFields(&c.model_config, qnn);
 
     // Optional path, same rule as the offline config above: empty stays empty.
-    std::string hotwordsFile = optionalModelPath(config_.modelDir, config_.hotwordsFile);
-    if (!config_.hotwordsBuf.empty()) {
-      c.hotwords_buf = config_.hotwordsBuf.c_str();
-      c.hotwords_buf_size = static_cast<int32_t>(config_.hotwordsBuf.size());
-    } else if (!config_.hotwordsFile.empty()) {
+    std::string hotwordsFile = optionalModelPath(resolved.modelDir, resolved.hotwordsFile);
+    if (!resolved.hotwordsBuf.empty()) {
+      c.hotwords_buf = resolved.hotwordsBuf.c_str();
+      c.hotwords_buf_size = static_cast<int32_t>(resolved.hotwordsBuf.size());
+    } else if (!resolved.hotwordsFile.empty()) {
       c.hotwords_file = cPathOrNull(hotwordsFile);
     }
-    c.hotwords_score = config_.hotwordsScore;
+    c.hotwords_score = resolved.hotwordsScore;
 
     // Resolved rule lists must outlive the Create call.
-    std::string ruleFsts = resolveRuleList(config_.modelDir, config_.ruleFsts);
-    std::string ruleFars = resolveRuleList(config_.modelDir, config_.ruleFars);
+    std::string ruleFsts = resolveRuleList(resolved.modelDir, resolved.ruleFsts);
+    std::string ruleFars = resolveRuleList(resolved.modelDir, resolved.ruleFars);
     if (!ruleFsts.empty()) {
       c.rule_fsts = ruleFsts.c_str();
     }
@@ -573,15 +583,15 @@ void StreamingAsrEngine::load(
     }
 
     const SherpaOnnxOnlineRecognizer* rec = nitro_onnx::createOrNull(
-        config_.provider, [&] { return SherpaOnnxCreateOnlineRecognizer(&c); });
-    if (rec == nullptr && config_.provider != "cpu") {
+        resolved.provider, [&] { return SherpaOnnxCreateOnlineRecognizer(&c); });
+    if (rec == nullptr && resolved.provider != "cpu") {
       // Same reasoning as OfflineAsrEngine::load: an accelerator that fails
       // inside ORT comes back as nullptr, so retry once on CPU.
-      nitro_onnx::logProviderDowngrade(config_.provider, "cpu", "session creation failed on it");
-      config_.provider = "cpu";
-      c.model_config.provider = config_.provider.c_str();
+      nitro_onnx::logProviderDowngrade(resolved.provider, "cpu", "session creation failed on it");
+      resolved.provider = "cpu";
+      c.model_config.provider = resolved.provider.c_str();
       rec = nitro_onnx::createOrNull(
-          config_.provider, [&] { return SherpaOnnxCreateOnlineRecognizer(&c); });
+          resolved.provider, [&] { return SherpaOnnxCreateOnlineRecognizer(&c); });
     }
     if (rec == nullptr) {
       throw std::runtime_error("Failed to create streaming ASR recognizer");
@@ -589,8 +599,12 @@ void StreamingAsrEngine::load(
     return std::shared_ptr<const SherpaOnnxOnlineRecognizer>(rec, SherpaOnnxDestroyOnlineRecognizer);
   });
 
-  recognizer_ = cached;
+  std::lock_guard<std::mutex> lock(mutex_);
+  config_ = std::move(resolved);
+  listener_ = std::move(listener);
+  recognizer_ = std::move(cached);
   streamHotwords_.clear();
+  stream_.reset();
   createStreamLocked(std::string());
 }
 

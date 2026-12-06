@@ -6,7 +6,9 @@
 // ------------------------------------------------------------------------------
 #pragma once
 
+#include <exception>
 #include <functional>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -26,28 +28,89 @@ class ModelSingleton final {
  public:
   using Factory = std::function<std::shared_ptr<T>(const std::string& key)>;
 
-  /** Return a cached instance or create one using factory. */
+  /**
+   * Return a cached instance or create one using factory.
+   *
+   * The factory runs outside the cache lock: loading a model takes seconds, and
+   * holding the mutex would serialize unrelated keys (a punctuation model
+   * waiting behind an ASR model) for no reason. Concurrent callers for the same
+   * key wait on one creation instead of starting a second load, and a failed
+   * load propagates its exception to every waiter rather than being retried N
+   * times.
+   */
   std::shared_ptr<T> getOrCreate(const std::string& key, const Factory& factory) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    pruneExpiredLocked();
-    auto it = instances_.find(key);
-    if (it != instances_.end()) {
-      if (auto alive = it->second.lock()) {
-        return alive;
+    std::shared_ptr<std::shared_future<std::shared_ptr<T>>> pending;
+    std::shared_ptr<std::promise<std::shared_ptr<T>>> promise;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      pruneExpiredLocked();
+      auto it = instances_.find(key);
+      if (it != instances_.end()) {
+        if (auto alive = it->second.lock()) {
+          return alive;
+        }
+      }
+      auto creating = creating_.find(key);
+      if (creating != creating_.end()) {
+        pending = creating->second;
+      } else {
+        promise = std::make_shared<std::promise<std::shared_ptr<T>>>();
+        pending = std::make_shared<std::shared_future<std::shared_ptr<T>>>(
+            promise->get_future().share());
+        creating_.emplace(key, pending);
+        creatingPromises_.emplace(key, promise);
       }
     }
-    auto created = factory(key);
-    instances_[key] = created;
+
+    // Someone else is already loading this key: wait rather than load a second
+    // copy of a model that can be hundreds of megabytes.
+    if (promise == nullptr) {
+      return pending->get();
+    }
+
+    std::shared_ptr<T> created;
+    try {
+      created = factory(key);
+    } catch (...) {
+      finishCreation(key, nullptr, std::current_exception());
+      throw;
+    }
+    finishCreation(key, created, nullptr);
     return created;
   }
 
-  /** Invalidate all cached instances. */
+  /** Invalidate all cached instances. In-flight creations still complete. */
   void clear() {
     std::lock_guard<std::mutex> lock(mutex_);
     instances_.clear();
   }
 
  private:
+  using Pending = std::shared_ptr<std::shared_future<std::shared_ptr<T>>>;
+
+  void finishCreation(const std::string& key, const std::shared_ptr<T>& instance,
+                      std::exception_ptr failure) {
+    std::shared_ptr<std::promise<std::shared_ptr<T>>> promise;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (instance != nullptr) instances_[key] = instance;
+      auto it = creatingPromises_.find(key);
+      if (it != creatingPromises_.end()) {
+        promise = it->second;
+        creatingPromises_.erase(it);
+      }
+      creating_.erase(key);
+    }
+    // Settle outside the lock: a waiter may wake up and call back into the cache.
+    if (promise != nullptr) {
+      if (failure != nullptr) {
+        promise->set_exception(failure);
+      } else {
+        promise->set_value(instance);
+      }
+    }
+  }
+
   void pruneExpiredLocked() {
     for (auto it = instances_.begin(); it != instances_.end();) {
       if (it->second.expired()) {
@@ -60,6 +123,12 @@ class ModelSingleton final {
 
   std::mutex mutex_;
   std::unordered_map<std::string, std::weak_ptr<T>> instances_;
+  // One creation in flight per key: readers wait on the shared future, the
+  // creator settles it. The promise is kept in its own map so it outlives the
+  // lock and can still be settled after a factory failure.
+  std::unordered_map<std::string, Pending> creating_;
+  std::unordered_map<std::string, std::shared_ptr<std::promise<std::shared_ptr<T>>>>
+      creatingPromises_;
 };
 
 }  // namespace margelo::nitro::onnx::speech

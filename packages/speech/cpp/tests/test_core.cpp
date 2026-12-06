@@ -5,14 +5,19 @@
 // ------------------------------------------------------------------------------
 #include "AudioFileReader.hpp"
 #include "AudioUtils.hpp"
+#include "ModelSingleton.hpp"
 #include "SpeakerRecord.hpp"
 
+#include <atomic>
 #include <cassert>
 #include <cmath>
 #include <cstdio>
 #include <chrono>
 #include <exception>
+#include <future>
+#include <stdexcept>
 #include <string>
+#include <thread>
 #include <unistd.h>
 #include <vector>
 
@@ -190,6 +195,113 @@ static void test_is_wav_file_sniffs_magic() {
   std::remove(rawPath.c_str());
 }
 
+static void test_wav_rejects_oversized_riff() {
+  // Classic RIFF can legally describe ~4 GB, but the reader holds the whole file
+  // in memory before parsing chunks, so the byte cap must reject it from the
+  // header alone instead of attempting the allocation.
+  const std::string path = "test_riff_too_large.wav";
+  {
+    FILE* f = fopen(path.c_str(), "wb");
+    assert(f != nullptr);
+    fwrite("RIFF____WAVE", 1, 12, f);
+    fclose(f);
+    assert(truncate(path.c_str(), static_cast<off_t>(300) << 20) == 0);
+  }
+  const auto t0 = std::chrono::steady_clock::now();
+  bool threw = false;
+  std::string message;
+  try {
+    readWavFile(path);
+  } catch (const std::exception& e) {
+    threw = true;
+    message = e.what();
+  }
+  const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                             std::chrono::steady_clock::now() - t0).count();
+  std::remove(path.c_str());
+  assert(threw);
+  assert(message.find("too large") != std::string::npos);
+  assert(elapsedMs < 200);
+}
+
+static void test_model_singleton_dedups_creation() {
+  ModelSingleton<int> cache;
+  std::atomic<int> calls{0};
+  std::vector<std::shared_ptr<int>> got(4);
+  std::vector<std::thread> threads;
+  for (int i = 0; i < 4; ++i) {
+    threads.emplace_back([&cache, &calls, &got, i] {
+      got[static_cast<size_t>(i)] = cache.getOrCreate("shared", [&calls](const std::string&) {
+        calls.fetch_add(1);
+        // Long enough that the other three callers are certainly waiting.
+        std::this_thread::sleep_for(std::chrono::milliseconds(60));
+        return std::make_shared<int>(42);
+      });
+    });
+  }
+  for (auto& t : threads) t.join();
+  assert(calls.load() == 1);
+  for (const auto& p : got) assert(p != nullptr && p.get() == got[0].get());
+}
+
+static void test_model_singleton_does_not_block_other_keys() {
+  ModelSingleton<int> cache;
+  std::promise<void> release;
+  auto released = release.get_future().share();
+  std::atomic<bool> inFactory{false};
+  std::thread slow([&cache, &inFactory, released] {
+    cache.getOrCreate("slow", [&inFactory, released](const std::string&) {
+      inFactory = true;
+      released.wait();
+      return std::make_shared<int>(1);
+    });
+  });
+  while (!inFactory.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+
+  // The slow factory is still running; a different key must be served meanwhile.
+  auto fast = cache.getOrCreate("fast", [](const std::string&) { return std::make_shared<int>(2); });
+  assert(fast != nullptr && *fast == 2);
+
+  release.set_value();
+  slow.join();
+}
+
+static void test_model_singleton_propagates_creation_failure() {
+  ModelSingleton<int> cache;
+  std::atomic<int> calls{0};
+  std::atomic<int> failures{0};
+  auto factory = [&calls](const std::string&) -> std::shared_ptr<int> {
+    calls.fetch_add(1);
+    std::this_thread::sleep_for(std::chrono::milliseconds(40));
+    throw std::runtime_error("boom");
+  };
+  auto worker = [&cache, &factory, &failures] {
+    try {
+      cache.getOrCreate("failing", factory);
+    } catch (const std::exception&) {
+      failures.fetch_add(1);
+    }
+  };
+  std::thread a(worker);
+  std::thread b(worker);
+  a.join();
+  b.join();
+
+  // Both callers share one attempt and both observe the failure.
+  assert(calls.load() == 1);
+  assert(failures.load() == 2);
+
+  // A failed load is not cached: the next call retries from scratch.
+  bool threw = false;
+  try {
+    cache.getOrCreate("failing", factory);
+  } catch (const std::exception&) {
+    threw = true;
+  }
+  assert(threw);
+  assert(calls.load() == 2);
+}
+
 int main() {
   test_ms_to_samples();
   test_samples_to_ms();
@@ -199,5 +311,9 @@ int main() {
   test_speaker_record_roundtrip_with_reference_audio();
   test_speaker_record_rejects_bad_magic();
   test_is_wav_file_sniffs_magic();
+  test_wav_rejects_oversized_riff();
+  test_model_singleton_dedups_creation();
+  test_model_singleton_does_not_block_other_keys();
+  test_model_singleton_propagates_creation_failure();
   return 0;
 }

@@ -17,6 +17,11 @@ static_assert(std::endian::native == std::endian::little,
               "WAV reader assumes little-endian targets");
 
 constexpr int32_t kTargetSampleRate = 16000;
+// The reader holds the whole file in memory before decoding. A 4 GB RIFF file
+// (the classic container limit) would already be a bad_alloc on a phone, and the
+// allocation happens before any chunk is parsed, so cap it at a length speech
+// input never legitimately reaches (~30 min of 44.1 kHz stereo 16-bit).
+constexpr std::size_t kMaxWavBytes = 256u * 1024u * 1024u;
 
 struct WavHeader {
   uint16_t audioFormat = 0;
@@ -134,6 +139,11 @@ WavPayload readWavPayload(const std::string& path) {
   if (fileSize < 44) {
     throw std::runtime_error("File too small to be a valid WAV: " + path);
   }
+  if (static_cast<std::size_t>(fileSize) > kMaxWavBytes) {
+    throw std::runtime_error("WAV file too large (max " + std::to_string(kMaxWavBytes) +
+                             " bytes, got " + std::to_string(static_cast<long long>(fileSize)) +
+                             "): " + path);
+  }
 
   // Validate the 12-byte container header before allocating the payload: RF64
   // exists precisely for files above 4 GB, so reading it into memory first only
@@ -157,6 +167,11 @@ WavPayload readWavPayload(const std::string& path) {
   file.clear();
   file.seekg(0, std::ios::beg);
   file.read(reinterpret_cast<char*>(buf.data()), fileSize);
+  if (file.gcount() != static_cast<std::streamsize>(fileSize)) {
+    // The header promised more bytes than the file holds (truncated copy, flaky
+    // storage): fail here rather than parse a half-filled buffer.
+    throw std::runtime_error("Failed to read WAV payload: " + path);
+  }
 
   const uint8_t* dataChunk = nullptr;
   size_t dataChunkSize = 0;
