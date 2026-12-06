@@ -23,7 +23,9 @@ class VisionCameraAnalyzer(
   override fun analyze(image: ImageProxy) {
     onFrame?.invoke(image.width, image.height, image.imageInfo.rotationDegrees)
     val timestampNs = image.imageInfo.timestamp
-    if (camera.submitFrame(image, timestampNs) != 0) {
+    // Rotation has to reach the native metadata, not only the overlay: the
+    // snapshot encoder has no other way of knowing the frame is sideways.
+    if (camera.submitFrame(image, timestampNs, image.imageInfo.rotationDegrees) != 0) {
       dropped += 1
     }
   }

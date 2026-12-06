@@ -186,10 +186,11 @@ Java_com_margelo_nitro_onnx_vision_camera_HybridCameraFrame_nativeReleaseFrame(
 // frame is closed here, before the adapter retains anything.
 JNIEXPORT jint JNICALL
 Java_com_margelo_nitro_onnx_vision_camera_HybridVisionCamera_nativeSubmitFrame(
-    JNIEnv* env, jclass, jlong handle, jobject proxy, jlong timestampNs, jlong sequence) {
+    JNIEnv* env, jclass, jlong handle, jobject proxy, jlong timestampNs, jlong sequence,
+    jint rotationDegrees) {
   auto* h = toHandle(handle);
   if (h == nullptr || proxy == nullptr) return static_cast<jint>(android::SubmitResult::NotRunning);
-  return android::submit(env, *h, proxy, timestampNs, sequence);
+  return android::submit(env, *h, proxy, timestampNs, sequence, rotationDegrees);
 }
 
 // Hands out the next deadline-respecting frame, or 0. Ownership moves to the

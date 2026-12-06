@@ -155,14 +155,18 @@ public class HybridVisionCamera: HybridVisionCameraSpec {
     }
 
     var pixelBuffer: CVPixelBuffer?
+    // The camera output in `HybridCameraView` asks for FullRange, so the bytes
+    // copied here are full range. Declaring them VideoRange would reinterpret
+    // every luma value and shift contrast; for OCR that is a real difference.
+    let format = kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
     let attributes: [String: Any] = [
       kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: Any],
-      kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+      kCVPixelBufferPixelFormatTypeKey as String: format,
       kCVPixelBufferWidthKey as String: width,
       kCVPixelBufferHeightKey as String: height,
     ]
     guard CVPixelBufferCreate(kCFAllocatorDefault, width, height,
-                              kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+                              format,
                               attributes as CFDictionary, &pixelBuffer) == kCVReturnSuccess,
           let buffer = pixelBuffer else { return nil }
 

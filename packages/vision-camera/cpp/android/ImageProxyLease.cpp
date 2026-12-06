@@ -31,6 +31,17 @@ namespace nitro_onnx::vision_camera::android {
 // FrameDropReason union, and both sides must agree on the numbers.
 namespace {
 
+// CameraX reports degrees clockwise needed to make the buffer upright, which is
+// the same direction FrameOrientation::Rotate90.. name.
+nv::FrameOrientation toOrientation(jint degrees) {
+  switch (degrees) {
+    case 90: return nv::FrameOrientation::Rotate90;
+    case 180: return nv::FrameOrientation::Rotate180;
+    case 270: return nv::FrameOrientation::Rotate270;
+    default: return nv::FrameOrientation::Up;
+  }
+}
+
 struct ProxyJni {
   JavaVM* vm = nullptr;
   jclass imageProxyClass = nullptr;  // androidx/camera/core/ImageProxy (interface)
@@ -189,7 +200,7 @@ bool clearException(JNIEnv* env) {
 }  // namespace
 
 jint submit(JNIEnv* env, bridge::SchedulerHandle& handle, jobject proxy, jlong timestampNs,
-            jlong sequence) {
+            jlong sequence, jint rotationDegrees) {
   const std::uint64_t now = steadyNowNs();
   const vc::Admission admission = handle.scheduler.admit(now);
   if (!admission.accepted) {
@@ -283,6 +294,10 @@ jint submit(JNIEnv* env, bridge::SchedulerHandle& handle, jobject proxy, jlong t
   }
 
   nv::FrameMetadata metadata;
+  // CameraX reports degrees clockwise to make the buffer upright, which is what
+  // FrameOrientation::Rotate90.. mean. Keeping it here is what lets the JPEG
+  // encoder rotate at all; without it every snapshot is stored sideways.
+  metadata.orientation = toOrientation(rotationDegrees);
   metadata.width = width;
   metadata.height = height;
   metadata.format = mapping.view.format;

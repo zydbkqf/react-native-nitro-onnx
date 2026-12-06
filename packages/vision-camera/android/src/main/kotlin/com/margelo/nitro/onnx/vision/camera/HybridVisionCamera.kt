@@ -211,8 +211,10 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
    * invalidView(6). A refused frame is closed by the native layer, so the
    * adapter must not touch or close it again.
    */
-  fun submitFrame(image: ImageProxy, timestampNs: Long): Int {
-    val result = withHandle { h -> nativeSubmitFrame(h, image, timestampNs, sequence.incrementAndGet()) }
+  fun submitFrame(image: ImageProxy, timestampNs: Long, rotationDegrees: Int): Int {
+    val result = withHandle { h ->
+      nativeSubmitFrame(h, image, timestampNs, sequence.incrementAndGet(), rotationDegrees)
+    }
     if (result == null) {
       image.close()
       return 1
@@ -312,7 +314,7 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
     ORIENTATION_ROTATE180, ORIENTATION_FLIP_HORIZONTAL -> width - 1 - x
     ORIENTATION_ROTATE270 -> y
     ORIENTATION_TRANSPOSE -> y
-    ORIENTATION_TRANSVERSE -> width - 1 - y
+    ORIENTATION_TRANSVERSE -> height - 1 - y
     else -> x
   }
 
@@ -320,7 +322,7 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
     ORIENTATION_ROTATE90, ORIENTATION_TRANSPOSE -> x
     ORIENTATION_ROTATE180, ORIENTATION_FLIP_VERTICAL -> height - 1 - y
     ORIENTATION_ROTATE270 -> width - 1 - x
-    ORIENTATION_TRANSVERSE -> height - 1 - x
+    ORIENTATION_TRANSVERSE -> width - 1 - x
     else -> y
   }
 
@@ -598,7 +600,7 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
     @JvmStatic private external fun nativeStats(handle: Long): DoubleArray
 
     @JvmStatic private external fun nativeSubmitFrame(
-      handle: Long, image: ImageProxy, timestampNs: Long, sequence: Long,
+      handle: Long, image: ImageProxy, timestampNs: Long, sequence: Long, rotationDegrees: Int,
     ): Int
 
     @JvmStatic private external fun nativeTake(handle: Long): Long

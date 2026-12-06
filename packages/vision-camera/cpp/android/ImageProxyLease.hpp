@@ -23,6 +23,6 @@ void initialize(JNIEnv* env, JavaVM* vm);
 std::uint64_t nowNs();
 
 jint submit(JNIEnv* env, bridge::SchedulerHandle& handle, jobject proxy, jlong timestampNs,
-            jlong sequence);
+            jlong sequence, jint rotationDegrees);
 
 }  // namespace nitro_onnx::vision_camera::android
