@@ -22,6 +22,8 @@ namespace margelo::nitro::onnx::vision::camera { enum class PipelinePayloadDtype
 
 #include "CameraStats.hpp"
 #include "JCameraStats.hpp"
+#include <NitroModules/ArrayBuffer.hpp>
+#include <NitroModules/JArrayBuffer.hpp>
 #include "FramePolicy.hpp"
 #include "JFramePolicy.hpp"
 #include <NitroModules/Promise.hpp>
@@ -44,8 +46,6 @@ namespace margelo::nitro::onnx::vision::camera { enum class PipelinePayloadDtype
 #include "JPipelinePayload.hpp"
 #include "PipelinePayloadDtype.hpp"
 #include "JPipelinePayloadDtype.hpp"
-#include <NitroModules/ArrayBuffer.hpp>
-#include <NitroModules/JArrayBuffer.hpp>
 
 namespace margelo::nitro::onnx::vision::camera {
 
@@ -96,6 +96,11 @@ namespace margelo::nitro::onnx::vision::camera {
   void JHybridVisionCameraSpec::start() {
     static const auto method = _javaPart->javaClassStatic()->getMethod<void()>("start");
     method(_javaPart);
+  }
+  std::shared_ptr<ArrayBuffer> JHybridVisionCameraSpec::captureLastFrame() {
+    static const auto method = _javaPart->javaClassStatic()->getMethod<jni::local_ref<JArrayBuffer::javaobject>()>("captureLastFrame");
+    auto __result = method(_javaPart);
+    return __result->cthis()->getArrayBuffer();
   }
   void JHybridVisionCameraSpec::stop() {
     static const auto method = _javaPart->javaClassStatic()->getMethod<void()>("stop");

@@ -70,6 +70,26 @@ int VCFrameSample(VCFrameHandle frame, int plane, int x, int y);
 /// True once closed or past the frame deadline, without opening an access.
 int VCFrameExpired(VCFrameHandle frame);
 
+/// The last frame that produced a result, copied out as dense NV12. NULL when
+/// no such frame has been seen yet, or when the pipeline has not run.
+///
+/// This is the analysed frame, not a sensor still: the pixels are exactly the
+/// ones the overlay described, which is what makes it usable as evidence.
+/// Orientation travels as metadata; the caller applies it once while encoding.
+typedef struct VCFrameSnapshot {
+  int width;
+  int height;
+  int orientation;
+  long long timestampNs;
+  long long sequence;
+  /// malloc'd, width*height + width*height/2 bytes, NV12 with no row padding.
+  uint8_t* bytes;
+  long long byteCount;
+} VCFrameSnapshot;
+
+VCFrameSnapshot* VCCameraTakeSnapshot(VCCameraHandle handle);
+void VCFreeSnapshot(VCFrameSnapshot* snapshot);
+
 #ifdef __cplusplus
 }  // extern "C"
 #endif

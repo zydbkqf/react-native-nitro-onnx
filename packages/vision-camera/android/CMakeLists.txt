@@ -30,6 +30,7 @@ include(${NITRO_ONNX_VISION_ROOT}/../core/cmake/native_version.cmake)
 add_library(NitroOnnxVisionCamera SHARED
   ../cpp/CameraFrame.cpp
   ../cpp/FrameScheduler.cpp
+  ../cpp/FrameSnapshot.cpp
   ../cpp/pipeline/PipelineRunner.cpp
   ../cpp/pipeline/PipelineJson.cpp
   ../cpp/pipeline/JsStage.cpp

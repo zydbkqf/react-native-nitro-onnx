@@ -9,6 +9,7 @@
 
 #include "nitro_onnx/vision_camera/elapsed_histogram.hpp"
 #include "nitro_onnx/vision_camera/frame_scheduler.hpp"
+#include "nitro_onnx/vision_camera/frame_snapshot.hpp"
 #include "nitro_onnx/vision_camera/pipeline_runner.hpp"
 #include "nitro_onnx/vision_camera/run_cancellation.hpp"
 
@@ -79,6 +80,24 @@ struct SchedulerHandle {
     pendingResult.clear();
     pendingPayloads.clear();
     hasResult = false;
+    return true;
+  }
+
+  // Called only for a frame that produced a result, from the pipeline worker.
+  // The copy is the point: the source frame dies at its deadline.
+  bool storeSnapshot(const vision::ImageView& view, const vision::FrameMetadata& metadata) {
+    FrameSnapshot snapshot;
+    if (!captureSnapshot(view, metadata, snapshot)) return false;
+    std::lock_guard<std::mutex> guard(snapshotMutex);
+    lastSnapshot = std::move(snapshot);
+    return true;
+  }
+
+  bool takeSnapshot(FrameSnapshot& out) {
+    std::lock_guard<std::mutex> guard(snapshotMutex);
+    if (lastSnapshot.empty()) return false;
+    out = std::move(lastSnapshot);
+    lastSnapshot = FrameSnapshot{};
     return true;
   }
 
@@ -159,6 +178,12 @@ struct SchedulerHandle {
   std::int64_t failed = 0;
   std::int64_t resultDropped = 0;
   std::int64_t noPipeline = 0;
+
+  // One slot, not a queue: a snapshot exists only to hand the operator the frame
+  // whose result they just confirmed. Written on the pipeline worker, read on the
+  // controller thread, so it needs its own lock.
+  mutable std::mutex snapshotMutex;
+  FrameSnapshot lastSnapshot;
 
   mutable std::mutex elapsedMutex;
   ElapsedHistogram elapsed;

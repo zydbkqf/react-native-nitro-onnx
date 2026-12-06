@@ -184,6 +184,21 @@ export interface VisionCamera extends HybridObject<CameraPlatforms> {
     maxDeadlineNs: number,
   ): void;
   start(): void;
+  /**
+   * The newest analysed frame that produced a result, encoded as upright JPEG.
+   *
+   * This is the frame the overlay described — the preview-resolution pixels the
+   * operator just confirmed — not a full-resolution sensor still. That is the
+   * point: what they verified is what gets stored. The copy is taken on the
+   * pipeline worker, so it survives the frame's deadline and leaving the camera.
+   *
+   * The slot holds one frame and is consumed by this call. Throws when no
+   * analysed frame has produced a result yet, or when an earlier call already
+   * took it: pressing twice without a new result is an error, not a fresh
+   * photo. No overlay is burned in, and a frame that failed or ran without a
+   * pipeline never updates the slot.
+   */
+  captureLastFrame(): ArrayBuffer;
   stop(): void;
   /** The processor runs once per admitted frame; exceptions are counted, not thrown. */
   setProcessor(processor: (frame: CameraFrame) => Promise<void>): void;

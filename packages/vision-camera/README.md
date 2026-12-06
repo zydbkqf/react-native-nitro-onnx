@@ -290,6 +290,34 @@ const ref = useRef<HybridView<CameraViewProps, CameraViewMethods>>(null);
 <CameraView hybridRef={callback((v) => { ref.current = v })} active zoom={2} />
 ```
 
+### Saving the frame you just confirmed
+
+The overlay tells the operator what the pipeline read, so the useful artifact is
+not a fresh sensor still: it is the very pixels that overlay described. While a
+result is being produced, the controller copies that frame out natively, and the
+copy outlives the frame's deadline and leaving the camera.
+
+```tsx
+const controller = ref.current?.getController();
+const jpeg = controller?.captureLastFrame(); // ArrayBuffer, upright JPEG
+```
+
+- The stored pixels are preview resolution, not a full-resolution shot. That is
+  the point: what the operator verified is what gets stored, so the saved image
+  and the overlay's text always agree.
+- **No overlay is burned in.** Frames and OCR text are not drawn into the JPEG.
+- The slot is updated **only by a frame that produced a result**. A failed stage,
+  an expired frame, or a run without a pipeline leaves the previous snapshot
+  alone, so the image can never disagree with the text on screen.
+- One slot, consumed by `captureLastFrame()`: a second press without a new result
+  throws. Take the bytes, then stop the camera — the answer is already owned by
+  you and no longer depends on the session.
+- Rotations and mirroring travel as metadata and are applied once while encoding,
+  so the JPEG is upright without a second decode/encode pass.
+- The pipeline worker pays one ~1 MB memcpy per result frame. If that ever
+  matters, raise the analysis resolution's budget consciously: it is bounded by
+  the frame size, not by frame rate.
+
 - On iOS the pod links `AVFoundation` and `UIKit`; the app still needs
   `NSCameraUsageDescription` (see the Info.plist section).
 
@@ -305,6 +333,7 @@ const ref = useRef<HybridView<CameraViewProps, CameraViewMethods>>(null);
 | iOS adapter (`CVPixelBuffer` → lease) | available |
 | Native pipeline (`setPipeline` + `setResultListener`, 19 stats, tensor payloads) | available |
 | Latency distribution (P50/P95/P99, measurement window) | available |
+| Snapshot of the last analysed frame (`captureLastFrame`, JPEG, no overlay) | available |
 | Processor task / double-layer Promise observation | available, debug-only, superseded by the pipeline |
 | Nitrogen binding (`HybridVisionCamera` + `HybridCameraFrame`) | generated; Kotlin on Android, Swift on iOS |
 

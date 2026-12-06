@@ -7,6 +7,10 @@ import com.margelo.nitro.core.AnyMap
 import com.margelo.nitro.core.ArrayBuffer
 import com.margelo.nitro.core.Promise
 import org.json.JSONObject
+import android.graphics.ImageFormat
+import android.graphics.Rect
+import android.graphics.YuvImage
+import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.ExecutorService
@@ -25,9 +29,21 @@ import java.util.concurrent.atomic.AtomicLong
  * tracked separately: [stop] ends the business state synchronously and detaches
  * the listener chain without waiting for any JS promise to settle.
  */
+// FrameOrientation, as the native side numbers it. Mirroring and transpose
+// matter because a front camera and a rotated sensor both arrive that way.
+private const val ORIENTATION_UP = 0
+private const val ORIENTATION_ROTATE90 = 1
+private const val ORIENTATION_ROTATE180 = 2
+private const val ORIENTATION_ROTATE270 = 3
+private const val ORIENTATION_FLIP_HORIZONTAL = 4
+private const val ORIENTATION_FLIP_VERTICAL = 5
+private const val ORIENTATION_TRANSPOSE = 6
+private const val ORIENTATION_TRANSVERSE = 7
+
 @Keep
 @DoNotStrip
 class HybridVisionCamera : HybridVisionCameraSpec() {
+
   private val stateLock = Any()
   private var handle: Long = 0L
   // A native call can outlive the JS object: inference does not answer to
@@ -203,6 +219,109 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
     }
     if (result == 0) drain()
     return result
+  }
+
+  /**
+   * The newest analysed frame that produced a result, encoded as JPEG.
+   *
+   * This is the frame the overlay described, not a sensor still: the pixels are
+   * the ones the operator just confirmed, which is the point of storing it as
+   * evidence. It is copied out on the pipeline worker, so the answer survives
+   * the frame's deadline and leaving the camera. Throws when no frame with a
+   * result has been seen, or when a previous call already took the slot.
+   *
+   * Orientation is applied here, once, during encoding: rotating NV12 before
+   * JPEG keeps the encode single-pass, and the native side never needs a rotate
+   * path of its own.
+   */
+  override fun captureLastFrame(): ArrayBuffer {
+    val packed = withHandle { h -> nativeCaptureLastFrame(h) }
+      ?: throw IllegalStateException("no analysed frame yet")
+    @Suppress("UNCHECKED_CAST")
+    val nv12 = packed[0] as ByteArray
+    val shape = packed[1] as IntArray
+    val jpeg = encodeFrame(nv12, shape[0], shape[1], shape[2])
+    val direct = ByteBuffer.allocateDirect(jpeg.size)
+    direct.put(jpeg)
+    direct.rewind()
+    return ArrayBuffer.wrap(direct)
+  }
+
+  private class EncodedFrame(val bytes: ByteArray, val width: Int, val height: Int)
+
+  /** NV12 to upright JPEG: orientation, then NV21 (what YuvImage speaks). */
+  private fun encodeFrame(nv12: ByteArray, width: Int, height: Int, orientation: Int): ByteArray {
+    val upright = transformFrame(nv12, width, height, orientation)
+    val nv21 = ByteArray(upright.bytes.size)
+    System.arraycopy(upright.bytes, 0, nv21, 0, upright.width * upright.height)
+    val uvStart = upright.width * upright.height
+    var i = uvStart
+    while (i + 1 < nv21.size) {
+      nv21[i] = upright.bytes[i + 1]
+      nv21[i + 1] = upright.bytes[i]
+      i += 2
+    }
+    val out = ByteArrayOutputStream()
+    val image = YuvImage(nv21, ImageFormat.NV21, upright.width, upright.height, null)
+    if (!image.compressToJpeg(Rect(0, 0, upright.width, upright.height), 92, out)) return ByteArray(0)
+    return out.toByteArray()
+  }
+
+  /**
+   * Applies one of the eight FrameOrientation cases to a dense NV12 buffer.
+   * Luma and chroma are mapped with the same rule against their own dimensions,
+   * so a rotation of the pairs stays aligned with the rotated luma.
+   */
+  private fun transformFrame(src: ByteArray, width: Int, height: Int, orientation: Int): EncodedFrame {
+    if (orientation == ORIENTATION_UP || orientation !in ORIENTATION_UP..ORIENTATION_TRANSVERSE) {
+      return EncodedFrame(src, width, height)
+    }
+    val swapped = orientation == ORIENTATION_ROTATE90 || orientation == ORIENTATION_ROTATE270 ||
+      orientation == ORIENTATION_TRANSPOSE || orientation == ORIENTATION_TRANSVERSE
+    val dstWidth = if (swapped) height else width
+    val dstHeight = if (swapped) width else height
+    val out = ByteArray(src.size)
+
+    for (y in 0 until height) {
+      for (x in 0 until width) {
+        val dx = mapX(x, y, width, height, orientation)
+        val dy = mapY(x, y, width, height, orientation)
+        out[dy * dstWidth + dx] = src[y * width + x]
+      }
+    }
+
+    val cw = (width + 1) / 2
+    val ch = (height + 1) / 2
+    val dcw = (dstWidth + 1) / 2
+    val luma = width * height
+    for (cy in 0 until ch) {
+      for (cx in 0 until cw) {
+        val dx = mapX(cx, cy, cw, ch, orientation)
+        val dy = mapY(cx, cy, cw, ch, orientation)
+        val from = luma + (cy * cw + cx) * 2
+        val to = luma + (dy * dcw + dx) * 2
+        out[to] = src[from]
+        out[to + 1] = src[from + 1]
+      }
+    }
+    return EncodedFrame(out, dstWidth, dstHeight)
+  }
+
+  private fun mapX(x: Int, y: Int, width: Int, height: Int, orientation: Int): Int = when (orientation) {
+    ORIENTATION_ROTATE90 -> height - 1 - y
+    ORIENTATION_ROTATE180, ORIENTATION_FLIP_HORIZONTAL -> width - 1 - x
+    ORIENTATION_ROTATE270 -> y
+    ORIENTATION_TRANSPOSE -> y
+    ORIENTATION_TRANSVERSE -> width - 1 - y
+    else -> x
+  }
+
+  private fun mapY(x: Int, y: Int, width: Int, height: Int, orientation: Int): Int = when (orientation) {
+    ORIENTATION_ROTATE90, ORIENTATION_TRANSPOSE -> x
+    ORIENTATION_ROTATE180, ORIENTATION_FLIP_VERTICAL -> height - 1 - y
+    ORIENTATION_ROTATE270 -> width - 1 - x
+    ORIENTATION_TRANSVERSE -> height - 1 - x
+    else -> y
   }
 
   /**
@@ -498,6 +617,12 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
     ): DoubleArray
 
     @JvmStatic private external fun nativeRunPipeline(handle: Long): Int
+
+    /**
+     * Returns [nv12 bytes, int[]{width, height, orientation}] for the last frame
+     * that produced a result, consuming the slot; null when there is none.
+     */
+    @JvmStatic private external fun nativeCaptureLastFrame(handle: Long): Array<Any>?
 
     @JvmStatic private external fun nativeTakeResult(handle: Long): Array<Any>?
   }

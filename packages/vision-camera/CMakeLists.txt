@@ -17,6 +17,7 @@ set(VISION_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../vision" CACHE PATH
 add_library(NitroOnnxVisionCamera STATIC
   cpp/CameraFrame.cpp
   cpp/FrameScheduler.cpp
+  cpp/FrameSnapshot.cpp
   ${VISION_ROOT}/cpp/frame_source.cpp
 )
 # Public headers pull in vision's frame contract (which in turn pulls core),
@@ -30,6 +31,9 @@ set_target_properties(NitroOnnxVisionCamera PROPERTIES CXX_VISIBILITY_PRESET hid
 if(NITRO_ONNX_VISION_CAMERA_BUILD_TESTS)
   add_executable(nitro_onnx_vision_camera_scheduler_tests cpp/tests/test_frame_scheduler.cpp)
   target_link_libraries(nitro_onnx_vision_camera_scheduler_tests NitroOnnxVisionCamera)
+
+  add_executable(nitro_onnx_vision_camera_snapshot_tests cpp/tests/test_frame_snapshot.cpp)
+  target_link_libraries(nitro_onnx_vision_camera_snapshot_tests NitroOnnxVisionCamera)
 endif()
 
 if(NITRO_ONNX_VISION_CAMERA_BUILD_IOS_BRIDGE_TESTS)

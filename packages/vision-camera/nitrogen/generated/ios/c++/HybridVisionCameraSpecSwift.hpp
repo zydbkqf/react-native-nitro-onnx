@@ -16,6 +16,8 @@ namespace NitroOnnxVisionCamera { class HybridVisionCameraSpec_cxx; }
 namespace margelo::nitro::onnx::vision::camera { struct CameraStats; }
 // Forward declaration of `FramePolicy` to properly resolve imports.
 namespace margelo::nitro::onnx::vision::camera { enum class FramePolicy; }
+// Forward declaration of `ArrayBufferHolder` to properly resolve imports.
+namespace NitroModules { class ArrayBufferHolder; }
 // Forward declaration of `HybridCameraFrameSpec` to properly resolve imports.
 namespace margelo::nitro::onnx::vision::camera { class HybridCameraFrameSpec; }
 // Forward declaration of `PipelineEntry` to properly resolve imports.
@@ -24,11 +26,11 @@ namespace margelo::nitro::onnx::vision::camera { struct PipelineEntry; }
 namespace margelo::nitro::onnx::vision::camera { struct PipelinePayload; }
 // Forward declaration of `PipelinePayloadDtype` to properly resolve imports.
 namespace margelo::nitro::onnx::vision::camera { enum class PipelinePayloadDtype; }
-// Forward declaration of `ArrayBufferHolder` to properly resolve imports.
-namespace NitroModules { class ArrayBufferHolder; }
 
 #include "CameraStats.hpp"
 #include "FramePolicy.hpp"
+#include <NitroModules/ArrayBuffer.hpp>
+#include <NitroModules/ArrayBufferHolder.hpp>
 #include <NitroModules/Promise.hpp>
 #include <memory>
 #include "HybridCameraFrameSpec.hpp"
@@ -39,8 +41,6 @@ namespace NitroModules { class ArrayBufferHolder; }
 #include <string>
 #include "PipelinePayload.hpp"
 #include "PipelinePayloadDtype.hpp"
-#include <NitroModules/ArrayBuffer.hpp>
-#include <NitroModules/ArrayBufferHolder.hpp>
 
 #include "NitroOnnxVisionCamera-Swift-Cxx-Umbrella.hpp"
 
@@ -108,6 +108,14 @@ namespace margelo::nitro::onnx::vision::camera {
       if (__result.hasError()) [[unlikely]] {
         std::rethrow_exception(__result.error());
       }
+    }
+    inline std::shared_ptr<ArrayBuffer> captureLastFrame() override {
+      auto __result = _swiftPart.captureLastFrame();
+      if (__result.hasError()) [[unlikely]] {
+        std::rethrow_exception(__result.error());
+      }
+      auto __value = std::move(__result.value());
+      return __value;
     }
     inline void stop() override {
       auto __result = _swiftPart.stop();

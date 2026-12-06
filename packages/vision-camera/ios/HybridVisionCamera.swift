@@ -1,6 +1,8 @@
 import Foundation
 import NitroModules
 import CoreVideo
+import CoreImage
+import ImageIO
 
 /**
  * The camera bridge. Everything that decides whether a frame runs lives in the
@@ -97,6 +99,96 @@ public class HybridVisionCamera: HybridVisionCameraSpec {
     // Nanoseconds, matching the native default. The value only sets the tick
     // period today, but a millisecond-scale number read as ns made it 1ms.
     self.maxDeadlineNs = maxDeadlineNs > 0 ? UInt64(maxDeadlineNs) : 1_000_000_000
+  }
+
+  /**
+   * The newest analysed frame that produced a result, encoded as upright JPEG.
+   *
+   * This is the frame the overlay described — preview resolution, not a sensor
+   * still — so what the operator confirmed is what gets stored. The native copy
+   * was taken on the pipeline worker, which is why it outlives the frame's
+   * deadline and leaving the camera.
+   *
+   * Orientation is applied here, once: Core Image rotates the pixel buffer into
+   * `CIImage` orientation before encoding, so no rotation happens in the C++ path.
+   * The slot is consumed by this call; it throws when nothing has produced a
+   * result yet, or when an earlier call already took it.
+   */
+  public func captureLastFrame() throws -> ArrayBuffer {
+    guard let raw = withHandle({ h in VCCameraTakeSnapshot(h) }) ?? nil else {
+      throw NSError(domain: "VisionCamera", code: 1,
+                    userInfo: [NSLocalizedDescriptionKey: "no analysed frame yet"])
+    }
+    defer { VCFreeSnapshot(raw) }
+    guard let jpeg = Self.encodeJpeg(raw), !jpeg.isEmpty else {
+      throw NSError(domain: "VisionCamera", code: 2,
+                    userInfo: [NSLocalizedDescriptionKey: "snapshot could not be encoded"])
+    }
+    return try ArrayBuffer.copy(data: jpeg)
+  }
+
+  /// FrameOrientation numbers rotations and flips 0-based; Core Image numbers
+  /// the eight dihedral cases 1-based and in a different order (EXIF's). Mapping
+  /// them here keeps the native enum the single source of truth.
+  private static func cgOrientation(_ value: Int32) -> CGImagePropertyOrientation {
+    switch value {
+    case 1: return .right
+    case 2: return .down
+    case 3: return .left
+    case 4: return .upMirrored
+    case 5: return .downMirrored
+    case 6: return .leftMirrored
+    case 7: return .rightMirrored
+    default: return .up
+    }
+  }
+
+  private static func encodeJpeg(_ snapshot: UnsafeMutablePointer<VCFrameSnapshot>) -> Data? {
+    let width = Int(snapshot.pointee.width)
+    let height = Int(snapshot.pointee.height)
+    guard width > 0, height > 0, snapshot.pointee.byteCount >= width * height * 3 / 2 else {
+      return nil
+    }
+
+    var pixelBuffer: CVPixelBuffer?
+    let attributes: [String: Any] = [
+      kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: Any],
+      kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+      kCVPixelBufferWidthKey as String: width,
+      kCVPixelBufferHeightKey as String: height,
+    ]
+    guard CVPixelBufferCreate(kCFAllocatorDefault, width, height,
+                              kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+                              attributes as CFDictionary, &pixelBuffer) == kCVReturnSuccess,
+          let buffer = pixelBuffer else { return nil }
+
+    CVPixelBufferLockBaseAddress(buffer, [])
+    defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+    guard let lumaBase = CVPixelBufferGetBaseAddressOfPlane(buffer, 0),
+          let chromaBase = CVPixelBufferGetBaseAddressOfPlane(buffer, 1) else { return nil }
+
+    // Dense NV12 in, dense NV12 out: the plane row bytes come from the buffer,
+    // which may pad, so each row is copied to its own stride instead of assuming
+    // `width` bytes are contiguous.
+    let source = snapshot.pointee.bytes!
+    let lumaRowBytes = CVPixelBufferGetBytesPerRowOfPlane(buffer, 0)
+    for row in 0 ..< height {
+      memcpy(lumaBase.advanced(by: row * lumaRowBytes), source.advanced(by: row * width), width)
+    }
+    let chromaRowBytes = CVPixelBufferGetBytesPerRowOfPlane(buffer, 1)
+    let chromaHeight = (height + 1) / 2
+    for row in 0 ..< chromaHeight {
+      memcpy(chromaBase.advanced(by: row * chromaRowBytes),
+             source.advanced(by: width * height + row * width), width)
+    }
+
+    let image = CIImage(cvPixelBuffer: buffer)
+    let oriented = image.oriented(Self.cgOrientation(snapshot.pointee.orientation))
+    let context = CIContext()
+    guard let data = context.jpegRepresentation(of: oriented,
+                                                colorSpace: CGColorSpaceCreateDeviceRGB(),
+                                                options: [:]) else { return nil }
+    return data
   }
 
   public func start() throws {

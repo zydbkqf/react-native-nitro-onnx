@@ -336,6 +336,14 @@ int VCCameraRunPipeline(VCCameraHandle handle) {
   const auto metadata = frame->metadata();
   const vc::PipelineRunner runner(snapshot, h->cancellation);
   auto outcome = runner.run(frame->beginAccess(now));
+  // Only a frame that produced a result replaces the snapshot, so the stored
+  // pixels always match the overlay the operator is looking at.
+  if (outcome.status == vc::PipelineStatus::Completed) {
+    const auto access = frame->beginAccess(now);
+    // A second access is cheap but not free: it is rejected once the deadline
+    // passed, and then the frame is simply not worth keeping.
+    if (access.valid()) h->storeSnapshot(access.view(), metadata);
+  }
   frame->close();
   h->scheduler.complete();
 
@@ -344,6 +352,35 @@ int VCCameraRunPipeline(VCCameraHandle handle) {
   h->publishResult(vc::pipelineResultJson(outcome, metadata.sequence, metadata.timestampNs),
                    std::move(outcome.payloads));
   return static_cast<int>(outcome.status);
+}
+
+VCFrameSnapshot* VCCameraTakeSnapshot(VCCameraHandle handle) {
+  auto* h = toHandle(handle);
+  if (h == nullptr) return nullptr;
+  vc::FrameSnapshot snapshot;
+  if (!h->takeSnapshot(snapshot)) return nullptr;
+
+  auto* out = static_cast<VCFrameSnapshot*>(std::calloc(1, sizeof(VCFrameSnapshot)));
+  if (out == nullptr) return nullptr;
+  out->width = snapshot.width;
+  out->height = snapshot.height;
+  out->orientation = static_cast<int>(snapshot.orientation);
+  out->timestampNs = static_cast<long long>(snapshot.timestampNs);
+  out->sequence = static_cast<long long>(snapshot.sequence);
+  out->byteCount = static_cast<long long>(snapshot.nv12.size());
+  out->bytes = static_cast<std::uint8_t*>(std::malloc(snapshot.nv12.size()));
+  if (out->bytes == nullptr) {
+    std::free(out);
+    return nullptr;
+  }
+  std::memcpy(out->bytes, snapshot.nv12.data(), snapshot.nv12.size());
+  return out;
+}
+
+void VCFreeSnapshot(VCFrameSnapshot* snapshot) {
+  if (snapshot == nullptr) return;
+  std::free(snapshot->bytes);
+  std::free(snapshot);
 }
 
 VCCameraResult* VCCameraTakeResult(VCCameraHandle handle) {

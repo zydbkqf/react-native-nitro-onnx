@@ -249,6 +249,41 @@ Java_com_margelo_nitro_onnx_vision_camera_HybridVisionCamera_nativeSetPipeline(
 // Runs one frame: take, access, run, complete. Returns PipelineStatus (0..4) or 5
 // when nothing was queued. Called from the worker the Kotlin side owns, so a slow
 // stage delays the next frame instead of the camera thread.
+// The last analysed frame that produced a result, as dense NV12 plus its shape.
+// Returns [byte[], int[]{width, height, orientation}] and consumes the slot, so
+// a second press without a new result reports "nothing yet" instead of handing
+// the operator the same frame twice as if it were fresh.
+JNIEXPORT jobjectArray JNICALL
+Java_com_margelo_nitro_onnx_vision_camera_HybridVisionCamera_nativeCaptureLastFrame(
+    JNIEnv* env, jclass, jlong handle) {
+  auto* h = toHandle(handle);
+  if (h == nullptr) return nullptr;
+  vc::FrameSnapshot snapshot;
+  if (!h->takeSnapshot(snapshot)) return nullptr;
+
+  jbyteArray bytes = env->NewByteArray(static_cast<jsize>(snapshot.nv12.size()));
+  if (bytes == nullptr) return nullptr;
+  env->SetByteArrayRegion(bytes, 0, static_cast<jsize>(snapshot.nv12.size()),
+                          reinterpret_cast<const jbyte*>(snapshot.nv12.data()));
+
+  jint shape[3] = {snapshot.width, snapshot.height,
+                   static_cast<jint>(snapshot.orientation)};
+  jintArray shapeArray = env->NewIntArray(3);
+  if (shapeArray == nullptr) return nullptr;
+  env->SetIntArrayRegion(shapeArray, 0, 3, shape);
+
+  jclass arrayClass = env->FindClass("[Ljava/lang/Object;");
+  if (arrayClass == nullptr) return nullptr;
+  jobjectArray out = env->NewObjectArray(2, arrayClass, nullptr);
+  if (out == nullptr) return nullptr;
+  env->SetObjectArrayElement(out, 0, bytes);
+  env->SetObjectArrayElement(out, 1, shapeArray);
+  env->DeleteLocalRef(bytes);
+  env->DeleteLocalRef(shapeArray);
+  env->DeleteLocalRef(arrayClass);
+  return out;
+}
+
 JNIEXPORT jint JNICALL
 Java_com_margelo_nitro_onnx_vision_camera_HybridVisionCamera_nativeRunPipeline(
     JNIEnv*, jclass, jlong handle) {
@@ -267,6 +302,16 @@ Java_com_margelo_nitro_onnx_vision_camera_HybridVisionCamera_nativeRunPipeline(
   const auto metadata = frame->metadata();
   const vc::PipelineRunner runner(snapshot, h->cancellation);
   auto outcome = runner.run(frame->beginAccess(now));
+  // Only a frame that produced a result replaces the snapshot: the operator
+  // confirms what they see in the overlay, so the stored pixels must be the
+  // ones that overlay described. A second access is cheap - the frame is still
+  // open, only its deadline is re-checked.
+  if (outcome.status == vc::PipelineStatus::Completed) {
+    const auto access = frame->beginAccess(now);
+    // A second access is cheap but not free: it is rejected once the deadline
+    // passed, and then the frame is simply not worth keeping.
+    if (access.valid()) h->storeSnapshot(access.view(), metadata);
+  }
   frame->close();
   h->scheduler.complete();
 

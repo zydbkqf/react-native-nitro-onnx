@@ -18,6 +18,7 @@ namespace margelo::nitro::onnx::vision::camera {
       prototype.registerHybridGetter("running", &HybridVisionCameraSpec::getRunning);
       prototype.registerHybridMethod("configure", &HybridVisionCameraSpec::configure);
       prototype.registerHybridMethod("start", &HybridVisionCameraSpec::start);
+      prototype.registerHybridMethod("captureLastFrame", &HybridVisionCameraSpec::captureLastFrame);
       prototype.registerHybridMethod("stop", &HybridVisionCameraSpec::stop);
       prototype.registerHybridMethod("setProcessor", &HybridVisionCameraSpec::setProcessor);
       prototype.registerHybridMethod("setPipeline", &HybridVisionCameraSpec::setPipeline);
