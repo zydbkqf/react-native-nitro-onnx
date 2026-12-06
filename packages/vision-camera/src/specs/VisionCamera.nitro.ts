@@ -201,8 +201,10 @@ export interface VisionCamera extends HybridObject<CameraPlatforms> {
    * The frame leaves the ring only after the JPEG has been handed back, so a
    * failed allocation or encode can be retried with the same sequence. It throws
    * when that sequence is not held: never produced a result, already delivered,
-   * or aged out of the ring. No overlay is burned in, and a frame that failed or
-   * ran without a pipeline is never stored.
+   * aged out of the ring, or currently being captured by another call. A frame is
+   * therefore delivered at most once — two concurrent calls for the same
+   * sequence do not both succeed. No overlay is burned in, and a frame that
+   * failed or ran without a pipeline is never stored.
    */
   captureFrame(sequence: number): ArrayBuffer;
   /**

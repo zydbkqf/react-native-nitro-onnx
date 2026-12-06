@@ -253,14 +253,21 @@ Java_com_margelo_nitro_onnx_vision_camera_HybridVisionCamera_nativeSetPipeline(
 // The analysed frame with this sequence, as dense NV12 plus its shape.
 // Returns [byte[], int[]{width, height, orientation, sequence}] and leaves the
 // entry in the ring: the encode after this call can still fail, and the caller
-// must be able to retry. nativeReleaseSnapshot confirms the handoff.
+// must be able to retry. nativeConsumeSnapshot confirms the handoff;
+// nativeReleaseSnapshot drops the reservation after a failed encode.
 JNIEXPORT jobjectArray JNICALL
 Java_com_margelo_nitro_onnx_vision_camera_HybridVisionCamera_nativeCaptureFrame(
     JNIEnv* env, jclass, jlong handle, jlong sequence) {
   auto* h = toHandle(handle);
   if (h == nullptr) return nullptr;
   vc::FrameSnapshot snapshot;
-  if (!h->copySnapshot(static_cast<long long>(sequence), snapshot)) return nullptr;
+  // Acquire reserves the sequence: a second concurrent capture of the same frame
+  // must not also encode and report success. Null here means unknown/evicted, or
+  // already being captured.
+  if (h->acquireSnapshot(static_cast<long long>(sequence), snapshot) !=
+      SchedulerHandle::SnapshotLease::kAcquired) {
+    return nullptr;
+  }
 
   jbyteArray bytes = env->NewByteArray(static_cast<jsize>(snapshot.nv12.size()));
   if (bytes == nullptr) return nullptr;
@@ -285,10 +292,18 @@ Java_com_margelo_nitro_onnx_vision_camera_HybridVisionCamera_nativeCaptureFrame(
   return out;
 }
 
-// Removes the snapshot after the platform successfully delivered its bytes.
-// Idempotent: the ring may have evicted it while the encode was running.
+// Drops the reservation after a failed encode or allocation, keeping the entry
+// retryable. Idempotent: the ring may have evicted it meanwhile.
 JNIEXPORT void JNICALL
 Java_com_margelo_nitro_onnx_vision_camera_HybridVisionCamera_nativeReleaseSnapshot(
+    JNIEnv*, jclass, jlong handle, jlong sequence) {
+  auto* h = toHandle(handle);
+  if (h == nullptr) return;
+  h->releaseSnapshot(static_cast<long long>(sequence));
+}
+
+JNIEXPORT void JNICALL
+Java_com_margelo_nitro_onnx_vision_camera_HybridVisionCamera_nativeConsumeSnapshot(
     JNIEnv*, jclass, jlong handle, jlong sequence) {
   auto* h = toHandle(handle);
   if (h == nullptr) return;

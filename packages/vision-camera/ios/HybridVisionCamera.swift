@@ -117,18 +117,25 @@ public class HybridVisionCamera: HybridVisionCameraSpec {
   public func captureFrame(sequence: Double) throws -> ArrayBuffer {
     guard let raw = withHandle({ h in VCCameraTakeSnapshot(h, Int64(sequence)) }) ?? nil else {
       throw NSError(domain: "VisionCamera", code: 1,
-                    userInfo: [NSLocalizedDescriptionKey: "no analysed frame for sequence \(sequence)"])
+                    userInfo: [NSLocalizedDescriptionKey: "no analysed frame for sequence \(sequence) (unknown, evicted, or being captured)"])
     }
     defer { VCFreeSnapshot(raw) }
-    // Encode before consuming: the native entry survives a failed allocation or
-    // encode, so the caller can retry this sequence instead of losing the frame.
-    guard let jpeg = Self.encodeJpeg(raw), !jpeg.isEmpty else {
-      throw NSError(domain: "VisionCamera", code: 2,
-                    userInfo: [NSLocalizedDescriptionKey: "snapshot could not be encoded"])
+    do {
+      // Encode before consuming: the native entry survives a failed allocation
+      // or encode, so the caller can retry this sequence instead of losing the
+      // frame. The acquisition reserved it, though, so any failure has to hand
+      // the reservation back or the retry would look like a concurrent capture.
+      guard let jpeg = Self.encodeJpeg(raw), !jpeg.isEmpty else {
+        throw NSError(domain: "VisionCamera", code: 2,
+                      userInfo: [NSLocalizedDescriptionKey: "snapshot could not be encoded"])
+      }
+      let buffer = try ArrayBuffer.copy(data: jpeg)
+      withHandle { h in VCCameraConsumeSnapshot(h, raw.pointee.sequence) }
+      return buffer
+    } catch {
+      withHandle { h in VCCameraReleaseSnapshot(h, raw.pointee.sequence) }
+      throw error
     }
-    let buffer = try ArrayBuffer.copy(data: jpeg)
-    withHandle { h in VCCameraReleaseSnapshot(h, raw.pointee.sequence) }
-    return buffer
   }
 
   /// The newest result's frame; the same path with "newest" = -1.

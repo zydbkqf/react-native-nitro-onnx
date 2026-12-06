@@ -10,6 +10,7 @@
 #include "nitro_onnx/vision_camera/elapsed_histogram.hpp"
 #include "nitro_onnx/vision_camera/frame_scheduler.hpp"
 #include <deque>
+#include <unordered_set>
 
 #include "nitro_onnx/vision_camera/frame_snapshot.hpp"
 #include "nitro_onnx/vision_camera/pipeline_runner.hpp"
@@ -97,10 +98,21 @@ struct SchedulerHandle {
     FrameSnapshot snapshot;
     if (!captureSnapshot(view, metadata, snapshot)) return false;
     std::lock_guard<std::mutex> guard(snapshotMutex);
-    if (snapshots.size() >= kSnapshotSlots) snapshots.pop_front();
+    if (snapshots.size() >= kSnapshotSlots) {
+      // Evicting a frame also drops any reservation on it: the entry is gone, so
+      // the marker would only linger and block a later sequence number reuse.
+      inFlight.erase(snapshots.front().sequence);
+      snapshots.pop_front();
+    }
     snapshots.push_back(std::move(snapshot));
     return true;
   }
+
+  enum class SnapshotLease {
+    kAcquired,   // out holds a copy and the caller owns the reservation
+    kNotFound,   // unknown sequence, or evicted by the ring
+    kBusy,       // another capture already holds this sequence
+  };
 
   // Sequence <= 0 means "the newest result".
   //
@@ -109,26 +121,45 @@ struct SchedulerHandle {
   // still fail. A retry with the same sequence has to remain possible, so the
   // entry is removed by [consumeSnapshot] once, and only once, the caller has
   // actually delivered the result.
-  bool copySnapshot(long long sequence, FrameSnapshot& out) {
+  //
+  // Every successful acquire reserves the sequence until [releaseSnapshot] or
+  // [consumeSnapshot]: otherwise two concurrent captures of the same sequence
+  // would both encode and both report success while the contract is one saved
+  // photo per sequence.
+  SnapshotLease acquireSnapshot(long long sequence, FrameSnapshot& out) {
     std::lock_guard<std::mutex> guard(snapshotMutex);
-    if (snapshots.empty()) return false;
+    if (snapshots.empty()) return SnapshotLease::kNotFound;
+
+    const FrameSnapshot* found = nullptr;
     if (sequence <= 0) {
-      out = snapshots.back();
-      return true;
-    }
-    for (const auto& entry : snapshots) {
-      if (static_cast<long long>(entry.sequence) == sequence) {
-        out = entry;
-        return true;
+      found = &snapshots.back();
+    } else {
+      for (const auto& entry : snapshots) {
+        if (static_cast<long long>(entry.sequence) == sequence) {
+          found = &entry;
+          break;
+        }
       }
     }
-    return false;
+    if (found == nullptr) return SnapshotLease::kNotFound;
+    if (!inFlight.insert(found->sequence).second) return SnapshotLease::kBusy;
+
+    out = *found;
+    return SnapshotLease::kAcquired;
+  }
+
+  // Encode or allocation failed: drop the reservation but keep the entry, so the
+  // caller can retry the same sequence.
+  void releaseSnapshot(long long sequence) {
+    std::lock_guard<std::mutex> guard(snapshotMutex);
+    inFlight.erase(static_cast<std::uint64_t>(sequence));
   }
 
   // Called after a successful handoff. Unknown or already-consumed sequences are
   // ignored: the ring may have evicted it while the encode was running.
   void consumeSnapshot(long long sequence) {
     std::lock_guard<std::mutex> guard(snapshotMutex);
+    inFlight.erase(static_cast<std::uint64_t>(sequence));
     for (auto it = snapshots.begin(); it != snapshots.end(); ++it) {
       if (static_cast<long long>(it->sequence) == sequence) {
         snapshots.erase(it);
@@ -222,6 +253,10 @@ struct SchedulerHandle {
 
   mutable std::mutex snapshotMutex;
   std::deque<FrameSnapshot> snapshots;
+  // Sequences currently being encoded by a caller. Keyed by the resolved
+  // sequence (not by the "newest" sentinel), so captureLastFrame and an explicit
+  // sequence for the same frame collide as they should.
+  std::unordered_set<std::uint64_t> inFlight;
 
   mutable std::mutex elapsedMutex;
   ElapsedHistogram elapsed;

@@ -88,9 +88,13 @@ typedef struct VCFrameSnapshot {
   long long byteCount;
 } VCFrameSnapshot;
 
+/// Takes a copy and reserves the sequence. Returns null when the frame is gone
+/// or another capture already holds it: one frame is delivered at most once.
 VCFrameSnapshot* VCCameraTakeSnapshot(VCCameraHandle handle, long long sequence);
-/// Confirms the handoff after the bytes have been delivered. Without it the
-/// snapshot stays in the ring and can be retried with the same sequence.
+/// Confirms the handoff after the bytes have been delivered: removes the frame.
+void VCCameraConsumeSnapshot(VCCameraHandle handle, long long sequence);
+/// Drops the reservation after a failed encode. Without it the snapshot stays
+/// in the ring but looks busy; with it the same sequence can be retried.
 void VCCameraReleaseSnapshot(VCCameraHandle handle, long long sequence);
 /// Frees the temporary copy returned by VCCameraTakeSnapshot; does not consume.
 void VCFreeSnapshot(VCFrameSnapshot* snapshot);

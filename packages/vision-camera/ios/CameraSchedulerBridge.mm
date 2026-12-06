@@ -359,8 +359,13 @@ VCFrameSnapshot* VCCameraTakeSnapshot(VCCameraHandle handle, long long sequence)
   if (h == nullptr) return nullptr;
   vc::FrameSnapshot snapshot;
   // A copy on purpose: the caller still has to allocate and encode, and both can
-  // fail. The entry only leaves the ring through VCCameraReleaseSnapshot.
-  if (!h->copySnapshot(sequence, snapshot)) return nullptr;
+  // fail. The entry only leaves the ring through VCCameraConsumeSnapshot, and
+  // the acquisition reserves the sequence so a concurrent capture of the same
+  // frame cannot also succeed.
+  if (h->acquireSnapshot(sequence, snapshot) !=
+      nitro_onnx::vision_camera::bridge::SchedulerHandle::SnapshotLease::kAcquired) {
+    return nullptr;
+  }
 
   auto* out = static_cast<VCFrameSnapshot*>(std::calloc(1, sizeof(VCFrameSnapshot)));
   if (out == nullptr) return nullptr;
@@ -379,10 +384,16 @@ VCFrameSnapshot* VCCameraTakeSnapshot(VCCameraHandle handle, long long sequence)
   return out;
 }
 
-void VCCameraReleaseSnapshot(VCCameraHandle handle, long long sequence) {
+void VCCameraConsumeSnapshot(VCCameraHandle handle, long long sequence) {
   auto* h = toHandle(handle);
   if (h == nullptr) return;
   h->consumeSnapshot(sequence);
+}
+
+void VCCameraReleaseSnapshot(VCCameraHandle handle, long long sequence) {
+  auto* h = toHandle(handle);
+  if (h == nullptr) return;
+  h->releaseSnapshot(sequence);
 }
 
 void VCFreeSnapshot(VCFrameSnapshot* snapshot) {

@@ -240,21 +240,30 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
    */
   override fun captureFrame(sequence: Double): ArrayBuffer {
     val packed = withHandle { h -> nativeCaptureFrame(h, sequence.toLong()) }
-      ?: throw IllegalStateException("no analysed frame for sequence $sequence")
+      ?: throw IllegalStateException(
+        "no analysed frame for sequence $sequence (unknown, evicted, or being captured)"
+      )
     @Suppress("UNCHECKED_CAST")
     val nv12 = packed[0] as ByteArray
     val shape = packed[1] as IntArray
-    // Encode before consuming: the native entry stays until the bytes are in
-    // the caller's hands, so a failed allocation or encode can be retried with
-    // the same sequence instead of losing the only copy of the frame.
-    val jpeg = encodeFrame(nv12, shape[0], shape[1], shape[2])
-    if (jpeg.isEmpty()) throw IllegalStateException("snapshot could not be encoded")
-    val direct = ByteBuffer.allocateDirect(jpeg.size)
-    direct.put(jpeg)
-    direct.rewind()
-    val result = ArrayBuffer.wrap(direct)
-    withHandle { h -> nativeReleaseSnapshot(h, shape[3].toLong()) }
-    return result
+    val frameSequence = shape[3].toLong()
+    // The native entry stays until the bytes are in the caller's hands, so a
+    // failed encode can be retried with the same sequence. The acquisition
+    // reserves the sequence, though, so a failure has to hand it back: otherwise
+    // the retry would look like a concurrent capture and be rejected too.
+    try {
+      val jpeg = encodeFrame(nv12, shape[0], shape[1], shape[2])
+      if (jpeg.isEmpty()) throw IllegalStateException("snapshot could not be encoded")
+      val direct = ByteBuffer.allocateDirect(jpeg.size)
+      direct.put(jpeg)
+      direct.rewind()
+      val result = ArrayBuffer.wrap(direct)
+      withHandle { h -> nativeConsumeSnapshot(h, frameSequence) }
+      return result
+    } catch (t: Throwable) {
+      withHandle { h -> nativeReleaseSnapshot(h, frameSequence) }
+      throw t
+    }
   }
 
   /** The newest result's frame; same path as [captureFrame], with "newest" = -1. */
@@ -633,13 +642,16 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
 
     /**
      * Returns [nv12 bytes, int[]{width, height, orientation}] for the frame with
-     * this sequence, consuming it; `sequence <= 0` means the newest one, and
-     * null means that frame is no longer held.
+     * this sequence, reserving it; `sequence <= 0` means the newest one, and
+     * null means that frame is gone or another capture already holds it.
      */
     @JvmStatic private external fun nativeCaptureFrame(handle: Long, sequence: Long): Array<Any>?
 
-    /** Confirms the handoff; without it the snapshot stays retryable. */
+    /** Drops the reservation after a failed encode; the frame stays retryable. */
     @JvmStatic private external fun nativeReleaseSnapshot(handle: Long, sequence: Long)
+
+    /** Confirms the handoff: removes the frame and its reservation. */
+    @JvmStatic private external fun nativeConsumeSnapshot(handle: Long, sequence: Long)
 
     @JvmStatic private external fun nativeTakeResult(handle: Long): Array<Any>?
   }

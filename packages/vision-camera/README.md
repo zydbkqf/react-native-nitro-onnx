@@ -319,10 +319,12 @@ const latest = controller?.captureLastFrame();
   sequence from `onResult` next to the text you render.
 - A frame leaves the ring only once its JPEG has been handed back: if encoding
   fails, calling again with the same sequence retries instead of reporting "no
-  such frame". After a successful take, the same sequence throws — no silent
-  duplicate — and so does a sequence older than the 4 results the ring holds.
-  Take the bytes, then stop the camera: the answer is already owned by you and
-  no longer depends on the session.
+  such frame". A sequence is reserved for the duration of one capture, so two
+  concurrent calls for the same frame cannot both succeed — the second is
+  rejected, not duplicated. After a successful take, the same sequence throws —
+  no silent duplicate — and so does a sequence older than the 4 results the ring
+  holds. Take the bytes, then stop the camera: the answer is already owned by you
+  and no longer depends on the session.
 - Rotations and mirroring travel as metadata and are applied once while encoding,
   so the JPEG is upright without a second decode/encode pass.
 - The pipeline worker pays one ~1 MB memcpy per result frame. If that ever

@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <vector>
 
+#include "../bridge/SchedulerHandle.hpp"
 #include "nitro_onnx/vision_camera/frame_snapshot.hpp"
 
 namespace {
@@ -140,6 +141,51 @@ void refusesUnsupportedFormats() {
   expect(!vc::captureSnapshot(lie, metadata(4, 4), ignored), "short plane refused");
 }
 
+// One saved photo per sequence: a second capture of a frame still on screen,
+// or of the same frame through the "newest" path, must not also succeed.
+void reservesSequenceWhileCapturing() {
+  std::vector<std::uint8_t> y = {1, 2, 3, 4};
+  std::vector<std::uint8_t> uv = {10, 20};
+  vision::ImageView view;
+  view.width = 2;
+  view.height = 2;
+  view.format = vision::PixelFormat::NV12;
+  view.planeCount = 2;
+  view.planes[0] = plane(y, 2, 1, 2, 2);
+  view.planes[1] = plane(uv, 2, 2, 1, 1);
+
+  vision::FrameMetadata meta = metadata(2, 2);
+  meta.sequence = 11;
+
+  vision_camera::SchedulerConfig config;
+  vc::bridge::SchedulerHandle handle(config);
+  expect(handle.storeSnapshot(view, meta), "snapshot stored");
+
+  vc::FrameSnapshot first;
+  expect(handle.acquireSnapshot(11, first) == vc::bridge::SchedulerHandle::SnapshotLease::kAcquired,
+         "first capture acquires");
+  vc::FrameSnapshot second;
+  expect(handle.acquireSnapshot(11, second) == vc::bridge::SchedulerHandle::SnapshotLease::kBusy,
+         "concurrent capture of the same sequence is refused");
+  expect(handle.acquireSnapshot(-1, second) == vc::bridge::SchedulerHandle::SnapshotLease::kBusy,
+         "newest path collides with the held sequence");
+  expect(first.nv12.size() == 6 && second.nv12.empty(), "busy attempt wrote nothing");
+
+  // A failed encode hands the reservation back: the same sequence is retryable.
+  handle.releaseSnapshot(11);
+  vc::FrameSnapshot retry;
+  expect(handle.acquireSnapshot(11, retry) == vc::bridge::SchedulerHandle::SnapshotLease::kAcquired,
+         "release allows a retry");
+
+  // A successful handoff removes the frame: the sequence is gone for good.
+  handle.consumeSnapshot(11);
+  vc::FrameSnapshot consumed;
+  expect(handle.acquireSnapshot(11, consumed) == vc::bridge::SchedulerHandle::SnapshotLease::kNotFound,
+         "consumed sequence is gone");
+  expect(handle.acquireSnapshot(-1, consumed) == vc::bridge::SchedulerHandle::SnapshotLease::kNotFound,
+         "ring is empty");
+}
+
 }  // namespace
 
 int main() {
@@ -147,6 +193,7 @@ int main() {
   convertsIosNv12();
   swapsNv21();
   refusesUnsupportedFormats();
+  reservesSequenceWhileCapturing();
   if (failures == 0) std::printf("frame snapshot: all checks passed\n");
   return failures == 0 ? 0 : 1;
 }
