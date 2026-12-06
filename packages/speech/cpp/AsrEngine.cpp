@@ -59,8 +59,20 @@ std::string resolveRuleList(const std::string& dir, const std::string& list) {
   return out;
 }
 
-ModelSingleton<const SherpaOnnxOfflineRecognizer> gOfflineRecognizerCache;
-ModelSingleton<const SherpaOnnxOnlineRecognizer> gOnlineRecognizerCache;
+// What a cached recognizer was actually built with. A QNN load that failed falls
+// back to CPU, while the cache key still carries the requested provider; without
+// this the engine would report a provider the recognizer is not running on.
+template <typename Recognizer>
+struct RecognizerEntry {
+  std::shared_ptr<Recognizer> recognizer;
+  std::string provider;
+};
+
+using OfflineRecognizerEntry = RecognizerEntry<const SherpaOnnxOfflineRecognizer>;
+using OnlineRecognizerEntry = RecognizerEntry<const SherpaOnnxOnlineRecognizer>;
+
+ModelSingleton<OfflineRecognizerEntry> gOfflineRecognizerCache;
+ModelSingleton<OnlineRecognizerEntry> gOnlineRecognizerCache;
 
 float meanTokenConfidence(const float* logProbs, int32_t count) {
   if (logProbs == nullptr || count <= 0) {
@@ -242,7 +254,9 @@ void OfflineAsrEngine::load(const AsrEngineConfig& config) {
   resolved.provider =
       nitro_onnx::resolveProvider(resolved.provider, !resolved.qnnBackendLib.empty());
 
-  auto cached = gOfflineRecognizerCache.getOrCreate(resolved.cacheSignature(), [&resolved](const std::string&) {
+  auto cached = gOfflineRecognizerCache.getOrCreate(
+      resolved.cacheSignature(),
+      [&resolved](const std::string&) -> std::shared_ptr<OfflineRecognizerEntry> {
     SherpaOnnxOfflineRecognizerConfig c;
     std::memset(&c, 0, sizeof(c));
 
@@ -360,15 +374,19 @@ void OfflineAsrEngine::load(const AsrEngineConfig& config) {
     if (rec == nullptr) {
       throw std::runtime_error("Failed to create offline ASR recognizer");
     }
-    return std::shared_ptr<const SherpaOnnxOfflineRecognizer>(
-        rec, SherpaOnnxDestroyOfflineRecognizer);
+    return std::make_shared<OfflineRecognizerEntry>(OfflineRecognizerEntry{
+        std::shared_ptr<const SherpaOnnxOfflineRecognizer>(rec, SherpaOnnxDestroyOfflineRecognizer),
+        resolved.provider});
   });
 
   // One swap under the lock: config_ and recognizer_ change together, so a
   // concurrent recognize() can never pair a new config with the old recognizer.
   std::lock_guard<std::mutex> lock(mutex_);
   config_ = std::move(resolved);
-  recognizer_ = std::move(cached);
+  // The recognizer is authoritative here: a cache hit may have been created with
+  // a CPU fallback, which this call never re-runs the factory to discover.
+  config_.provider = cached->provider;
+  recognizer_ = cached->recognizer;
 }
 
 bool OfflineAsrEngine::isLoaded() const {
@@ -529,7 +547,8 @@ void StreamingAsrEngine::load(
       nitro_onnx::resolveProvider(resolved.provider, !resolved.qnnBackendLib.empty());
 
   const std::string key = resolved.cacheSignature() + "|streaming";
-  auto cached = gOnlineRecognizerCache.getOrCreate(key, [&resolved](const std::string&) {
+  auto cached = gOnlineRecognizerCache.getOrCreate(
+      key, [&resolved](const std::string&) -> std::shared_ptr<OnlineRecognizerEntry> {
     SherpaOnnxOnlineRecognizerConfig c;
     std::memset(&c, 0, sizeof(c));
 
@@ -596,13 +615,16 @@ void StreamingAsrEngine::load(
     if (rec == nullptr) {
       throw std::runtime_error("Failed to create streaming ASR recognizer");
     }
-    return std::shared_ptr<const SherpaOnnxOnlineRecognizer>(rec, SherpaOnnxDestroyOnlineRecognizer);
+    return std::make_shared<OnlineRecognizerEntry>(OnlineRecognizerEntry{
+        std::shared_ptr<const SherpaOnnxOnlineRecognizer>(rec, SherpaOnnxDestroyOnlineRecognizer),
+        resolved.provider});
   });
 
   std::lock_guard<std::mutex> lock(mutex_);
   config_ = std::move(resolved);
+  config_.provider = cached->provider;
   listener_ = std::move(listener);
-  recognizer_ = std::move(cached);
+  recognizer_ = cached->recognizer;
   streamHotwords_.clear();
   stream_.reset();
   createStreamLocked(std::string());
