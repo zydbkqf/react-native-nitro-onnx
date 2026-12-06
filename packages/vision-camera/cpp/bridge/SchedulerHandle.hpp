@@ -102,25 +102,39 @@ struct SchedulerHandle {
     return true;
   }
 
-  // Sequence <= 0 means "the newest result". A hit is removed: the caller now
-  // owns the pixels, and a second press on the same frame is an error rather
-  // than the same image handed out twice as if it were fresh.
-  bool takeSnapshot(long long sequence, FrameSnapshot& out) {
+  // Sequence <= 0 means "the newest result".
+  //
+  // Reads a copy and leaves the entry in place: handing the bytes over is only
+  // one step of saving a photo, and the allocation or encode after this call can
+  // still fail. A retry with the same sequence has to remain possible, so the
+  // entry is removed by [consumeSnapshot] once, and only once, the caller has
+  // actually delivered the result.
+  bool copySnapshot(long long sequence, FrameSnapshot& out) {
     std::lock_guard<std::mutex> guard(snapshotMutex);
+    if (snapshots.empty()) return false;
     if (sequence <= 0) {
-      if (snapshots.empty()) return false;
-      out = std::move(snapshots.back());
-      snapshots.pop_back();
+      out = snapshots.back();
       return true;
     }
-    for (auto it = snapshots.begin(); it != snapshots.end(); ++it) {
-      if (static_cast<long long>(it->sequence) == sequence) {
-        out = std::move(*it);
-        snapshots.erase(it);
+    for (const auto& entry : snapshots) {
+      if (static_cast<long long>(entry.sequence) == sequence) {
+        out = entry;
         return true;
       }
     }
     return false;
+  }
+
+  // Called after a successful handoff. Unknown or already-consumed sequences are
+  // ignored: the ring may have evicted it while the encode was running.
+  void consumeSnapshot(long long sequence) {
+    std::lock_guard<std::mutex> guard(snapshotMutex);
+    for (auto it = snapshots.begin(); it != snapshots.end(); ++it) {
+      if (static_cast<long long>(it->sequence) == sequence) {
+        snapshots.erase(it);
+        return;
+      }
+    }
   }
 
   void countFailed() {

@@ -358,7 +358,9 @@ VCFrameSnapshot* VCCameraTakeSnapshot(VCCameraHandle handle, long long sequence)
   auto* h = toHandle(handle);
   if (h == nullptr) return nullptr;
   vc::FrameSnapshot snapshot;
-  if (!h->takeSnapshot(sequence, snapshot)) return nullptr;
+  // A copy on purpose: the caller still has to allocate and encode, and both can
+  // fail. The entry only leaves the ring through VCCameraReleaseSnapshot.
+  if (!h->copySnapshot(sequence, snapshot)) return nullptr;
 
   auto* out = static_cast<VCFrameSnapshot*>(std::calloc(1, sizeof(VCFrameSnapshot)));
   if (out == nullptr) return nullptr;
@@ -375,6 +377,12 @@ VCFrameSnapshot* VCCameraTakeSnapshot(VCCameraHandle handle, long long sequence)
   }
   std::memcpy(out->bytes, snapshot.nv12.data(), snapshot.nv12.size());
   return out;
+}
+
+void VCCameraReleaseSnapshot(VCCameraHandle handle, long long sequence) {
+  auto* h = toHandle(handle);
+  if (h == nullptr) return;
+  h->consumeSnapshot(sequence);
 }
 
 void VCFreeSnapshot(VCFrameSnapshot* snapshot) {

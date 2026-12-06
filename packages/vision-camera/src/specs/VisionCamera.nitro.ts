@@ -198,17 +198,18 @@ export interface VisionCamera extends HybridObject<CameraPlatforms> {
    * could return a frame newer than the text on screen. Pass the `sequence` of
    * the result whose text was confirmed and the image is that frame.
    *
-   * The frame is consumed by this call. Throws when that sequence is not held:
-   * never produced a result, already taken, or aged out of the ring. No overlay
-   * is burned in, and a frame that failed or ran without a pipeline is never
-   * stored.
+   * The frame leaves the ring only after the JPEG has been handed back, so a
+   * failed allocation or encode can be retried with the same sequence. It throws
+   * when that sequence is not held: never produced a result, already delivered,
+   * or aged out of the ring. No overlay is burned in, and a frame that failed or
+   * ran without a pipeline is never stored.
    */
   captureFrame(sequence: number): ArrayBuffer;
   /**
    * The newest analysed frame that produced a result — `captureFrame` with
    * "newest", for the case where there is only one thing on screen.
    *
-   * Same guarantees: upright JPEG, no overlay, consumed by this call, throws
+   * Same guarantees: upright JPEG, no overlay, retryable until delivered, throws
    * when no result has been produced yet.
    */
   captureLastFrame(): ArrayBuffer;

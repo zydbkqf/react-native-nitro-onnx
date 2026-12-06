@@ -89,6 +89,10 @@ typedef struct VCFrameSnapshot {
 } VCFrameSnapshot;
 
 VCFrameSnapshot* VCCameraTakeSnapshot(VCCameraHandle handle, long long sequence);
+/// Confirms the handoff after the bytes have been delivered. Without it the
+/// snapshot stays in the ring and can be retried with the same sequence.
+void VCCameraReleaseSnapshot(VCCameraHandle handle, long long sequence);
+/// Frees the temporary copy returned by VCCameraTakeSnapshot; does not consume.
 void VCFreeSnapshot(VCFrameSnapshot* snapshot);
 
 #ifdef __cplusplus

@@ -244,11 +244,17 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
     @Suppress("UNCHECKED_CAST")
     val nv12 = packed[0] as ByteArray
     val shape = packed[1] as IntArray
+    // Encode before consuming: the native entry stays until the bytes are in
+    // the caller's hands, so a failed allocation or encode can be retried with
+    // the same sequence instead of losing the only copy of the frame.
     val jpeg = encodeFrame(nv12, shape[0], shape[1], shape[2])
+    if (jpeg.isEmpty()) throw IllegalStateException("snapshot could not be encoded")
     val direct = ByteBuffer.allocateDirect(jpeg.size)
     direct.put(jpeg)
     direct.rewind()
-    return ArrayBuffer.wrap(direct)
+    val result = ArrayBuffer.wrap(direct)
+    withHandle { h -> nativeReleaseSnapshot(h, shape[3].toLong()) }
+    return result
   }
 
   /** The newest result's frame; same path as [captureFrame], with "newest" = -1. */
@@ -631,6 +637,9 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
      * null means that frame is no longer held.
      */
     @JvmStatic private external fun nativeCaptureFrame(handle: Long, sequence: Long): Array<Any>?
+
+    /** Confirms the handoff; without it the snapshot stays retryable. */
+    @JvmStatic private external fun nativeReleaseSnapshot(handle: Long, sequence: Long)
 
     @JvmStatic private external fun nativeTakeResult(handle: Long): Array<Any>?
   }

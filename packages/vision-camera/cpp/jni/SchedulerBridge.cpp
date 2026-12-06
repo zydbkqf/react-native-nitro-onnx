@@ -250,28 +250,28 @@ Java_com_margelo_nitro_onnx_vision_camera_HybridVisionCamera_nativeSetPipeline(
 // Runs one frame: take, access, run, complete. Returns PipelineStatus (0..4) or 5
 // when nothing was queued. Called from the worker the Kotlin side owns, so a slow
 // stage delays the next frame instead of the camera thread.
-// The last analysed frame that produced a result, as dense NV12 plus its shape.
-// Returns [byte[], int[]{width, height, orientation}] and consumes the slot, so
-// a second press without a new result reports "nothing yet" instead of handing
-// the operator the same frame twice as if it were fresh.
+// The analysed frame with this sequence, as dense NV12 plus its shape.
+// Returns [byte[], int[]{width, height, orientation, sequence}] and leaves the
+// entry in the ring: the encode after this call can still fail, and the caller
+// must be able to retry. nativeReleaseSnapshot confirms the handoff.
 JNIEXPORT jobjectArray JNICALL
 Java_com_margelo_nitro_onnx_vision_camera_HybridVisionCamera_nativeCaptureFrame(
     JNIEnv* env, jclass, jlong handle, jlong sequence) {
   auto* h = toHandle(handle);
   if (h == nullptr) return nullptr;
   vc::FrameSnapshot snapshot;
-  if (!h->takeSnapshot(static_cast<long long>(sequence), snapshot)) return nullptr;
+  if (!h->copySnapshot(static_cast<long long>(sequence), snapshot)) return nullptr;
 
   jbyteArray bytes = env->NewByteArray(static_cast<jsize>(snapshot.nv12.size()));
   if (bytes == nullptr) return nullptr;
   env->SetByteArrayRegion(bytes, 0, static_cast<jsize>(snapshot.nv12.size()),
                           reinterpret_cast<const jbyte*>(snapshot.nv12.data()));
 
-  jint shape[3] = {snapshot.width, snapshot.height,
-                   static_cast<jint>(snapshot.orientation)};
-  jintArray shapeArray = env->NewIntArray(3);
+  jint shape[4] = {snapshot.width, snapshot.height, static_cast<jint>(snapshot.orientation),
+                   static_cast<jint>(snapshot.sequence)};
+  jintArray shapeArray = env->NewIntArray(4);
   if (shapeArray == nullptr) return nullptr;
-  env->SetIntArrayRegion(shapeArray, 0, 3, shape);
+  env->SetIntArrayRegion(shapeArray, 0, 4, shape);
 
   jclass arrayClass = env->FindClass("[Ljava/lang/Object;");
   if (arrayClass == nullptr) return nullptr;
@@ -283,6 +283,16 @@ Java_com_margelo_nitro_onnx_vision_camera_HybridVisionCamera_nativeCaptureFrame(
   env->DeleteLocalRef(shapeArray);
   env->DeleteLocalRef(arrayClass);
   return out;
+}
+
+// Removes the snapshot after the platform successfully delivered its bytes.
+// Idempotent: the ring may have evicted it while the encode was running.
+JNIEXPORT void JNICALL
+Java_com_margelo_nitro_onnx_vision_camera_HybridVisionCamera_nativeReleaseSnapshot(
+    JNIEnv*, jclass, jlong handle, jlong sequence) {
+  auto* h = toHandle(handle);
+  if (h == nullptr) return;
+  h->consumeSnapshot(static_cast<long long>(sequence));
 }
 
 JNIEXPORT jint JNICALL

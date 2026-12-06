@@ -120,11 +120,15 @@ public class HybridVisionCamera: HybridVisionCameraSpec {
                     userInfo: [NSLocalizedDescriptionKey: "no analysed frame for sequence \(sequence)"])
     }
     defer { VCFreeSnapshot(raw) }
+    // Encode before consuming: the native entry survives a failed allocation or
+    // encode, so the caller can retry this sequence instead of losing the frame.
     guard let jpeg = Self.encodeJpeg(raw), !jpeg.isEmpty else {
       throw NSError(domain: "VisionCamera", code: 2,
                     userInfo: [NSLocalizedDescriptionKey: "snapshot could not be encoded"])
     }
-    return try ArrayBuffer.copy(data: jpeg)
+    let buffer = try ArrayBuffer.copy(data: jpeg)
+    withHandle { h in VCCameraReleaseSnapshot(h, raw.pointee.sequence) }
+    return buffer
   }
 
   /// The newest result's frame; the same path with "newest" = -1.
