@@ -127,6 +127,10 @@ public class HybridVisionCamera: HybridVisionCameraSpec {
     return try ArrayBuffer.copy(data: jpeg)
   }
 
+  /// One context for every capture: building a `CIContext` allocates a Metal
+  /// device and its caches, which is not something to pay per button press.
+  private static let ciContext = CIContext()
+
   /// FrameOrientation numbers rotations and flips 0-based; Core Image numbers
   /// the eight dihedral cases 1-based and in a different order (EXIF's). Mapping
   /// them here keeps the native enum the single source of truth.
@@ -184,8 +188,7 @@ public class HybridVisionCamera: HybridVisionCameraSpec {
 
     let image = CIImage(cvPixelBuffer: buffer)
     let oriented = image.oriented(Self.cgOrientation(snapshot.pointee.orientation))
-    let context = CIContext()
-    guard let data = context.jpegRepresentation(of: oriented,
+    guard let data = Self.ciContext.jpegRepresentation(of: oriented,
                                                 colorSpace: CGColorSpaceCreateDeviceRGB(),
                                                 options: [:]) else { return nil }
     return data
