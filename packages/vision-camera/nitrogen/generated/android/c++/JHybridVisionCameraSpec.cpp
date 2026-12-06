@@ -97,6 +97,11 @@ namespace margelo::nitro::onnx::vision::camera {
     static const auto method = _javaPart->javaClassStatic()->getMethod<void()>("start");
     method(_javaPart);
   }
+  std::shared_ptr<ArrayBuffer> JHybridVisionCameraSpec::captureFrame(double sequence) {
+    static const auto method = _javaPart->javaClassStatic()->getMethod<jni::local_ref<JArrayBuffer::javaobject>(double /* sequence */)>("captureFrame");
+    auto __result = method(_javaPart, sequence);
+    return __result->cthis()->getArrayBuffer();
+  }
   std::shared_ptr<ArrayBuffer> JHybridVisionCameraSpec::captureLastFrame() {
     static const auto method = _javaPart->javaClassStatic()->getMethod<jni::local_ref<JArrayBuffer::javaobject>()>("captureLastFrame");
     auto __result = method(_javaPart);

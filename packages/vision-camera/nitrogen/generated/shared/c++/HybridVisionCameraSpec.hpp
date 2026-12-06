@@ -70,6 +70,7 @@ namespace margelo::nitro::onnx::vision::camera {
       // Methods
       virtual void configure(FramePolicy policy, double maxFps, double maxInFlight, double deadlineFactor, double minDeadlineNs, double maxDeadlineNs) = 0;
       virtual void start() = 0;
+      virtual std::shared_ptr<ArrayBuffer> captureFrame(double sequence) = 0;
       virtual std::shared_ptr<ArrayBuffer> captureLastFrame() = 0;
       virtual void stop() = 0;
       virtual void setProcessor(const std::function<std::shared_ptr<Promise<std::shared_ptr<Promise<void>>>>(const std::shared_ptr<HybridCameraFrameSpec>& /* frame */)>& processor) = 0;

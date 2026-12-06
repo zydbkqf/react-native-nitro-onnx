@@ -9,6 +9,8 @@
 
 #include "nitro_onnx/vision_camera/elapsed_histogram.hpp"
 #include "nitro_onnx/vision_camera/frame_scheduler.hpp"
+#include <deque>
+
 #include "nitro_onnx/vision_camera/frame_snapshot.hpp"
 #include "nitro_onnx/vision_camera/pipeline_runner.hpp"
 #include "nitro_onnx/vision_camera/run_cancellation.hpp"
@@ -85,20 +87,40 @@ struct SchedulerHandle {
 
   // Called only for a frame that produced a result, from the pipeline worker.
   // The copy is the point: the source frame dies at its deadline.
+  //
+  // A short ring, not one slot: results reach JS through an asynchronous UI
+  // queue, so by the time the operator taps a text the native side may already
+  // be several frames ahead. Keeping the last few results by sequence lets the
+  // caller ask for the frame whose text they confirmed instead of the newest
+  // pixels, which would occasionally be a different image.
   bool storeSnapshot(const vision::ImageView& view, const vision::FrameMetadata& metadata) {
     FrameSnapshot snapshot;
     if (!captureSnapshot(view, metadata, snapshot)) return false;
     std::lock_guard<std::mutex> guard(snapshotMutex);
-    lastSnapshot = std::move(snapshot);
+    if (snapshots.size() >= kSnapshotSlots) snapshots.pop_front();
+    snapshots.push_back(std::move(snapshot));
     return true;
   }
 
-  bool takeSnapshot(FrameSnapshot& out) {
+  // Sequence <= 0 means "the newest result". A hit is removed: the caller now
+  // owns the pixels, and a second press on the same frame is an error rather
+  // than the same image handed out twice as if it were fresh.
+  bool takeSnapshot(long long sequence, FrameSnapshot& out) {
     std::lock_guard<std::mutex> guard(snapshotMutex);
-    if (lastSnapshot.empty()) return false;
-    out = std::move(lastSnapshot);
-    lastSnapshot = FrameSnapshot{};
-    return true;
+    if (sequence <= 0) {
+      if (snapshots.empty()) return false;
+      out = std::move(snapshots.back());
+      snapshots.pop_back();
+      return true;
+    }
+    for (auto it = snapshots.begin(); it != snapshots.end(); ++it) {
+      if (static_cast<long long>(it->sequence) == sequence) {
+        out = std::move(*it);
+        snapshots.erase(it);
+        return true;
+      }
+    }
+    return false;
   }
 
   void countFailed() {
@@ -179,11 +201,13 @@ struct SchedulerHandle {
   std::int64_t resultDropped = 0;
   std::int64_t noPipeline = 0;
 
-  // One slot, not a queue: a snapshot exists only to hand the operator the frame
-  // whose result they just confirmed. Written on the pipeline worker, read on the
-  // controller thread, so it needs its own lock.
+  // At most a handful of results. Four frames of NV12 is a few MB at analysis
+  // resolution and covers the UI queue's own depth by a wide margin; storing
+  // more would only hold pixels nobody can still be confirming.
+  static constexpr std::size_t kSnapshotSlots = 4;
+
   mutable std::mutex snapshotMutex;
-  FrameSnapshot lastSnapshot;
+  std::deque<FrameSnapshot> snapshots;
 
   mutable std::mutex elapsedMutex;
   ElapsedHistogram elapsed;

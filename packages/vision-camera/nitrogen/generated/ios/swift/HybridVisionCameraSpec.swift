@@ -16,6 +16,7 @@ public protocol HybridVisionCameraSpec_protocol: HybridObject {
   // Methods
   func configure(policy: FramePolicy, maxFps: Double, maxInFlight: Double, deadlineFactor: Double, minDeadlineNs: Double, maxDeadlineNs: Double) throws -> Void
   func start() throws -> Void
+  func captureFrame(sequence: Double) throws -> ArrayBuffer
   func captureLastFrame() throws -> ArrayBuffer
   func stop() throws -> Void
   func setProcessor(processor: @escaping (_ frame: (any HybridCameraFrameSpec)) -> Promise<Promise<Void>>) throws -> Void

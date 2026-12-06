@@ -70,8 +70,9 @@ int VCFrameSample(VCFrameHandle frame, int plane, int x, int y);
 /// True once closed or past the frame deadline, without opening an access.
 int VCFrameExpired(VCFrameHandle frame);
 
-/// The last frame that produced a result, copied out as dense NV12. NULL when
-/// no such frame has been seen yet, or when the pipeline has not run.
+/// The frame with this `sequence` that produced a result, copied out as dense
+/// NV12. `sequence <= 0` means the newest one. NULL when that frame is not held:
+/// never stored, already taken, or evicted from the short ring.
 ///
 /// This is the analysed frame, not a sensor still: the pixels are exactly the
 /// ones the overlay described, which is what makes it usable as evidence.
@@ -87,7 +88,7 @@ typedef struct VCFrameSnapshot {
   long long byteCount;
 } VCFrameSnapshot;
 
-VCFrameSnapshot* VCCameraTakeSnapshot(VCCameraHandle handle);
+VCFrameSnapshot* VCCameraTakeSnapshot(VCCameraHandle handle, long long sequence);
 void VCFreeSnapshot(VCFrameSnapshot* snapshot);
 
 #ifdef __cplusplus

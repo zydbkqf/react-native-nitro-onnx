@@ -354,11 +354,11 @@ int VCCameraRunPipeline(VCCameraHandle handle) {
   return static_cast<int>(outcome.status);
 }
 
-VCFrameSnapshot* VCCameraTakeSnapshot(VCCameraHandle handle) {
+VCFrameSnapshot* VCCameraTakeSnapshot(VCCameraHandle handle, long long sequence) {
   auto* h = toHandle(handle);
   if (h == nullptr) return nullptr;
   vc::FrameSnapshot snapshot;
-  if (!h->takeSnapshot(snapshot)) return nullptr;
+  if (!h->takeSnapshot(sequence, snapshot)) return nullptr;
 
   auto* out = static_cast<VCFrameSnapshot*>(std::calloc(1, sizeof(VCFrameSnapshot)));
   if (out == nullptr) return nullptr;

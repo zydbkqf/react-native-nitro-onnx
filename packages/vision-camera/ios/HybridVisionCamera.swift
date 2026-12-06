@@ -111,13 +111,13 @@ public class HybridVisionCamera: HybridVisionCameraSpec {
    *
    * Orientation is applied here, once: Core Image rotates the pixel buffer into
    * `CIImage` orientation before encoding, so no rotation happens in the C++ path.
-   * The slot is consumed by this call; it throws when nothing has produced a
-   * result yet, or when an earlier call already took it.
+   * A frame is consumed by this call; it throws when that sequence is not held
+   * any more (never stored, already taken, or aged out of the short ring).
    */
-  public func captureLastFrame() throws -> ArrayBuffer {
-    guard let raw = withHandle({ h in VCCameraTakeSnapshot(h) }) ?? nil else {
+  public func captureFrame(sequence: Double) throws -> ArrayBuffer {
+    guard let raw = withHandle({ h in VCCameraTakeSnapshot(h, Int64(sequence)) }) ?? nil else {
       throw NSError(domain: "VisionCamera", code: 1,
-                    userInfo: [NSLocalizedDescriptionKey: "no analysed frame yet"])
+                    userInfo: [NSLocalizedDescriptionKey: "no analysed frame for sequence \(sequence)"])
     }
     defer { VCFreeSnapshot(raw) }
     guard let jpeg = Self.encodeJpeg(raw), !jpeg.isEmpty else {
@@ -125,6 +125,11 @@ public class HybridVisionCamera: HybridVisionCameraSpec {
                     userInfo: [NSLocalizedDescriptionKey: "snapshot could not be encoded"])
     }
     return try ArrayBuffer.copy(data: jpeg)
+  }
+
+  /// The newest result's frame; the same path with "newest" = -1.
+  public func captureLastFrame() throws -> ArrayBuffer {
+    try captureFrame(sequence: -1)
   }
 
   /// One context for every capture: building a `CIContext` allocates a Metal

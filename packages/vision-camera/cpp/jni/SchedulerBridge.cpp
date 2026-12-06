@@ -255,12 +255,12 @@ Java_com_margelo_nitro_onnx_vision_camera_HybridVisionCamera_nativeSetPipeline(
 // a second press without a new result reports "nothing yet" instead of handing
 // the operator the same frame twice as if it were fresh.
 JNIEXPORT jobjectArray JNICALL
-Java_com_margelo_nitro_onnx_vision_camera_HybridVisionCamera_nativeCaptureLastFrame(
-    JNIEnv* env, jclass, jlong handle) {
+Java_com_margelo_nitro_onnx_vision_camera_HybridVisionCamera_nativeCaptureFrame(
+    JNIEnv* env, jclass, jlong handle, jlong sequence) {
   auto* h = toHandle(handle);
   if (h == nullptr) return nullptr;
   vc::FrameSnapshot snapshot;
-  if (!h->takeSnapshot(snapshot)) return nullptr;
+  if (!h->takeSnapshot(static_cast<long long>(sequence), snapshot)) return nullptr;
 
   jbyteArray bytes = env->NewByteArray(static_cast<jsize>(snapshot.nv12.size()));
   if (bytes == nullptr) return nullptr;

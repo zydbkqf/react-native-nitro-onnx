@@ -299,7 +299,10 @@ copy outlives the frame's deadline and leaving the camera.
 
 ```tsx
 const controller = ref.current?.getController();
-const jpeg = controller?.captureLastFrame(); // ArrayBuffer, upright JPEG
+// The result whose text the operator confirmed: use its sequence.
+const jpeg = controller?.captureFrame(sequence); // ArrayBuffer, upright JPEG
+// Only one thing on screen? Ask for the newest result instead.
+const latest = controller?.captureLastFrame();
 ```
 
 - The stored pixels are preview resolution, not a full-resolution shot. That is
@@ -309,9 +312,16 @@ const jpeg = controller?.captureLastFrame(); // ArrayBuffer, upright JPEG
 - The slot is updated **only by a frame that produced a result**. A failed stage,
   an expired frame, or a run without a pipeline leaves the previous snapshot
   alone, so the image can never disagree with the text on screen.
-- One slot, consumed by `captureLastFrame()`: a second press without a new result
-  throws. Take the bytes, then stop the camera — the answer is already owned by
-  you and no longer depends on the session.
+- The last **4** results are kept, keyed by `sequence`. Results reach JS through
+  an asynchronous UI queue, so by the time a text is tapped the native side may
+  already be one or two frames ahead; `captureFrame(sequence)` returns the frame
+  that produced that result, not whatever happens to be newest. Keep the
+  sequence from `onResult` next to the text you render.
+- A frame is consumed by the call that takes it: pressing twice on the same
+  sequence throws instead of handing the same image out as if it were fresh, and
+  an evicted sequence (more than 4 results ago) throws too. Take the bytes, then
+  stop the camera — the answer is already owned by you and no longer depends on
+  the session.
 - Rotations and mirroring travel as metadata and are applied once while encoding,
   so the JPEG is upright without a second decode/encode pass.
 - The pipeline worker pays one ~1 MB memcpy per result frame. If that ever

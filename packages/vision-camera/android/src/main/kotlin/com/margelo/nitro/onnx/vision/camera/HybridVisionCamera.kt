@@ -224,21 +224,23 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
   }
 
   /**
-   * The newest analysed frame that produced a result, encoded as JPEG.
+   * The analysed frame with this sequence that produced a result, encoded as
+   * JPEG.
    *
    * This is the frame the overlay described, not a sensor still: the pixels are
    * the ones the operator just confirmed, which is the point of storing it as
    * evidence. It is copied out on the pipeline worker, so the answer survives
-   * the frame's deadline and leaving the camera. Throws when no frame with a
-   * result has been seen, or when a previous call already took the slot.
+   * the frame's deadline and leaving the camera. The last few results are kept
+   * (four), so a sequence can still be asked for after the UI queue caught up.
+   * Throws when that sequence is not held any more.
    *
    * Orientation is applied here, once, during encoding: rotating NV12 before
    * JPEG keeps the encode single-pass, and the native side never needs a rotate
    * path of its own.
    */
-  override fun captureLastFrame(): ArrayBuffer {
-    val packed = withHandle { h -> nativeCaptureLastFrame(h) }
-      ?: throw IllegalStateException("no analysed frame yet")
+  override fun captureFrame(sequence: Double): ArrayBuffer {
+    val packed = withHandle { h -> nativeCaptureFrame(h, sequence.toLong()) }
+      ?: throw IllegalStateException("no analysed frame for sequence $sequence")
     @Suppress("UNCHECKED_CAST")
     val nv12 = packed[0] as ByteArray
     val shape = packed[1] as IntArray
@@ -248,6 +250,9 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
     direct.rewind()
     return ArrayBuffer.wrap(direct)
   }
+
+  /** The newest result's frame; same path as [captureFrame], with "newest" = -1. */
+  override fun captureLastFrame(): ArrayBuffer = captureFrame(-1.0)
 
   private class EncodedFrame(val bytes: ByteArray, val width: Int, val height: Int)
 
@@ -621,10 +626,11 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
     @JvmStatic private external fun nativeRunPipeline(handle: Long): Int
 
     /**
-     * Returns [nv12 bytes, int[]{width, height, orientation}] for the last frame
-     * that produced a result, consuming the slot; null when there is none.
+     * Returns [nv12 bytes, int[]{width, height, orientation}] for the frame with
+     * this sequence, consuming it; `sequence <= 0` means the newest one, and
+     * null means that frame is no longer held.
      */
-    @JvmStatic private external fun nativeCaptureLastFrame(handle: Long): Array<Any>?
+    @JvmStatic private external fun nativeCaptureFrame(handle: Long, sequence: Long): Array<Any>?
 
     @JvmStatic private external fun nativeTakeResult(handle: Long): Array<Any>?
   }

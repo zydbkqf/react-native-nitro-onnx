@@ -47,6 +47,10 @@ abstract class HybridVisionCameraSpec: HybridObject() {
   
   @DoNotStrip
   @Keep
+  abstract fun captureFrame(sequence: Double): ArrayBuffer
+  
+  @DoNotStrip
+  @Keep
   abstract fun captureLastFrame(): ArrayBuffer
   
   @DoNotStrip

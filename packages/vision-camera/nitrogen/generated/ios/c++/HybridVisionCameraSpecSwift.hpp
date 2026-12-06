@@ -109,6 +109,14 @@ namespace margelo::nitro::onnx::vision::camera {
         std::rethrow_exception(__result.error());
       }
     }
+    inline std::shared_ptr<ArrayBuffer> captureFrame(double sequence) override {
+      auto __result = _swiftPart.captureFrame(std::forward<decltype(sequence)>(sequence));
+      if (__result.hasError()) [[unlikely]] {
+        std::rethrow_exception(__result.error());
+      }
+      auto __value = std::move(__result.value());
+      return __value;
+    }
     inline std::shared_ptr<ArrayBuffer> captureLastFrame() override {
       auto __result = _swiftPart.captureLastFrame();
       if (__result.hasError()) [[unlikely]] {

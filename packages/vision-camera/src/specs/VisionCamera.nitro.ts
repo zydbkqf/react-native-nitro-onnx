@@ -185,18 +185,31 @@ export interface VisionCamera extends HybridObject<CameraPlatforms> {
   ): void;
   start(): void;
   /**
-   * The newest analysed frame that produced a result, encoded as upright JPEG.
+   * The analysed frame with this `sequence` that produced a result, encoded as
+   * upright JPEG.
    *
    * This is the frame the overlay described — the preview-resolution pixels the
    * operator just confirmed — not a full-resolution sensor still. That is the
    * point: what they verified is what gets stored. The copy is taken on the
    * pipeline worker, so it survives the frame's deadline and leaving the camera.
    *
-   * The slot holds one frame and is consumed by this call. Throws when no
-   * analysed frame has produced a result yet, or when an earlier call already
-   * took it: pressing twice without a new result is an error, not a fresh
-   * photo. No overlay is burned in, and a frame that failed or ran without a
-   * pipeline never updates the slot.
+   * The frames kept are the last few results (4), keyed by `sequence`: results
+   * reach JS through an asynchronous UI queue, so asking for the newest pixels
+   * could return a frame newer than the text on screen. Pass the `sequence` of
+   * the result whose text was confirmed and the image is that frame.
+   *
+   * The frame is consumed by this call. Throws when that sequence is not held:
+   * never produced a result, already taken, or aged out of the ring. No overlay
+   * is burned in, and a frame that failed or ran without a pipeline is never
+   * stored.
+   */
+  captureFrame(sequence: number): ArrayBuffer;
+  /**
+   * The newest analysed frame that produced a result — `captureFrame` with
+   * "newest", for the case where there is only one thing on screen.
+   *
+   * Same guarantees: upright JPEG, no overlay, consumed by this call, throws
+   * when no result has been produced yet.
    */
   captureLastFrame(): ArrayBuffer;
   stop(): void;
