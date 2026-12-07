@@ -280,7 +280,10 @@ Java_com_margelo_nitro_onnx_vision_camera_HybridVisionCamera_nativeCaptureFrame(
   if (shapeArray == nullptr) return nullptr;
   env->SetIntArrayRegion(shapeArray, 0, 4, shape);
 
-  jclass arrayClass = env->FindClass("[Ljava/lang/Object;");
+  // The element class, not Object[]: NewObjectArray takes the type of the
+  // elements, and passing the array class builds an Object[][] that rejects a
+  // byte[] with ArrayStoreException.
+  jclass arrayClass = env->FindClass("java/lang/Object");
   if (arrayClass == nullptr) return nullptr;
   jobjectArray out = env->NewObjectArray(2, arrayClass, nullptr);
   if (out == nullptr) return nullptr;

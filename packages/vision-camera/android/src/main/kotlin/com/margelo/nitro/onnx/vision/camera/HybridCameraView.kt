@@ -5,8 +5,14 @@ import android.content.pm.PackageManager
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
+import android.graphics.Matrix
+import android.graphics.RectF
+import android.graphics.SurfaceTexture
+import android.view.Surface
+import android.view.TextureView
 import android.view.View
 import android.widget.FrameLayout
+import androidx.camera.core.AspectRatio
 import androidx.camera.core.CameraControl
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraInfo
@@ -16,8 +22,6 @@ import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.core.SurfaceOrientedMeteringPointFactory
 import androidx.camera.core.SurfaceRequest
-import android.view.SurfaceHolder
-import android.view.SurfaceView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import com.facebook.react.uimanager.ThemedReactContext
@@ -32,18 +36,24 @@ import java.util.concurrent.Executors
  * One process has one session, which is why `start()` on a controller that is
  * already running headless throws instead of quietly opening a second binding.
  *
- * The preview is a plain `SurfaceView` fed straight into the `Preview` use case:
- * locking its own surface and handing it to `SurfaceRequest` keeps the surface
- * request off CameraX's internal `PreviewView` pipeline, which never completed on
- * some HyperOS devices (session configuration timed out with a list-of-surfaces
- * future). The surface sits below the window, so the overlay and the React
- * children are above it; `setZOrderOnTop(true)` is never called.
+ * The preview is a `TextureView` fed straight into the `Preview` use case:
+ * handing the camera its own surface keeps the surface request off CameraX's
+ * internal `PreviewView` pipeline, which never completed on some HyperOS devices
+ * (session configuration timed out with a list-of-surfaces future). A
+ * `TextureView` rather than a `SurfaceView` because the sensor buffer has to be
+ * turned upright, and only a real view transform does that.
  */
 class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCameraViewSpec() {
   private val root = FrameLayout(reactContext)
-  private val preview = SurfaceView(reactContext)
+  private val preview = TextureView(reactContext)
   private var pendingSurfaceRequest: SurfaceRequest? = null
-  private var previewAspect = 4.0 / 3.0
+  // Degrees the texture has to be turned to stand upright; the camera writes the
+  // sensor buffer unrotated, so without it a portrait window shows the image
+  // sideways and every overlay box is offset by a quarter turn.
+  private var previewRotation = 0
+  private val sensorAspect = 4.0 / 3.0
+  /** Centered camera rectangle in root coordinates, handed to the overlay. */
+  private val previewBounds = RectF()
   private val overlay = CameraOverlayView(reactContext)
 
   // The view owns the controller: one `active` state manages the session and
@@ -88,19 +98,25 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
   override val view: View get() = root
 
   init {
-    preview.holder.addCallback(object : SurfaceHolder.Callback {
-      override fun surfaceCreated(holder: SurfaceHolder) {
-        // The surface arrives after the request on a first mount, so whichever
+
+    preview.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+      override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
+        // The texture arrives after the request on a first mount, so whichever
         // comes second completes it.
-        val request = pendingSurfaceRequest ?: return
-        pendingSurfaceRequest = null
-        request.provideSurface(holder.surface, ContextCompat.getMainExecutor(reactContext)) {}
+        providePendingSurface()
+        fitPreviewToAspect()
       }
 
-      override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
+      override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = Unit
 
-      override fun surfaceDestroyed(holder: SurfaceHolder) = Unit
-    })
+      override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
+        // The camera still owns the buffer while the session runs; dropping it
+        // here would leave CameraX writing into a released texture.
+        return !started && pendingSurfaceRequest == null
+      }
+
+      override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
+    }
     tapDetector = GestureDetector(reactContext, object : GestureDetector.SimpleOnGestureListener() {
       override fun onDown(event: MotionEvent) = true
 
@@ -137,6 +153,7 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
       if (active && !started) startSession()
     }
     // Props land before the first update; the listener is installed there.
+    // The overlay maps source pixels onto the upright preview rectangle.
     root.addView(preview, matchParent())
     root.addView(overlay, matchParent())
   }
@@ -226,24 +243,68 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
     true
   }
 
-  /** Letterbox the surface instead of stretching the sensor image into the view. */
+  /**
+   * Rotates and letterboxes the preview with a texture transform.
+   *
+   * The camera writes the sensor buffer into the whole view, so the correction
+   * has to be a transform of that texture: rotating the view instead would leave
+   * the buffer sideways (a SurfaceView ignores the transform entirely), and
+   * resizing the view box would change the resolution CameraX picks.
+   */
   private fun fitPreviewToAspect() {
-    val layout = preview.layoutParams as? FrameLayout.LayoutParams ?: return
-    val width = root.width
-    if (width <= 0) return
-    val height = (width / previewAspect).toInt()
-    if (layout.width == width && layout.height == height) return
-    layout.width = width
-    layout.height = height
-    layout.gravity = android.view.Gravity.CENTER
-    preview.layoutParams = layout
-    // The overlay maps source pixels against its own bounds, so it has to sit on
-    // the same letterboxed rectangle as the preview.
-    val overlayLayout = overlay.layoutParams as? FrameLayout.LayoutParams ?: return
-    overlayLayout.width = width
-    overlayLayout.height = height
-    overlayLayout.gravity = android.view.Gravity.CENTER
-    overlay.layoutParams = overlayLayout
+    val viewWidth = preview.width
+    val viewHeight = preview.height
+    if (viewWidth <= 0 || viewHeight <= 0) return
+    val rotated = previewRotation % 180 != 0
+    val uprightAspect = if (rotated) 1.0 / sensorAspect else sensorAspect
+    val footprintWidth = viewWidth
+    val footprintHeight = (viewWidth / uprightAspect).toInt()
+    previewBounds.set(
+      (viewWidth - footprintWidth) / 2f,
+      (viewHeight - footprintHeight) / 2f,
+      (viewWidth + footprintWidth) / 2f,
+      (viewHeight + footprintHeight) / 2f,
+    )
+    overlay.setViewport(previewBounds)
+
+    val left = previewBounds.left
+    val top = previewBounds.top
+    val right = previewBounds.right
+    val bottom = previewBounds.bottom
+    // Corners of the buffer as the view lays it out, mapped to the upright
+    // rectangle: the pairing is what turns the image, the rectangle is what
+    // letterboxes it without stretching.
+    val source = floatArrayOf(0f, 0f, viewWidth.toFloat(), 0f, viewWidth.toFloat(), viewHeight.toFloat(), 0f, viewHeight.toFloat())
+    val target = when (previewRotation) {
+      90 -> floatArrayOf(right, top, right, bottom, left, bottom, left, top)
+      180 -> floatArrayOf(right, bottom, left, bottom, left, top, right, top)
+      270 -> floatArrayOf(left, bottom, left, top, right, top, right, bottom)
+      else -> floatArrayOf(left, top, right, top, right, bottom, left, bottom)
+    }
+    val matrix = Matrix()
+    matrix.setPolyToPoly(source, 0, target, 0, 4)
+    preview.setTransform(matrix)
+  }
+
+  /** Degrees to turn the sensor buffer so it stands upright in this window. */
+  private fun uprightRotation(sensorOrientation: Int): Int {
+    val display = reactContext.currentActivity?.display?.rotation ?: android.view.Surface.ROTATION_0
+    val displayDegrees = when (display) {
+      android.view.Surface.ROTATION_90 -> 90
+      android.view.Surface.ROTATION_180 -> 180
+      android.view.Surface.ROTATION_270 -> 270
+      else -> 0
+    }
+    return ((sensorOrientation - displayDegrees) + 360) % 360
+  }
+
+  /** Hands the camera the texture's surface; a request waits until it exists. */
+  private fun providePendingSurface() {
+    val request = pendingSurfaceRequest ?: return
+    val texture = preview.surfaceTexture ?: return
+    pendingSurfaceRequest = null
+    texture.setDefaultBufferSize(request.resolution.width, request.resolution.height)
+    request.provideSurface(Surface(texture), ContextCompat.getMainExecutor(reactContext)) {}
   }
 
   private fun matchParent() =
@@ -347,25 +408,26 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
       }
       provider?.let { unbindOwnUseCases(it) }
       provider = instance
+      val cameraInfo = runCatching { instance.getCameraInfo(CameraSelector.DEFAULT_BACK_CAMERA) }.getOrNull()
+      // CameraX reports the clockwise turn that would make the buffer upright on
+      // screen; a texture transform turns the other way, so the sign flips here.
+      previewRotation = (360 - uprightRotation(cameraInfo?.sensorRotationDegrees ?: 90)) % 360
+      fitPreviewToAspect()
       val executor = Executors.newSingleThreadExecutor()
       analyzerExecutor = executor
       val analysis = ImageAnalysis.Builder()
         .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-        .setTargetResolution(android.util.Size(1280, 720))
+        // The same aspect as the preview: a different crop would shift every
+        // overlay box relative to what the operator sees.
+        .setTargetAspectRatio(AspectRatio.RATIO_4_3)
         .build()
       analysis.setAnalyzer(executor, VisionCameraAnalyzer(target) { width, height, rotation ->
         overlay.setFrameGeometry(width, height, rotation, mirrored = false)
       })
       val previewCase = Preview.Builder().build().apply {
         surfaceProvider = Preview.SurfaceProvider { request ->
-          previewAspect = request.resolution.width.toDouble() / request.resolution.height
-          val surface = preview.holder.surface
-          if (surface != null && surface.isValid) {
-            request.provideSurface(surface, ContextCompat.getMainExecutor(reactContext)) {}
-          } else {
-            pendingSurfaceRequest = request
-          }
-          preview.post { fitPreviewToAspect() }
+          pendingSurfaceRequest = request
+          providePendingSurface()
         }
       }
       unbindOwnUseCases(instance)

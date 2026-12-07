@@ -277,11 +277,14 @@ with the last result. Nothing per-frame crosses JavaScript.
   own cover/rotation matrix.
 - One process has one capture session: calling the headless `start()` while a
   `CameraView` is mounted throws instead of opening a second binding.
-- The preview is a bare `SurfaceView` whose surface goes straight into the
-  `Preview` use case, letterboxed to the sensor aspect; the overlay and React
-  children are window content above it. `setZOrderOnTop` is never used.
-  `PreviewView` is deliberately not used: on some devices its internal surface
-  pipeline never completed the request, and the session configuration timed out.
+- The preview is a `TextureView` whose surface goes straight into the `Preview`
+  use case. The camera writes the sensor buffer unrotated, so the view applies a
+  texture transform that turns it upright and letterboxes it to the sensor
+  aspect; the overlay is mapped onto that same rectangle, which is why the boxes
+  stay on what the operator sees. Image analysis is bound at `4:3` for the same
+  reason — a different crop would shift every box. `PreviewView` is deliberately
+  not used: on some devices its internal surface pipeline never completed the
+  request, and the session configuration timed out.
 - `zoom` sets the lens ratio (`CameraControl.setZoomRatio` / `videoZoomFactor`),
   clamped to what the device reports; read `getMaxZoom()` before building a
   slider. A native pinch works without JS: the gesture updates the lens and the

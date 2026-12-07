@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RectF
 import android.view.View
 import org.json.JSONArray
 import org.json.JSONObject
@@ -33,6 +34,8 @@ internal class CameraOverlayView(context: Context) : View(context) {
   private var imageHeight = 0
   private var rotationDegrees = 0
   private var mirrored = false
+  /** Upright camera rectangle in this view's coordinates; null means the whole view. */
+  private var viewport: RectF? = null
 
   private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     style = Paint.Style.STROKE
@@ -114,17 +117,33 @@ internal class CameraOverlayView(context: Context) : View(context) {
     canvas.restore()
   }
 
+  fun setViewport(bounds: RectF) {
+    val current = viewport
+    if (current != null && current == bounds) return
+    viewport = RectF(bounds)
+    invalidate()
+  }
+
   private fun computeMatrix(): Matrix {
+    // The preview is letterboxed inside this view, so the source image maps onto
+    // the preview rectangle, not onto the whole overlay.
+    val bounds = viewport
+    val left = bounds?.left ?: 0f
+    val top = bounds?.top ?: 0f
+    val viewWidth = bounds?.width()?.takeIf { it > 0 } ?: width.toFloat()
+    val viewHeight = bounds?.height()?.takeIf { it > 0 } ?: height.toFloat()
+
     val rotated = rotationDegrees % 180 != 0
     val sourceWidth = if (rotated) imageHeight else imageWidth
     val sourceHeight = if (rotated) imageWidth else imageHeight
-    val scale = max(width.toFloat() / sourceWidth, height.toFloat() / sourceHeight)
+    if (sourceWidth <= 0 || sourceHeight <= 0) return Matrix()
+    val scale = max(viewWidth / sourceWidth, viewHeight / sourceHeight)
     matrix.reset()
     matrix.postTranslate(-imageWidth / 2f, -imageHeight / 2f)
     matrix.postRotate(rotationDegrees.toFloat())
     matrix.postScale(scale, scale)
-    matrix.postTranslate(width / 2f, height / 2f)
-    if (mirrored) matrix.postScale(-1f, 1f, width / 2f, height / 2f)
+    matrix.postTranslate(left + viewWidth / 2f, top + viewHeight / 2f)
+    if (mirrored) matrix.postScale(-1f, 1f, left + viewWidth / 2f, top + viewHeight / 2f)
     return matrix
   }
 
