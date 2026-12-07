@@ -125,6 +125,16 @@ nv::PreprocessOptions embeddingPreprocess(const core::TensorInfo& input,
                    " channels; embedding inputs support 1, 3 or 4");
   }
 
+  // 0 and -1 mean dynamic; any other negative extent is a corrupt shape and has
+  // to fail here, not be silently resized to the fallback on the first run.
+  const std::int64_t extents[2] = {expectedWidth, expectedHeight};
+  for (std::int64_t extent : extents) {
+    if (extent < 0 && extent != -1) {
+      throw reject("model input '" + input.name + "' declares an invalid extent " +
+                   std::to_string(extent));
+    }
+  }
+
   nv::PreprocessOptions options;
   options.layout = layout;
   options.outputWidth = expectedWidth >= 0 ? static_cast<std::int32_t>(expectedWidth)

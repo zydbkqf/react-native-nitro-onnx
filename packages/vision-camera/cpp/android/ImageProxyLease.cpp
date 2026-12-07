@@ -16,6 +16,7 @@
 #include <chrono>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 
 #include "nitro_onnx/vision/yuv_layout.hpp"
 #include "nitro_onnx/vision_camera/frame_scheduler.hpp"
@@ -45,15 +46,10 @@ nv::FrameOrientation toOrientation(jint degrees) {
 struct ProxyJni {
   JavaVM* vm = nullptr;
   jclass imageProxyClass = nullptr;  // androidx/camera/core/ImageProxy (interface)
-  jclass planeClass = nullptr;       // concrete PlaneProxy implementation
   jmethodID getWidth = nullptr;
   jmethodID getHeight = nullptr;
   jmethodID getFormat = nullptr;
   jmethodID getPlanes = nullptr;
-  jmethodID close = nullptr;
-  jmethodID planeRowStride = nullptr;
-  jmethodID planePixelStride = nullptr;
-  jmethodID planeBuffer = nullptr;
 };
 
 ProxyJni g_proxy;
@@ -70,8 +66,15 @@ JNIEnv* attach(JNIEnv* env, bool* attachedHere) {
 }
 
 void closeNow(JNIEnv* env, jobject proxy) {
-  if (proxy == nullptr || g_proxy.close == nullptr) return;
-  env->CallVoidMethod(proxy, g_proxy.close);
+  if (proxy == nullptr) return;
+  // Resolved from the object's own class every time: a cached id belongs to the
+  // implementation class that was seen first, and invoking it on an instance of
+  // another class is undefined behaviour.
+  jclass impl = env->GetObjectClass(proxy);
+  if (impl == nullptr) return;
+  jmethodID close = env->GetMethodID(impl, "close", "()V");
+  if (close != nullptr) env->CallVoidMethod(proxy, close);
+  env->DeleteLocalRef(impl);
   if (env->ExceptionCheck() != JNI_FALSE) env->ExceptionClear();
 }
 
@@ -110,9 +113,18 @@ jint codeFor(vc::DropReason reason) {
   return static_cast<jint>(SubmitResult::Backpressure);
 }
 
-// Looks up the concrete plane class and cache every method on it. Called once,
-// from the analyzer thread, with exclive ownership of the cache.
+// Interface methods are looked up once: they are declared on ImageProxy itself,
+// so no instance class is involved. Per-instance methods (close, the plane
+// accessors) are resolved per frame instead - caching those would bind them to
+// the first implementation class seen. The lock covers two cameras initialising
+// at the same time, which would otherwise both create a global reference.
+std::mutex& proxyMutex() {
+  static std::mutex mutex;
+  return mutex;
+}
+
 bool ensureMethods(JNIEnv* env) {
+  std::lock_guard<std::mutex> lock(proxyMutex());
   if (g_proxy.getPlanes != nullptr) return true;
   if (g_proxy.imageProxyClass == nullptr) return false;
 
@@ -123,43 +135,12 @@ bool ensureMethods(JNIEnv* env) {
     env->ExceptionClear();
     return false;
   }
-  // getPlanes() is declared on the interface and returns PlaneProxy[]; the
-  // interface lookup itself is fine for ImageProxy (unlike PlaneProxy's own
-  // methods, which is why those go through the implementation class below).
+  // getPlanes() is declared on the interface and returns PlaneProxy[]. Plane
+  // accessors are not: they live on the implementation class, so they are
+  // resolved per frame from the plane object itself.
   g_proxy.getPlanes = env->GetMethodID(g_proxy.imageProxyClass, "getPlanes",
                                        "()[Landroidx/camera/core/ImageProxy$PlaneProxy;");
   if (g_proxy.getPlanes == nullptr) {
-    env->ExceptionClear();
-    return false;
-  }
-  return true;
-}
-
-bool ensurePlaneMethods(JNIEnv* env, jobject firstPlane) {
-  if (g_proxy.planeClass != nullptr) return true;
-  jclass impl = env->GetObjectClass(firstPlane);
-  if (impl == nullptr) return false;
-  g_proxy.planeRowStride = env->GetMethodID(impl, "getRowStride", "()I");
-  g_proxy.planePixelStride = env->GetMethodID(impl, "getPixelStride", "()I");
-  g_proxy.planeBuffer = env->GetMethodID(impl, "getBuffer", "()Ljava/nio/ByteBuffer;");
-  if (g_proxy.planeRowStride == nullptr || g_proxy.planePixelStride == nullptr ||
-      g_proxy.planeBuffer == nullptr) {
-    env->ExceptionClear();
-    env->DeleteLocalRef(impl);
-    return false;
-  }
-  g_proxy.planeClass = static_cast<jclass>(env->NewGlobalRef(impl));
-  env->DeleteLocalRef(impl);
-  return g_proxy.planeClass != nullptr;
-}
-
-bool ensureClose(JNIEnv* env, jobject proxy) {
-  if (g_proxy.close != nullptr) return true;
-  jclass impl = env->GetObjectClass(proxy);
-  if (impl == nullptr) return false;
-  g_proxy.close = env->GetMethodID(impl, "close", "()V");
-  env->DeleteLocalRef(impl);
-  if (g_proxy.close == nullptr) {
     env->ExceptionClear();
     return false;
   }
@@ -174,6 +155,8 @@ std::uint64_t nowNs() { return steadyNowNs(); }
 void initialize(JNIEnv* env, JavaVM* vm) {
   g_proxy.vm = vm;
   if (env == nullptr) return;
+  std::lock_guard<std::mutex> lock(proxyMutex());
+  if (g_proxy.imageProxyClass != nullptr) return;
   jclass imageProxy = env->FindClass("androidx/camera/core/ImageProxy");
   if (imageProxy != nullptr) {
     g_proxy.imageProxyClass = static_cast<jclass>(env->NewGlobalRef(imageProxy));
@@ -205,11 +188,11 @@ jint submit(JNIEnv* env, bridge::SchedulerHandle& handle, jobject proxy, jlong t
   const vc::Admission admission = handle.scheduler.admit(now);
   if (!admission.accepted) {
     // Refused before anything was retained: the cheap drop.
-    if (ensureClose(env, proxy)) closeNow(env, proxy);
+    closeNow(env, proxy);
     return codeFor(admission.reason);
   }
 
-  if (!ensureMethods(env) || !ensureClose(env, proxy)) {
+  if (!ensureMethods(env)) {
     closeNow(env, proxy);
     return static_cast<jint>(SubmitResult::InvalidView);
   }
@@ -241,7 +224,22 @@ jint submit(JNIEnv* env, bridge::SchedulerHandle& handle, jobject proxy, jlong t
     return static_cast<jint>(SubmitResult::InvalidView);
   }
   jobject firstPlane = env->GetObjectArrayElement(planes, 0);
-  if (!ensurePlaneMethods(env, firstPlane)) {
+  // Plane accessors are resolved from the plane's own class: caching them bound
+  // the ids to the first implementation class seen, and calling those on an
+  // instance of another class is undefined behaviour.
+  jclass planeClass = firstPlane != nullptr ? env->GetObjectClass(firstPlane) : nullptr;
+  jmethodID planeRowStride =
+      planeClass != nullptr ? env->GetMethodID(planeClass, "getRowStride", "()I") : nullptr;
+  jmethodID planePixelStride =
+      planeClass != nullptr ? env->GetMethodID(planeClass, "getPixelStride", "()I") : nullptr;
+  jmethodID planeBuffer = planeClass != nullptr
+                              ? env->GetMethodID(planeClass, "getBuffer", "()Ljava/nio/ByteBuffer;")
+                              : nullptr;
+  const bool planeMethodsReady = planeClass != nullptr && planeRowStride != nullptr &&
+                                 planePixelStride != nullptr && planeBuffer != nullptr;
+  if (!planeMethodsReady) {
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    if (planeClass != nullptr) env->DeleteLocalRef(planeClass);
     if (firstPlane != nullptr) env->DeleteLocalRef(firstPlane);
     env->DeleteLocalRef(planes);
     closeNow(env, proxy);
@@ -257,9 +255,20 @@ jint submit(JNIEnv* env, bridge::SchedulerHandle& handle, jobject proxy, jlong t
       closeNow(env, proxy);
       return static_cast<jint>(SubmitResult::InvalidView);
     }
-    const jint rowStride = env->CallIntMethod(plane, g_proxy.planeRowStride);
-    const jint pixelStride = env->CallIntMethod(plane, g_proxy.planePixelStride);
-    jobject buffer = env->CallObjectMethod(plane, g_proxy.planeBuffer);
+    jclass currentClass = env->GetObjectClass(plane);
+    const bool sameClass =
+        currentClass != nullptr && env->IsSameObject(currentClass, planeClass) == JNI_TRUE;
+    if (currentClass != nullptr) env->DeleteLocalRef(currentClass);
+    if (!sameClass) {
+      env->DeleteLocalRef(plane);
+      env->DeleteLocalRef(planes);
+      env->DeleteLocalRef(planeClass);
+      closeNow(env, proxy);
+      return static_cast<jint>(SubmitResult::InvalidView);
+    }
+    const jint rowStride = env->CallIntMethod(plane, planeRowStride);
+    const jint pixelStride = env->CallIntMethod(plane, planePixelStride);
+    jobject buffer = env->CallObjectMethod(plane, planeBuffer);
     const void* address = buffer != nullptr ? env->GetDirectBufferAddress(buffer) : nullptr;
     if (clearException(env)) address = nullptr;
     // A negative stride is refused here rather than widened into a huge
@@ -268,6 +277,7 @@ jint submit(JNIEnv* env, bridge::SchedulerHandle& handle, jobject proxy, jlong t
       if (buffer != nullptr) env->DeleteLocalRef(buffer);
       env->DeleteLocalRef(plane);
       env->DeleteLocalRef(planes);
+      env->DeleteLocalRef(planeClass);
       closeNow(env, proxy);
       return static_cast<jint>(SubmitResult::InvalidView);
     }
@@ -280,6 +290,7 @@ jint submit(JNIEnv* env, bridge::SchedulerHandle& handle, jobject proxy, jlong t
     if (buffer != nullptr) env->DeleteLocalRef(buffer);
     env->DeleteLocalRef(plane);
   }
+  env->DeleteLocalRef(planeClass);
   env->DeleteLocalRef(planes);
 
   const nv::YuvMapping mapping = nv::mapYuv420(width, height, desc);

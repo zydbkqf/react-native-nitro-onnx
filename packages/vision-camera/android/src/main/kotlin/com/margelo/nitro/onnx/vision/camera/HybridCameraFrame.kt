@@ -2,6 +2,7 @@ package com.margelo.nitro.onnx.vision.camera
 
 import androidx.annotation.Keep
 import com.facebook.proguard.annotations.DoNotStrip
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * A frame handle. The pixels stay behind a native lease; this object carries the
@@ -16,7 +17,9 @@ class HybridCameraFrame(
   override val timestamp: Double,
   override val sequence: Double,
 ) : HybridCameraFrameSpec() {
-  private var closed = false
+  // dispose() runs on the JS/GC thread, settle/abandon on a promise thread: this
+  // has to be one atomic transition, or nativeReleaseFrame runs twice.
+  private val closed = AtomicBoolean(false)
 
   /**
    * Closed or past the deadline, whichever came first. The deadline half is
@@ -25,7 +28,7 @@ class HybridCameraFrame(
    */
   override val expired: Boolean
     get() {
-      if (closed) return true
+      if (closed.get()) return true
       return nativeFrameExpired(nativePointer)
     }
 
@@ -36,8 +39,7 @@ class HybridCameraFrame(
   }
 
   override fun close() {
-    if (closed) return
-    closed = true
+    if (!closed.compareAndSet(false, true)) return
     if (nativePointer != 0L) nativeReleaseFrame(nativePointer)
   }
 
@@ -49,7 +51,7 @@ class HybridCameraFrame(
    * on it surviving a version bump.
    */
   internal fun sample(plane: Int, x: Int, y: Int): Int {
-    if (closed) return -1
+    if (closed.get()) return -1
     return nativeSample(nativePointer, plane, x, y)
   }
 

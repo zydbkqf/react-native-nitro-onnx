@@ -92,8 +92,10 @@ SessionAttempt attemptSession(const SessionOptions& options, const CreateSession
   detail::SessionOptionsPtr ortOptions = buildOptions(options, skipped);
   OrtStatus* status = create(ortOptions.get(), &attempt.session);
   if (status != nullptr) {
+    // Ownership first: copying the message can throw, and the status must not
+    // survive that.
+    const detail::StatusOwner owner(status);
     attempt.error = detail::api().GetErrorMessage(status);
-    detail::api().ReleaseStatus(status);
     attempt.session = nullptr;
   }
   return attempt;
@@ -137,10 +139,23 @@ OrtSession* createWithFallback(const SessionOptions& options, const CreateSessio
         return result;
       });
 
+  // The fallback loop hands the session over inside the outcome: until the
+  // caller owns it, a throwing log line or message build must not leak it.
+  struct SessionRelease {
+    OrtSession* session;
+    bool armed;
+    ~SessionRelease() {
+      if (armed && session != nullptr) {
+        detail::api().ReleaseSession(session);
+      }
+    }
+  } release{created, true};
+
   if (outcome.succeeded) {
     if (!outcome.skipped.empty()) {
       std::fprintf(stderr, "[nitro-onnx] session created after dropping optional providers\n");
     }
+    release.armed = false;
     return created;
   }
 
@@ -351,11 +366,14 @@ std::vector<Tensor> Session::run(const std::vector<std::string>& inputNames,
     throw Error(Error::Code::InvalidArgument,
                 "inputNames and inputs must have the same length");
   }
-  if (inputs.size() != metadata.inputs.size()) {
+  if (inputs.size() > metadata.inputs.size()) {
     throw Error(Error::Code::InvalidArgument,
-                "model expects " + std::to_string(metadata.inputs.size()) + " inputs but " +
-                    std::to_string(inputs.size()) + " were provided");
+                "model expects at most " + std::to_string(metadata.inputs.size()) +
+                    " inputs but " + std::to_string(inputs.size()) + " were provided");
   }
+  // A short input list is forwarded on purpose: models may declare optional
+  // inputs, and ONNX Runtime names the missing required one in its own error.
+  // Rejecting every short list here made optional-input models unrunnable.
 
   std::unordered_set<std::string> seenInputs;
   std::vector<const char*> ortInputNames;

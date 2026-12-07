@@ -519,10 +519,13 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
         .setTargetAspectRatio(AspectRatio.RATIO_4_3)
         .build()
       analysis.setAnalyzer(executor, VisionCameraAnalyzer(target) { width, height, rotation ->
-        // The metadata's rotation follows the window, which a portrait-locked
-        // host pins at 0 no matter how the phone is held. The boxes have to
-        // follow the angle the texture was actually turned by instead.
-        overlay.setFrameGeometry(width, height, 0, mirrored = false)
+        // With targetRotation pinned to the physical angle, CameraX turns the
+        // preview upright and reports the same clockwise angle as
+        // `rotationDegrees` for the raw buffer. The JPEG encoder already applies
+        // it (ImageProxyLease), so the overlay has to as well: a box drawn in raw
+        // space on an upright preview is a quarter turn off when the phone is
+        // held in the other orientation.
+        overlay.setFrameGeometry(width, height, rotation, mirrored = false)
       })
       val previewCase = Preview.Builder().setTargetRotation(physicalRotation).build().apply {
         surfaceProvider = Preview.SurfaceProvider { request ->

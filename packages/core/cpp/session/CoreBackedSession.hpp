@@ -69,6 +69,10 @@ class CoreBackedSession final : public NativeSession {
       return NativeError{error.code(), error.what()};
     } catch (const std::exception& error) {
       return NativeError{core::Error::Code::InternalError, error.what()};
+    } catch (...) {
+      // Non-std exceptions (a provider plugin's own throw, bad_alloc raised by
+      // another CRT) must not unwind across the .so ABI either.
+      return NativeError{core::Error::Code::InternalError, "unknown exception"};
     }
   }
 

@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
+#include <mutex>
 #include <string>
 #include <unordered_set>
 #include <utility>
@@ -242,15 +243,28 @@ bool directoryHasHtpSkel(const std::string& path) {
   return found;
 }
 
+// ADSP_LIBRARY_PATH is written by the QNN probe and read again by the
+// custom-backend path, possibly from another thread. POSIX does not make a
+// setenv safe against a concurrent getenv, so this module serializes its own
+// accesses; a host writing the variable behind our back is out of reach.
+std::recursive_mutex& envMutex() {
+  static std::recursive_mutex mutex;
+  return mutex;
+}
+
 // ADSP_LIBRARY_PATH lists several search directories separated by ';' on
 // Android. A non-empty value only proves the variable was set, so every entry
 // is checked for an actual HTP skel instead of trusting the string.
 bool environmentHasHtpSkel() {
-  const char* adsp = std::getenv("ADSP_LIBRARY_PATH");
-  if (adsp == nullptr) {
-    return false;
+  std::string value;
+  {
+    std::lock_guard<std::recursive_mutex> lock(envMutex());
+    const char* adsp = std::getenv("ADSP_LIBRARY_PATH");
+    if (adsp == nullptr) {
+      return false;
+    }
+    value = adsp;
   }
-  const std::string value(adsp);
   size_t start = 0;
   while (start <= value.size()) {
     const size_t separator = value.find(';', start);
@@ -337,6 +351,9 @@ const QnnPaths& qnnPaths() {
 
     if (result.ok() && !result.adsp.empty()) {
       result.skelFromSystem = true;
+      // Read and write in one critical section: the variable is ours to
+      // advertise only while nobody else is inside it.
+      const std::lock_guard<std::recursive_mutex> lock(envMutex());
       const char* existing = std::getenv("ADSP_LIBRARY_PATH");
       // An empty value is as good as unset: leaving it would advertise a skel
       // directory that the DSP never searches.

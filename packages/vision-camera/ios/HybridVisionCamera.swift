@@ -103,7 +103,7 @@ public class HybridVisionCamera: HybridVisionCameraSpec {
     applied = true
     // Nanoseconds, matching the native default. The value only sets the tick
     // period today, but a millisecond-scale number read as ns made it 1ms.
-    self.maxDeadlineNs = maxDeadlineNs > 0 ? UInt64(maxDeadlineNs) : 1_000_000_000
+    self.maxDeadlineNs = maxDeadlineNs.isFinite && maxDeadlineNs > 0 ? UInt64(maxDeadlineNs) : 1_000_000_000
   }
 
   /**
@@ -120,6 +120,13 @@ public class HybridVisionCamera: HybridVisionCameraSpec {
    * any more (never stored, already taken, or aged out of the short ring).
    */
   public func captureFrame(sequence: Double) throws -> ArrayBuffer {
+    // Int64(NaN) or Int64(1e30) traps; Kotlin saturates instead. A sequence is
+    // always a frame counter (or -1), so anything else is a bad call, not a
+    // snapshot to look up. 9.0e15 keeps the conversion inside Int64.
+    guard sequence.isFinite, sequence <= 9.0e15, sequence >= -1.0 else {
+      throw NSError(domain: "VisionCamera", code: 3,
+                    userInfo: [NSLocalizedDescriptionKey: "invalid sequence \(sequence)"])
+    }
     guard let raw = withHandle({ h in VCCameraTakeSnapshot(h, Int64(sequence)) }) ?? nil else {
       throw NSError(domain: "VisionCamera", code: 1,
                     userInfo: [NSLocalizedDescriptionKey: "no analysed frame for sequence \(sequence) (unknown, evicted, or being captured)"])

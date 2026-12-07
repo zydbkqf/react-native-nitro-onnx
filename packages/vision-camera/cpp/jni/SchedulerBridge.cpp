@@ -224,7 +224,8 @@ Java_com_margelo_nitro_onnx_vision_camera_HybridVisionCamera_nativeAbandon(
 
 // Installs the pipeline: one stage handle plus one JSON context per stage.
 // Returns [stageCount, missingIndex]; a negative index means every handle
-// resolved, -2 means a context failed to parse so nothing was installed.
+// resolved, -2 means a context failed to parse so nothing was installed, -3
+// means the call itself failed (JNI error, exception, allocation).
 JNIEXPORT jdoubleArray JNICALL
 Java_com_margelo_nitro_onnx_vision_camera_HybridVisionCamera_nativeSetPipeline(
     JNIEnv* env, jclass, jlong handle, jdoubleArray stageHandles, jobjectArray contextsUtf8) {
@@ -232,37 +233,112 @@ Java_com_margelo_nitro_onnx_vision_camera_HybridVisionCamera_nativeSetPipeline(
   if (h == nullptr || stageHandles == nullptr || contextsUtf8 == nullptr) {
     return writePair(env, 0, -2);
   }
-  const jsize count = env->GetArrayLength(stageHandles);
-  if (env->GetArrayLength(contextsUtf8) != count) return writePair(env, 0, -2);
+  try {
+    const jsize count = env->GetArrayLength(stageHandles);
+    if (env->GetArrayLength(contextsUtf8) != count) return writePair(env, 0, -2);
 
-  std::vector<vc::PipelineEntry> entries;
-  entries.reserve(static_cast<std::size_t>(count));
-  for (jsize i = 0; i < count; ++i) {
-    jdouble raw = 0;
-    env->GetDoubleArrayRegion(stageHandles, i, 1, &raw);
-    jbyteArray bytes = static_cast<jbyteArray>(env->GetObjectArrayElement(contextsUtf8, i));
-    auto context = vc::parsePipelineContext(readUtf8(env, bytes));
-    if (bytes != nullptr) env->DeleteLocalRef(bytes);
-    if (context == nullptr) return writePair(env, 0, -2);
-    vc::PipelineEntry entry;
-    // A handle wider than 2^53 cannot survive the JS number round trip; registry
-    // indices never get near it, and setPipeline reports the miss as a dead one.
-    entry.stageHandle = static_cast<std::uint64_t>(raw);
-    entry.context = std::move(context);
-    entries.push_back(std::move(entry));
+    std::vector<vc::PipelineEntry> entries;
+    entries.reserve(static_cast<std::size_t>(count));
+    for (jsize i = 0; i < count; ++i) {
+      jdouble raw = 0;
+      env->GetDoubleArrayRegion(stageHandles, i, 1, &raw);
+      jbyteArray bytes = static_cast<jbyteArray>(env->GetObjectArrayElement(contextsUtf8, i));
+      // A pending exception leaves every later JNI call undefined, so the item
+      // is refused here instead of being parsed out of a cleared state.
+      const bool failed = env->ExceptionCheck();
+      if (failed) {
+        env->ExceptionClear();
+        if (bytes != nullptr) env->DeleteLocalRef(bytes);
+        return writePair(env, 0, -3);
+      }
+      auto context = vc::parsePipelineContext(readUtf8(env, bytes));
+      if (bytes != nullptr) env->DeleteLocalRef(bytes);
+      if (context == nullptr) return writePair(env, 0, -2);
+      vc::PipelineEntry entry;
+      // A handle wider than 2^53 cannot survive the JS number round trip; registry
+      // indices never get near it, and setPipeline reports the miss as a dead one.
+      entry.stageHandle = static_cast<std::uint64_t>(raw);
+      entry.context = std::move(context);
+      entries.push_back(std::move(entry));
+    }
+
+    const auto installed = h->installPipeline(std::move(entries));
+    return writePair(env, installed.first, installed.second);
+  } catch (...) {
+    // parsePipelineContext and the vectors can throw; nothing may unwind across
+    // the JNI boundary.
+    return writePair(env, 0, -3);
+  }
+}
+
+// Packs one snapshot for Java: bytes, {width, height, orientation}, sequence.
+// The sequence travels as a boxed Long: a jint field would truncate past 2^31
+// and every later nativeConsumeSnapshot/nativeReleaseSnapshot would then miss
+// the entry, which looks exactly like a leaked reservation.
+jobjectArray buildCaptureArray(JNIEnv* env, const vc::FrameSnapshot& snapshot) {
+  jbyteArray bytes = env->NewByteArray(static_cast<jsize>(snapshot.nv12.size()));
+  if (bytes == nullptr) return nullptr;
+  env->SetByteArrayRegion(bytes, 0, static_cast<jsize>(snapshot.nv12.size()),
+                          reinterpret_cast<const jbyte*>(snapshot.nv12.data()));
+
+  jint shape[3] = {snapshot.width, snapshot.height, static_cast<jint>(snapshot.orientation)};
+  jintArray shapeArray = env->NewIntArray(3);
+  if (shapeArray == nullptr) {
+    env->DeleteLocalRef(bytes);
+    return nullptr;
+  }
+  env->SetIntArrayRegion(shapeArray, 0, 3, shape);
+
+  jclass longClass = env->FindClass("java/lang/Long");
+  jmethodID valueOf =
+      longClass != nullptr ? env->GetStaticMethodID(longClass, "valueOf", "(J)Ljava/lang/Long;")
+                           : nullptr;
+  if (valueOf == nullptr) {
+    env->ExceptionClear();
+    if (longClass != nullptr) env->DeleteLocalRef(longClass);
+    env->DeleteLocalRef(bytes);
+    env->DeleteLocalRef(shapeArray);
+    return nullptr;
+  }
+  jobject boxed = env->CallStaticObjectMethod(
+      longClass, valueOf, static_cast<jlong>(snapshot.sequence));
+  env->DeleteLocalRef(longClass);
+  if (boxed == nullptr) {
+    env->DeleteLocalRef(bytes);
+    env->DeleteLocalRef(shapeArray);
+    return nullptr;
   }
 
-  const auto installed = h->installPipeline(std::move(entries));
-  return writePair(env, installed.first, installed.second);
+  // The element class, not Object[]: NewObjectArray takes the type of the
+  // elements, and passing the array class builds an Object[][] that rejects a
+  // byte[] with ArrayStoreException.
+  jclass arrayClass = env->FindClass("java/lang/Object");
+  if (arrayClass == nullptr) {
+    env->DeleteLocalRef(bytes);
+    env->DeleteLocalRef(shapeArray);
+    env->DeleteLocalRef(boxed);
+    return nullptr;
+  }
+  jobjectArray out = env->NewObjectArray(3, arrayClass, nullptr);
+  if (out != nullptr) {
+    env->SetObjectArrayElement(out, 0, bytes);
+    env->SetObjectArrayElement(out, 1, shapeArray);
+    env->SetObjectArrayElement(out, 2, boxed);
+  }
+  env->DeleteLocalRef(bytes);
+  env->DeleteLocalRef(shapeArray);
+  env->DeleteLocalRef(boxed);
+  env->DeleteLocalRef(arrayClass);
+  return out;
 }
 
 // Runs one frame: take, access, run, complete. Returns PipelineStatus (0..4) or 5
 // when nothing was queued. Called from the worker the Kotlin side owns, so a slow
 // stage delays the next frame instead of the camera thread.
 // The analysed frame with this sequence, as dense NV12 plus its shape.
-// Returns [byte[], int[]{width, height, orientation, sequence}] and leaves the
-// entry in the ring: the encode after this call can still fail, and the caller
-// must be able to retry. nativeConsumeSnapshot confirms the handoff;
+// Returns [byte[], int[]{width, height, orientation}, Long sequence] and leaves
+// the entry in the ring: the encode after this call can still fail, and the
+// caller must be able to retry. nativeConsumeSnapshot confirms the handoff;
 // nativeReleaseSnapshot drops the reservation after a failed encode.
 JNIEXPORT jobjectArray JNICALL
 Java_com_margelo_nitro_onnx_vision_camera_HybridVisionCamera_nativeCaptureFrame(
@@ -278,30 +354,18 @@ Java_com_margelo_nitro_onnx_vision_camera_HybridVisionCamera_nativeCaptureFrame(
     return nullptr;
   }
 
-  jbyteArray bytes = env->NewByteArray(static_cast<jsize>(snapshot.nv12.size()));
-  if (bytes == nullptr) return nullptr;
-  env->SetByteArrayRegion(bytes, 0, static_cast<jsize>(snapshot.nv12.size()),
-                          reinterpret_cast<const jbyte*>(snapshot.nv12.data()));
-
-  jint shape[4] = {snapshot.width, snapshot.height, static_cast<jint>(snapshot.orientation),
-                   static_cast<jint>(snapshot.sequence)};
-  jintArray shapeArray = env->NewIntArray(4);
-  if (shapeArray == nullptr) return nullptr;
-  env->SetIntArrayRegion(shapeArray, 0, 4, shape);
-
-  // The element class, not Object[]: NewObjectArray takes the type of the
-  // elements, and passing the array class builds an Object[][] that rejects a
-  // byte[] with ArrayStoreException.
-  jclass arrayClass = env->FindClass("java/lang/Object");
-  if (arrayClass == nullptr) return nullptr;
-  jobjectArray out = env->NewObjectArray(2, arrayClass, nullptr);
-  if (out == nullptr) return nullptr;
-  env->SetObjectArrayElement(out, 0, bytes);
-  env->SetObjectArrayElement(out, 1, shapeArray);
-  env->DeleteLocalRef(bytes);
-  env->DeleteLocalRef(shapeArray);
-  env->DeleteLocalRef(arrayClass);
-  return out;
+  // From here on the sequence is reserved. Every exit that does not hand the
+  // bytes to Java gives it back: an OOM here is otherwise a permanent pin, and
+  // four of them wedge the ring.
+  const long long reserved = static_cast<long long>(snapshot.sequence);
+  try {
+    jobjectArray out = buildCaptureArray(env, snapshot);
+    if (out != nullptr) return out;
+  } catch (...) {
+    // bad_alloc while copying the pixels: same treatment as a JNI failure.
+  }
+  h->releaseSnapshot(reserved);
+  return nullptr;
 }
 
 // Drops the reservation after a failed encode or allocation, keeping the entry
@@ -322,23 +386,21 @@ Java_com_margelo_nitro_onnx_vision_camera_HybridVisionCamera_nativeConsumeSnapsh
   h->consumeSnapshot(static_cast<long long>(sequence));
 }
 
-JNIEXPORT jint JNICALL
-Java_com_margelo_nitro_onnx_vision_camera_HybridVisionCamera_nativeRunPipeline(
-    JNIEnv*, jclass, jlong handle) {
-  auto* h = toHandle(handle);
-  if (h == nullptr) return static_cast<jint>(vc::PipelineStatus::NoPipeline);
-  auto snapshot = h->snapshot();
+// Frame pump, split out so the JNI entry can catch anything a stage throws.
+// Returns PipelineStatus (0..4) or 5 when no frame was queued.
+jint runPipeline(SchedulerHandle& h) {
+  auto snapshot = h.snapshot();
   if (snapshot == nullptr || !snapshot->runnable()) {
-    h->countNoPipeline();
+    h.countNoPipeline();
     return static_cast<jint>(vc::PipelineStatus::NoPipeline);
   }
 
   const std::uint64_t now = android::nowNs();
-  auto frame = h->scheduler.take(now);
+  auto frame = h.scheduler.take(now);
   if (frame == nullptr) return 5;
 
   const auto metadata = frame->metadata();
-  const vc::PipelineRunner runner(snapshot, h->cancellation);
+  const vc::PipelineRunner runner(snapshot, h.cancellation);
   auto outcome = runner.run(frame->beginAccess(now));
   // Only a frame that produced a result replaces the snapshot: the operator
   // confirms what they see in the overlay, so the stored pixels must be the
@@ -348,18 +410,35 @@ Java_com_margelo_nitro_onnx_vision_camera_HybridVisionCamera_nativeRunPipeline(
     const auto access = frame->beginAccess(now);
     // A second access is cheap but not free: it is rejected once the deadline
     // passed, and then the frame is simply not worth keeping.
-    if (access.valid()) h->storeSnapshot(access.view(), metadata);
+    if (access.valid()) h.storeSnapshot(access.view(), metadata);
   }
   frame->close();
-  h->scheduler.complete();
+  h.scheduler.complete();
 
   // A frame that expired before the first stage ran is the same symptom as a
   // failed stage from JS's side: it produced no result.
-  if (outcome.status != vc::PipelineStatus::Completed) h->countFailed();
-  h->recordElapsed(outcome.elapsedNs);
-  h->publishResult(vc::pipelineResultJson(outcome, metadata.sequence, metadata.timestampNs),
-                   std::move(outcome.payloads));
+  if (outcome.status != vc::PipelineStatus::Completed) h.countFailed();
+  h.recordElapsed(outcome.elapsedNs);
+  h.publishResult(vc::pipelineResultJson(outcome, metadata.sequence, metadata.timestampNs),
+                  std::move(outcome.payloads));
   return static_cast<jint>(outcome.status);
+}
+
+JNIEXPORT jint JNICALL
+Java_com_margelo_nitro_onnx_vision_camera_HybridVisionCamera_nativeRunPipeline(
+    JNIEnv*, jclass, jlong handle) {
+  auto* h = toHandle(handle);
+  if (h == nullptr) return static_cast<jint>(vc::PipelineStatus::NoPipeline);
+  try {
+    return runPipeline(*h);
+  } catch (...) {
+    // A native stage threw (bad_alloc in a payload, a stage's own throw). The
+    // frame was already taken, so the slot goes back or the pump stalls forever;
+    // nothing is allowed to unwind across the JNI boundary.
+    h->scheduler.abandon();
+    h->countFailed();
+    return static_cast<jint>(vc::PipelineStatus::StageFailed);
+  }
 }
 
 // Moves the newest result out, or null when there is nothing new.
@@ -376,59 +455,66 @@ Java_com_margelo_nitro_onnx_vision_camera_HybridVisionCamera_nativeRunPipeline(
 JNIEXPORT jobjectArray JNICALL
 Java_com_margelo_nitro_onnx_vision_camera_HybridVisionCamera_nativeTakeResult(
     JNIEnv* env, jclass, jlong handle) {
-  std::string json;
-  std::vector<vc::PipelinePayload> payloads;
   auto* h = toHandle(handle);
-  if (h == nullptr || !h->takeResult(json, payloads)) {
+  if (h == nullptr) return nullptr;
+  // takeResult moves vectors and strings; a bad_alloc here must become a null
+  // return, not an exception crossing the JNI boundary.
+  try {
+    std::string json;
+    std::vector<vc::PipelinePayload> payloads;
+    if (!h->takeResult(json, payloads)) {
+      return nullptr;
+    }
+
+    // Five elements, one batch: json text, keys, element types, shapes (rows,dims
+    // pairs), and the bytes of every payload concatenated. Splitting the transfer
+    // would let a later frame's bytes pair with this frame's JSON.
+    jclass objectClass = env->FindClass("java/lang/Object");
+    if (objectClass == nullptr) return nullptr;
+    jobjectArray out = env->NewObjectArray(5, objectClass, nullptr);
+    if (out == nullptr) return nullptr;
+
+    env->SetObjectArrayElement(out, 0, writeUtf8(env, json));
+
+    const jsize count = static_cast<jsize>(payloads.size());
+    jclass stringClass = env->FindClass("java/lang/String");
+    jobjectArray keys = env->NewObjectArray(count, stringClass, nullptr);
+    jobjectArray types = env->NewObjectArray(count, stringClass, nullptr);
+    std::vector<jint> shapes(static_cast<std::size_t>(count) * 2, 0);
+    std::vector<std::uint8_t> bytes;
+    for (jsize index = 0; index < count; ++index) {
+      const auto& payload = payloads[static_cast<std::size_t>(index)];
+      // Keys and type names are our own ASCII constants (`embedding`, `faces`,
+      // `float32`, `uint8`); a non-ASCII key would need the byte[] treatment the
+      // JSON already uses.
+      env->SetObjectArrayElement(keys, index, env->NewStringUTF(payload.key.c_str()));
+      env->SetObjectArrayElement(types, index, env->NewStringUTF(
+          payload.kind == ::nitro_onnx::vision::TensorKind::Uint8 ? "uint8" : "float32"));
+      shapes[static_cast<std::size_t>(index) * 2] = static_cast<jint>(payload.rows);
+      shapes[static_cast<std::size_t>(index) * 2 + 1] = static_cast<jint>(payload.dims);
+      if (payload.kind == ::nitro_onnx::vision::TensorKind::Uint8) {
+        bytes.insert(bytes.end(), payload.bytes.begin(), payload.bytes.end());
+      } else {
+        const auto* first = reinterpret_cast<const std::uint8_t*>(payload.values.data());
+        bytes.insert(bytes.end(), first, first + payload.values.size() * sizeof(float));
+      }
+    }
+    env->SetObjectArrayElement(out, 1, keys);
+    env->SetObjectArrayElement(out, 2, types);
+
+    jintArray shapeArray = env->NewIntArray(static_cast<jsize>(shapes.size()));
+    if (!shapes.empty()) env->SetIntArrayRegion(shapeArray, 0, static_cast<jsize>(shapes.size()), shapes.data());
+    env->SetObjectArrayElement(out, 3, shapeArray);
+
+    jbyteArray valueArray = env->NewByteArray(static_cast<jsize>(bytes.size()));
+    if (!bytes.empty()) env->SetByteArrayRegion(valueArray, 0, static_cast<jsize>(bytes.size()),
+                                                 reinterpret_cast<const jbyte*>(bytes.data()));
+    env->SetObjectArrayElement(out, 4, valueArray);
+
+    return out;
+  } catch (...) {
     return nullptr;
   }
-
-  // Five elements, one batch: json text, keys, element types, shapes (rows,dims
-  // pairs), and the bytes of every payload concatenated. Splitting the transfer
-  // would let a later frame's bytes pair with this frame's JSON.
-  jclass objectClass = env->FindClass("java/lang/Object");
-  if (objectClass == nullptr) return nullptr;
-  jobjectArray out = env->NewObjectArray(5, objectClass, nullptr);
-  if (out == nullptr) return nullptr;
-
-  env->SetObjectArrayElement(out, 0, writeUtf8(env, json));
-
-  const jsize count = static_cast<jsize>(payloads.size());
-  jclass stringClass = env->FindClass("java/lang/String");
-  jobjectArray keys = env->NewObjectArray(count, stringClass, nullptr);
-  jobjectArray types = env->NewObjectArray(count, stringClass, nullptr);
-  std::vector<jint> shapes(static_cast<std::size_t>(count) * 2, 0);
-  std::vector<std::uint8_t> bytes;
-  for (jsize index = 0; index < count; ++index) {
-    const auto& payload = payloads[static_cast<std::size_t>(index)];
-    // Keys and type names are our own ASCII constants (`embedding`, `faces`,
-    // `float32`, `uint8`); a non-ASCII key would need the byte[] treatment the
-    // JSON already uses.
-    env->SetObjectArrayElement(keys, index, env->NewStringUTF(payload.key.c_str()));
-    env->SetObjectArrayElement(types, index, env->NewStringUTF(
-        payload.kind == ::nitro_onnx::vision::TensorKind::Uint8 ? "uint8" : "float32"));
-    shapes[static_cast<std::size_t>(index) * 2] = static_cast<jint>(payload.rows);
-    shapes[static_cast<std::size_t>(index) * 2 + 1] = static_cast<jint>(payload.dims);
-    if (payload.kind == ::nitro_onnx::vision::TensorKind::Uint8) {
-      bytes.insert(bytes.end(), payload.bytes.begin(), payload.bytes.end());
-    } else {
-      const auto* first = reinterpret_cast<const std::uint8_t*>(payload.values.data());
-      bytes.insert(bytes.end(), first, first + payload.values.size() * sizeof(float));
-    }
-  }
-  env->SetObjectArrayElement(out, 1, keys);
-  env->SetObjectArrayElement(out, 2, types);
-
-  jintArray shapeArray = env->NewIntArray(static_cast<jsize>(shapes.size()));
-  if (!shapes.empty()) env->SetIntArrayRegion(shapeArray, 0, static_cast<jsize>(shapes.size()), shapes.data());
-  env->SetObjectArrayElement(out, 3, shapeArray);
-
-  jbyteArray valueArray = env->NewByteArray(static_cast<jsize>(bytes.size()));
-  if (!bytes.empty()) env->SetByteArrayRegion(valueArray, 0, static_cast<jsize>(bytes.size()),
-                                               reinterpret_cast<const jbyte*>(bytes.data()));
-  env->SetObjectArrayElement(out, 4, valueArray);
-
-  return out;
 }
 
 // Deadline or closed, judged here so the JS-facing property can be honest about

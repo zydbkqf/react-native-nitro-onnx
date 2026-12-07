@@ -453,7 +453,12 @@ final class CameraFrameOutput: NSObject, AVCaptureVideoDataOutputSampleBufferDel
                      didOutput sampleBuffer: CMSampleBuffer,
                      from connection: AVCaptureConnection) {
     guard let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-    let timestampNs = Int64(CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds * 1_000_000_000)
+    // Int64(NaN) traps, and an invalid or far-future presentation stamp would
+    // take the whole capture session down from inside a delegate callback.
+    let seconds = CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds
+    let timestampNs = seconds.isFinite && seconds > 0
+      ? Int64(min(seconds, 9.0e9) * 1_000_000_000)
+      : 0
     owner?.submit(buffer: buffer, timestampNs: timestampNs)
   }
 }

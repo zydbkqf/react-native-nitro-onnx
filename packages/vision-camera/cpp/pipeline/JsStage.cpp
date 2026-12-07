@@ -6,6 +6,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdio>
 #include <map>
 #include <mutex>
 #include <string>
@@ -23,6 +24,8 @@ constexpr double kMaxTimeoutMs = 5000.0;
 // comparison per slice, and no lifetime problems with a slot that already
 // returned while the canceller iterates its list.
 constexpr auto kCancelPollSlice = std::chrono::milliseconds(5);
+// Grace given to an outstanding JS callback before its door is reclaimed.
+constexpr auto kDoorReclaim = std::chrono::milliseconds(2000);
 
 std::uint64_t defaultTimeoutNs(double timeoutMs) {
   const double clamped =
@@ -39,6 +42,10 @@ struct JsSlot;
 struct JsDoor {
   std::mutex mutex;
   std::shared_ptr<JsSlot> active;
+  // When `active` was handed to the JS runtime. A callback that never comes
+  // back would otherwise hold the door forever and turn every later frame into
+  // "busy", so a door older than the reclaim window is taken back.
+  std::chrono::steady_clock::time_point since;
 };
 
 // One frame's handoff. `done` may arrive after `run` returned (timeout or cancel
@@ -78,10 +85,21 @@ class JsStage final : public vision::IPipelineStage {
     {
       std::lock_guard<std::mutex> lock(door->mutex);
       if (door->active != nullptr) {
-        return core::NativeError{core::Error::Code::Timeout,
-                                 "js stage busy: the previous callback has not returned"};
+        // A callback that never returns leaves the door taken for the rest of
+        // the stage's life and every frame fails as "busy". Past the reclaim
+        // window the slot is treated as dead: one stale callback may still be
+        // queued in the runtime, and the next one only arrives after another
+        // full window, so the queue grows by one per window at worst.
+        const auto age = std::chrono::steady_clock::now() - door->since;
+        if (age < kDoorReclaim) {
+          return core::NativeError{core::Error::Code::Timeout,
+                                   "js stage busy: the previous callback has not returned"};
+        }
+        std::fprintf(stderr, "[nitro-onnx] reclaiming a js stage door after %.0f ms\n",
+                     std::chrono::duration<double, std::milli>(age).count());
       }
       door->active = slot;
+      door->since = std::chrono::steady_clock::now();
     }
 
     const JsStageDone done = [slot, door](const std::shared_ptr<margelo::nitro::AnyMap>& next) {

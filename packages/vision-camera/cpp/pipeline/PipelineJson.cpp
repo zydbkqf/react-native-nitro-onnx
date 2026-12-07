@@ -345,6 +345,10 @@ class Reader final {
             if (!parseHex4(low)) return false;
             if (low < 0xDC00 || low > 0xDFFF) return false;
             code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
+          } else if (code >= 0xDC00 && code <= 0xDFFF) {
+            // A lone low surrogate would be encoded as three bytes that are not
+            // valid UTF-8, and everything downstream assumes valid UTF-8.
+            return false;
           }
           appendCodePoint(out, code);
           break;

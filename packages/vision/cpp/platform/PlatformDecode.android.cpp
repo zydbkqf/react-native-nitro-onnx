@@ -196,7 +196,15 @@ ImageBuffer decodePlatform(const std::uint8_t* bytes, std::size_t size,
     throw Error(Error::Code::DecodeFailed, "platform decode: no bounds");
   }
   jint extent[3];
+  if (env->GetArrayLength(boundsArray) < 3) {
+    throw Error(Error::Code::DecodeFailed, "platform decode: bounds array is short");
+  }
   env->GetIntArrayRegion(boundsArray, 0, 3, extent);
+  // A pending exception makes every later JNI call undefined behaviour, and
+  // `extent` would be garbage in that case.
+  if (env->ExceptionCheck()) {
+    throw Error(Error::Code::DecodeFailed, takeJavaException(env));
+  }
   const std::int32_t width = static_cast<std::int32_t>(extent[0]);
   const std::int32_t height = static_cast<std::int32_t>(extent[1]);
   const std::int32_t orientation = static_cast<std::int32_t>(extent[2]);

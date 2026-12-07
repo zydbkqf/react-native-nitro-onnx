@@ -80,7 +80,7 @@ VCCameraHandle VCCameraCreate(int policy, double maxFps, double maxInFlight,
   vc::SchedulerConfig config;
   config.policy = policy == 0 ? vc::FramePolicy::Latest : vc::FramePolicy::None;
   config.maxFps = maxFps;
-  config.maxInFlight = maxInFlight < 1.0 ? 1.0 : maxInFlight;
+  config.maxInFlight = maxInFlight < 1.0 ? 1.0 : (maxInFlight > 8.0 ? 8.0 : maxInFlight);
   if (deadlineFactor > 0.0) config.deadlineFactor = deadlineFactor;
   if (minDeadlineNs > 0.0) config.minDeadlineNs = static_cast<std::uint64_t>(minDeadlineNs);
   if (maxDeadlineNs > 0.0) config.maxDeadlineNs = static_cast<std::uint64_t>(maxDeadlineNs);
@@ -366,13 +366,23 @@ VCFrameSnapshot* VCCameraTakeSnapshot(VCCameraHandle handle, long long sequence)
   // fail. The entry only leaves the ring through VCCameraConsumeSnapshot, and
   // the acquisition reserves the sequence so a concurrent capture of the same
   // frame cannot also succeed.
-  if (h->acquireSnapshot(sequence, snapshot) !=
-      nitro_onnx::vision_camera::bridge::SchedulerHandle::SnapshotLease::kAcquired) {
+  try {
+    if (h->acquireSnapshot(sequence, snapshot) !=
+        nitro_onnx::vision_camera::bridge::SchedulerHandle::SnapshotLease::kAcquired) {
+      return nullptr;
+    }
+  } catch (...) {
+    // bad_alloc while copying the pixels: nothing was reserved.
     return nullptr;
   }
 
+  // From here on the sequence is reserved. Any failure hands it back: a leaked
+  // reservation is a permanent pin, and four of them wedge the ring.
   auto* out = static_cast<VCFrameSnapshot*>(std::calloc(1, sizeof(VCFrameSnapshot)));
-  if (out == nullptr) return nullptr;
+  if (out == nullptr) {
+    h->releaseSnapshot(sequence);
+    return nullptr;
+  }
   out->width = snapshot.width;
   out->height = snapshot.height;
   out->orientation = static_cast<int>(snapshot.orientation);
@@ -382,6 +392,7 @@ VCFrameSnapshot* VCCameraTakeSnapshot(VCCameraHandle handle, long long sequence)
   out->bytes = static_cast<std::uint8_t*>(std::malloc(snapshot.nv12.size()));
   if (out->bytes == nullptr) {
     std::free(out);
+    h->releaseSnapshot(sequence);
     return nullptr;
   }
   std::memcpy(out->bytes, snapshot.nv12.data(), snapshot.nv12.size());

@@ -68,7 +68,9 @@ std::vector<Component> components(const float* data, std::int32_t width, std::in
   const std::size_t total = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
   std::vector<std::uint8_t> visited(total, 0);
   std::vector<Component> result;
-  std::vector<std::int32_t> queue;
+  // Indices, not int32: a probability map wider than INT32_MAX pixels would
+  // truncate negative and index out of bounds below.
+  std::vector<std::size_t> queue;
   queue.reserve(total / 8 + 1);
 
   for (std::int32_t y = 0; y < height; ++y) {
@@ -80,14 +82,14 @@ std::vector<Component> components(const float* data, std::int32_t width, std::in
 
       Component component;
       queue.clear();
-      queue.push_back(static_cast<std::int32_t>(index));
+      queue.push_back(index);
       visited[index] = 1;
 
       for (std::size_t head = 0; head < queue.size(); ++head) {
-        const std::int32_t current = queue[head];
-        const std::int32_t cx = current % width;
-        const std::int32_t cy = current / width;
-        component.scoreSum += data[static_cast<std::size_t>(current)];
+        const std::size_t current = queue[head];
+        const std::int32_t cx = static_cast<std::int32_t>(current % static_cast<std::size_t>(width));
+        const std::int32_t cy = static_cast<std::int32_t>(current / static_cast<std::size_t>(width));
+        component.scoreSum += data[current];
         ++component.count;
 
         bool onBoundary = false;
@@ -114,7 +116,7 @@ std::vector<Component> components(const float* data, std::int32_t width, std::in
             }
             if (visited[neighbor] == 0) {
               visited[neighbor] = 1;
-              queue.push_back(static_cast<std::int32_t>(neighbor));
+              queue.push_back(neighbor);
             }
           }
         }

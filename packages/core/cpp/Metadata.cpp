@@ -19,11 +19,17 @@ std::string readName(const OrtSession* session, size_t index, bool input,
     throwStatus(api().SessionGetOutputName(session, index, allocator, &raw),
                 Error::Code::SessionCreationFailed, "read output name");
   }
-  std::string name(raw != nullptr ? raw : "");
-  if (raw != nullptr) {
-    (void)api().AllocatorFree(allocator, raw);
-  }
-  return name;
+  // Frees the ORT-owned name even when building the std::string throws.
+  struct NameGuard {
+    OrtAllocator* allocator;
+    char* raw;
+    ~NameGuard() {
+      if (raw != nullptr) {
+        (void)api().AllocatorFree(allocator, raw);
+      }
+    }
+  } guard{allocator, raw};
+  return std::string(raw != nullptr ? raw : "");
 }
 
 TensorInfo readTensorInfo(const OrtTypeInfo* typeInfo, const std::string& name) {

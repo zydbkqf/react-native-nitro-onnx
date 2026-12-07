@@ -516,7 +516,9 @@ extern "C" void pngWarning(png_structp, png_const_charp) {}
 
 extern "C" void pngRead(png_structp png, png_bytep data, png_size_t length) {
   auto* state = static_cast<PngState*>(png_get_io_ptr(png));
-  if (state->offset + length > state->size) {
+  // Subtraction, not `offset + length > size`: the addition wraps on a 32-bit
+  // size_t and lets a huge request through to memcpy.
+  if (state->offset > state->size || length > state->size - state->offset) {
     pngError(png, "truncated PNG stream");
   }
   std::memcpy(data, state->bytes + state->offset, length);

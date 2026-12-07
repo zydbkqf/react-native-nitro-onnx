@@ -219,6 +219,7 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
     val missing = installed[1].toInt()
     when {
       missing == -2 -> throw IllegalArgumentException("a pipeline context is not JSON-serializable")
+      missing == -3 -> throw IllegalStateException("native pipeline setup failed")
       missing >= 0 -> throw IllegalArgumentException("stage $missing no longer resolves (it was released)")
     }
     synchronized(stateLock) { pipelineInstalled = stageCount > 0 }
@@ -292,7 +293,9 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
     @Suppress("UNCHECKED_CAST")
     val nv12 = packed[0] as ByteArray
     val shape = packed[1] as IntArray
-    val frameSequence = shape[3].toLong()
+    // A boxed Long: the sequence outgrows an int after long runs, and a truncated
+    // value would make consume/release miss the entry it reserved.
+    val frameSequence = packed[2] as Long
     // The native entry stays until the bytes are in the caller's hands, so a
     // failed encode can be retried with the same sequence. The acquisition
     // reserves the sequence, though, so a failure has to hand it back: otherwise

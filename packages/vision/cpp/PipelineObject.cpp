@@ -172,7 +172,10 @@ std::shared_ptr<Promise<void>> PipelineObject::processInto(
   // is taken here and the buffer is kept alive by the lambda, so the worker
   // writes straight into it with no intermediate copy.
   std::uint8_t* memory = dst->data();
-  return Promise<void>::async([view, plan, shape, dst, memory, expected]() {
+  // `object` is captured only to keep the pixels alive: `view` points into the
+  // ImageBuffer it owns, and JS may drop the handle before the worker runs.
+  return Promise<void>::async([object, view, plan, shape, dst, memory, expected]() {
+    (void)object;
     nv::TensorBuffer target = nv::TensorBuffer::borrow(memory, expected, shape);
     plan.applyToTensor(view, target);
   });
