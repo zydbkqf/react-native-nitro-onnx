@@ -45,21 +45,35 @@ final class CameraHandleBox {
     if let destroy { VCCameraDestroy(destroy) }
   }
 
-  /// The handle to stop, and the handle this caller now owns destroying.
+  /// What the retiring caller still has to do, in this order: stop, then release
+  /// the lease the stop itself holds (none when there was nothing to stop), then
+  /// destroy — only when the caller was the last user.
+  struct Retirement {
+    var stop: VCCameraHandle?
+    /// True when `stop` is guarded by a lease taken here; the caller must
+    /// `release()` it after `VCCameraStop`, or the box leaks a user forever.
+    var holdsLease: Bool
+    var destroy: VCCameraHandle?
+  }
+
+  /// Retires the handle and hands back what to stop/destroy.
   ///
-  /// Retiring with leases still out returns only `stop`: the last `release()`
-  /// destroys it. Without a lease the caller destroys it here, before returning.
-  func retire() -> (stop: VCCameraHandle?, destroy: VCCameraHandle?) {
+  /// With leases still out, `stop` always comes with its own lease: the last
+  /// concurrent `release()` would otherwise destroy the handle between the
+  /// return of this call and the caller's `VCCameraStop`, and the stop would
+  /// write into freed scheduler state.
+  func retire() -> Retirement {
     lock.lock()
     defer { lock.unlock() }
-    guard !retired else { return (nil, nil) }
+    guard !retired else { return Retirement(stop: nil, holdsLease: false, destroy: nil) }
     retired = true
-    guard let handle else { return (nil, nil) }
+    guard let handle else { return Retirement(stop: nil, holdsLease: false, destroy: nil) }
     if users == 0 {
       self.handle = nil
-      return (handle, handle)
+      return Retirement(stop: handle, holdsLease: false, destroy: handle)
     }
-    return (handle, nil)
+    users += 1
+    return Retirement(stop: handle, holdsLease: true, destroy: nil)
   }
 
   var current: VCCameraHandle? {

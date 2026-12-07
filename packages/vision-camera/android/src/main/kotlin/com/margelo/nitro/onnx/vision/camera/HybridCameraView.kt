@@ -56,6 +56,12 @@ import android.graphics.Matrix
 private const val SETTLE_MS = 400L
 /** `|z|` beyond this fraction of g means the phone lies flat, within ~23deg. */
 private const val FLAT_GRAVITY = 0.92f * SensorManager.GRAVITY_EARTH
+/**
+ * How long a stop waits for the frame inside the pipeline to leave before it
+ * unbinds. `camera.stop()` cancels the run, so a frame returns within one stage
+ * timeout; the bound only exists so a stuck worker cannot pin the reader.
+ */
+private const val PIPELINE_IDLE_TIMEOUT_MS = 1000L
 
 class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCameraViewSpec() {
   private val root = FrameLayout(reactContext)
@@ -152,6 +158,10 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
   private var previewUseCase: Preview? = null
   private var analysisUseCase: ImageAnalysis? = null
   private var analyzerExecutor: ExecutorService? = null
+  // A stop unbinds off the UI thread, after the pipeline frame it still owns has
+  // left. A start that lands meanwhile waits for it instead of binding a second
+  // Preview next to the old one, which CameraX refuses.
+  private var unbindInProgress = false
   private var generation = 0
   private var control: CameraControl? = null
   private var info: CameraInfo? = null
@@ -463,6 +473,10 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
     val owner = lifecycleOwner()
       ?: throw IllegalStateException("CameraView needs an Activity to bind the camera lifecycle")
 
+    // The old use cases are still bound until their frame leaves; binding now
+    // would put a second Preview on the lifecycle.
+    if (unbindInProgress) return
+
     // No size yet: the surface request would stall, so wait for the layout pass.
     if (preview.width == 0 || preview.height == 0) return
 
@@ -541,13 +555,45 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
       pendingResultJson = null
       pendingPayloads = emptyArray()
     }
+    // Stop first: a frame already inside the pipeline still reads the reader's
+    // buffers, so the use cases have to stay bound until it leaves. Unbinding
+    // before this was the use-after-free the analyzer's direct addresses would
+    // walk into.
+    camera.stop()
     analyzerExecutor?.shutdown()
     analyzerExecutor = null
-    provider?.let { unbindOwnUseCases(it) }
-    // A frame already in flight settles; nothing new is accepted.
-    camera.stop()
+    provider?.let { unbindWhenIdle(it) }
     controllerOwned = false
     started = false
+  }
+
+  /**
+   * Releases the surface and the ImageReader only after the pipeline worker has
+   * left the frame it was running: unbinding recycles buffers that frame may
+   * still be reading. The wait runs off the UI thread, so `active = false` stays
+   * a cheap state flip.
+   */
+  private fun unbindWhenIdle(instance: ProcessCameraProvider) {
+    val previewCase = previewUseCase
+    val analysisCase = analysisUseCase
+    previewUseCase = null
+    analysisUseCase = null
+    if (previewCase == null && analysisCase == null) return
+    unbindInProgress = true
+    Thread {
+      if (!camera.awaitPipelineIdle(PIPELINE_IDLE_TIMEOUT_MS)) {
+        android.util.Log.w("CameraView", "pipeline frame still running at stop; unbinding anyway")
+      }
+      mainHandler.post {
+        instance.unbind(previewCase, analysisCase)
+        unbindInProgress = false
+        // A start requested while the unbind was pending was held back for it.
+        if (active && !started) startSession()
+      }
+    }.apply {
+      name = "vc-unbind"
+      isDaemon = true
+    }.start()
   }
 
   /** A start that cannot finish leaves nothing running, so a retry is a clean

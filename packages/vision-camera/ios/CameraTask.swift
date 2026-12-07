@@ -73,8 +73,11 @@ final class CameraTask {
     }
     phase = .detached
     lock.unlock()
-    // The slot is released by the scheduler's own stop() (queue cleared) or by
-    // the deadline sweep, so nothing is completed here on purpose.
+    // The frame is closed here and the slot it took is handed back explicitly:
+    // stop() only empties the queue and the deadline sweep only looks at the
+    // queue, so a task that never settles would keep its slot forever.
+    try? frame.close()
+    camera?.abandonTask(self)
     camera?.countAbandoned()
   }
 

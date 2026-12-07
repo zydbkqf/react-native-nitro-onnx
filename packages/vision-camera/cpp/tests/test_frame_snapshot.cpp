@@ -186,6 +186,86 @@ void reservesSequenceWhileCapturing() {
          "ring is empty");
 }
 
+// Eviction must not take a frame a caller is encoding: the acquisition contract
+// promises a failed encode can be retried with the same sequence, and evicting
+// the reserved entry turned that retry into kNotFound.
+void keepsReservedSnapshotThroughEviction() {
+  std::vector<std::uint8_t> y = {1, 2, 3, 4};
+  std::vector<std::uint8_t> uv = {10, 20};
+  vision::ImageView view;
+  view.width = 2;
+  view.height = 2;
+  view.format = vision::PixelFormat::NV12;
+  view.planeCount = 2;
+  view.planes[0] = plane(y, 2, 1, 2, 2);
+  view.planes[1] = plane(uv, 2, 2, 1, 1);
+
+  auto store = [&](vc::bridge::SchedulerHandle& handle, std::uint64_t sequence) {
+    vision::FrameMetadata meta = metadata(2, 2);
+    meta.sequence = sequence;
+    return handle.storeSnapshot(view, meta);
+  };
+
+  vision_camera::SchedulerConfig config;
+  vc::bridge::SchedulerHandle handle(config);
+  for (std::uint64_t sequence = 1; sequence <= 4; ++sequence) {
+    expect(store(handle, sequence), "ring accepts the first four");
+  }
+
+  vc::FrameSnapshot held;
+  expect(handle.acquireSnapshot(1, held) == vc::bridge::SchedulerHandle::SnapshotLease::kAcquired,
+         "sequence 1 is reserved");
+
+  expect(store(handle, 5), "fifth frame evicts an unreserved entry");
+
+  // The encode of 1 fails and hands the reservation back: it must still retry.
+  handle.releaseSnapshot(1);
+  vc::FrameSnapshot retry;
+  expect(handle.acquireSnapshot(1, retry) == vc::bridge::SchedulerHandle::SnapshotLease::kAcquired,
+         "eviction skipped the reserved sequence");
+  handle.consumeSnapshot(1);
+
+  vc::FrameSnapshot evicted;
+  expect(handle.acquireSnapshot(2, evicted) == vc::bridge::SchedulerHandle::SnapshotLease::kNotFound,
+         "the oldest unreserved entry is the one that went");
+}
+
+// Every slot reserved: the arriving frame is the one dropped, because the four
+// in the ring are still owed to their callers.
+void refusesStoreWhenEverySlotIsReserved() {
+  std::vector<std::uint8_t> y = {1, 2, 3, 4};
+  std::vector<std::uint8_t> uv = {10, 20};
+  vision::ImageView view;
+  view.width = 2;
+  view.height = 2;
+  view.format = vision::PixelFormat::NV12;
+  view.planeCount = 2;
+  view.planes[0] = plane(y, 2, 1, 2, 2);
+  view.planes[1] = plane(uv, 2, 2, 1, 1);
+
+  vision_camera::SchedulerConfig config;
+  vc::bridge::SchedulerHandle handle(config);
+  for (std::uint64_t sequence = 1; sequence <= 4; ++sequence) {
+    vision::FrameMetadata meta = metadata(2, 2);
+    meta.sequence = sequence;
+    expect(handle.storeSnapshot(view, meta), "ring accepts the first four");
+    vc::FrameSnapshot lease;
+    expect(handle.acquireSnapshot(static_cast<long long>(sequence), lease) ==
+               vc::bridge::SchedulerHandle::SnapshotLease::kAcquired,
+           "each entry is reserved");
+  }
+
+  vision::FrameMetadata fifth = metadata(2, 2);
+  fifth.sequence = 5;
+  expect(!handle.storeSnapshot(view, fifth), "a fully reserved ring refuses the new frame");
+
+  // The reservation still resolves: nothing was stolen from a caller.
+  vc::FrameSnapshot stillHeld;
+  expect(handle.acquireSnapshot(1, stillHeld) ==
+             vc::bridge::SchedulerHandle::SnapshotLease::kBusy,
+         "sequence 1 is still reserved, not evicted");
+}
+
 }  // namespace
 
 int main() {
@@ -194,6 +274,8 @@ int main() {
   swapsNv21();
   refusesUnsupportedFormats();
   reservesSequenceWhileCapturing();
+  keepsReservedSnapshotThroughEviction();
+  refusesStoreWhenEverySlotIsReserved();
   if (failures == 0) std::printf("frame snapshot: all checks passed\n");
   return failures == 0 ? 0 : 1;
 }

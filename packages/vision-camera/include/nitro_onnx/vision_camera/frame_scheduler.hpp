@@ -45,6 +45,13 @@ public:
   // A processor task finished (successfully, with an error, or cancelled).
   void complete();
 
+  // A task gave up without finishing: its frame was closed by the abandoner, but
+  // the slot it occupied still has to come back. stop() cannot do it, because a
+  // frame may still be running when it is called, and neither can the deadline
+  // sweep, which only ever looks at the queue. Without this the slot stays taken
+  // and take() returns null forever after a restart.
+  void abandon();
+
   // Expires handles whose deadline passed. Returns how many were closed.
   std::int32_t tick(std::uint64_t nowNs);
 

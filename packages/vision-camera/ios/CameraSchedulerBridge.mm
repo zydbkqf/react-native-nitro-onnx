@@ -252,6 +252,10 @@ void VCCameraComplete(VCCameraHandle handle) {
   if (auto* h = toHandle(handle)) h->scheduler.complete();
 }
 
+void VCCameraAbandon(VCCameraHandle handle) {
+  if (auto* h = toHandle(handle)) h->scheduler.abandon();
+}
+
 void VCFrameRelease(VCFrameHandle frame) { delete toFrame(frame); }
 
 void VCFrameInfo(VCFrameHandle frame, double* outValues) {

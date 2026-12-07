@@ -213,6 +213,15 @@ Java_com_margelo_nitro_onnx_vision_camera_HybridVisionCamera_nativeComplete(
   if (h != nullptr) h->scheduler.complete();
 }
 
+// A task that will never finish: the frame is already closed by the abandoner,
+// only the slot is left to hand back.
+JNIEXPORT void JNICALL
+Java_com_margelo_nitro_onnx_vision_camera_HybridVisionCamera_nativeAbandon(
+    JNIEnv*, jclass, jlong handle) {
+  auto* h = toHandle(handle);
+  if (h != nullptr) h->scheduler.abandon();
+}
+
 // Installs the pipeline: one stage handle plus one JSON context per stage.
 // Returns [stageCount, missingIndex]; a negative index means every handle
 // resolved, -2 means a context failed to parse so nothing was installed.

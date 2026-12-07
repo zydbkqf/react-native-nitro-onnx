@@ -290,6 +290,30 @@ int main() {
     expect(counters.leases == 0, "refused frame released");
   }
 
+  {
+    // A task that gives up without finishing still has to hand its slot back:
+    // stop() only empties the queue, so nothing else would ever do it.
+    Counters counters;
+    vc::SchedulerConfig config;
+    config.maxInFlight = 1;
+    config.maxFps = 0;
+    config.policy = vc::FramePolicy::Latest;
+    vc::FrameScheduler scheduler(config);
+    scheduler.start();
+    scheduler.submit(leaseFor(&counters, 1), metadataFor(1), 0);
+    auto frame = scheduler.take(kMs);
+    expect(frame != nullptr, "frame taken");
+    expect(scheduler.inFlight() == 1, "slot is taken");
+    scheduler.abandon();
+    expect(scheduler.inFlight() == 0, "abandon returns the slot");
+
+    // A restart must admit frames again; the stuck slot is what broke this.
+    scheduler.stop();
+    scheduler.start();
+    scheduler.submit(leaseFor(&counters, 2), metadataFor(2), 10 * kMs);
+    expect(scheduler.take(10 * kMs) != nullptr, "restart still hands frames out");
+  }
+
   std::printf("\n%s (%d failures)\n", gFailures == 0 ? "ALL OK" : "FAILED", gFailures);
   return gFailures == 0 ? 0 : 1;
 }

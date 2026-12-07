@@ -30,11 +30,17 @@ internal class CameraOverlayView(context: Context) : View(context) {
   )
 
   private val primitives = ArrayList<Primitive>()
-  private var imageWidth = 0
-  private var imageHeight = 0
-  private var rotationDegrees = 0
-  private var mirrored = false
+  /**
+   * One immutable geometry, replaced as a whole. The analyzer writes it from its
+   * own thread while `onDraw` reads it on the UI thread: separate fields would
+   * let a draw pair a new rotation with an old size.
+   */
+  private class Geometry(val width: Int, val height: Int, val rotation: Int, val mirrored: Boolean)
+
+  @Volatile
+  private var geometry = Geometry(0, 0, 0, false)
   /** Upright camera rectangle in this view's coordinates; null means the whole view. */
+  @Volatile
   private var viewport: RectF? = null
 
   private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -53,18 +59,20 @@ internal class CameraOverlayView(context: Context) : View(context) {
   }
   private val matrix = Matrix()
 
-  /** Frame geometry comes from the analyzer, which sees every buffer first. */
+  /**
+   * Frame geometry comes from the analyzer, which sees every buffer first and
+   * runs on its own thread: it only swaps one immutable value and asks for a
+   * redraw, so the fields are never written while a draw reads them.
+   */
   fun setFrameGeometry(width: Int, height: Int, rotation: Int, mirrored: Boolean) {
-    if (this.imageWidth == width && this.imageHeight == height &&
-      this.rotationDegrees == rotation && this.mirrored == mirrored
+    val current = geometry
+    if (current.width == width && current.height == height &&
+      current.rotation == rotation && current.mirrored == mirrored
     ) {
       return
     }
-    this.imageWidth = width
-    this.imageHeight = height
-    this.rotationDegrees = rotation
-    this.mirrored = mirrored
-    invalidate()
+    geometry = Geometry(width, height, rotation, mirrored)
+    postInvalidate()
   }
 
   /** Takes the result JSON; the primitives are already flattened by native code. */
@@ -75,8 +83,10 @@ internal class CameraOverlayView(context: Context) : View(context) {
       val width = context.optInt("imageWidth", 0)
       val height = context.optInt("imageHeight", 0)
       if (width > 0 && height > 0) {
-        imageWidth = width
-        imageHeight = height
+        val current = geometry
+        if (current.width != width || current.height != height) {
+          geometry = Geometry(width, height, current.rotation, current.mirrored)
+        }
       }
     }
     val array: JSONArray = root.optJSONArray("overlay") ?: JSONArray()
@@ -102,9 +112,10 @@ internal class CameraOverlayView(context: Context) : View(context) {
 
   override fun onDraw(canvas: Canvas) {
     super.onDraw(canvas)
-    if (primitives.isEmpty() || imageWidth <= 0 || imageHeight <= 0) return
+    val frame = geometry
+    if (primitives.isEmpty() || frame.width <= 0 || frame.height <= 0) return
     canvas.save()
-    canvas.concat(computeMatrix())
+    canvas.concat(computeMatrix(frame))
     for (primitive in primitives) {
       when (primitive.kind) {
         "rect" -> drawRect(canvas, primitive.points)
@@ -124,7 +135,7 @@ internal class CameraOverlayView(context: Context) : View(context) {
     invalidate()
   }
 
-  private fun computeMatrix(): Matrix {
+  private fun computeMatrix(frame: Geometry): Matrix {
     // The preview is letterboxed inside this view, so the source image maps onto
     // the preview rectangle, not onto the whole overlay.
     val bounds = viewport
@@ -133,17 +144,17 @@ internal class CameraOverlayView(context: Context) : View(context) {
     val viewWidth = bounds?.width()?.takeIf { it > 0 } ?: width.toFloat()
     val viewHeight = bounds?.height()?.takeIf { it > 0 } ?: height.toFloat()
 
-    val rotated = rotationDegrees % 180 != 0
-    val sourceWidth = if (rotated) imageHeight else imageWidth
-    val sourceHeight = if (rotated) imageWidth else imageHeight
+    val rotated = frame.rotation % 180 != 0
+    val sourceWidth = if (rotated) frame.height else frame.width
+    val sourceHeight = if (rotated) frame.width else frame.height
     if (sourceWidth <= 0 || sourceHeight <= 0) return Matrix()
     val scale = max(viewWidth / sourceWidth, viewHeight / sourceHeight)
     matrix.reset()
-    matrix.postTranslate(-imageWidth / 2f, -imageHeight / 2f)
-    matrix.postRotate(rotationDegrees.toFloat())
+    matrix.postTranslate(-frame.width / 2f, -frame.height / 2f)
+    matrix.postRotate(frame.rotation.toFloat())
     matrix.postScale(scale, scale)
     matrix.postTranslate(left + viewWidth / 2f, top + viewHeight / 2f)
-    if (mirrored) matrix.postScale(-1f, 1f, left + viewWidth / 2f, top + viewHeight / 2f)
+    if (frame.mirrored) matrix.postScale(-1f, 1f, left + viewWidth / 2f, top + viewHeight / 2f)
     return matrix
   }
 

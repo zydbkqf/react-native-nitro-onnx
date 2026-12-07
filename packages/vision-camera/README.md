@@ -338,7 +338,10 @@ const latest = controller?.captureLastFrame();
   fails, calling again with the same sequence retries instead of reporting "no
   such frame". A sequence is reserved for the duration of one capture, so two
   concurrent calls for the same frame cannot both succeed — the second is
-  rejected, not duplicated. After a successful take, the same sequence throws —
+  rejected, not duplicated. A reserved frame is also never evicted by a newer
+  result, so a slow encode cannot turn its own retry into "no such frame"; when
+  all four slots are mid-capture the arriving frame is the one dropped. After a
+  successful take, the same sequence throws —
   no silent duplicate — and so does a sequence older than the 4 results the ring
   holds. Take the bytes, then stop the camera: the answer is already owned by you
   and no longer depends on the session.

@@ -19,6 +19,7 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.locks.ReentrantLock
 
 /**
  * The camera bridge. Everything that decides whether a frame runs lives in the
@@ -70,6 +71,48 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
   private var pipelineInstalled = false
   private var resultListener: ((resultJson: String, payloads: Array<PipelinePayload>) -> Unit)? = null
   private var pipelineWorker: ExecutorService? = null
+
+  // A frame inside the pipeline still reads the ImageReader's buffers through the
+  // direct addresses it took in onFrame. Unbinding the use cases recycles them, so
+  // a stop has to wait for this count to fall to zero before it unbinds.
+  private val pipelineIdleLock = ReentrantLock()
+  private val pipelineIdle = pipelineIdleLock.newCondition()
+  private var pipelineFramesInFlight = 0
+
+  /**
+   * Waits until no frame is inside the pipeline, up to [timeoutMs]. False means
+   * the deadline hit, so the caller can decide instead of blocking forever.
+   */
+  internal fun awaitPipelineIdle(timeoutMs: Long): Boolean {
+    val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+    pipelineIdleLock.lock()
+    try {
+      while (pipelineFramesInFlight > 0) {
+        val remaining = deadline - System.nanoTime()
+        if (remaining <= 0L) return false
+        pipelineIdle.awaitNanos(remaining)
+      }
+    } catch (interrupted: InterruptedException) {
+      Thread.currentThread().interrupt()
+      return false
+    } finally {
+      pipelineIdleLock.unlock()
+    }
+    return true
+  }
+
+  private fun beginPipelineFrame() {
+    pipelineIdleLock.lock()
+    pipelineFramesInFlight += 1
+    pipelineIdleLock.unlock()
+  }
+
+  private fun endPipelineFrame() {
+    pipelineIdleLock.lock()
+    pipelineFramesInFlight -= 1
+    pipelineIdle.signalAll()
+    pipelineIdleLock.unlock()
+  }
 
   /** Takes one lease; 0 means the handle is gone and the caller must stop. */
   private fun acquireLease(): Long = synchronized(stateLock) {
@@ -182,12 +225,15 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
   }
 
   override fun setResultListener(listener: (resultJson: String, payloads: Array<PipelinePayload>) -> Unit) {
-    resultListener = listener
+    // The pipeline worker takes the listener under the same lock: a detach that
+    // lands mid-frame must not be observed half-applied, and the last read must
+    // not see a stale one either.
+    synchronized(stateLock) { resultListener = listener }
   }
 
   /** Frees the slot a mounted view installed, so JS can listen again. */
   fun detachResultListener() {
-    resultListener = null
+    synchronized(stateLock) { resultListener = null }
   }
 
   /**
@@ -424,6 +470,9 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
 
     try {
       worker.execute {
+        // Counted while the frame holds the reader's buffers; a stop before
+        // unbind waits on this.
+        beginPipelineFrame()
         try {
           val packed = withHandle { h ->
             // 0..4: a frame ran (completed or not). 5: nothing was queued.
@@ -432,12 +481,14 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
           }
           if (packed != null) {
             val json = String(packed[0] as ByteArray, Charsets.UTF_8)
-            resultListener?.invoke(json, decodePayloads(packed))
+            val listener = synchronized(stateLock) { resultListener }
+            listener?.invoke(json, decodePayloads(packed))
           }
         } catch (t: Throwable) {
           // A throwing listener must not wedge the pump; the native slot is
           // already taken, and the next frame starts fresh.
         } finally {
+          endPipelineFrame()
           releaseAdmission()
           // Frames accepted while this one ran still need a pump.
           drain()
@@ -513,6 +564,15 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
     releaseLease()
   }
 
+  /**
+   * Hands back the slot a detached task occupied. `stop()` clears the queue but
+   * leaves a running frame counted as in flight, so without this the slot would
+   * stay taken and `take()` would return nothing after a restart.
+   */
+  internal fun abandonTaskSlot() {
+    withHandle { nativeAbandon(it) }
+  }
+
   /** A task was disconnected without settling; the JS promise may stay pending. */
   internal fun countAbandoned() {
     abandoned.incrementAndGet()
@@ -561,27 +621,30 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
     abandonActiveTask()
     var worker: ExecutorService? = null
     var stopNow = 0L
-    var destroyNow = 0L
     synchronized(stateLock) {
       worker = pipelineWorker
       pipelineWorker = null
       pipelineInstalled = false
       resultListener = null
-      // Stop before shutdown: a worker inside nativeRunPipeline may be waiting
-      // out a JS stage timeout, and cancelRun() is what wakes it.
-      stopNow = handle
       // Retire, do not free: a worker can be inside nativeRunPipeline right now.
       handleRetired = true
-      if (handleUsers == 0 && handle != 0L) {
-        destroyNow = handle
-        handle = 0L
+      if (handle != 0L) {
+        // The stop below runs after this block, so it needs a lease of its own:
+        // without one the last other lease can release and destroy the handle in
+        // between, and nativeStop would write into freed scheduler state.
+        handleUsers += 1
+        stopNow = handle
       }
     }
-    if (stopNow != 0L) nativeStop(stopNow)
+    // Stop before shutdown: a worker inside nativeRunPipeline may be waiting out
+    // a JS stage timeout, and cancelRun() is what wakes it.
+    if (stopNow != 0L) {
+      nativeStop(stopNow)
+      releaseLease()
+    }
     // shutdown() refuses new work but lets the running JNI call return; the
     // destroy happens in releaseLease, on the thread that held the last lease.
     worker?.shutdown()
-    if (destroyNow != 0L) nativeDestroy(destroyNow)
     super.dispose()
   }
 
@@ -626,6 +689,9 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
     @JvmStatic private external fun nativeTake(handle: Long): Long
 
     @JvmStatic private external fun nativeComplete(handle: Long)
+
+    /** Returns the slot of a frame that will never finish; see [abandonTaskSlot]. */
+    @JvmStatic private external fun nativeAbandon(handle: Long)
 
     @JvmStatic private external fun nativeFrameInfo(pointer: Long): DoubleArray
 

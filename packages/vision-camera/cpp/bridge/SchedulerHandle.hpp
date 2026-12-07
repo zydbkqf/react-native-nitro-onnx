@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -99,10 +100,17 @@ struct SchedulerHandle {
     if (!captureSnapshot(view, metadata, snapshot)) return false;
     std::lock_guard<std::mutex> guard(snapshotMutex);
     if (snapshots.size() >= kSnapshotSlots) {
-      // Evicting a frame also drops any reservation on it: the entry is gone, so
-      // the marker would only linger and block a later sequence number reuse.
-      inFlight.erase(snapshots.front().sequence);
-      snapshots.pop_front();
+      // Only an unreserved entry may go: a reserved one is being encoded right
+      // now, and evicting it would turn a failed encode into `kNotFound` instead
+      // of the retry the acquisition contract promises. When every slot is
+      // reserved this frame is the one dropped — the four in the ring are still
+      // owed to callers.
+      auto victim = std::find_if(snapshots.begin(), snapshots.end(),
+                                 [this](const FrameSnapshot& entry) {
+                                   return inFlight.count(entry.sequence) == 0;
+                                 });
+      if (victim == snapshots.end()) return false;
+      snapshots.erase(victim);
     }
     snapshots.push_back(std::move(snapshot));
     return true;

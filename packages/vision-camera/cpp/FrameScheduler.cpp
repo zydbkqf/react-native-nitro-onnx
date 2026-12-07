@@ -116,6 +116,13 @@ void FrameScheduler::complete() {
   ++stats_.completed;
 }
 
+void FrameScheduler::abandon() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  // Not counted as completed: the frame never finished, and folding it into
+  // `completed` would make a P95-style "how many frames ran" question lie.
+  if (inFlight_ > 0) --inFlight_;
+}
+
 std::int32_t FrameScheduler::tick(std::uint64_t nowNs) {
   std::lock_guard<std::mutex> lock(mutex_);
   std::int32_t closed = 0;

@@ -61,11 +61,16 @@ public class HybridVisionCamera: HybridVisionCameraSpec {
     resultListener = nil
     stateLock.unlock()
     guard let box else { return }
-    let (stop, destroy) = box.retire()
+    let plan = box.retire()
     // Stop before destroying: a worker waiting out a JS stage timeout is woken
     // by cancelRun(), and the queue is cleared rather than left to a deadline.
-    if let stop { VCCameraStop(stop) }
-    if let destroy { VCCameraDestroy(destroy) }
+    if let stop = plan.stop {
+      VCCameraStop(stop)
+      // The stop ran under a lease taken by the box, so it can only be dropped
+      // now: a concurrent release must not free the handle mid-stop.
+      if plan.holdsLease { box.release() }
+    }
+    if let destroy = plan.destroy { VCCameraDestroy(destroy) }
   }
 
   private func acquireLease() -> VCCameraHandle? {
@@ -303,12 +308,18 @@ public class HybridVisionCamera: HybridVisionCameraSpec {
   }
 
   public func setResultListener(listener: @escaping (String, [PipelinePayload]) -> Void) throws {
+    // Same lock `deliverResult` reads it with: a result landing mid-swap must see
+    // either the old listener or the new one, never a half-written slot.
+    stateLock.lock()
     resultListener = listener
+    stateLock.unlock()
   }
 
   /// Frees the slot a mounted view installed, so JS can listen again.
   public func detachResultListener() {
+    stateLock.lock()
     resultListener = nil
+    stateLock.unlock()
   }
 
   /**
@@ -542,6 +553,11 @@ public class HybridVisionCamera: HybridVisionCameraSpec {
     stateLock.lock()
     abandoned += 1
     stateLock.unlock()
+  }
+
+  /// Hands back the slot a detached task occupied; see `CameraTask.abandon`.
+  func abandonTask(_ task: CameraTask) {
+    _ = withHandle { VCCameraAbandon($0) }
   }
 
   private func abandonActiveTask() {

@@ -62,6 +62,8 @@ int VCCameraSubmit(VCCameraHandle handle, CVPixelBufferRef pixelBuffer, long lon
                    long long sequence);
 VCFrameHandle VCCameraTake(VCCameraHandle handle);
 void VCCameraComplete(VCCameraHandle handle);
+// Hands back the slot of a task that will never complete.
+void VCCameraAbandon(VCCameraHandle handle);
 
 void VCFrameRelease(VCFrameHandle frame);
 void VCFrameInfo(VCFrameHandle frame, double* outValues);
