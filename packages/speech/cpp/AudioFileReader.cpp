@@ -323,10 +323,15 @@ std::vector<std::vector<float>> readWavFileChannels(const std::string& path, int
   const std::size_t channels = header.numChannels;
   const std::size_t bytesPerSample = bytesPerSampleOf(header);
   const std::size_t frames = layout.dataBytes / frameBytesOf(header);
-  if (frames > durationCapSamples(limits, header.sampleRate)) {
-    throw std::runtime_error("WAV is too long: " + std::to_string(frames) + " frames (" +
-                             std::to_string(limits.maxDurationSeconds) + "s max) with " +
-                             std::to_string(channels) + " channels: " + path);
+  // Every channel is kept at its native rate here, so the bound is on the total
+  // sample count this hands back rather than on the file duration; dividing
+  // avoids an overflow that `frames * channels` could hit on a sparse file.
+  const std::size_t sampleCap = durationCapSamples(limits, kTargetSampleRate);
+  if (channels > 0 && frames > sampleCap / channels) {
+    throw std::runtime_error("WAV is too long: " + std::to_string(frames) + " frames x " +
+                             std::to_string(channels) + " channels (" +
+                             std::to_string(limits.maxDurationSeconds) + "s of 16 kHz mono max): " +
+                             path);
   }
   if (sampleRate != nullptr) {
     *sampleRate = static_cast<int32_t>(header.sampleRate);
