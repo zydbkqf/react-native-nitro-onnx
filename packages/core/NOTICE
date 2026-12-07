@@ -1,0 +1,16 @@
+core - third-party notices
+==========================
+
+This package is distributed under the MIT license (see package.json and the
+repository LICENSE). It additionally contains or is built from the following
+third-party components, whose licenses are reproduced under
+THIRD_PARTY_LICENSES/ in this package:
+
+  * ONNX-Runtime.txt - ONNX Runtime (MIT, Copyright (c) Microsoft Corporation) -
+    the C API headers vendored under thirdparty/onnxruntime/include; the
+    compiled runtime itself ships in the runtime-ios / runtime-android /
+    runtime-android-qnn packages, which carry the same notice
+
+core is plain C++ and holds no other third-party code: it carries no JS
+bindings, so `react-native-nitro-modules` (MIT, Copyright (c) Marc Rousavy) is
+reached only through the packages that bind it.

@@ -24,6 +24,7 @@
     "RNNitroOnnxCore.podspec",
     "Package.swift",
     "manifest.json",
+    "NOTICE",
     "THIRD_PARTY_LICENSES",
     "README.md"
   ],

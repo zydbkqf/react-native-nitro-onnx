@@ -1,9 +1,9 @@
 # react-native-nitro-onnx
 
 A group of React Native [Nitro Modules](https://nitro.margelo.com) packages for on-device
-ONNX inference. Today the group covers the [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)
-speech engines and the ONNX Runtime builds they sit on; the same primitives are meant to
-carry vision and text domains later.
+ONNX inference, covering two domains today: the [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)
+speech engines, and a vision pipeline that runs ONNX models over camera frames without a
+round trip through JavaScript. Both sit on the same ONNX Runtime core.
 
 One npm package would be ~200 MB unpacked on iOS and ~100 MB on Android — npm refuses anything
 above 256 MB, and the accelerator builds cannot be mixed (QNN and NNAPI cannot live in the same
@@ -16,6 +16,8 @@ because the JS, the C++ and the `.so` files have to match.
 | Package | Contents | Platforms |
 | --- | --- | --- |
 | [`@react-native-nitro-onnx/core`](packages/core/README.md) | C++ runtime layer — environment, session, tensor, metadata, EP selection; no JS, linked by vision/text | iOS, Android |
+| [`@react-native-nitro-onnx/vision`](packages/vision/README.md) | image decode, pixel formats, geometry and preprocessing, plus the task layer on top — detection, OCR, segmentation, embedding; pixels in, results out | iOS, Android |
+| [`@react-native-nitro-onnx/vision-camera`](packages/vision-camera/README.md) | camera capture and the frame bridge — AVCaptureSession / CameraX frames reach the vision pipeline on native threads, with the overlay drawn without JS | iOS, Android |
 | [`@react-native-nitro-onnx/speech`](packages/speech/README.md) | sherpa-onnx engines — TypeScript specs, C++ glue, Kotlin/Swift wiring, iOS sherpa binary | iOS, Android |
 | [`@react-native-nitro-onnx/speech-android`](packages/speech-android/README.md) | prebuilt `libsherpa-onnx-{c,cxx}-api.so`, 4 ABIs (CPU, NNAPI on arm64-v8a) | Android |
 | [`@react-native-nitro-onnx/speech-android-qnn`](packages/speech-android-qnn/README.md) | the same sherpa `.so` files, arm64-v8a, QNN build | Android |
@@ -28,6 +30,12 @@ spotting, voice cloning, speaker identification and diarization, spoken language
 speech enhancement, audio tagging, source separation, forced alignment and punctuation. Details,
 model requirements and per-engine examples live in the [speech README](packages/speech/README.md)
 and its [`docs/examples/`](packages/speech/docs/examples) directory.
+
+`vision` covers JPEG/PNG/WebP decode and the usual pixel formats (I420, NV12, NV21, RGBA...) into
+`core::Tensor`, plus a task layer for detection, OCR and segmentation. `vision-camera` is the camera
+half: it owns the capture session and hands frames to that pipeline on native threads, so a frame
+never becomes a JavaScript `ArrayBuffer`. Details are in the
+[vision README](packages/vision/README.md) and [vision-camera README](packages/vision-camera/README.md).
 
 ## Installation
 
@@ -106,6 +114,7 @@ Prebuilt binaries are committed inside the packages that publish them. To rebuil
 
 ## License
 
-MIT for this repository's own code, with the third-party notices collected in `NOTICE` and in
-each package's `THIRD_PARTY_LICENSES`. sherpa-onnx and ONNX Runtime keep their upstream licenses;
-the Qualcomm QAIRT runtime is not redistributed.
+MIT for this repository's own code. Third-party notices are kept per package — each one that
+vendors something ships a `NOTICE` beside a `THIRD_PARTY_LICENSES/` directory holding the license
+texts, so an installed package carries its own attribution. sherpa-onnx and ONNX Runtime keep their
+upstream licenses; the Qualcomm QAIRT runtime is not redistributed.
