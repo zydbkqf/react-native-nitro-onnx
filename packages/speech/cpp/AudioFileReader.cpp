@@ -25,6 +25,8 @@ constexpr int32_t kTargetSampleRate = 16000;
 // Frames decoded per block: keeps the scratch copies small without turning a
 // 100 MB file into thousands of reads.
 constexpr std::size_t kBlockFrames = 8192;
+/** Bytes of a `fmt ` chunk the reader actually parses (WAVEFORMAT base fields). */
+constexpr std::size_t kFmtBaseBytes = 16;
 
 /**
  * Sample count allowed by `maxDurationSeconds`, or SIZE_MAX when the limit is
@@ -34,8 +36,12 @@ constexpr std::size_t kBlockFrames = 8192;
  * AcceptWaveformOffline call.
  */
 std::size_t durationCapSamples(const ReadLimits& limits, uint32_t sampleRate) {
-  if (limits.maxDurationSeconds <= 0.0) return SIZE_MAX;
-  return static_cast<std::size_t>(limits.maxDurationSeconds * static_cast<double>(sampleRate));
+  if (!(limits.maxDurationSeconds > 0.0)) return SIZE_MAX;
+  const double product = limits.maxDurationSeconds * static_cast<double>(sampleRate);
+  // A limit large enough to overflow size_t is indistinguishable from "no limit"
+  // for any file that can exist, and casting an out-of-range double is UB.
+  if (!std::isfinite(product) || product >= static_cast<double>(SIZE_MAX)) return SIZE_MAX;
+  return static_cast<std::size_t>(product);
 }
 
 struct WavHeader {
@@ -144,9 +150,16 @@ WavLayout openWav(std::ifstream& file, const std::string& path) {
     }
 
     if (std::memcmp(chunkId, "fmt ", 4) == 0) {
-      std::vector<uint8_t> fmt(chunkSize);
-      file.read(reinterpret_cast<char*>(fmt.data()), static_cast<std::streamsize>(chunkSize));
-      header = parseFmtChunk(fmt.data(), fmt.size());
+      // Only the 16 base bytes are parsed; WAVEFORMATEX extensions live past
+      // them. Reading the declared length would let a crafted header ask for an
+      // allocation sized in gigabytes even though nothing past byte 16 is used.
+      uint8_t fmt[kFmtBaseBytes] = {};
+      const std::size_t toRead = std::min<std::size_t>(chunkSize, sizeof(fmt));
+      file.read(reinterpret_cast<char*>(fmt), static_cast<std::streamsize>(toRead));
+      if (static_cast<std::size_t>(file.gcount()) != toRead) {
+        throw std::runtime_error("WAV fmt chunk is truncated: " + path);
+      }
+      header = parseFmtChunk(fmt, toRead);
     } else if (std::memcmp(chunkId, "data", 4) == 0 && !data.has_value()) {
       data = std::make_pair(pos + 8, static_cast<std::size_t>(chunkSize));
     }
@@ -214,12 +227,18 @@ std::vector<float> readWavFile(const std::string& path, const ReadLimits& limits
   const WavHeader& header = layout.header;
   const std::size_t frameBytes = frameBytesOf(header);
   const std::size_t frames = layout.dataBytes / frameBytes;
+  // The resampled length is computed in double first: `frames` comes from a
+  // header-declared byte count, and `ceil()` is only safe to cast once it is
+  // known to be finite and inside size_t.
   const bool needsResample = header.sampleRate != static_cast<uint32_t>(kTargetSampleRate);
-  const std::size_t outSize =
-      needsResample ? static_cast<std::size_t>(std::ceil(
-                          static_cast<double>(frames) * kTargetSampleRate /
-                          static_cast<double>(header.sampleRate)))
-                    : frames;
+  const double outSizeExact =
+      needsResample ? std::ceil(static_cast<double>(frames) * kTargetSampleRate /
+                                static_cast<double>(header.sampleRate))
+                    : static_cast<double>(frames);
+  if (!(outSizeExact >= 0.0) || !(outSizeExact < static_cast<double>(SIZE_MAX))) {
+    throw std::runtime_error("WAV decoded length is out of range: " + path);
+  }
+  const std::size_t outSize = static_cast<std::size_t>(outSizeExact);
   if (outSize > durationCapSamples(limits, kTargetSampleRate)) {
     throw std::runtime_error("WAV is too long: " + std::to_string(outSize) + " samples decoded (max " +
                              std::to_string(limits.maxDurationSeconds) + "s): " + path);

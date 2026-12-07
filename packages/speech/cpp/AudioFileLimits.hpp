@@ -6,6 +6,8 @@
 // ------------------------------------------------------------------------------
 #pragma once
 
+#include <cmath>
+#include <cstddef>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -26,12 +28,20 @@ inline ReadLimits resolveReadLimits(const std::optional<AudioReadLimits>& limits
     return resolved;
   }
   if (const auto bytes = limits->maxFileBytes; bytes.has_value()) {
-    if (*bytes < 0) {
-      throw std::runtime_error("maxFileBytes must not be negative");
+    // NaN would pass a `< 0` test and then be cast to size_t, so both bounds are
+    // validated as finite before any conversion.
+    if (!std::isfinite(*bytes) || *bytes < 0) {
+      throw std::runtime_error("maxFileBytes must be a finite, non-negative number");
+    }
+    if (*bytes > static_cast<double>(SIZE_MAX)) {
+      throw std::runtime_error("maxFileBytes is too large");
     }
     resolved.maxFileBytes = static_cast<std::size_t>(*bytes);
   }
   if (const auto seconds = limits->maxDurationSeconds; seconds.has_value()) {
+    if (!std::isfinite(*seconds)) {
+      throw std::runtime_error("maxDurationSeconds must be finite");
+    }
     resolved.maxDurationSeconds = *seconds;
   }
   return resolved;

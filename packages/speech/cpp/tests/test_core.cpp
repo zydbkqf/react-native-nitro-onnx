@@ -329,6 +329,76 @@ static void test_audio_read_limits_are_configurable() {
   std::remove(pcmPath.c_str());
 }
 
+static void test_wav_resample_rate_matrix_matches_reference() {
+  // 8 kHz exercises upsampling (several output samples between two frames, and
+  // the block boundary needs the previous block's last frame); 48 kHz is the
+  // common downsampling case. Both are compared against the in-memory oracle.
+  const size_t frames = 20000;
+  for (uint32_t rate : {8000u, 22050u, 48000u}) {
+    std::vector<int16_t> pcm(frames);
+    std::vector<float> mono(frames);
+    for (size_t i = 0; i < frames; ++i) {
+      const int16_t value = static_cast<int16_t>((static_cast<int>(i) * 13) % 2000 - 1000);
+      pcm[i] = value;
+      mono[i] = static_cast<float>(value) / 32768.0f;
+    }
+    const std::string path = "test_wav_rate_" + std::to_string(rate) + ".wav";
+    writePcm16Wav(path, 1, rate, pcm);
+
+    const auto out = readWavFile(path);
+    std::remove(path.c_str());
+    const auto expected = referenceMono16k(mono, rate);
+    assert(out.size() == expected.size());
+    for (size_t i = 0; i < out.size(); ++i) {
+      assert(std::fabs(out[i] - expected[i]) < 1e-6f);
+    }
+  }
+}
+
+static void test_wav_oversized_fmt_chunk_is_not_allocated() {
+  // A crafted header can declare a ~4 GiB `fmt ` chunk. Only the 16 base bytes
+  // are parsed, so this must fail as "missing data", quickly and without an
+  // allocation sized by the declared length.
+  const std::string path = "test_wav_big_fmt.wav";
+  {
+    FILE* f = fopen(path.c_str(), "wb");
+    assert(f != nullptr);
+    fwrite("RIFF", 1, 4, f);
+    const uint32_t riffSize = 0xFFFFFFFFu;
+    fwrite(&riffSize, 4, 1, f);
+    fwrite("WAVE", 1, 4, f);
+    fwrite("fmt ", 1, 4, f);
+    const uint32_t fmtSize = 0x7FFFFFF0u;
+    fwrite(&fmtSize, 4, 1, f);
+    const uint16_t format = 1, channels = 1, bits = 16, blockAlign = 2;
+    const uint32_t rate = 16000, byteRate = 32000;
+    fwrite(&format, 2, 1, f);
+    fwrite(&channels, 2, 1, f);
+    fwrite(&rate, 4, 1, f);
+    fwrite(&byteRate, 4, 1, f);
+    fwrite(&blockAlign, 2, 1, f);
+    fwrite(&bits, 2, 1, f);
+    fclose(f);
+    // Sparse file: the declared fmt length exists on disk, but nothing is data.
+    assert(truncate(path.c_str(), static_cast<off_t>(300) << 20) == 0);
+  }
+  const auto t0 = std::chrono::steady_clock::now();
+  bool threw = false;
+  std::string message;
+  try {
+    readWavFile(path);
+  } catch (const std::exception& e) {
+    threw = true;
+    message = e.what();
+  }
+  const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                             std::chrono::steady_clock::now() - t0).count();
+  std::remove(path.c_str());
+  assert(threw);
+  assert(message.find("missing") != std::string::npos);
+  assert(elapsedMs < 200);
+}
+
 static void test_wav_duration_cap_rejects_huge_riff() {
   // A sparse RIFF declaring ~300 MB of data is legal; the reader must reject it
   // from the declared length (decoded samples exceed the cap) instead of
@@ -464,6 +534,8 @@ int main() {
   test_is_wav_file_sniffs_magic();
   test_wav_reads_16k_mono_across_blocks();
   test_wav_downmix_and_resample_match_reference();
+  test_wav_resample_rate_matrix_matches_reference();
+  test_wav_oversized_fmt_chunk_is_not_allocated();
   test_wav_duration_cap_rejects_huge_riff();
   test_audio_read_limits_are_configurable();
   test_model_singleton_dedups_creation();
