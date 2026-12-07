@@ -21,7 +21,7 @@ because the JS, the C++ and the `.so` files have to match.
 | [`@react-native-nitro-onnx/speech`](packages/speech/README.md) | sherpa-onnx engines — TypeScript specs, C++ glue, Kotlin/Swift wiring, iOS sherpa binary | iOS, Android |
 | [`@react-native-nitro-onnx/speech-android`](packages/speech-android/README.md) | prebuilt `libsherpa-onnx-{c,cxx}-api.so`, 4 ABIs (CPU, NNAPI on arm64-v8a) | Android |
 | [`@react-native-nitro-onnx/speech-android-qnn`](packages/speech-android-qnn/README.md) | the same sherpa `.so` files, arm64-v8a, QNN build | Android |
-| [`@react-native-nitro-onnx/runtime-ios`](packages/runtime-ios/README.md) | ONNX Runtime 1.28.2 `onnxruntime.xcframework` (CPU + CoreML) | iOS |
+| [`@react-native-nitro-onnx/runtime-ios`](packages/runtime-ios/README.md) | ONNX Runtime 1.28.2 `onnxruntime.xcframework` (CPU + CoreML + XNNPACK) | iOS |
 | [`@react-native-nitro-onnx/runtime-android`](packages/runtime-android/README.md) | ONNX Runtime 1.28.2 `libonnxruntime.so` (CPU; NNAPI + XNNPACK on arm64-v8a) | Android |
 | [`@react-native-nitro-onnx/runtime-android-qnn`](packages/runtime-android-qnn/README.md) | ONNX Runtime 1.28.2 `libonnxruntime.so` (QNN + XNNPACK, no NNAPI), plus the QAIRT copy tasks | Android |
 

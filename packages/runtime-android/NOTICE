@@ -7,3 +7,4 @@ third-party components, whose licenses are reproduced under
 THIRD_PARTY_LICENSES/ in this package:
 
   * ONNX-Runtime.txt - ONNX Runtime (MIT, Copyright (c) Microsoft Corporation) - the static framework vendored here
+  * XNNPACK.txt - XNNPACK (BSD-3-Clause, Copyright (c) Facebook, Inc. and its affiliates) - statically linked into the ONNX Runtime build for the xnnpack execution provider
