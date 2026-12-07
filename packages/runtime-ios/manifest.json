@@ -19,9 +19,9 @@
     "date": "2026-12-04"
   },
   "simulatorX86_64": {
-    "fileName": "onnxruntime-simulator-x86_64-0.3.15.zip",
-    "url": "https://github.com/zydbkqf/react-native-nitro-onnx/releases/download/v0.3.15/onnxruntime-simulator-x86_64-0.3.15.zip",
-    "sha256": "047d1e56574f7bdc2badea49d643cef8303895ba31c4af7e713f7e24a90cbc32",
-    "size": 11516576
+    "fileName": "onnxruntime-simulator-x86_64-0.3.16.zip",
+    "url": "https://github.com/zydbkqf/react-native-nitro-onnx/releases/download/v0.3.16/onnxruntime-simulator-x86_64-0.3.16.zip",
+    "sha256": "0f7932b8b9b774329a7f2b6fdc5c814d9f923549beff6db483d2c7e87c96d1c0",
+    "size": 11839189
   }
 }
