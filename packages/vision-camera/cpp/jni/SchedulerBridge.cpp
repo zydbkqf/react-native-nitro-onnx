@@ -275,19 +275,40 @@ Java_com_margelo_nitro_onnx_vision_camera_HybridVisionCamera_nativeSetPipeline(
 // The sequence travels as a boxed Long: a jint field would truncate past 2^31
 // and every later nativeConsumeSnapshot/nativeReleaseSnapshot would then miss
 // the entry, which looks exactly like a leaked reservation.
+//
+// Every JNI call below can leave a pending exception (OOM on a region copy,
+// ArrayStoreException on an element set). Returning a non-null array with a
+// pending exception would be read as a successful handoff and the reservation
+// would never be given back, so any failure clears the exception and returns
+// null — the caller then treats it exactly like a failed encode.
 jobjectArray buildCaptureArray(JNIEnv* env, const vc::FrameSnapshot& snapshot) {
   jbyteArray bytes = env->NewByteArray(static_cast<jsize>(snapshot.nv12.size()));
-  if (bytes == nullptr) return nullptr;
+  if (bytes == nullptr) {
+    env->ExceptionClear();
+    return nullptr;
+  }
   env->SetByteArrayRegion(bytes, 0, static_cast<jsize>(snapshot.nv12.size()),
                           reinterpret_cast<const jbyte*>(snapshot.nv12.data()));
+  if (env->ExceptionCheck()) {
+    env->ExceptionClear();
+    env->DeleteLocalRef(bytes);
+    return nullptr;
+  }
 
   jint shape[3] = {snapshot.width, snapshot.height, static_cast<jint>(snapshot.orientation)};
   jintArray shapeArray = env->NewIntArray(3);
   if (shapeArray == nullptr) {
+    env->ExceptionClear();
     env->DeleteLocalRef(bytes);
     return nullptr;
   }
   env->SetIntArrayRegion(shapeArray, 0, 3, shape);
+  if (env->ExceptionCheck()) {
+    env->ExceptionClear();
+    env->DeleteLocalRef(bytes);
+    env->DeleteLocalRef(shapeArray);
+    return nullptr;
+  }
 
   jclass longClass = env->FindClass("java/lang/Long");
   jmethodID valueOf =
@@ -303,7 +324,9 @@ jobjectArray buildCaptureArray(JNIEnv* env, const vc::FrameSnapshot& snapshot) {
   jobject boxed = env->CallStaticObjectMethod(
       longClass, valueOf, static_cast<jlong>(snapshot.sequence));
   env->DeleteLocalRef(longClass);
-  if (boxed == nullptr) {
+  if (boxed == nullptr || env->ExceptionCheck()) {
+    env->ExceptionClear();
+    if (boxed != nullptr) env->DeleteLocalRef(boxed);
     env->DeleteLocalRef(bytes);
     env->DeleteLocalRef(shapeArray);
     return nullptr;
@@ -314,16 +337,25 @@ jobjectArray buildCaptureArray(JNIEnv* env, const vc::FrameSnapshot& snapshot) {
   // byte[] with ArrayStoreException.
   jclass arrayClass = env->FindClass("java/lang/Object");
   if (arrayClass == nullptr) {
+    env->ExceptionClear();
     env->DeleteLocalRef(bytes);
     env->DeleteLocalRef(shapeArray);
     env->DeleteLocalRef(boxed);
     return nullptr;
   }
   jobjectArray out = env->NewObjectArray(3, arrayClass, nullptr);
-  if (out != nullptr) {
+  if (out != nullptr && !env->ExceptionCheck()) {
     env->SetObjectArrayElement(out, 0, bytes);
     env->SetObjectArrayElement(out, 1, shapeArray);
     env->SetObjectArrayElement(out, 2, boxed);
+    if (env->ExceptionCheck()) {
+      env->ExceptionClear();
+      env->DeleteLocalRef(out);
+      out = nullptr;
+    }
+  } else {
+    env->ExceptionClear();
+    out = nullptr;
   }
   env->DeleteLocalRef(bytes);
   env->DeleteLocalRef(shapeArray);
@@ -348,9 +380,14 @@ Java_com_margelo_nitro_onnx_vision_camera_HybridVisionCamera_nativeCaptureFrame(
   vc::FrameSnapshot snapshot;
   // Acquire reserves the sequence: a second concurrent capture of the same frame
   // must not also encode and report success. Null here means unknown/evicted, or
-  // already being captured.
-  if (h->acquireSnapshot(static_cast<long long>(sequence), snapshot) !=
-      SchedulerHandle::SnapshotLease::kAcquired) {
+  // already being captured. A copy that runs out of memory throws before it
+  // reserves anything, and a C++ exception must not cross into Java.
+  try {
+    if (h->acquireSnapshot(static_cast<long long>(sequence), snapshot) !=
+        SchedulerHandle::SnapshotLease::kAcquired) {
+      return nullptr;
+    }
+  } catch (...) {
     return nullptr;
   }
 

@@ -35,49 +35,37 @@ OfflineAsr::~OfflineAsr() {
 }
 
 std::shared_ptr<Promise<void>> OfflineAsr::load(const AsrModelConfig& config) {
-  const auto ticket = loadOrder_.next();
-  try {
-    return Promise<void>::async([self = shared_cast<OfflineAsr>(), config, ticket]() {
-      // Call order, not pool order: an unload issued after this load must not run
-      // first and resolve while this engine is still being installed.
-      auto turn = self->loadOrder_.wait(ticket);
-
-      AsrEngineConfig native;
-      native.type = config.type;
-      native.modelDir = config.modelDir;
-      native.tokensPath = config.tokensPath;
-      native.whisperEncoder = config.whisperEncoder.value_or("");
-      native.whisperDecoder = config.whisperDecoder.value_or("");
-      native.encoder = config.encoder.value_or("");
-      native.decoder = config.decoder.value_or("");
-      native.joiner = config.joiner.value_or("");
-      native.model = config.model.value_or("");
-      native.config = config.config.value_or("");
-      native.numThreads = static_cast<int32_t>(config.numThreads.value_or(2));
-      native.decodingMethod = config.decodingMethod.value_or("greedy_search");
-      native.maxActivePaths = static_cast<int32_t>(config.maxActivePaths.value_or(4));
-      native.language = config.language.value_or("en");
-      native.useItn = config.useItn.value_or(true);
-      native.hotwordsFile = config.hotwordsFile.value_or("");
-      native.hotwordsBuf = config.hotwordsBuf.value_or("");
-      native.hotwordsScore = static_cast<float>(config.hotwordsScore.value_or(1.5));
-      native.ruleFsts = config.ruleFsts.value_or("");
-      native.ruleFars = config.ruleFars.value_or("");
-      native.debug = config.debug.value_or(false);
-      native.qnnBackendLib = config.qnnBackendLib.value_or("");
-      native.qnnSystemLib = config.qnnSystemLib.value_or("");
-      // Accelerator providers are opt-in: "qnn" (built with -DQNN_ROOT),
-      // "nnapi" (built with the NNAPI variant), "coreml" (Apple). The default
-      // stays "cpu" — measure before enabling an accelerator.
-      native.provider = config.provider.value_or("cpu");
-      self->engine_.load(native);
-    });
-  } catch (...) {
-    // The task never reached the pool: the turn has to be ended by hand,
-    // or every later ticket waits for a turn that will never finish.
-    loadOrder_.skip(ticket);
-    throw;
-  }
+  return loadOrder_.submit([self = shared_cast<OfflineAsr>(), config]() {
+    AsrEngineConfig native;
+    native.type = config.type;
+    native.modelDir = config.modelDir;
+    native.tokensPath = config.tokensPath;
+    native.whisperEncoder = config.whisperEncoder.value_or("");
+    native.whisperDecoder = config.whisperDecoder.value_or("");
+    native.encoder = config.encoder.value_or("");
+    native.decoder = config.decoder.value_or("");
+    native.joiner = config.joiner.value_or("");
+    native.model = config.model.value_or("");
+    native.config = config.config.value_or("");
+    native.numThreads = static_cast<int32_t>(config.numThreads.value_or(2));
+    native.decodingMethod = config.decodingMethod.value_or("greedy_search");
+    native.maxActivePaths = static_cast<int32_t>(config.maxActivePaths.value_or(4));
+    native.language = config.language.value_or("en");
+    native.useItn = config.useItn.value_or(true);
+    native.hotwordsFile = config.hotwordsFile.value_or("");
+    native.hotwordsBuf = config.hotwordsBuf.value_or("");
+    native.hotwordsScore = static_cast<float>(config.hotwordsScore.value_or(1.5));
+    native.ruleFsts = config.ruleFsts.value_or("");
+    native.ruleFars = config.ruleFars.value_or("");
+    native.debug = config.debug.value_or(false);
+    native.qnnBackendLib = config.qnnBackendLib.value_or("");
+    native.qnnSystemLib = config.qnnSystemLib.value_or("");
+    // Accelerator providers are opt-in: "qnn" (built with -DQNN_ROOT),
+    // "nnapi" (built with the NNAPI variant), "coreml" (Apple). The default
+    // stays "cpu" — measure before enabling an accelerator.
+    native.provider = config.provider.value_or("cpu");
+    self->engine_.load(native);
+  });
 }
 
 bool OfflineAsr::isLoaded() {
@@ -136,19 +124,9 @@ std::shared_ptr<Promise<std::vector<AsrResult>>> OfflineAsr::recognizeBatch(
 }
 
 std::shared_ptr<Promise<void>> OfflineAsr::unload() {
-  const auto ticket = loadOrder_.next();
-  try {
-    return Promise<void>::async([self = shared_cast<OfflineAsr>(), ticket]() {
-      // An unload waits for the load issued before it; see LoadOrder.
-      auto turn = self->loadOrder_.wait(ticket);
-      self->engine_.unload();
-    });
-  } catch (...) {
-    // The task never reached the pool: the turn has to be ended by hand,
-    // or every later ticket waits for a turn that will never finish.
-    loadOrder_.skip(ticket);
-    throw;
-  }
+  return loadOrder_.submit([self = shared_cast<OfflineAsr>()]() {
+    self->engine_.unload();
+  });
 }
 
 }  // namespace margelo::nitro::onnx::speech

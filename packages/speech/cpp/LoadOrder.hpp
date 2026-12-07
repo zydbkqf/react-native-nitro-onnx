@@ -4,10 +4,13 @@
 // ------------------------------------------------------------------------------
 #pragma once
 
-#include <condition_variable>
-#include <cstdint>
+#include <NitroModules/Promise.hpp>
+
+#include <deque>
+#include <exception>
+#include <functional>
+#include <memory>
 #include <mutex>
-#include <unordered_set>
 #include <utility>
 
 namespace margelo::nitro::onnx::speech {
@@ -19,81 +22,77 @@ namespace margelo::nitro::onnx::speech {
  * building, and the load then installs its engine — the object reports "not
  * loaded" and holds a live engine anyway.
  *
- * Tickets turn call order into execution order. `next()` is called on the
- * caller's thread — JS, so the numbers follow the order the host asked for —
- * and `wait()` holds the work until every earlier ticket has finished. A load
- * can therefore never overtake an unload that was issued before it.
+ * A serial queue turns call order into execution order. `submit()` runs on the
+ * caller's thread — JS, so jobs follow the order the host asked for — and only
+ * enqueues; one pool worker then drains the queue, so the jobs run one after
+ * another. Ordering must not park a worker per waiting call: with four workers
+ * that happens to start tickets 1..4 first, all four block on ticket 0, which
+ * still sits in the queue, and nothing can ever run.
+ *
+ * The queue lives in shared state rather than in this object: a drain that was
+ * already scheduled must not touch a LoadOrder whose owner is gone. The jobs
+ * keep their owner alive through their own captures.
  */
 class LoadOrder final {
  public:
-  /** Reserves the next turn; call on the caller's thread, before scheduling. */
-  std::uint64_t next() {
-    std::lock_guard<std::mutex> guard(mutex_);
-    return issued_++;
-  }
-
-  /** Ends the turn on scope exit, including when the work throws. */
-  class Turn {
-   public:
-    Turn(LoadOrder* order, std::uint64_t ticket) : order_(order), ticket_(ticket) {}
-    Turn(Turn&& other) noexcept : order_(other.order_), ticket_(other.ticket_) {
-      other.order_ = nullptr;
-    }
-    Turn(const Turn&) = delete;
-    Turn& operator=(const Turn&) = delete;
-    ~Turn() {
-      if (order_ != nullptr) order_->finish(ticket_);
-    }
-
-   private:
-    LoadOrder* order_;
-    std::uint64_t ticket_;
-  };
-
-  /** Blocks until this ticket is the oldest unfinished one. */
-  Turn wait(std::uint64_t ticket) {
-    std::unique_lock<std::mutex> lock(mutex_);
-    turn_.wait(lock, [this, ticket] { return served_ == ticket; });
-    return Turn(this, ticket);
-  }
-
   /**
-   * Ends a turn that will never run: the work was issued but never reached the
-   * pool (a rejection, a throw between `next()` and the schedule). Without this,
-   * every later ticket waits for a turn that cannot finish.
+   * Queues `work` behind everything submitted before it. The returned promise
+   * settles when the work has finished, on whichever thread is draining.
    */
-  void skip(std::uint64_t ticket) {
-    std::lock_guard<std::mutex> guard(mutex_);
-    skipped_.insert(ticket);
-    advance();
+  std::shared_ptr<Promise<void>> submit(std::function<void()> work) {
+    auto promise = Promise<void>::create();
+    bool startDrain = false;
+    {
+      std::lock_guard<std::mutex> guard(queue_->mutex);
+      queue_->jobs.emplace_back([work = std::move(work), promise]() {
+        try {
+          work();
+        } catch (...) {
+          promise->reject(std::current_exception());
+          return;
+        }
+        promise->resolve();
+      });
+      if (!queue_->draining) {
+        queue_->draining = true;
+        startDrain = true;
+      }
+    }
+    if (!startDrain) return promise;
+    // Off this thread: submit() is called on JS, and a model load must not block
+    // it. The drain keeps its worker until the queue empties, which is what
+    // makes the jobs serial.
+    const auto queue = queue_;
+    ThreadPool::shared().run([queue]() { drain(queue); });
+    return promise;
   }
 
  private:
-  void finish(std::uint64_t ticket) {
-    std::lock_guard<std::mutex> guard(mutex_);
-    if (ticket == served_) {
-      ++served_;
+  struct Queue {
+    std::mutex mutex;
+    std::deque<std::function<void()>> jobs;
+    /** True while a worker owns the queue; later submits must not start one. */
+    bool draining = false;
+  };
+
+  static void drain(const std::shared_ptr<Queue>& queue) {
+    while (true) {
+      std::function<void()> job;
+      {
+        std::lock_guard<std::mutex> guard(queue->mutex);
+        if (queue->jobs.empty()) {
+          queue->draining = false;
+          return;
+        }
+        job = std::move(queue->jobs.front());
+        queue->jobs.pop_front();
+      }
+      // Each job settles its own promise and swallows its own exception.
+      job();
     }
-    advance();
   }
 
-  /** Moves `served_` past tickets that finished or were skipped, in order. */
-  void advance() {
-    while (skipped_.find(served_) != skipped_.end()) {
-      skipped_.erase(served_);
-      ++served_;
-    }
-    turn_.notify_all();
-  }
-
-  std::mutex mutex_;
-  std::condition_variable turn_;
-  /** Handed out, in call order. */
-  std::uint64_t issued_ = 0;
-  /** The next ticket allowed to run. */
-  std::uint64_t served_ = 0;
-  /** Tickets whose work will never run; `served_` steps over them. */
-  std::unordered_set<std::uint64_t> skipped_;
+  std::shared_ptr<Queue> queue_ = std::make_shared<Queue>();
 };
 
 }  // namespace margelo::nitro::onnx::speech

@@ -53,33 +53,21 @@ SpeakerDiarization::~SpeakerDiarization() {
 }
 
 std::shared_ptr<Promise<void>> SpeakerDiarization::load(const SpeakerDiarizationConfig& config) {
-  const auto ticket = loadOrder_.next();
-  try {
-    return Promise<void>::async([self = shared_cast<SpeakerDiarization>(), config, ticket]() {
-      // Call order, not pool order: an unload issued after this load must not run
-      // first and resolve while this engine is still being installed.
-      auto turn = self->loadOrder_.wait(ticket);
-
-      SpeakerDiarizationEngineConfig native;
-      native.modelDir = config.modelDir;
-      native.segmentationModel = config.segmentationModel;
-      native.embeddingModel = config.embeddingModel;
-      native.numClusters = static_cast<int32_t>(config.numClusters.value_or(0));
-      native.threshold = static_cast<float>(config.threshold.value_or(0.5));
-      native.minDurationOn = static_cast<float>(config.minDurationOn.value_or(0.3));
-      native.minDurationOff = static_cast<float>(config.minDurationOff.value_or(0.5));
-      native.computeConfidence = config.computeConfidence.value_or(true);
-      native.numThreads = static_cast<int32_t>(config.numThreads.value_or(1));
-      native.debug = config.debug.value_or(false);
-      native.provider = config.provider.value_or("cpu");
-      self->engine_.load(native);
-    });
-  } catch (...) {
-    // The task never reached the pool: the turn has to be ended by hand,
-    // or every later ticket waits for a turn that will never finish.
-    loadOrder_.skip(ticket);
-    throw;
-  }
+  return loadOrder_.submit([self = shared_cast<SpeakerDiarization>(), config]() {
+    SpeakerDiarizationEngineConfig native;
+    native.modelDir = config.modelDir;
+    native.segmentationModel = config.segmentationModel;
+    native.embeddingModel = config.embeddingModel;
+    native.numClusters = static_cast<int32_t>(config.numClusters.value_or(0));
+    native.threshold = static_cast<float>(config.threshold.value_or(0.5));
+    native.minDurationOn = static_cast<float>(config.minDurationOn.value_or(0.3));
+    native.minDurationOff = static_cast<float>(config.minDurationOff.value_or(0.5));
+    native.computeConfidence = config.computeConfidence.value_or(true);
+    native.numThreads = static_cast<int32_t>(config.numThreads.value_or(1));
+    native.debug = config.debug.value_or(false);
+    native.provider = config.provider.value_or("cpu");
+    self->engine_.load(native);
+  });
 }
 
 bool SpeakerDiarization::isLoaded() {
@@ -122,19 +110,9 @@ std::shared_ptr<Promise<DiarizationResult>> SpeakerDiarization::processFile(cons
 }
 
 std::shared_ptr<Promise<void>> SpeakerDiarization::unload() {
-  const auto ticket = loadOrder_.next();
-  try {
-    return Promise<void>::async([self = shared_cast<SpeakerDiarization>(), ticket]() {
-      // An unload waits for the load issued before it; see LoadOrder.
-      auto turn = self->loadOrder_.wait(ticket);
-      self->engine_.unload();
-    });
-  } catch (...) {
-    // The task never reached the pool: the turn has to be ended by hand,
-    // or every later ticket waits for a turn that will never finish.
-    loadOrder_.skip(ticket);
-    throw;
-  }
+  return loadOrder_.submit([self = shared_cast<SpeakerDiarization>()]() {
+    self->engine_.unload();
+  });
 }
 
 }  // namespace margelo::nitro::onnx::speech

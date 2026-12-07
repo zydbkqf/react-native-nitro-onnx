@@ -150,9 +150,14 @@ struct SchedulerHandle {
       }
     }
     if (found == nullptr) return SnapshotLease::kNotFound;
-    if (!inFlight.insert(found->sequence).second) return SnapshotLease::kBusy;
 
-    out = *found;
+    // Copy first, reserve second: a throwing copy (bad_alloc on the pixel buffer)
+    // must not leave a reservation behind, because the caller that would release
+    // it never sees a lease. Moving the finished copy out cannot fail for these
+    // members, so the reservation is always paired with a usable snapshot.
+    FrameSnapshot copy = *found;
+    if (!inFlight.insert(found->sequence).second) return SnapshotLease::kBusy;
+    out = std::move(copy);
     return SnapshotLease::kAcquired;
   }
 

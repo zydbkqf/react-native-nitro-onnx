@@ -30,31 +30,19 @@ StreamingDiarization::~StreamingDiarization() {
 
 std::shared_ptr<Promise<void>> StreamingDiarization::load(
     const StreamingDiarizationConfig& config) {
-  const auto ticket = loadOrder_.next();
-  try {
-    return Promise<void>::async([self = shared_cast<StreamingDiarization>(), config, ticket]() {
-      // Call order, not pool order: an unload issued after this load must not run
-      // first and resolve while this engine is still being installed.
-      auto turn = self->loadOrder_.wait(ticket);
-
-      StreamingDiarizationEngineConfig native;
-      native.modelDir = config.modelDir;
-      native.embeddingModel = config.embeddingModel;
-      native.vadModel = config.vadModel.value_or("");
-      native.threshold = static_cast<float>(config.threshold.value_or(0.7));
-      native.minSilenceDuration = static_cast<float>(config.minSilenceDuration.value_or(0.5));
-      native.minSpeechDuration = static_cast<float>(config.minSpeechDuration.value_or(0.25));
-      native.minSegmentDuration = static_cast<float>(config.minSegmentDuration.value_or(0.3));
-      native.numThreads = static_cast<int32_t>(config.numThreads.value_or(1));
-      native.debug = config.debug.value_or(false);
-      self->engine_.load(native);
-    });
-  } catch (...) {
-    // The task never reached the pool: the turn has to be ended by hand,
-    // or every later ticket waits for a turn that will never finish.
-    loadOrder_.skip(ticket);
-    throw;
-  }
+  return loadOrder_.submit([self = shared_cast<StreamingDiarization>(), config]() {
+    StreamingDiarizationEngineConfig native;
+    native.modelDir = config.modelDir;
+    native.embeddingModel = config.embeddingModel;
+    native.vadModel = config.vadModel.value_or("");
+    native.threshold = static_cast<float>(config.threshold.value_or(0.7));
+    native.minSilenceDuration = static_cast<float>(config.minSilenceDuration.value_or(0.5));
+    native.minSpeechDuration = static_cast<float>(config.minSpeechDuration.value_or(0.25));
+    native.minSegmentDuration = static_cast<float>(config.minSegmentDuration.value_or(0.3));
+    native.numThreads = static_cast<int32_t>(config.numThreads.value_or(1));
+    native.debug = config.debug.value_or(false);
+    self->engine_.load(native);
+  });
 }
 
 bool StreamingDiarization::isLoaded() {
@@ -88,19 +76,9 @@ std::shared_ptr<Promise<void>> StreamingDiarization::reset() {
 }
 
 std::shared_ptr<Promise<void>> StreamingDiarization::unload() {
-  const auto ticket = loadOrder_.next();
-  try {
-    return Promise<void>::async([self = shared_cast<StreamingDiarization>(), ticket]() {
-      // An unload waits for the load issued before it; see LoadOrder.
-      auto turn = self->loadOrder_.wait(ticket);
-      self->engine_.unload();
-    });
-  } catch (...) {
-    // The task never reached the pool: the turn has to be ended by hand,
-    // or every later ticket waits for a turn that will never finish.
-    loadOrder_.skip(ticket);
-    throw;
-  }
+  return loadOrder_.submit([self = shared_cast<StreamingDiarization>()]() {
+    self->engine_.unload();
+  });
 }
 
 }  // namespace margelo::nitro::onnx::speech

@@ -341,8 +341,18 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
     // rectangle has to use that orientation's aspect or the image is squashed.
     val landscape = physicalRotation == Surface.ROTATION_90 || physicalRotation == Surface.ROTATION_270
     val uprightAspect = if (landscape) sensorAspect else 1.0 / sensorAspect
-    val footprintWidth = viewWidth
-    val footprintHeight = (viewWidth / uprightAspect).toInt()
+    val footprintWidth: Float
+    val footprintHeight: Float
+    // Contain, not fit-width: a container wider than the picture (a landscape
+    // box for a 4:3 portrait frame) would otherwise overflow vertically instead
+    // of leaving side bars. The promised layout is a full letterbox.
+    if (viewWidth.toFloat() / viewHeight >= uprightAspect) {
+      footprintHeight = viewHeight.toFloat()
+      footprintWidth = (viewHeight * uprightAspect).toFloat()
+    } else {
+      footprintWidth = viewWidth.toFloat()
+      footprintHeight = (viewWidth / uprightAspect).toFloat()
+    }
     previewBounds.set(
       (viewWidth - footprintWidth) / 2f,
       (viewHeight - footprintHeight) / 2f,

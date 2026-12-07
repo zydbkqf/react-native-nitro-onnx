@@ -32,39 +32,27 @@ KeywordSpotter::~KeywordSpotter() {
 }
 
 std::shared_ptr<Promise<void>> KeywordSpotter::load(const KeywordSpotterConfig& config) {
-  const auto ticket = loadOrder_.next();
-  try {
-    return Promise<void>::async([self = shared_cast<KeywordSpotter>(), config, ticket]() {
-      // Call order, not pool order: an unload issued after this load must not run
-      // first and resolve while this engine is still being installed.
-      auto turn = self->loadOrder_.wait(ticket);
-
-      KeywordSpotterEngineConfig native;
-      native.modelDir = config.modelDir;
-      native.tokensPath = config.tokensPath;
-      native.encoder = config.encoder;
-      native.decoder = config.decoder;
-      native.joiner = config.joiner;
-      native.keywordsFile = config.keywordsFile.value_or("");
-      native.keywordsBuf = config.keywordsBuf.value_or("");
-      native.keywordsScore = static_cast<float>(config.keywordsScore.value_or(3.0));
-      native.keywordsThreshold = static_cast<float>(config.keywordsThreshold.value_or(0.1));
-      native.maxActivePaths = static_cast<int32_t>(config.maxActivePaths.value_or(4));
-      native.numTrailingBlanks = static_cast<int32_t>(config.numTrailingBlanks.value_or(1));
-      native.numThreads = static_cast<int32_t>(config.numThreads.value_or(1));
-      native.debug = config.debug.value_or(false);
-      // Accelerator providers are opt-in: "qnn" (built with -DQNN_ROOT),
-      // "nnapi" (built with the NNAPI variant), "coreml" (Apple). The default
-      // stays "cpu" — measure before enabling an accelerator.
-      native.provider = config.provider.value_or("cpu");
-      self->engine_.load(native);
-    });
-  } catch (...) {
-    // The task never reached the pool: the turn has to be ended by hand,
-    // or every later ticket waits for a turn that will never finish.
-    loadOrder_.skip(ticket);
-    throw;
-  }
+  return loadOrder_.submit([self = shared_cast<KeywordSpotter>(), config]() {
+    KeywordSpotterEngineConfig native;
+    native.modelDir = config.modelDir;
+    native.tokensPath = config.tokensPath;
+    native.encoder = config.encoder;
+    native.decoder = config.decoder;
+    native.joiner = config.joiner;
+    native.keywordsFile = config.keywordsFile.value_or("");
+    native.keywordsBuf = config.keywordsBuf.value_or("");
+    native.keywordsScore = static_cast<float>(config.keywordsScore.value_or(3.0));
+    native.keywordsThreshold = static_cast<float>(config.keywordsThreshold.value_or(0.1));
+    native.maxActivePaths = static_cast<int32_t>(config.maxActivePaths.value_or(4));
+    native.numTrailingBlanks = static_cast<int32_t>(config.numTrailingBlanks.value_or(1));
+    native.numThreads = static_cast<int32_t>(config.numThreads.value_or(1));
+    native.debug = config.debug.value_or(false);
+    // Accelerator providers are opt-in: "qnn" (built with -DQNN_ROOT),
+    // "nnapi" (built with the NNAPI variant), "coreml" (Apple). The default
+    // stays "cpu" — measure before enabling an accelerator.
+    native.provider = config.provider.value_or("cpu");
+    self->engine_.load(native);
+  });
 }
 
 bool KeywordSpotter::isLoaded() {
@@ -109,25 +97,14 @@ std::shared_ptr<Promise<void>> KeywordSpotter::reset() {
 }
 
 std::shared_ptr<Promise<void>> KeywordSpotter::unload() {
-  const auto ticket = loadOrder_.next();
-  try {
-    return Promise<void>::async([self = shared_cast<KeywordSpotter>(), ticket]() {
-      // An unload waits for the load issued before it; see LoadOrder.
-      auto turn = self->loadOrder_.wait(ticket);
-
-      try {
-        self->engine_.unload();
-      } catch (const std::exception& e) {
-        self->emitError(e.what());
-        throw;
-      }
-    });
-  } catch (...) {
-    // The task never reached the pool: the turn has to be ended by hand,
-    // or every later ticket waits for a turn that will never finish.
-    loadOrder_.skip(ticket);
-    throw;
-  }
+  return loadOrder_.submit([self = shared_cast<KeywordSpotter>()]() {
+    try {
+      self->engine_.unload();
+    } catch (const std::exception& e) {
+      self->emitError(e.what());
+      throw;
+    }
+  });
 }
 
 std::optional<std::function<void(const KeywordSpotterResult& /* result */)>>

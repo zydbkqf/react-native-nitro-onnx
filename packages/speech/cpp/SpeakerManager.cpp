@@ -34,25 +34,13 @@ SpeakerManager::~SpeakerManager() {
 }
 
 std::shared_ptr<Promise<void>> SpeakerManager::load(const SpeakerEmbeddingConfig& config) {
-  const auto ticket = loadOrder_.next();
-  try {
-    return Promise<void>::async([self = shared_cast<SpeakerManager>(), config, ticket]() {
-      // Call order, not pool order: an unload issued after this load must not run
-      // first and resolve while this engine is still being installed.
-      auto turn = self->loadOrder_.wait(ticket);
-
-      SpeakerEngineConfig native;
-      native.modelDir = config.modelDir;
-      native.model = config.model;
-      native.numThreads = config.numThreads;
-      self->engine_.load(native);
-    });
-  } catch (...) {
-    // The task never reached the pool: the turn has to be ended by hand,
-    // or every later ticket waits for a turn that will never finish.
-    loadOrder_.skip(ticket);
-    throw;
-  }
+  return loadOrder_.submit([self = shared_cast<SpeakerManager>(), config]() {
+    SpeakerEngineConfig native;
+    native.modelDir = config.modelDir;
+    native.model = config.model;
+    native.numThreads = config.numThreads;
+    self->engine_.load(native);
+  });
 }
 
 bool SpeakerManager::isLoaded() {
@@ -147,19 +135,9 @@ std::shared_ptr<Promise<std::vector<SpeakerMatch>>> SpeakerManager::getBestMatch
 }
 
 std::shared_ptr<Promise<void>> SpeakerManager::unload() {
-  const auto ticket = loadOrder_.next();
-  try {
-    return Promise<void>::async([self = shared_cast<SpeakerManager>(), ticket]() {
-      // An unload waits for the load issued before it; see LoadOrder.
-      auto turn = self->loadOrder_.wait(ticket);
-      self->engine_.unload();
-    });
-  } catch (...) {
-    // The task never reached the pool: the turn has to be ended by hand,
-    // or every later ticket waits for a turn that will never finish.
-    loadOrder_.skip(ticket);
-    throw;
-  }
+  return loadOrder_.submit([self = shared_cast<SpeakerManager>()]() {
+    self->engine_.unload();
+  });
 }
 
 }  // namespace margelo::nitro::onnx::speech
