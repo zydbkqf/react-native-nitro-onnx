@@ -27,7 +27,7 @@ struct LanguageIdEngineConfig {
 
   std::string cacheSignature() const {
     return modelDir + "|languageid|" + whisperEncoder + "|" + whisperDecoder + "|" +
-           std::to_string(numThreads) + "|" + provider;
+           std::to_string(numThreads) + "|" + provider + "|" + (debug ? "debug=1" : "debug=0");
   }
 };
 

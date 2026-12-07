@@ -54,21 +54,28 @@ SourceSeparation::~SourceSeparation() {
 
 std::shared_ptr<Promise<void>> SourceSeparation::load(const SourceSeparationConfig& config) {
   const auto ticket = loadOrder_.next();
-  return Promise<void>::async([self = shared_cast<SourceSeparation>(), config, ticket]() {
-    // Call order, not pool order: an unload issued after this load must not run
-    // first and resolve while this engine is still being installed.
-    auto turn = self->loadOrder_.wait(ticket);
+  try {
+    return Promise<void>::async([self = shared_cast<SourceSeparation>(), config, ticket]() {
+      // Call order, not pool order: an unload issued after this load must not run
+      // first and resolve while this engine is still being installed.
+      auto turn = self->loadOrder_.wait(ticket);
 
-    SourceSeparationEngineConfig native;
-    native.modelDir = config.modelDir;
-    native.spleeterVocals = config.spleeterVocals.value_or("");
-    native.spleeterAccompaniment = config.spleeterAccompaniment.value_or("");
-    native.uvrModel = config.uvrModel.value_or("");
-    native.numThreads = static_cast<int32_t>(config.numThreads.value_or(1.0));
-    native.debug = config.debug.value_or(false);
-    native.provider = config.provider.value_or("cpu");
-    self->engine_.load(native);
-  });
+      SourceSeparationEngineConfig native;
+      native.modelDir = config.modelDir;
+      native.spleeterVocals = config.spleeterVocals.value_or("");
+      native.spleeterAccompaniment = config.spleeterAccompaniment.value_or("");
+      native.uvrModel = config.uvrModel.value_or("");
+      native.numThreads = static_cast<int32_t>(config.numThreads.value_or(1.0));
+      native.debug = config.debug.value_or(false);
+      native.provider = config.provider.value_or("cpu");
+      self->engine_.load(native);
+    });
+  } catch (...) {
+    // The task never reached the pool: the turn has to be ended by hand,
+    // or every later ticket waits for a turn that will never finish.
+    loadOrder_.skip(ticket);
+    throw;
+  }
 }
 
 bool SourceSeparation::isLoaded() {
@@ -102,11 +109,18 @@ std::shared_ptr<Promise<SourceSeparationResult>> SourceSeparation::separate(
 
 std::shared_ptr<Promise<void>> SourceSeparation::unload() {
   const auto ticket = loadOrder_.next();
-  return Promise<void>::async([self = shared_cast<SourceSeparation>(), ticket]() {
-    // An unload waits for the load issued before it; see LoadOrder.
-    auto turn = self->loadOrder_.wait(ticket);
-    self->engine_.unload();
-  });
+  try {
+    return Promise<void>::async([self = shared_cast<SourceSeparation>(), ticket]() {
+      // An unload waits for the load issued before it; see LoadOrder.
+      auto turn = self->loadOrder_.wait(ticket);
+      self->engine_.unload();
+    });
+  } catch (...) {
+    // The task never reached the pool: the turn has to be ended by hand,
+    // or every later ticket waits for a turn that will never finish.
+    loadOrder_.skip(ticket);
+    throw;
+  }
 }
 
 }  // namespace margelo::nitro::onnx::speech

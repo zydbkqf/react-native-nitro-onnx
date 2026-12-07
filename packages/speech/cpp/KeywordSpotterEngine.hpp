@@ -41,7 +41,8 @@ struct KeywordSpotterEngineConfig {
     return modelDir + "|kws|" + tokensPath + "|" + encoder + "|" + decoder + "|" + joiner + "|" +
            keywordsFile + "|" + keywordsBuf + "|" + std::to_string(keywordsScore) + "|" +
            std::to_string(keywordsThreshold) + "|" + std::to_string(maxActivePaths) + "|" +
-           std::to_string(numTrailingBlanks) + "|" + std::to_string(numThreads) + "|" + provider;
+           std::to_string(numTrailingBlanks) + "|" + std::to_string(numThreads) + "|" + provider +
+           "|" + (debug ? "debug=1" : "debug=0");
   }
 };
 

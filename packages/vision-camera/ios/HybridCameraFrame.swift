@@ -38,12 +38,12 @@ public class HybridCameraFrame: HybridCameraFrameSpec {
   /// Closed or past the deadline, whichever came first. The deadline half is
   /// judged natively, against the scheduler's own clock.
   public var expired: Bool {
+    // The native call runs under the lock: `close()` frees the handle, and a
+    // pointer read before the unlock could be freed by the time it is used.
     handleLock.lock()
-    let alreadyClosed = closed
-    let owned = pointer
-    handleLock.unlock()
-    if alreadyClosed { return true }
-    guard let owned else { return true }
+    defer { handleLock.unlock() }
+    if closed { return true }
+    guard let owned = pointer else { return true }
     return VCFrameExpired(owned) != 0
   }
 
@@ -51,11 +51,12 @@ public class HybridCameraFrame: HybridCameraFrameSpec {
   /// Debug aid, not API: no spec declares it, so third-party code must not rely
   /// on it surviving a version bump.
   func sample(plane: Int32, x: Int32, y: Int32) -> Int32 {
+    // Same reason as `expired`: the read happens on the handle, so it cannot be
+    // let out of the lock that guards its lifetime.
     handleLock.lock()
-    let live = !closed
-    let current = pointer
-    handleLock.unlock()
-    if !live || current == nil { return -1 }
+    defer { handleLock.unlock() }
+    if closed { return -1 }
+    guard let current = pointer else { return -1 }
     return VCFrameSample(current, plane, x, y)
   }
 

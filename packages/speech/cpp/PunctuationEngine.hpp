@@ -30,7 +30,7 @@ struct PunctuationEngineConfig {
 
   std::string cacheSignature() const {
     return modelDir + "|punct|" + ctTransformer + "|" + cnnBilstm + "|" + bpeVocab + "|" +
-           std::to_string(numThreads) + "|" + provider;
+           std::to_string(numThreads) + "|" + provider + "|" + (debug ? "debug=1" : "debug=0");
   }
 };
 

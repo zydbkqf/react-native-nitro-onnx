@@ -91,6 +91,10 @@ PipelineRunner::PipelineRunner(std::shared_ptr<PipelineSnapshot> snapshot,
 const PipelineSnapshot& PipelineRunner::snapshot() const { return *snapshot_; }
 
 PipelineOutcome PipelineRunner::run(vc::FrameAccess access) const {
+  return run(std::move(access), RunGuard::captureGeneration(cancellation_.get()));
+}
+
+PipelineOutcome PipelineRunner::run(vc::FrameAccess access, std::uint64_t startGeneration) const {
   PipelineOutcome outcome;
   if (snapshot_ != nullptr && snapshot_->missingIndex_ >= 0) {
     // A handle released while the pipeline was installed. The frame still fails
@@ -132,7 +136,7 @@ PipelineOutcome PipelineRunner::run(vc::FrameAccess access) const {
 
   // Bound for the rest of the frame: a stage that waits on JS reads this camera's
   // generation, so another camera's stop() cannot cancel this frame.
-  RunGuard guard(cancellation_.get());
+  RunGuard guard(cancellation_.get(), startGeneration);
   CollectedPayloads sink;
   const std::uint64_t started = nowNs();
   for (std::size_t index = 0; index < snapshot_->stages_.size(); ++index) {

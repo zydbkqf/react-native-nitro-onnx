@@ -35,7 +35,7 @@ struct SpeakerDiarizationEngineConfig {
            std::to_string(numClusters) + "|" + std::to_string(threshold) + "|" +
            std::to_string(minDurationOn) + "|" + std::to_string(minDurationOff) + "|" +
            (computeConfidence ? "conf" : "noconf") + "|" +
-           std::to_string(numThreads) + "|" + provider;
+           std::to_string(numThreads) + "|" + provider + "|" + (debug ? "debug=1" : "debug=0");
   }
 };
 

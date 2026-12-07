@@ -16,9 +16,11 @@
 #include "nitro_onnx/vision/pipeline_stage.hpp"
 #include "nitro_onnx/vision_camera/pipeline_json.hpp"
 #include "nitro_onnx/vision_camera/pipeline_runner.hpp"
+#include "nitro_onnx/vision_camera/run_cancellation.hpp"
 
 using namespace nitro_onnx;
 using namespace nitro_onnx::vision_camera;
+namespace vc = nitro_onnx::vision_camera;
 using margelo::nitro::AnyArray;
 using margelo::nitro::AnyMap;
 
@@ -92,6 +94,19 @@ class ReaderStage final : public vision::IPipelineStage {
   }
 
   int calls = 0;
+};
+
+// Records the run generation the frame was bound to, the value a JS stage
+// compares against the live counter to decide it was cancelled.
+class GenerationStage final : public vision::IPipelineStage {
+ public:
+  core::NativeStatus run(const std::shared_ptr<vision::NativeImage>&,
+                         const std::shared_ptr<AnyMap>&, vision::IPayloadSink*) override {
+    seen = vc::currentRunGeneration();
+    return std::monostate{};
+  }
+
+  std::uint64_t seen = 0;
 };
 
 class FailingStage final : public vision::IPipelineStage {
@@ -283,6 +298,27 @@ int main() {
     check(json.find("\"quoted\":\"a\\\"b\\\\c\\nd\"") != std::string::npos, "quotes and escapes are escaped");
     check(json.find("\"point\":{\"x\":1.5}") != std::string::npos, "nested object survives");
     check(json.find("\"nan\":null") != std::string::npos, "NaN degrades to null instead of invalid JSON");
+  }
+
+  // ---- a stop between the take and the run --------------------------------
+  {
+    auto stage = std::make_shared<GenerationStage>();
+    auto cancellation = std::make_shared<vc::RunCancellation>();
+    auto snapshot = PipelineSnapshot::assemble(
+        {PipelineEntry{vision::stageHandleOf(stage), AnyMap::make()}});
+    const vc::PipelineRunner runner(snapshot, cancellation);
+
+    // The take already happened when the camera stopped: the frame keeps the
+    // generation it was taken under instead of the one the stop left behind.
+    const std::uint64_t captured = vc::RunGuard::captureGeneration(cancellation.get());
+    cancellation->cancel();
+    runner.run(harness.access(), captured);
+    check(stage->seen == captured, "a stop after the take is still visible to the frame");
+
+    // Without an explicit value the runner reads the live counter, which is the
+    // post-stop one - the reason the bridges pass the value in.
+    runner.run(harness.access());
+    check(stage->seen == cancellation->generation(), "a fresh run reads the live counter");
   }
 
   if (failures == 0) {

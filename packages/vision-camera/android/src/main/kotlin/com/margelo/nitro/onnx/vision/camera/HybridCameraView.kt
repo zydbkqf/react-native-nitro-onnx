@@ -6,7 +6,6 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.content.Context
-import android.hardware.display.DisplayManager
 import android.os.Handler
 import android.os.Looper
 import android.content.pm.PackageManager
@@ -85,15 +84,6 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
   private val camera = HybridVisionCamera().apply {
     configure(FramePolicy.LATEST, 30.0, 2.0, 0.0, 0.0, 0.0)
   }
-  /** A phone that is turned around mid-session has to be turned back upright. */
-  private val displayListener = object : DisplayManager.DisplayListener {
-    override fun onDisplayAdded(displayId: Int) = Unit
-
-    override fun onDisplayRemoved(displayId: Int) = Unit
-
-    override fun onDisplayChanged(displayId: Int) = Unit
-  }
-
   /**
    * Follows how the phone is held, because a portrait-locked host keeps
    * `Display.rotation` at 0 while the operator turns the phone sideways.
@@ -139,7 +129,6 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
     if (rotation >= 0) applyPhysicalRotation(rotation)
   }
 
-  private val displayManager = reactContext.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
   private val mainHandler = Handler(Looper.getMainLooper())
   private val sensorManager = reactContext.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
   private val gravitySensor = sensorManager?.getDefaultSensor(Sensor.TYPE_GRAVITY)
@@ -147,7 +136,8 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
   // is pinned by the host, so this is the only honest value for the buffers'
   // metadata: a snapshot tagged with the window's rotation comes out sideways.
   private var physicalRotation = Surface.ROTATION_0
-  private var candidateRotation = -1
+  // Written on the sensor thread, read by the main-thread settle check.
+  @Volatile private var candidateRotation = -1
   private var started = false
   // True from the moment this view starts the controller until it stops it.
   // `running` alone cannot tell our own in-flight start from a headless start().
@@ -188,7 +178,6 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
 
   init {
 
-    displayManager?.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
     runCatching {
       sensorManager?.registerListener(tiltListener, gravitySensor, SensorManager.SENSOR_DELAY_UI)
     }
@@ -620,7 +609,6 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
 
   override fun onDropView() {
     active = false
-    displayManager?.let { runCatching { it.unregisterDisplayListener(displayListener) } }
     detachListener()
     // A native-created HybridObject has no JS owner, so nothing else would ever
     // call dispose(): the Kotlin object alone is not enough to free the handle.

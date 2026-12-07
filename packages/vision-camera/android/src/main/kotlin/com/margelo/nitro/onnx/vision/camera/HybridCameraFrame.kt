@@ -16,10 +16,17 @@ class HybridCameraFrame(
   override val height: Double,
   override val timestamp: Double,
   override val sequence: Double,
+  /** Runs once, after the native frame is released; the camera idles on it. */
+  private val onClosed: (() -> Unit)? = null,
 ) : HybridCameraFrameSpec() {
   // dispose() runs on the JS/GC thread, settle/abandon on a promise thread: this
   // has to be one atomic transition, or nativeReleaseFrame runs twice.
   private val closed = AtomicBoolean(false)
+
+  // The pointer is read by the JS thread and freed on a promise thread, so every
+  // native call runs under the same lock as the release. The atomic above only
+  // keeps the release single-shot.
+  private val pointerLock = Any()
 
   /**
    * Closed or past the deadline, whichever came first. The deadline half is
@@ -27,9 +34,9 @@ class HybridCameraFrame(
    * authoritative there, and a JS-side timer would drift from them.
    */
   override val expired: Boolean
-    get() {
+    get() = synchronized(pointerLock) {
       if (closed.get()) return true
-      return nativeFrameExpired(nativePointer)
+      nativeFrameExpired(nativePointer)
     }
 
   /** Nitro disposes the handle when JS drops it; the lease must go with it. */
@@ -39,8 +46,14 @@ class HybridCameraFrame(
   }
 
   override fun close() {
-    if (!closed.compareAndSet(false, true)) return
-    if (nativePointer != 0L) nativeReleaseFrame(nativePointer)
+    // The release happens under the lock: a reader that already passed the closed
+    // check must not see the pointer freed mid-call.
+    val released = synchronized(pointerLock) {
+      if (!closed.compareAndSet(false, true)) return
+      if (nativePointer != 0L) nativeReleaseFrame(nativePointer)
+      true
+    }
+    if (released) onClosed?.invoke()
   }
 
   /**
@@ -50,9 +63,9 @@ class HybridCameraFrame(
    * Debug aid, not API: no spec declares it, so third-party code must not rely
    * on it surviving a version bump.
    */
-  internal fun sample(plane: Int, x: Int, y: Int): Int {
+  internal fun sample(plane: Int, x: Int, y: Int): Int = synchronized(pointerLock) {
     if (closed.get()) return -1
-    return nativeSample(nativePointer, plane, x, y)
+    nativeSample(nativePointer, plane, x, y)
   }
 
   companion object {

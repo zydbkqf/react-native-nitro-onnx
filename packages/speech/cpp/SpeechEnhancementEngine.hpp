@@ -39,7 +39,8 @@ struct SpeechEnhancementEngineConfig {
     return modelDir + "|enhancement|" + model + "|" +
            std::to_string(static_cast<int>(type)) + "|" +
            std::to_string(attenuationLimitDb) + "|" + enrollModel + "|" + chunkModel +
-           "|" + voiceSamplePath + "|" + std::to_string(numThreads) + "|" + provider;
+           "|" + voiceSamplePath + "|" + std::to_string(numThreads) + "|" + provider + "|" +
+           (debug ? "debug=1" : "debug=0");
   }
 };
 

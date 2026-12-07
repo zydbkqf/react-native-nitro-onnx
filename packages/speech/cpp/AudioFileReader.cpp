@@ -247,10 +247,19 @@ std::vector<float> readRawPcmFile(const std::string& path) {
   if (byteCount <= 0 || static_cast<size_t>(byteCount) % sizeof(float) != 0) {
     throw std::runtime_error("Raw PCM file size is not a multiple of sizeof(float): " + path);
   }
+  // Same ceiling as the WAV reader: a raw PCM file has no header to bound it, and
+  // the whole buffer is allocated up front, so cap it before the allocation.
+  if (static_cast<std::size_t>(byteCount) > kMaxWavBytes) {
+    throw std::runtime_error("Raw PCM file too large (max " + std::to_string(kMaxWavBytes) +
+                             " bytes): " + path);
+  }
   file.seekg(0, std::ios::beg);
   const size_t sampleCount = static_cast<size_t>(byteCount) / sizeof(float);
   std::vector<float> samples(sampleCount);
   file.read(reinterpret_cast<char*>(samples.data()), byteCount);
+  if (static_cast<std::size_t>(file.gcount()) != static_cast<std::size_t>(byteCount)) {
+    throw std::runtime_error("Raw PCM file read was truncated: " + path);
+  }
   return samples;
 }
 

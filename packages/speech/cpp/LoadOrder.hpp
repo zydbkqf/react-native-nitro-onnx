@@ -7,6 +7,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <mutex>
+#include <unordered_set>
 #include <utility>
 
 namespace margelo::nitro::onnx::speech {
@@ -34,29 +35,54 @@ class LoadOrder final {
   /** Ends the turn on scope exit, including when the work throws. */
   class Turn {
    public:
-    explicit Turn(LoadOrder* order) : order_(order) {}
-    Turn(Turn&& other) noexcept : order_(other.order_) { other.order_ = nullptr; }
+    Turn(LoadOrder* order, std::uint64_t ticket) : order_(order), ticket_(ticket) {}
+    Turn(Turn&& other) noexcept : order_(other.order_), ticket_(other.ticket_) {
+      other.order_ = nullptr;
+    }
     Turn(const Turn&) = delete;
     Turn& operator=(const Turn&) = delete;
     ~Turn() {
-      if (order_ != nullptr) order_->finish();
+      if (order_ != nullptr) order_->finish(ticket_);
     }
 
    private:
     LoadOrder* order_;
+    std::uint64_t ticket_;
   };
 
   /** Blocks until this ticket is the oldest unfinished one. */
   Turn wait(std::uint64_t ticket) {
     std::unique_lock<std::mutex> lock(mutex_);
     turn_.wait(lock, [this, ticket] { return served_ == ticket; });
-    return Turn(this);
+    return Turn(this, ticket);
+  }
+
+  /**
+   * Ends a turn that will never run: the work was issued but never reached the
+   * pool (a rejection, a throw between `next()` and the schedule). Without this,
+   * every later ticket waits for a turn that cannot finish.
+   */
+  void skip(std::uint64_t ticket) {
+    std::lock_guard<std::mutex> guard(mutex_);
+    skipped_.insert(ticket);
+    advance();
   }
 
  private:
-  void finish() {
+  void finish(std::uint64_t ticket) {
     std::lock_guard<std::mutex> guard(mutex_);
-    ++served_;
+    if (ticket == served_) {
+      ++served_;
+    }
+    advance();
+  }
+
+  /** Moves `served_` past tickets that finished or were skipped, in order. */
+  void advance() {
+    while (skipped_.find(served_) != skipped_.end()) {
+      skipped_.erase(served_);
+      ++served_;
+    }
     turn_.notify_all();
   }
 
@@ -66,6 +92,8 @@ class LoadOrder final {
   std::uint64_t issued_ = 0;
   /** The next ticket allowed to run. */
   std::uint64_t served_ = 0;
+  /** Tickets whose work will never run; `served_` steps over them. */
+  std::unordered_set<std::uint64_t> skipped_;
 };
 
 }  // namespace margelo::nitro::onnx::speech

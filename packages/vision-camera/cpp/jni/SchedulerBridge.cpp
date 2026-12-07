@@ -396,12 +396,15 @@ jint runPipeline(SchedulerHandle& h) {
   }
 
   const std::uint64_t now = android::nowNs();
+  // Read before the take: a stop() that lands while the frame is being taken
+  // must still cancel it, so the generation may not be captured afterwards.
+  const std::uint64_t startGeneration = h.cancellation->generation();
   auto frame = h.scheduler.take(now);
   if (frame == nullptr) return 5;
 
   const auto metadata = frame->metadata();
   const vc::PipelineRunner runner(snapshot, h.cancellation);
-  auto outcome = runner.run(frame->beginAccess(now));
+  auto outcome = runner.run(frame->beginAccess(now), startGeneration);
   // Only a frame that produced a result replaces the snapshot: the operator
   // confirms what they see in the overlay, so the stored pixels must be the
   // ones that overlay described. A second access is cheap - the frame is still

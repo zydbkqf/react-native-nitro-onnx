@@ -120,6 +120,11 @@ class NITRO_ONNX_VISION_CAMERA_API PipelineRunner {
   // stages are done, and the guard is what keeps them alive in between.
   PipelineOutcome run(vision::FrameAccess access) const;
 
+  // `startGeneration` must be read from the cancellation before the frame is
+  // taken: a stop() between the take and the first stage has to cancel the
+  // frame, and re-reading the counter here would hide it.
+  PipelineOutcome run(vision::FrameAccess access, std::uint64_t startGeneration) const;
+
   const PipelineSnapshot& snapshot() const;
 
  private:

@@ -123,43 +123,50 @@ Tts::~Tts() {
 
 std::shared_ptr<Promise<void>> Tts::load(const TtsModelConfig& config) {
   const auto ticket = loadOrder_.next();
-  return Promise<void>::async([self = shared_cast<Tts>(), config, ticket]() {
-    // Call order, not pool order: an unload issued after this load must not run
-    // first and resolve while this engine is still being installed.
-    auto turn = self->loadOrder_.wait(ticket);
+  try {
+    return Promise<void>::async([self = shared_cast<Tts>(), config, ticket]() {
+      // Call order, not pool order: an unload issued after this load must not run
+      // first and resolve while this engine is still being installed.
+      auto turn = self->loadOrder_.wait(ticket);
 
-    TtsEngineConfig native;
-    native.type = static_cast<TtsModelType>(config.type);
-    native.modelDir = config.modelDir;
-    native.model = config.model.value_or("");
-    native.acousticModel = config.acousticModel.value_or("");
-    native.vocoder = config.vocoder.value_or("");
-    native.tokens = config.tokens.value_or("");
-    native.lexicon = config.lexicon.value_or("");
-    native.voices = config.voices.value_or("");
-    native.espeakNgData = config.espeakNgData.value_or("");
-    native.dictDir = config.dictDir.value_or("");
-    native.lmMain = config.lmMain.value_or("");
-    native.lmFlow = config.lmFlow.value_or("");
-    native.textConditioner = config.textConditioner.value_or("");
-    native.pocketEncoder = config.pocketEncoder.value_or("");
-    native.pocketDecoder = config.pocketDecoder.value_or("");
-    native.vocabJson = config.vocabJson.value_or("");
-    native.tokenScoresJson = config.tokenScoresJson.value_or("");
-    native.zipvoiceEncoder = config.zipvoiceEncoder.value_or("");
-    native.zipvoiceDecoder = config.zipvoiceDecoder.value_or("");
-    native.config = config.config.value_or("");
-    native.numThreads = static_cast<int32_t>(config.numThreads.value_or(2));
-    native.outputSampleRate = static_cast<int32_t>(config.outputSampleRate.value_or(16000.0));
-    native.speakerId = static_cast<int32_t>(config.speakerId.value_or(0.0));
-    native.speed = static_cast<float>(config.speed.value_or(1.0));
-    native.ruleFsts = config.ruleFsts.value_or("");
-    native.ruleFars = config.ruleFars.value_or("");
-    native.debug = config.debug.value_or(false);
-    // "coreml"/"qnn"/"nnapi" are opt-in; the default stays "cpu".
-    native.provider = config.provider.value_or("cpu");
-    self->engine_.load(native);
-  });
+      TtsEngineConfig native;
+      native.type = static_cast<TtsModelType>(config.type);
+      native.modelDir = config.modelDir;
+      native.model = config.model.value_or("");
+      native.acousticModel = config.acousticModel.value_or("");
+      native.vocoder = config.vocoder.value_or("");
+      native.tokens = config.tokens.value_or("");
+      native.lexicon = config.lexicon.value_or("");
+      native.voices = config.voices.value_or("");
+      native.espeakNgData = config.espeakNgData.value_or("");
+      native.dictDir = config.dictDir.value_or("");
+      native.lmMain = config.lmMain.value_or("");
+      native.lmFlow = config.lmFlow.value_or("");
+      native.textConditioner = config.textConditioner.value_or("");
+      native.pocketEncoder = config.pocketEncoder.value_or("");
+      native.pocketDecoder = config.pocketDecoder.value_or("");
+      native.vocabJson = config.vocabJson.value_or("");
+      native.tokenScoresJson = config.tokenScoresJson.value_or("");
+      native.zipvoiceEncoder = config.zipvoiceEncoder.value_or("");
+      native.zipvoiceDecoder = config.zipvoiceDecoder.value_or("");
+      native.config = config.config.value_or("");
+      native.numThreads = static_cast<int32_t>(config.numThreads.value_or(2));
+      native.outputSampleRate = static_cast<int32_t>(config.outputSampleRate.value_or(16000.0));
+      native.speakerId = static_cast<int32_t>(config.speakerId.value_or(0.0));
+      native.speed = static_cast<float>(config.speed.value_or(1.0));
+      native.ruleFsts = config.ruleFsts.value_or("");
+      native.ruleFars = config.ruleFars.value_or("");
+      native.debug = config.debug.value_or(false);
+      // "coreml"/"qnn"/"nnapi" are opt-in; the default stays "cpu".
+      native.provider = config.provider.value_or("cpu");
+      self->engine_.load(native);
+    });
+  } catch (...) {
+    // The task never reached the pool: the turn has to be ended by hand,
+    // or every later ticket waits for a turn that will never finish.
+    loadOrder_.skip(ticket);
+    throw;
+  }
 }
 
 bool Tts::isLoaded() {
@@ -332,11 +339,18 @@ std::shared_ptr<Promise<void>> Tts::saveWav(const TtsResult& result, const std::
 
 std::shared_ptr<Promise<void>> Tts::unload() {
   const auto ticket = loadOrder_.next();
-  return Promise<void>::async([self = shared_cast<Tts>(), ticket]() {
-    // An unload waits for the load issued before it; see LoadOrder.
-    auto turn = self->loadOrder_.wait(ticket);
-    self->engine_.unload();
-  });
+  try {
+    return Promise<void>::async([self = shared_cast<Tts>(), ticket]() {
+      // An unload waits for the load issued before it; see LoadOrder.
+      auto turn = self->loadOrder_.wait(ticket);
+      self->engine_.unload();
+    });
+  } catch (...) {
+    // The task never reached the pool: the turn has to be ended by hand,
+    // or every later ticket waits for a turn that will never finish.
+    loadOrder_.skip(ticket);
+    throw;
+  }
 }
 
 }  // namespace margelo::nitro::onnx::speech

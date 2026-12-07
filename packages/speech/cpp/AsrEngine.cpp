@@ -232,7 +232,8 @@ std::string AsrEngineConfig::cacheSignature() const {
          std::to_string(maxActivePaths) + "|" + (useItn ? "1" : "0") + "|" + hotwordsFile + "|" +
          hotwordsBuf + "|" + std::to_string(hotwordsScore) + "|" + ruleFsts + "|" + ruleFars + "|" +
          qnnBackendLib + "|" + qnnSystemLib + "|" + encoder + "|" + decoder + "|" + joiner + "|" +
-         tokensPath + "|" + whisperEncoder + "|" + whisperDecoder + "|" + model;
+         tokensPath + "|" + whisperEncoder + "|" + whisperDecoder + "|" + model + "|" +
+         (debug ? "debug=1" : "debug=0");
 }
 
 // ------------------------------------------------------------------------------
@@ -378,6 +379,12 @@ void OfflineAsrEngine::load(const AsrEngineConfig& config) {
         std::shared_ptr<const SherpaOnnxOfflineRecognizer>(rec, SherpaOnnxDestroyOfflineRecognizer),
         resolved.provider});
   });
+
+  if (cached == nullptr) {
+    // A cache entry is only ever published with a live instance; the guard keeps
+    // a future refactor from turning a miss into a null dereference.
+    throw std::runtime_error("Failed to create offline ASR recognizer");
+  }
 
   // One swap under the lock: config_ and recognizer_ change together, so a
   // concurrent recognize() can never pair a new config with the old recognizer.
@@ -619,6 +626,10 @@ void StreamingAsrEngine::load(
         std::shared_ptr<const SherpaOnnxOnlineRecognizer>(rec, SherpaOnnxDestroyOnlineRecognizer),
         resolved.provider});
   });
+
+  if (cached == nullptr) {
+    throw std::runtime_error("Failed to create streaming ASR recognizer");
+  }
 
   std::lock_guard<std::mutex> lock(mutex_);
   config_ = std::move(resolved);

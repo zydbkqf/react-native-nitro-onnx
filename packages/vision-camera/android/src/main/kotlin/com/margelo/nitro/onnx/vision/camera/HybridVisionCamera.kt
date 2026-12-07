@@ -72,16 +72,17 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
   private var resultListener: ((resultJson: String, payloads: Array<PipelinePayload>) -> Unit)? = null
   private var pipelineWorker: ExecutorService? = null
 
-  // A frame inside the pipeline still reads the ImageReader's buffers through the
-  // direct addresses it took in onFrame. Unbinding the use cases recycles them, so
-  // a stop has to wait for this count to fall to zero before it unbinds.
+  // A frame that is still open reads the ImageReader's buffers through the
+  // handles it took onFrame - the native pipeline holds one until its run ends,
+  // a delivered HybridCameraFrame holds one until JS closes it. Unbinding the use
+  // cases recycles those buffers, so a stop waits for this count to reach zero.
   private val pipelineIdleLock = ReentrantLock()
   private val pipelineIdle = pipelineIdleLock.newCondition()
   private var pipelineFramesInFlight = 0
 
   /**
-   * Waits until no frame is inside the pipeline, up to [timeoutMs]. False means
-   * the deadline hit, so the caller can decide instead of blocking forever.
+   * Waits until no open frame is left in either mode, up to [timeoutMs]. False
+   * means the deadline hit, so the caller can decide instead of blocking forever.
    */
   internal fun awaitPipelineIdle(timeoutMs: Long): Boolean {
     val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
@@ -434,7 +435,14 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
       }
 
       val info = nativeFrameInfo(pointer)
-      val frame = HybridCameraFrame(pointer, info[0], info[1], info[2], info[3])
+      // Held until the frame closes, not until the promise settles: the JS side
+      // may keep the handle and read pixels after the callback returned, and a
+      // stop() must not unbind the reader under it. The close hook fires exactly
+      // once, from settle() or from abandon().
+      beginPipelineFrame()
+      val frame = HybridCameraFrame(pointer, info[0], info[1], info[2], info[3]) {
+        endPipelineFrame()
+      }
       val callback = processor
       if (callback == null) {
         // No processor: the task is over before it started.

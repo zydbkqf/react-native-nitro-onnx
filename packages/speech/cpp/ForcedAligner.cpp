@@ -34,22 +34,29 @@ ForcedAligner::~ForcedAligner() {
 
 std::shared_ptr<Promise<void>> ForcedAligner::load(const ForcedAlignerConfig& config) {
   const auto ticket = loadOrder_.next();
-  return Promise<void>::async([self = shared_cast<ForcedAligner>(), config, ticket]() {
-    // Call order, not pool order: an unload issued after this load must not run
-    // first and resolve while this engine is still being installed.
-    auto turn = self->loadOrder_.wait(ticket);
+  try {
+    return Promise<void>::async([self = shared_cast<ForcedAligner>(), config, ticket]() {
+      // Call order, not pool order: an unload issued after this load must not run
+      // first and resolve while this engine is still being installed.
+      auto turn = self->loadOrder_.wait(ticket);
 
-    ForcedAlignerEngineConfig native;
-    native.modelDir = config.modelDir;
-    native.lexicon = config.lexicon;
-    native.beam = static_cast<float>(config.beam.value_or(0.0));
-    native.retryBeam = static_cast<float>(config.retryBeam.value_or(0.0));
-    native.transitionScale = static_cast<float>(config.transitionScale.value_or(0.0));
-    native.selfLoopScale = static_cast<float>(config.selfLoopScale.value_or(0.0));
-    native.acousticScale = static_cast<float>(config.acousticScale.value_or(0.0));
-    native.debug = config.debug.value_or(false);
-    self->engine_.load(native);
-  });
+      ForcedAlignerEngineConfig native;
+      native.modelDir = config.modelDir;
+      native.lexicon = config.lexicon;
+      native.beam = static_cast<float>(config.beam.value_or(0.0));
+      native.retryBeam = static_cast<float>(config.retryBeam.value_or(0.0));
+      native.transitionScale = static_cast<float>(config.transitionScale.value_or(0.0));
+      native.selfLoopScale = static_cast<float>(config.selfLoopScale.value_or(0.0));
+      native.acousticScale = static_cast<float>(config.acousticScale.value_or(0.0));
+      native.debug = config.debug.value_or(false);
+      self->engine_.load(native);
+    });
+  } catch (...) {
+    // The task never reached the pool: the turn has to be ended by hand,
+    // or every later ticket waits for a turn that will never finish.
+    loadOrder_.skip(ticket);
+    throw;
+  }
 }
 
 bool ForcedAligner::isLoaded() {
@@ -79,11 +86,18 @@ std::shared_ptr<Promise<ForcedAlignmentResult>> ForcedAligner::alignFile(const s
 
 std::shared_ptr<Promise<void>> ForcedAligner::unload() {
   const auto ticket = loadOrder_.next();
-  return Promise<void>::async([self = shared_cast<ForcedAligner>(), ticket]() {
-    // An unload waits for the load issued before it; see LoadOrder.
-    auto turn = self->loadOrder_.wait(ticket);
-    self->engine_.unload();
-  });
+  try {
+    return Promise<void>::async([self = shared_cast<ForcedAligner>(), ticket]() {
+      // An unload waits for the load issued before it; see LoadOrder.
+      auto turn = self->loadOrder_.wait(ticket);
+      self->engine_.unload();
+    });
+  } catch (...) {
+    // The task never reached the pool: the turn has to be ended by hand,
+    // or every later ticket waits for a turn that will never finish.
+    loadOrder_.skip(ticket);
+    throw;
+  }
 }
 
 }  // namespace margelo::nitro::onnx::speech

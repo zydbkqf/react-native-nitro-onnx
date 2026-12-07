@@ -12,6 +12,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
 
 namespace margelo::nitro::onnx::speech {
@@ -41,6 +42,8 @@ class ModelSingleton final {
   std::shared_ptr<T> getOrCreate(const std::string& key, const Factory& factory) {
     std::shared_ptr<std::shared_future<std::shared_ptr<T>>> pending;
     std::shared_ptr<std::promise<std::shared_ptr<T>>> promise;
+    bool reentrant = false;
+    const std::thread::id self = std::this_thread::get_id();
     {
       std::lock_guard<std::mutex> lock(mutex_);
       pruneExpiredLocked();
@@ -53,13 +56,24 @@ class ModelSingleton final {
       auto creating = creating_.find(key);
       if (creating != creating_.end()) {
         pending = creating->second;
+        // A factory that asks for its own key would wait on the promise only it
+        // can settle: the load thread would block on itself forever. Let it
+        // build a private instance instead and leave the cache entry to the
+        // outer call.
+        auto owner = owners_.find(key);
+        reentrant = owner != owners_.end() && owner->second == self;
       } else {
         promise = std::make_shared<std::promise<std::shared_ptr<T>>>();
         pending = std::make_shared<std::shared_future<std::shared_ptr<T>>>(
             promise->get_future().share());
         creating_.emplace(key, pending);
         creatingPromises_.emplace(key, promise);
+        owners_[key] = self;
       }
+    }
+
+    if (reentrant) {
+      return factory(key);
     }
 
     // Someone else is already loading this key: wait rather than load a second
@@ -100,6 +114,7 @@ class ModelSingleton final {
         creatingPromises_.erase(it);
       }
       creating_.erase(key);
+      owners_.erase(key);
     }
     // Settle outside the lock: a waiter may wake up and call back into the cache.
     if (promise != nullptr) {
@@ -129,6 +144,8 @@ class ModelSingleton final {
   std::unordered_map<std::string, Pending> creating_;
   std::unordered_map<std::string, std::shared_ptr<std::promise<std::shared_ptr<T>>>>
       creatingPromises_;
+  /** The thread running the factory for a key, to detect a re-entrant request. */
+  std::unordered_map<std::string, std::thread::id> owners_;
 };
 
 }  // namespace margelo::nitro::onnx::speech

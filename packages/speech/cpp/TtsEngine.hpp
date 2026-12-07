@@ -67,7 +67,7 @@ struct TtsEngineConfig {
            // are what get loaded, so they must not share a cached engine.
            lmMain + "|" + lmFlow + "|" + textConditioner + "|" + pocketEncoder + "|" +
            pocketDecoder + "|" + vocabJson + "|" + tokenScoresJson + "|" + zipvoiceEncoder + "|" +
-           zipvoiceDecoder;
+           zipvoiceDecoder + "|" + (debug ? "debug=1" : "debug=0");
   }
 };
 
