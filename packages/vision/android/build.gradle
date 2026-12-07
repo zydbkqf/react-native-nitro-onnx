@@ -122,10 +122,17 @@ android {
   }
 
   // C++ consumers (vision-camera) link against this package through prefab 2
-  // instead of guessing an include path. The module name must equal the CMake
-  // target: libNitroOnnxVision.so.
+  // instead of guessing an include path.
+  //
+  // libraryName is the name of the artifact as prefab will look for it, i.e.
+  // "<libraryName>.so" — so it carries the lib prefix. Without it AGP publishes
+  // only the headers ("header only" module), the generated
+  // react-native-nitro-onnx_visionConfig.cmake declares an INTERFACE target with
+  // no IMPORTED_LOCATION, and every consumer fails with undefined
+  // nitro_onnx::vision::resolveStage / integration::overlay::describe.
   prefab {
     create("NitroOnnxVision") {
+      libraryName = "libNitroOnnxVision"
       // prefab accepts one header directory. Vision's own headers are all that
       // travels here; core's now ship with core's own prefab module.
       headers = "${buildDir}/prefab-include"

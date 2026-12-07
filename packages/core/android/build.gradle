@@ -67,8 +67,15 @@ android {
   // same sources into their own libraries: two copies would mean two ORT
   // environments and two session gates, and the whole point of core owning
   // sessions is that there is exactly one.
+  //
+  // libraryName is the artifact name prefab looks for, "<libraryName>.so", so it
+  // keeps the lib prefix. Without it AGP treats the module as headers only: the
+  // generated react-native-nitro-onnx_coreConfig.cmake declares an INTERFACE
+  // target with no IMPORTED_LOCATION and the consumer links no core at all,
+  // which surfaces as undefined nitro_onnx::core::* in vision and in the camera.
   prefab {
     create("NitroOnnxCore") {
+      libraryName = "libNitroOnnxCore"
       headers = "${projectDir}/../include"
     }
   }
