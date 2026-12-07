@@ -149,6 +149,37 @@ export interface VisionCamera extends HybridObject<CameraPlatforms> {
      */
     configure(policy: FramePolicy, maxFps: number, maxInFlight: number, deadlineFactor: number, minDeadlineNs: number, maxDeadlineNs: number): void;
     start(): void;
+    /**
+     * The analysed frame with this `sequence` that produced a result, encoded as
+     * upright JPEG.
+     *
+     * This is the frame the overlay described — the preview-resolution pixels the
+     * operator just confirmed — not a full-resolution sensor still. That is the
+     * point: what they verified is what gets stored. The copy is taken on the
+     * pipeline worker, so it survives the frame's deadline and leaving the camera.
+     *
+     * The frames kept are the last few results (4), keyed by `sequence`: results
+     * reach JS through an asynchronous UI queue, so asking for the newest pixels
+     * could return a frame newer than the text on screen. Pass the `sequence` of
+     * the result whose text was confirmed and the image is that frame.
+     *
+     * The frame leaves the ring only after the JPEG has been handed back, so a
+     * failed allocation or encode can be retried with the same sequence. It throws
+     * when that sequence is not held: never produced a result, already delivered,
+     * aged out of the ring, or currently being captured by another call. A frame is
+     * therefore delivered at most once — two concurrent calls for the same
+     * sequence do not both succeed. No overlay is burned in, and a frame that
+     * failed or ran without a pipeline is never stored.
+     */
+    captureFrame(sequence: number): ArrayBuffer;
+    /**
+     * The newest analysed frame that produced a result — `captureFrame` with
+     * "newest", for the case where there is only one thing on screen.
+     *
+     * Same guarantees: upright JPEG, no overlay, retryable until delivered, throws
+     * when no result has been produced yet.
+     */
+    captureLastFrame(): ArrayBuffer;
     stop(): void;
     /** The processor runs once per admitted frame; exceptions are counted, not thrown. */
     setProcessor(processor: (frame: CameraFrame) => Promise<void>): void;

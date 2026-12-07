@@ -251,6 +251,12 @@ with the last result. Nothing per-frame crosses JavaScript.
 />
 ```
 
+- Sizing follows one rule: pin a single side (`width` or `height`) and the
+  other side takes `previewAspectRatio` (default `3 / 4`, the upright sensor),
+  so the picture fills the box with no bars. Give both sides, or `aspectRatio`
+  plus a side, and the picture is contained inside that box instead. The ratio
+  tracks how the phone is held: `3 / 4` upright, `4 / 3` sideways — holding it
+  sideways with the default leaves bars top and bottom until you pass `4 / 3`.
 - `active` is the only switch; mounting does not start the camera by itself.
 - The host owns the `CAMERA` permission: the view never requests it. Without it
   the session is not opened (Android logs `camera permission not granted`);
