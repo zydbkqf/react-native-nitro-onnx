@@ -1,0 +1,21 @@
+vision-camera - third-party notices
+====================================
+
+This package is distributed under the MIT license (see package.json and the
+repository LICENSE).
+
+Unlike `core` and `vision`, this package ships no vendored third-party source or
+binary: the camera plumbing is written against the platform frameworks (AVFoundation
+and UIKit on iOS, CameraX on Android), and every third-party artifact arrives with
+its own license metadata from the dependency graph:
+
+  * androidx.camera:camera-core, camera-camera2, camera-lifecycle, camera-view
+    (Apache License 2.0, Copyright (c) The Android Open Source Project) - declared
+    as Gradle dependencies in android/build.gradle and resolved as AARs, whose
+    license text ships in the AAR/POM
+  * react-native-nitro-modules (MIT, Copyright (c) Marc Rousavy) - the generated
+    nitrogen glue and runtime this package binds to, resolved from the app's
+    dependency graph
+
+No license text is reproduced here because neither component is redistributed
+inside this package.

@@ -50,6 +50,7 @@
     "!android/build",
     "!android/.cxx",
     "NitroOnnxVisionCamera.podspec",
+    "NOTICE",
     "README.md"
   ],
   "scripts": {
