@@ -64,11 +64,13 @@ std::shared_ptr<Promise<ForcedAlignmentResult>> ForcedAligner::align(
       });
 }
 
-std::shared_ptr<Promise<ForcedAlignmentResult>> ForcedAligner::alignFile(const std::string& path,
-                                                                         const std::string& text) {
+std::shared_ptr<Promise<ForcedAlignmentResult>> ForcedAligner::alignFile(
+    const std::string& path, const std::string& text,
+    const std::optional<AudioReadLimits>& limits) {
+  const ReadLimits resolved = resolveReadLimits(limits);
   return Promise<ForcedAlignmentResult>::async(
-      [self = shared_cast<ForcedAligner>(), path, text]() {
-        return toForcedAlignmentResult(self->engine_.alignFile(path, text));
+      [self = shared_cast<ForcedAligner>(), path, text, resolved]() {
+        return toForcedAlignmentResult(self->engine_.alignFile(path, text, resolved));
       });
 }
 

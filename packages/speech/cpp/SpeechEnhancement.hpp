@@ -4,6 +4,7 @@
 #pragma once
 
 #include "LoadOrder.hpp"
+#include "AudioFileLimits.hpp"
 
 #include "SpeechEnhancementEngine.hpp"
 
@@ -27,14 +28,16 @@ class SpeechEnhancement : public HybridSpeechEnhancementSpec {
   double getSampleRate() override;
   std::shared_ptr<Promise<EnhancedAudio>> denoise(
       const std::shared_ptr<ArrayBuffer>& samples) override;
-  std::shared_ptr<Promise<EnhancedAudio>> denoiseFile(const std::string& path) override;
+  std::shared_ptr<Promise<EnhancedAudio>> denoiseFile(
+      const std::string& path, const std::optional<AudioReadLimits>& limits) override;
   double getFrameShiftInSamples() override;
   std::shared_ptr<Promise<EnhancedAudio>> processChunk(
       const std::shared_ptr<ArrayBuffer>& samples) override;
   std::shared_ptr<Promise<EnhancedAudio>> flush() override;
   std::shared_ptr<Promise<void>> setVoiceSample(const std::shared_ptr<ArrayBuffer>& samples,
                                                 std::optional<double> sampleRate) override;
-  std::shared_ptr<Promise<void>> setVoiceSampleFile(const std::string& path) override;
+  std::shared_ptr<Promise<void>> setVoiceSampleFile(
+      const std::string& path, const std::optional<AudioReadLimits>& limits) override;
   std::shared_ptr<Promise<void>> reset() override;
   std::shared_ptr<Promise<void>> unload() override;
 

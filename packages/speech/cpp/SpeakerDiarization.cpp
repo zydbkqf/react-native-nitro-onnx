@@ -100,12 +100,15 @@ std::shared_ptr<Promise<DiarizationResult>> SpeakerDiarization::process(
   });
 }
 
-std::shared_ptr<Promise<DiarizationResult>> SpeakerDiarization::processFile(const std::string& path) {
-  return Promise<DiarizationResult>::async([self = shared_cast<SpeakerDiarization>(), path]() {
+std::shared_ptr<Promise<DiarizationResult>> SpeakerDiarization::processFile(
+    const std::string& path, const std::optional<AudioReadLimits>& limits) {
+  const ReadLimits resolved = resolveReadLimits(limits);
+  return Promise<DiarizationResult>::async([self = shared_cast<SpeakerDiarization>(), path,
+                                           resolved]() {
     ProgressBridge bridge(self.get());
     const bool wantsProgress = self->getOnProgress().has_value();
     return toDiarizationResult(
-        self->engine_.processFile(path, wantsProgress ? &bridge : nullptr));
+        self->engine_.processFile(path, resolved, wantsProgress ? &bridge : nullptr));
   });
 }
 

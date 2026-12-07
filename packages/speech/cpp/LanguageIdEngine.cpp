@@ -97,8 +97,9 @@ std::string LanguageIdEngine::identify(const std::vector<float>& samples) {
   return lang;
 }
 
-std::string LanguageIdEngine::identifyFile(const std::string& path) {
-  const std::vector<float> samples = isWavFile(path) ? readWavFile(path) : readRawPcmFile(path);
+std::string LanguageIdEngine::identifyFile(const std::string& path, const ReadLimits& limits) {
+  const std::vector<float> samples =
+      isWavFile(path) ? readWavFile(path, limits) : readRawPcmFile(path, limits);
   return identify(samples);
 }
 

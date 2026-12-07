@@ -62,6 +62,29 @@ export interface VadSegment {
 }
 
 /** Options for {@link Vad.trimSilence}. */
+/**
+ * Bounds applied when native code reads an audio file from disk.
+ *
+ * Only one of the two bounds can be derived from the container itself, which is
+ * why both exist:
+ * - WAV declares its sample rate and duration in the header, so it is bounded by
+ *   `maxDurationSeconds`; the file is decoded in blocks and never fully resident.
+ * - Raw PCM carries only a byte count, so it is bounded by `maxFileBytes`.
+ *
+ * The decoded length has to be bounded at all because the offline recognizers
+ * take the whole utterance in a single call, so the mono result must exist as
+ * one buffer. A zero (or negative) value disables the corresponding bound.
+ */
+export interface AudioReadLimits {
+  /**
+   * Cap on the file size in bytes. Applies to raw PCM, which declares no
+   * duration. Default: 256 MiB.
+   */
+  maxFileBytes?: number;
+  /** Cap on the decoded audio length in seconds. Default: 3600 (one hour). */
+  maxDurationSeconds?: number;
+}
+
 export interface VadTrimOptions {
   /**
    * Milliseconds of audio kept on each side of a speech turn. VAD detects the
@@ -269,7 +292,7 @@ export interface OfflineAsr extends HybridObject<SpeechPlatforms> {
   /** Recognize a full buffer of 16 kHz mono f32 PCM. */
   recognize(samples: ArrayBuffer): Promise<AsrResult>;
   /** Recognize from a file path (native side reads the audio). */
-  recognizeFile(path: string): Promise<AsrResult>;
+  recognizeFile(path: string, limits?: AudioReadLimits): Promise<AsrResult>;
   /**
    * Recognize a buffer with per-utterance hotwords.
    * Uses `SherpaOnnxCreateOfflineStreamWithHotwords` under the hood, so the
@@ -589,7 +612,12 @@ export interface SpeakerManager extends HybridObject<SpeechPlatforms> {
    * Register from a reference audio file. Stores both the speaker embedding
    * and the reference audio required by zero-shot TTS models.
    */
-  registerSpeakerFromFile(id: string, name: string, path: string): Promise<RegisteredSpeaker>;
+  registerSpeakerFromFile(
+    id: string,
+    name: string,
+    path: string,
+    limits?: AudioReadLimits
+  ): Promise<RegisteredSpeaker>;
   /** List registered speakers. */
   listSpeakers(): Promise<RegisteredSpeaker[]>;
   /** Remove a registered speaker. */
@@ -685,7 +713,7 @@ export interface SpeakerDiarization extends HybridObject<SpeechPlatforms> {
   /** Run diarization on mono f32 PCM at `getSampleRate()`. */
   process(samples: ArrayBuffer): Promise<DiarizationResult>;
   /** Run diarization on a WAV / raw PCM file. */
-  processFile(path: string): Promise<DiarizationResult>;
+  processFile(path: string, limits?: AudioReadLimits): Promise<DiarizationResult>;
   unload(): Promise<void>;
 }
 
@@ -819,7 +847,7 @@ export interface ForcedAligner extends HybridObject<SpeechPlatforms> {
   /** Align 16 kHz mono f32 PCM against `text` (space-separated words). */
   align(samples: ArrayBuffer, text: string): Promise<ForcedAlignmentResult>;
   /** Align a WAV / raw PCM file against `text`. */
-  alignFile(path: string, text: string): Promise<ForcedAlignmentResult>;
+  alignFile(path: string, text: string, limits?: AudioReadLimits): Promise<ForcedAlignmentResult>;
   unload(): Promise<void>;
 }
 
@@ -851,7 +879,7 @@ export interface LanguageId extends HybridObject<SpeechPlatforms> {
   /** Identify the spoken language of a 16 kHz mono f32 PCM buffer. */
   identify(samples: ArrayBuffer): Promise<LanguageIdResult>;
   /** Identify the spoken language of a WAV / raw PCM file. */
-  identifyFile(path: string): Promise<LanguageIdResult>;
+  identifyFile(path: string, limits?: AudioReadLimits): Promise<LanguageIdResult>;
   unload(): Promise<void>;
 }
 
@@ -904,7 +932,7 @@ export interface SpeechEnhancement extends HybridObject<SpeechPlatforms> {
   /** Offline: denoise a complete buffer of mono f32 PCM. */
   denoise(samples: ArrayBuffer): Promise<EnhancedAudio>;
   /** Offline: denoise a WAV / raw PCM file. */
-  denoiseFile(path: string): Promise<EnhancedAudio>;
+  denoiseFile(path: string, limits?: AudioReadLimits): Promise<EnhancedAudio>;
   /** Streaming: recommended chunk size in samples. */
   getFrameShiftInSamples(): number;
   /**
@@ -923,7 +951,7 @@ export interface SpeechEnhancement extends HybridObject<SpeechPlatforms> {
    */
   setVoiceSample(samples: ArrayBuffer, sampleRate?: number): Promise<void>;
   /** VoxLock only: `setVoiceSample` from a WAV file. */
-  setVoiceSampleFile(path: string): Promise<void>;
+  setVoiceSampleFile(path: string, limits?: AudioReadLimits): Promise<void>;
   /** Streaming: reset internal state. */
   reset(): Promise<void>;
   unload(): Promise<void>;
@@ -1043,7 +1071,7 @@ export interface AudioTagging extends HybridObject<SpeechPlatforms> {
    */
   tag(samples: ArrayBuffer, topK?: number): Promise<AudioTaggingEvent[]>;
   /** Tag a WAV / raw PCM file. */
-  tagFile(path: string, topK?: number): Promise<AudioTaggingEvent[]>;
+  tagFile(path: string, topK?: number, limits?: AudioReadLimits): Promise<AudioTaggingEvent[]>;
   unload(): Promise<void>;
 }
 

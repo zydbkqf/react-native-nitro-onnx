@@ -195,15 +195,166 @@ static void test_is_wav_file_sniffs_magic() {
   std::remove(rawPath.c_str());
 }
 
-static void test_wav_rejects_oversized_riff() {
-  // Classic RIFF can legally describe ~4 GB, but the reader holds the whole file
-  // in memory before parsing chunks, so the byte cap must reject it from the
-  // header alone instead of attempting the allocation.
-  const std::string path = "test_riff_too_large.wav";
+static void writePcm16Wav(const std::string& path, uint16_t channels, uint32_t rate,
+                          const std::vector<int16_t>& interleaved) {
+  FILE* f = fopen(path.c_str(), "wb");
+  assert(f != nullptr);
+  const uint32_t dataBytes = static_cast<uint32_t>(interleaved.size() * sizeof(int16_t));
+  const uint16_t blockAlign = static_cast<uint16_t>(channels * sizeof(int16_t));
+  const uint32_t byteRate = rate * blockAlign;
+  fwrite("RIFF", 1, 4, f);
+  const uint32_t riffSize = 36 + dataBytes;
+  fwrite(&riffSize, 4, 1, f);
+  fwrite("WAVE", 1, 4, f);
+  fwrite("fmt ", 1, 4, f);
+  const uint32_t fmtSize = 16;
+  fwrite(&fmtSize, 4, 1, f);
+  const uint16_t format = 1;
+  fwrite(&format, 2, 1, f);
+  fwrite(&channels, 2, 1, f);
+  fwrite(&rate, 4, 1, f);
+  fwrite(&byteRate, 4, 1, f);
+  fwrite(&blockAlign, 2, 1, f);
+  const uint16_t bits = 16;
+  fwrite(&bits, 2, 1, f);
+  fwrite("data", 1, 4, f);
+  fwrite(&dataBytes, 4, 1, f);
+  if (!interleaved.empty()) fwrite(interleaved.data(), sizeof(int16_t), interleaved.size(), f);
+  fclose(f);
+}
+
+/** The in-memory algorithm, kept as an oracle for the block-driven reader. */
+static std::vector<float> referenceMono16k(const std::vector<float>& mono, uint32_t rate) {
+  if (rate == 16000) return mono;
+  const double ratio = static_cast<double>(rate) / 16000.0;
+  const size_t outSize = static_cast<size_t>(std::ceil(mono.size() / ratio));
+  std::vector<float> out(outSize);
+  for (size_t i = 0; i < outSize; ++i) {
+    const double srcPos = static_cast<double>(i) * ratio;
+    const size_t idx = static_cast<size_t>(srcPos);
+    const double frac = srcPos - static_cast<double>(idx);
+    out[i] = idx + 1 < mono.size()
+                 ? static_cast<float>(mono[idx] * (1.0 - frac) + mono[idx + 1] * frac)
+                 : mono[idx];
+  }
+  return out;
+}
+
+static void test_wav_reads_16k_mono_across_blocks() {
+  // 20000 frames crosses the reader's 8192-frame block boundary twice; a ramp
+  // catches a seam, a dropped frame or an off-by-one in the block stitching.
+  const std::string path = "test_wav_blocks.wav";
+  const size_t frames = 20000;
+  std::vector<int16_t> pcm(frames);
+  for (size_t i = 0; i < frames; ++i) {
+    pcm[i] = static_cast<int16_t>(static_cast<int>(i % 2000) - 1000);
+  }
+  writePcm16Wav(path, 1, 16000, pcm);
+
+  const auto out = readWavFile(path);
+  std::remove(path.c_str());
+  assert(out.size() == frames);
+  for (size_t i = 0; i < frames; ++i) {
+    assert(std::fabs(out[i] - static_cast<float>(pcm[i]) / 32768.0f) < 1e-7f);
+  }
+}
+
+static void test_wav_downmix_and_resample_match_reference() {
+  // Stereo 44.1 kHz across several blocks, downmixed and resampled: the result
+  // must equal the in-memory algorithm sample for sample.
+  const std::string path = "test_wav_44k.wav";
+  const size_t frames = 20000;
+  std::vector<int16_t> pcm(frames * 2);
+  std::vector<float> mono(frames);
+  for (size_t i = 0; i < frames; ++i) {
+    const int16_t left = static_cast<int16_t>((static_cast<int>(i) * 7) % 1000 - 500);
+    const int16_t right = static_cast<int16_t>((static_cast<int>(i) * 11) % 1000 - 500);
+    pcm[i * 2] = left;
+    pcm[i * 2 + 1] = right;
+    mono[i] = (static_cast<float>(left) / 32768.0f + static_cast<float>(right) / 32768.0f) * 0.5f;
+  }
+  writePcm16Wav(path, 2, 44100, pcm);
+
+  const auto out = readWavFile(path);
+  std::remove(path.c_str());
+  const auto expected = referenceMono16k(mono, 44100);
+  assert(out.size() == expected.size());
+  for (size_t i = 0; i < out.size(); ++i) {
+    assert(std::fabs(out[i] - expected[i]) < 1e-6f);
+  }
+}
+
+static void test_audio_read_limits_are_configurable() {
+  // A two-second file: accepted by default, rejected when the caller tightens
+  // the duration cap, and accepted again when the cap is disabled.
+  const std::string path = "test_wav_limits.wav";
+  const size_t frames = 32000;
+  writePcm16Wav(path, 1, 16000, std::vector<int16_t>(frames, 0));
+
+  ReadLimits limits;
+  limits.maxDurationSeconds = 1.0;
+  bool threw = false;
+  try {
+    readWavFile(path, limits);
+  } catch (const std::exception& e) {
+    threw = std::string(e.what()).find("too long") != std::string::npos;
+  }
+  assert(threw);
+  assert(readWavFile(path).size() == frames);
+
+  ReadLimits unlimited;
+  unlimited.maxDurationSeconds = 0.0;  // non-positive disables the cap
+  assert(readWavFile(path, unlimited).size() == frames);
+  std::remove(path.c_str());
+
+  // Raw PCM honours the byte cap instead, since it declares no duration.
+  const std::string pcmPath = "test_raw_limits.pcm";
+  {
+    FILE* f = fopen(pcmPath.c_str(), "wb");
+    assert(f != nullptr);
+    const std::vector<float> samples(frames, 0.0f);
+    fwrite(samples.data(), sizeof(float), samples.size(), f);
+    fclose(f);
+  }
+  ReadLimits byteLimited;
+  byteLimited.maxFileBytes = 4 * 1000;
+  threw = false;
+  try {
+    readRawPcmFile(pcmPath, byteLimited);
+  } catch (const std::exception& e) {
+    threw = std::string(e.what()).find("too large") != std::string::npos;
+  }
+  assert(threw);
+  assert(readRawPcmFile(pcmPath).size() == frames);
+  std::remove(pcmPath.c_str());
+}
+
+static void test_wav_duration_cap_rejects_huge_riff() {
+  // A sparse RIFF declaring ~300 MB of data is legal; the reader must reject it
+  // from the declared length (decoded samples exceed the cap) instead of
+  // streaming 300 MB, and it must do so without a large allocation.
+  const std::string path = "test_riff_too_long.wav";
   {
     FILE* f = fopen(path.c_str(), "wb");
     assert(f != nullptr);
-    fwrite("RIFF____WAVE", 1, 12, f);
+    fwrite("RIFF", 1, 4, f);
+    const uint32_t riffSize = 0xFFFFFFFFu;
+    fwrite(&riffSize, 4, 1, f);
+    fwrite("WAVE", 1, 4, f);
+    fwrite("fmt ", 1, 4, f);
+    const uint32_t fmtSize = 16;
+    fwrite(&fmtSize, 4, 1, f);
+    const uint16_t format = 1, channels = 1, bits = 16, blockAlign = 2;
+    const uint32_t rate = 16000, byteRate = 32000;
+    fwrite(&format, 2, 1, f);
+    fwrite(&channels, 2, 1, f);
+    fwrite(&rate, 4, 1, f);
+    fwrite(&byteRate, 4, 1, f);
+    fwrite(&blockAlign, 2, 1, f);
+    fwrite(&bits, 2, 1, f);
+    fwrite("data", 1, 4, f);
+    const uint32_t dataSize = 0xFFFFFFFFu;
+    fwrite(&dataSize, 4, 1, f);
     fclose(f);
     assert(truncate(path.c_str(), static_cast<off_t>(300) << 20) == 0);
   }
@@ -220,7 +371,7 @@ static void test_wav_rejects_oversized_riff() {
                              std::chrono::steady_clock::now() - t0).count();
   std::remove(path.c_str());
   assert(threw);
-  assert(message.find("too large") != std::string::npos);
+  assert(message.find("too long") != std::string::npos);
   assert(elapsedMs < 200);
 }
 
@@ -311,7 +462,10 @@ int main() {
   test_speaker_record_roundtrip_with_reference_audio();
   test_speaker_record_rejects_bad_magic();
   test_is_wav_file_sniffs_magic();
-  test_wav_rejects_oversized_riff();
+  test_wav_reads_16k_mono_across_blocks();
+  test_wav_downmix_and_resample_match_reference();
+  test_wav_duration_cap_rejects_huge_riff();
+  test_audio_read_limits_are_configurable();
   test_model_singleton_dedups_creation();
   test_model_singleton_does_not_block_other_keys();
   test_model_singleton_propagates_creation_failure();

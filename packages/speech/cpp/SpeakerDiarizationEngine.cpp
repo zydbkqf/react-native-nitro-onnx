@@ -163,8 +163,9 @@ SpeakerDiarizationEngineResult SpeakerDiarizationEngine::process(
 }
 
 SpeakerDiarizationEngineResult SpeakerDiarizationEngine::processFile(
-    const std::string& path, DiarizationProgressListener* listener) {
-  const std::vector<float> samples = isWavFile(path) ? readWavFile(path) : readRawPcmFile(path);
+    const std::string& path, const ReadLimits& limits, DiarizationProgressListener* listener) {
+  const std::vector<float> samples =
+      isWavFile(path) ? readWavFile(path, limits) : readRawPcmFile(path, limits);
   return process(samples, listener);
 }
 

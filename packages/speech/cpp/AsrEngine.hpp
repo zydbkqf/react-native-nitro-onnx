@@ -8,6 +8,7 @@
 #pragma once
 
 #include "AudioUtils.hpp"
+#include "AudioFileReader.hpp"
 #include "ModelSingleton.hpp"
 
 #include "AsrModelType.hpp"
@@ -117,7 +118,7 @@ class OfflineAsrEngine final {
    */
   std::vector<AsrEngineResult> recognizeBatch(const std::vector<std::vector<float>>& samples,
                                              const std::string& hotwords = std::string());
-  AsrEngineResult recognizeFile(const std::string& path);
+  AsrEngineResult recognizeFile(const std::string& path, const ReadLimits& limits = ReadLimits{});
   void unload();
 
  private:

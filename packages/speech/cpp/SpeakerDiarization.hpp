@@ -4,6 +4,7 @@
 #pragma once
 
 #include "LoadOrder.hpp"
+#include "AudioFileLimits.hpp"
 
 #include "SpeakerDiarizationEngine.hpp"
 
@@ -36,7 +37,8 @@ class SpeakerDiarization : public HybridSpeakerDiarizationSpec {
   double getSampleRate() override;
   std::shared_ptr<Promise<DiarizationResult>> process(
       const std::shared_ptr<ArrayBuffer>& samples) override;
-  std::shared_ptr<Promise<DiarizationResult>> processFile(const std::string& path) override;
+  std::shared_ptr<Promise<DiarizationResult>> processFile(
+      const std::string& path, const std::optional<AudioReadLimits>& limits) override;
   std::shared_ptr<Promise<void>> unload() override;
 
  private:

@@ -6,6 +6,7 @@
 #pragma once
 
 #include "AudioUtils.hpp"
+#include "AudioFileReader.hpp"
 #include "ModelSingleton.hpp"
 
 #include <memory>
@@ -72,7 +73,7 @@ class SpeechEnhancementEngine final {
 
   /** Offline: denoise a complete buffer. Instantiates the offline denoiser on first use. */
   SpeechEnhancementEngineAudio denoise(const std::vector<float>& samples);
-  SpeechEnhancementEngineAudio denoiseFile(const std::string& path);
+  SpeechEnhancementEngineAudio denoiseFile(const std::string& path, const ReadLimits& limits = ReadLimits{});
 
   /** Streaming: recommended chunk size in samples. Instantiates the online denoiser on first use. */
   int32_t getFrameShiftInSamples();
@@ -89,7 +90,7 @@ class SpeechEnhancementEngine final {
    * effect immediately) and remembered for denoisers created later.
    */
   void setVoiceSample(const std::vector<float>& samples, int32_t sampleRate);
-  void setVoiceSampleFromFile(const std::string& path);
+  void setVoiceSampleFromFile(const std::string& path, const ReadLimits& limits = ReadLimits{});
 
   void unload();
 

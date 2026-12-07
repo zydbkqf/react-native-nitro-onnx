@@ -38,9 +38,11 @@ std::shared_ptr<Promise<LanguageIdResult>> LanguageId::identify(
   });
 }
 
-std::shared_ptr<Promise<LanguageIdResult>> LanguageId::identifyFile(const std::string& path) {
-  return Promise<LanguageIdResult>::async([self = shared_cast<LanguageId>(), path]() {
-    return LanguageIdResult(self->engine_.identifyFile(path));
+std::shared_ptr<Promise<LanguageIdResult>> LanguageId::identifyFile(
+    const std::string& path, const std::optional<AudioReadLimits>& limits) {
+  const ReadLimits resolved = resolveReadLimits(limits);
+  return Promise<LanguageIdResult>::async([self = shared_cast<LanguageId>(), path, resolved]() {
+    return LanguageIdResult(self->engine_.identifyFile(path, resolved));
   });
 }
 

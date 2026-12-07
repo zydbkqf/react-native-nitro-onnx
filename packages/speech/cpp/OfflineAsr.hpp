@@ -4,6 +4,7 @@
 #pragma once
 
 #include "LoadOrder.hpp"
+#include "AudioFileLimits.hpp"
 
 #include "AsrEngine.hpp"
 
@@ -25,7 +26,8 @@ class OfflineAsr : public HybridOfflineAsrSpec {
   std::shared_ptr<Promise<void>> load(const AsrModelConfig& config) override;
   bool isLoaded() override;
   std::shared_ptr<Promise<AsrResult>> recognize(const std::shared_ptr<ArrayBuffer>& samples) override;
-  std::shared_ptr<Promise<AsrResult>> recognizeFile(const std::string& path) override;
+  std::shared_ptr<Promise<AsrResult>> recognizeFile(const std::string& path,
+                                                    const std::optional<AudioReadLimits>& limits) override;
   std::shared_ptr<Promise<std::vector<AsrResult>>> recognizeBatch(
       const std::vector<std::shared_ptr<ArrayBuffer>>& samples,
       const std::optional<std::string>& hotwords) override;

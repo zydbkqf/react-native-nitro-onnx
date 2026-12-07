@@ -162,7 +162,8 @@ SpeakerEngineRegisteredSpeaker SpeakerEngine::registerSpeaker(
 SpeakerEngineRegisteredSpeaker SpeakerEngine::registerSpeakerFromFile(
     const std::string& id,
     const std::string& name,
-    const std::string& path) {
+    const std::string& path,
+    const ReadLimits& limits) {
   std::shared_ptr<const SherpaOnnxSpeakerEmbeddingExtractor> extractor;
   {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -171,7 +172,8 @@ SpeakerEngineRegisteredSpeaker SpeakerEngine::registerSpeakerFromFile(
   if (extractor == nullptr) {
     throw std::runtime_error("Speaker extractor not loaded");
   }
-  const std::vector<float> samples = isWavFile(path) ? readWavFile(path) : readRawPcmFile(path);
+  const std::vector<float> samples =
+      isWavFile(path) ? readWavFile(path, limits) : readRawPcmFile(path, limits);
   auto embedding = computeEmbedding(samples);
 
   const std::string speakersDir = joinPath(getDocumentDir(), "speakers");

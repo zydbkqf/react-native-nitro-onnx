@@ -5,6 +5,7 @@
 #pragma once
 
 #include "LoadOrder.hpp"
+#include "AudioFileLimits.hpp"
 
 #include "AudioTaggingEngine.hpp"
 
@@ -32,7 +33,8 @@ class AudioTagging : public HybridAudioTaggingSpec {
       const std::shared_ptr<ArrayBuffer>& samples,
       std::optional<double> topK) override;
   std::shared_ptr<Promise<std::vector<AudioTaggingEvent>>> tagFile(
-      const std::string& path, std::optional<double> topK) override;
+      const std::string& path, std::optional<double> topK,
+      const std::optional<AudioReadLimits>& limits) override;
   std::shared_ptr<Promise<void>> unload() override;
 
  private:

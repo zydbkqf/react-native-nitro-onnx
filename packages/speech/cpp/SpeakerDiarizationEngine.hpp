@@ -5,6 +5,7 @@
 #pragma once
 
 #include "AudioUtils.hpp"
+#include "AudioFileReader.hpp"
 #include "ModelSingleton.hpp"
 
 #include <memory>
@@ -85,6 +86,7 @@ class SpeakerDiarizationEngine final {
   SpeakerDiarizationEngineResult process(const std::vector<float>& samples,
                                          DiarizationProgressListener* listener = nullptr);
   SpeakerDiarizationEngineResult processFile(const std::string& path,
+                                             const ReadLimits& limits = ReadLimits{},
                                              DiarizationProgressListener* listener = nullptr);
   void unload();
 

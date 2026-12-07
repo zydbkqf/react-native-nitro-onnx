@@ -159,8 +159,9 @@ std::vector<AudioTaggingEngineEvent> AudioTaggingEngine::tag(
 }
 
 std::vector<AudioTaggingEngineEvent> AudioTaggingEngine::tagFile(const std::string& path,
-                                                                 int32_t topK) {
-  return tag(readWavFile(path), topK);
+                                                                 int32_t topK,
+                                                                 const ReadLimits& limits) {
+  return tag(readWavFile(path, limits), topK);
 }
 
 void AudioTaggingEngine::unload() {

@@ -5,6 +5,7 @@
 #pragma once
 
 #include "AudioUtils.hpp"
+#include "AudioFileReader.hpp"
 #include "ModelSingleton.hpp"
 
 #include <memory>
@@ -44,7 +45,7 @@ class LanguageIdEngine final {
   bool isLoaded() const;
   /** Returns the predicted ISO 639-1 language code, e.g. "en", "zh". */
   std::string identify(const std::vector<float>& samples);
-  std::string identifyFile(const std::string& path);
+  std::string identifyFile(const std::string& path, const ReadLimits& limits = ReadLimits{});
   void unload();
 
  private:

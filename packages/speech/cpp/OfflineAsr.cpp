@@ -80,9 +80,12 @@ std::shared_ptr<Promise<AsrResult>> OfflineAsr::recognize(
   });
 }
 
-std::shared_ptr<Promise<AsrResult>> OfflineAsr::recognizeFile(const std::string& path) {
-  return Promise<AsrResult>::async(
-      [self = shared_cast<OfflineAsr>(), path]() { return toAsrResult(self->engine_.recognizeFile(path)); });
+std::shared_ptr<Promise<AsrResult>> OfflineAsr::recognizeFile(
+    const std::string& path, const std::optional<AudioReadLimits>& limits) {
+  const ReadLimits resolved = resolveReadLimits(limits);
+  return Promise<AsrResult>::async([self = shared_cast<OfflineAsr>(), path, resolved]() {
+    return toAsrResult(self->engine_.recognizeFile(path, resolved));
+  });
 }
 
 std::shared_ptr<Promise<AsrResult>> OfflineAsr::recognizeWithHotwords(

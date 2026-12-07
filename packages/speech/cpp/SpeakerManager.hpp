@@ -4,6 +4,7 @@
 #pragma once
 
 #include "LoadOrder.hpp"
+#include "AudioFileLimits.hpp"
 
 #include "SpeakerEngine.hpp"
 
@@ -38,7 +39,8 @@ class SpeakerManager : public HybridSpeakerManagerSpec {
   std::shared_ptr<Promise<RegisteredSpeaker>> registerSpeakerFromFile(
       const std::string& id,
       const std::string& name,
-      const std::string& path) override;
+      const std::string& path,
+      const std::optional<AudioReadLimits>& limits) override;
   std::shared_ptr<Promise<std::vector<RegisteredSpeaker>>> listSpeakers() override;
   std::shared_ptr<Promise<void>> removeSpeaker(const std::string& id) override;
   std::shared_ptr<Promise<std::string>> search(

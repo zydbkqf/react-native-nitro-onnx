@@ -6,6 +6,7 @@
 #pragma once
 
 #include "ModelSingleton.hpp"
+#include "AudioFileReader.hpp"
 
 #include <memory>
 #include <mutex>
@@ -64,7 +65,8 @@ class AudioTaggingEngine final {
    * ordered by descending probability.
    */
   std::vector<AudioTaggingEngineEvent> tag(const std::vector<float>& samples, int32_t topK);
-  std::vector<AudioTaggingEngineEvent> tagFile(const std::string& path, int32_t topK);
+  std::vector<AudioTaggingEngineEvent> tagFile(const std::string& path, int32_t topK,
+                                              const ReadLimits& limits = ReadLimits{});
   void unload();
 
  private:

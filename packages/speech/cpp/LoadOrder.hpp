@@ -36,6 +36,19 @@ namespace margelo::nitro::onnx::speech {
 class LoadOrder final {
  public:
   /**
+   * Hands a task to whatever runs it: the Nitro pool in production, a fake in
+   * tests. It may throw — the pool stops at process teardown and refuses new
+   * tasks, and starting a worker thread can fail — which is why `submit` treats
+   * a throwing scheduler as "these jobs will never run" instead of assuming the
+   * drain started.
+   */
+  using Scheduler = std::function<void(std::function<void()>&&)>;
+
+  LoadOrder() : schedule_([](std::function<void()>&& task) { ThreadPool::shared().run(std::move(task)); }) {}
+
+  explicit LoadOrder(Scheduler schedule) : schedule_(std::move(schedule)) {}
+
+  /**
    * Queues `work` behind everything submitted before it. The returned promise
    * settles when the work has finished, on whichever thread is draining.
    */
@@ -56,7 +69,7 @@ class LoadOrder final {
     // makes the jobs serial.
     const auto queue = queue_;
     try {
-      ThreadPool::shared().run([queue]() { drain(queue); });
+      schedule_([queue]() { drain(queue); });
     } catch (...) {
       // The pool refused the drain: it is already stopped, or it could not start
       // another thread. Nobody will ever pick these jobs up, so settle them here
@@ -118,6 +131,7 @@ class LoadOrder final {
   }
 
   std::shared_ptr<Queue> queue_ = std::make_shared<Queue>();
+  Scheduler schedule_;
 };
 
 }  // namespace margelo::nitro::onnx::speech

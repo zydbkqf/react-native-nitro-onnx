@@ -9,6 +9,7 @@
 #pragma once
 
 #include "AudioUtils.hpp"
+#include "AudioFileReader.hpp"
 #include "ModelSingleton.hpp"
 
 #include <memory>
@@ -79,7 +80,8 @@ class ForcedAlignerEngine final {
   ForcedAlignmentResultNative align(const std::vector<float>& samples, const std::string& text);
 
   /** Align a WAV / raw PCM file against the given transcript. */
-  ForcedAlignmentResultNative alignFile(const std::string& path, const std::string& text);
+  ForcedAlignmentResultNative alignFile(const std::string& path, const std::string& text,
+                                        const ReadLimits& limits = ReadLimits{});
 
   void unload();
 

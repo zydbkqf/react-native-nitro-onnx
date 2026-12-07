@@ -84,10 +84,13 @@ std::shared_ptr<Promise<RegisteredSpeaker>> SpeakerManager::registerSpeaker(
 std::shared_ptr<Promise<RegisteredSpeaker>> SpeakerManager::registerSpeakerFromFile(
     const std::string& id,
     const std::string& name,
-    const std::string& path) {
-  return Promise<RegisteredSpeaker>::async([self = shared_cast<SpeakerManager>(), id, name, path]() {
-    return toRegisteredSpeaker(self->engine_.registerSpeakerFromFile(id, name, path));
-  });
+    const std::string& path,
+    const std::optional<AudioReadLimits>& limits) {
+  const ReadLimits resolved = resolveReadLimits(limits);
+  return Promise<RegisteredSpeaker>::async(
+      [self = shared_cast<SpeakerManager>(), id, name, path, resolved]() {
+        return toRegisteredSpeaker(self->engine_.registerSpeakerFromFile(id, name, path, resolved));
+      });
 }
 
 std::shared_ptr<Promise<std::vector<RegisteredSpeaker>>> SpeakerManager::listSpeakers() {

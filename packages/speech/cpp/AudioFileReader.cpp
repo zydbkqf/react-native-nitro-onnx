@@ -3,11 +3,16 @@
 // ------------------------------------------------------------------------------
 #include "AudioFileReader.hpp"
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <fstream>
+#include <optional>
 #include <stdexcept>
+#include <string>
+#include <vector>
 
 namespace margelo::nitro::onnx::speech {
 
@@ -17,11 +22,21 @@ static_assert(std::endian::native == std::endian::little,
               "WAV reader assumes little-endian targets");
 
 constexpr int32_t kTargetSampleRate = 16000;
-// The reader holds the whole file in memory before decoding. A 4 GB RIFF file
-// (the classic container limit) would already be a bad_alloc on a phone, and the
-// allocation happens before any chunk is parsed, so cap it at a length speech
-// input never legitimately reaches (~30 min of 44.1 kHz stereo 16-bit).
-constexpr std::size_t kMaxWavBytes = 256u * 1024u * 1024u;
+// Frames decoded per block: keeps the scratch copies small without turning a
+// 100 MB file into thousands of reads.
+constexpr std::size_t kBlockFrames = 8192;
+
+/**
+ * Sample count allowed by `maxDurationSeconds`, or SIZE_MAX when the limit is
+ * disabled (non-positive). The sample data is decoded block by block, so the
+ * file itself is never resident; what must be resident is the decoded output,
+ * because sherpa-onnx's offline API takes the whole utterance in a single
+ * AcceptWaveformOffline call.
+ */
+std::size_t durationCapSamples(const ReadLimits& limits, uint32_t sampleRate) {
+  if (limits.maxDurationSeconds <= 0.0) return SIZE_MAX;
+  return static_cast<std::size_t>(limits.maxDurationSeconds * static_cast<double>(sampleRate));
+}
 
 struct WavHeader {
   uint16_t audioFormat = 0;
@@ -29,6 +44,29 @@ struct WavHeader {
   uint32_t sampleRate = 0;
   uint16_t bitsPerSample = 0;
 };
+
+struct WavLayout {
+  WavHeader header;
+  /** Byte offset of the first sample frame. */
+  std::size_t dataOffset = 0;
+  /** Bytes of sample data actually present, clamped to the file length. */
+  std::size_t dataBytes = 0;
+};
+
+/** Bytes per single mono sample; 0 when the format is not supported. */
+std::size_t bytesPerSampleOf(const WavHeader& h) {
+  if (h.audioFormat == 1 && (h.bitsPerSample == 16 || h.bitsPerSample == 32)) {
+    return h.bitsPerSample / 8u;
+  }
+  if (h.audioFormat == 3 && h.bitsPerSample == 32) {
+    return 4;
+  }
+  return 0;
+}
+
+std::size_t frameBytesOf(const WavHeader& h) {
+  return bytesPerSampleOf(h) * h.numChannels;
+}
 
 WavHeader parseFmtChunk(const uint8_t* data, size_t size) {
   if (size < 16) {
@@ -48,114 +86,37 @@ WavHeader parseFmtChunk(const uint8_t* data, size_t size) {
     throw std::runtime_error("Unsupported WAV audio format (only PCM=1 and IEEE float=3 supported)");
   }
   if (h.numChannels == 0 || h.sampleRate == 0 || h.bitsPerSample == 0) {
-    throw std::runtime_error("Invalid WAV header: zero channels, sample rate, or bits per sample");
+    throw std::runtime_error("Invalid WAV header: zero channels, zero sample rate, or zero bits per sample");
+  }
+  if (bytesPerSampleOf(h) == 0) {
+    throw std::runtime_error("Unsupported WAV sample format: format=" +
+                             std::to_string(h.audioFormat) + " bits=" + std::to_string(h.bitsPerSample));
   }
   return h;
 }
 
-std::vector<float> decodeSamples(const uint8_t* data, size_t byteCount, uint16_t audioFormat, uint16_t bitsPerSample) {
-  if (audioFormat == 1 && bitsPerSample == 16) {
-    const size_t sampleCount = byteCount / 2;
-    std::vector<float> out(sampleCount);
-    const auto* raw = reinterpret_cast<const int16_t*>(data);
-    constexpr float scale = 1.0f / 32768.0f;
-    for (size_t i = 0; i < sampleCount; ++i) {
-      out[i] = static_cast<float>(raw[i]) * scale;
-    }
-    return out;
-  }
-  if (audioFormat == 1 && bitsPerSample == 32) {
-    const size_t sampleCount = byteCount / 4;
-    std::vector<float> out(sampleCount);
-    const auto* raw = reinterpret_cast<const int32_t*>(data);
-    constexpr float scale = 1.0f / 2147483648.0f;
-    for (size_t i = 0; i < sampleCount; ++i) {
-      out[i] = static_cast<float>(raw[i]) * scale;
-    }
-    return out;
-  }
-  if (audioFormat == 3 && bitsPerSample == 32) {
-    const size_t sampleCount = byteCount / 4;
-    std::vector<float> out(sampleCount);
-    std::memcpy(out.data(), data, sampleCount * sizeof(float));
-    return out;
-  }
-  throw std::runtime_error("Unsupported WAV sample format: format=" +
-                           std::to_string(audioFormat) + " bits=" + std::to_string(bitsPerSample));
-}
-
-std::vector<float> toMono(const std::vector<float>& samples, uint16_t channels) {
-  if (channels == 1) return samples;
-  const size_t frames = samples.size() / channels;
-  std::vector<float> out(frames);
-  const float inv = 1.0f / static_cast<float>(channels);
-  for (size_t i = 0; i < frames; ++i) {
-    float sum = 0.0f;
-    for (uint16_t c = 0; c < channels; ++c) {
-      sum += samples[i * channels + c];
-    }
-    out[i] = sum * inv;
-  }
-  return out;
-}
-
-std::vector<float> resample(const std::vector<float>& samples, uint32_t fromRate, uint32_t toRate) {
-  if (fromRate == toRate || samples.empty()) return samples;
-  const double ratio = static_cast<double>(fromRate) / static_cast<double>(toRate);
-  const size_t outSize = static_cast<size_t>(std::ceil(samples.size() / ratio));
-  std::vector<float> out(outSize);
-  for (size_t i = 0; i < outSize; ++i) {
-    const double srcPos = static_cast<double>(i) * ratio;
-    const size_t idx = static_cast<size_t>(srcPos);
-    const double frac = srcPos - static_cast<double>(idx);
-    if (idx + 1 < samples.size()) {
-      out[i] = static_cast<float>(samples[idx] * (1.0 - frac) + samples[idx + 1] * frac);
-    } else {
-      out[i] = samples[idx];
-    }
-  }
-  return out;
-}
-
-}  // namespace
-
-namespace {
-
-struct WavPayload {
-  std::vector<float> samples;  // interleaved
-  WavHeader header;
-};
-
-WavPayload readWavPayload(const std::string& path) {
-  std::ifstream file(path, std::ios::binary);
-  if (!file) {
-    throw std::runtime_error("Cannot open WAV file: " + path);
-  }
-
+/**
+ * Validates the container, then walks the chunk list reading only chunk headers
+ * and the fmt chunk - the sample data stays on disk. Returns the layout with the
+ * stream still positioned wherever the walk ended, so callers seek explicitly.
+ */
+WavLayout openWav(std::ifstream& file, const std::string& path) {
   file.seekg(0, std::ios::end);
   const auto fileSize = file.tellg();
   file.seekg(0, std::ios::beg);
-
   if (fileSize < 44) {
     throw std::runtime_error("File too small to be a valid WAV: " + path);
   }
-  if (static_cast<std::size_t>(fileSize) > kMaxWavBytes) {
-    throw std::runtime_error("WAV file too large (max " + std::to_string(kMaxWavBytes) +
-                             " bytes, got " + std::to_string(static_cast<long long>(fileSize)) +
-                             "): " + path);
-  }
+  const std::size_t total = static_cast<std::size_t>(fileSize);
 
-  // Validate the 12-byte container header before allocating the payload: RF64
-  // exists precisely for files above 4 GB, so reading it into memory first only
-  // to reject it would defeat the check (and can fail as a bad_alloc instead).
+  // RF64 describes its chunk sizes through a ds64 chunk, so the walk below
+  // would misread it; reject from the 12-byte header before touching the rest.
   char magic[12] = {};
   file.read(magic, sizeof(magic));
   if (file.gcount() != static_cast<std::streamsize>(sizeof(magic))) {
     throw std::runtime_error("Invalid WAV header: " + path);
   }
   if (std::memcmp(magic, "RF64", 4) == 0 && std::memcmp(magic + 8, "WAVE", 4) == 0) {
-    // RF64 describes its data chunk through a ds64 chunk instead of a 32-bit
-    // size, so the chunk walk below would misread it.
     throw std::runtime_error(
         "RF64 WAV files are not supported; convert to classic RIFF/WAVE or raw PCM: " + path);
   }
@@ -163,82 +124,231 @@ WavPayload readWavPayload(const std::string& path) {
     throw std::runtime_error("Not a valid WAV file: " + path);
   }
 
-  std::vector<uint8_t> buf(static_cast<size_t>(fileSize));
-  file.clear();
-  file.seekg(0, std::ios::beg);
-  file.read(reinterpret_cast<char*>(buf.data()), fileSize);
-  if (file.gcount() != static_cast<std::streamsize>(fileSize)) {
-    // The header promised more bytes than the file holds (truncated copy, flaky
-    // storage): fail here rather than parse a half-filled buffer.
-    throw std::runtime_error("Failed to read WAV payload: " + path);
-  }
-
-  const uint8_t* dataChunk = nullptr;
-  size_t dataChunkSize = 0;
   std::optional<WavHeader> header;
+  std::optional<std::pair<std::size_t, std::size_t>> data;  // offset, bytes
+  std::size_t pos = 12;
 
-  size_t pos = 12;
-  while (pos + 8 <= buf.size()) {
-    const char* chunkId = reinterpret_cast<const char*>(buf.data() + pos);
+  while (pos + 8 <= total) {
+    char chunkId[4] = {};
     uint32_t chunkSize = 0;
-    std::memcpy(&chunkSize, buf.data() + pos + 4, 4);
+    file.seekg(static_cast<std::streamoff>(pos), std::ios::beg);
+    file.read(chunkId, sizeof(chunkId));
+    file.read(reinterpret_cast<char*>(&chunkSize), sizeof(chunkSize));
+    if (file.gcount() != static_cast<std::streamsize>(sizeof(chunkSize))) break;
 
-    // A truncated or hand-crafted file can declare a chunk larger than the
-    // bytes that actually exist; clamp so the cursor stays inside the buffer
-    // and decodeSamples never reads past the allocation.
-    const size_t remaining = buf.size() - (pos + 8);
-    if (chunkSize > remaining) {
+    // A hand-crafted file can declare more bytes than exist; clamp so the walk
+    // stays inside the file and the data size never exceeds what is readable.
+    const std::size_t remaining = total - (pos + 8);
+    if (static_cast<std::size_t>(chunkSize) > remaining) {
       chunkSize = static_cast<uint32_t>(remaining);
     }
 
     if (std::memcmp(chunkId, "fmt ", 4) == 0) {
-      header = parseFmtChunk(buf.data() + pos + 8, chunkSize);
-    } else if (std::memcmp(chunkId, "data", 4) == 0) {
-      dataChunk = buf.data() + pos + 8;
-      dataChunkSize = chunkSize;
+      std::vector<uint8_t> fmt(chunkSize);
+      file.read(reinterpret_cast<char*>(fmt.data()), static_cast<std::streamsize>(chunkSize));
+      header = parseFmtChunk(fmt.data(), fmt.size());
+    } else if (std::memcmp(chunkId, "data", 4) == 0 && !data.has_value()) {
+      data = std::make_pair(pos + 8, static_cast<std::size_t>(chunkSize));
     }
 
     pos += 8 + chunkSize;
     if (chunkSize % 2 != 0) ++pos;
   }
 
-  if (!header.has_value() || dataChunk == nullptr) {
+  if (!header.has_value() || !data.has_value()) {
     throw std::runtime_error("WAV file missing fmt or data chunk: " + path);
   }
 
-  WavPayload payload;
-  payload.samples =
-      decodeSamples(dataChunk, dataChunkSize, header->audioFormat, header->bitsPerSample);
-  payload.header = *header;
-  return payload;
+  WavLayout layout;
+  layout.header = *header;
+  layout.dataOffset = data->first;
+  layout.dataBytes = data->second / frameBytesOf(*header) * frameBytesOf(*header);
+  return layout;
+}
+
+/** Reads one block of raw frames, throwing when the file ends early. */
+void readBlock(std::ifstream& file, uint8_t* buffer, std::size_t bytes) {
+  file.read(reinterpret_cast<char*>(buffer), static_cast<std::streamsize>(bytes));
+  if (static_cast<std::size_t>(file.gcount()) != bytes) {
+    throw std::runtime_error("WAV file ended inside its data chunk");
+  }
+}
+
+/** Downmixes `frames` interleaved frames into mono, straight into `mono`. */
+void downmixBlock(const uint8_t* raw, std::size_t frames, const WavHeader& h, float* mono) {
+  const uint16_t channels = h.numChannels;
+  const float inv = 1.0f / static_cast<float>(channels);
+  const std::size_t bytesPerSample = bytesPerSampleOf(h);
+
+  for (std::size_t i = 0; i < frames; ++i) {
+    float sum = 0.0f;
+    const uint8_t* frame = raw + i * channels * bytesPerSample;
+    for (uint16_t c = 0; c < channels; ++c) {
+      const uint8_t* sample = frame + c * bytesPerSample;
+      if (h.audioFormat == 3) {
+        float value = 0.0f;
+        std::memcpy(&value, sample, sizeof(float));
+        sum += value;
+      } else if (bytesPerSample == 2) {
+        int16_t value = 0;
+        std::memcpy(&value, sample, sizeof(int16_t));
+        sum += static_cast<float>(value) * (1.0f / 32768.0f);
+      } else {
+        int32_t value = 0;
+        std::memcpy(&value, sample, sizeof(int32_t));
+        sum += static_cast<float>(value) * (1.0f / 2147483648.0f);
+      }
+    }
+    mono[i] = sum * inv;
+  }
 }
 
 }  // namespace
 
-std::vector<float> readWavFile(const std::string& path) {
-  auto payload = readWavPayload(path);
-  auto samples = toMono(payload.samples, payload.header.numChannels);
-  return resample(samples, payload.header.sampleRate, kTargetSampleRate);
-}
-
-std::vector<std::vector<float>> readWavFileChannels(const std::string& path, int32_t* sampleRate) {
-  auto payload = readWavPayload(path);
-  const int32_t channels = static_cast<int32_t>(payload.header.numChannels);
-  if (sampleRate != nullptr) {
-    *sampleRate = static_cast<int32_t>(payload.header.sampleRate);
+std::vector<float> readWavFile(const std::string& path, const ReadLimits& limits) {
+  std::ifstream file(path, std::ios::binary);
+  if (!file) {
+    throw std::runtime_error("Cannot open WAV file: " + path);
   }
-  const size_t frames = payload.samples.size() / static_cast<size_t>(channels);
-  std::vector<std::vector<float>> out(static_cast<size_t>(channels));
-  for (int32_t c = 0; c < channels; ++c) {
-    out[c].resize(frames);
-    for (size_t i = 0; i < frames; ++i) {
-      out[c][i] = payload.samples[i * static_cast<size_t>(channels) + static_cast<size_t>(c)];
+  WavLayout layout = openWav(file, path);
+  const WavHeader& header = layout.header;
+  const std::size_t frameBytes = frameBytesOf(header);
+  const std::size_t frames = layout.dataBytes / frameBytes;
+  const bool needsResample = header.sampleRate != static_cast<uint32_t>(kTargetSampleRate);
+  const std::size_t outSize =
+      needsResample ? static_cast<std::size_t>(std::ceil(
+                          static_cast<double>(frames) * kTargetSampleRate /
+                          static_cast<double>(header.sampleRate)))
+                    : frames;
+  if (outSize > durationCapSamples(limits, kTargetSampleRate)) {
+    throw std::runtime_error("WAV is too long: " + std::to_string(outSize) + " samples decoded (max " +
+                             std::to_string(limits.maxDurationSeconds) + "s): " + path);
+  }
+
+  std::vector<float> out(outSize);
+  if (frames == 0) return out;
+
+  file.seekg(static_cast<std::streamoff>(layout.dataOffset), std::ios::beg);
+  std::vector<uint8_t> raw(kBlockFrames * frameBytes);
+  std::vector<float> mono(std::min(kBlockFrames, frames));
+
+  if (!needsResample) {
+    // Already 16 kHz: decode block by block straight into the result - the only
+    // full-size buffer is the one sherpa needs.
+    std::size_t done = 0;
+    while (done < frames) {
+      const std::size_t n = std::min(kBlockFrames, frames - done);
+      readBlock(file, raw.data(), n * frameBytes);
+      downmixBlock(raw.data(), n, header, mono.data());
+      std::memcpy(out.data() + done, mono.data(), n * sizeof(float));
+      done += n;
     }
+    return out;
+  }
+
+  // Linear interpolation, driven block by block. `ratio` is source frames per
+  // output sample, and each output sample needs its source frame plus the next
+  // one; when the neighbour falls into the following block the wait is one
+  // round, not a full stream in memory.
+  const double ratio = static_cast<double>(header.sampleRate) / static_cast<double>(kTargetSampleRate);
+  std::size_t nextOut = 0;
+  std::size_t globalFrame = 0;
+  float previousFrame = 0.0f;
+
+  while (globalFrame < frames && nextOut < outSize) {
+    const std::size_t n = std::min(kBlockFrames, frames - globalFrame);
+    readBlock(file, raw.data(), n * frameBytes);
+    downmixBlock(raw.data(), n, header, mono.data());
+
+    // Highest source frame with a right neighbour inside this block.
+    const std::size_t limit = globalFrame + n - 1;
+    while (nextOut < outSize) {
+      const double srcPos = static_cast<double>(nextOut) * ratio;
+      const std::size_t idx = static_cast<std::size_t>(srcPos);
+      if (idx + 1 > limit) break;
+      const double frac = srcPos - static_cast<double>(idx);
+      // idx is either inside this block or exactly the last frame of the
+      // previous one (a blocked interpolation can never lag further behind).
+      const float left = idx == globalFrame ? mono[0]
+                         : idx == globalFrame - 1 ? previousFrame
+                                                 : mono[idx - globalFrame];
+      const float right = mono[idx + 1 - globalFrame];
+      out[nextOut] = static_cast<float>(left * (1.0 - frac) + right * frac);
+      ++nextOut;
+    }
+
+    previousFrame = mono[n - 1];
+    globalFrame += n;
+  }
+
+  // Tail: the last input frame has no right neighbour, so it is repeated as-is.
+  while (nextOut < outSize) {
+    out[nextOut] = previousFrame;
+    ++nextOut;
   }
   return out;
 }
 
-std::vector<float> readRawPcmFile(const std::string& path) {
+/**
+ * Reads every channel at the file's native rate, so the duration cap is applied
+ * at that rate rather than at 16 kHz.
+ */
+std::vector<std::vector<float>> readWavFileChannels(const std::string& path, int32_t* sampleRate,
+                                                    const ReadLimits& limits) {
+  std::ifstream file(path, std::ios::binary);
+  if (!file) {
+    throw std::runtime_error("Cannot open WAV file: " + path);
+  }
+  WavLayout layout = openWav(file, path);
+  const WavHeader& header = layout.header;
+  const std::size_t channels = header.numChannels;
+  const std::size_t bytesPerSample = bytesPerSampleOf(header);
+  const std::size_t frames = layout.dataBytes / frameBytesOf(header);
+  if (frames > durationCapSamples(limits, header.sampleRate)) {
+    throw std::runtime_error("WAV is too long: " + std::to_string(frames) + " frames (" +
+                             std::to_string(limits.maxDurationSeconds) + "s max) with " +
+                             std::to_string(channels) + " channels: " + path);
+  }
+  if (sampleRate != nullptr) {
+    *sampleRate = static_cast<int32_t>(header.sampleRate);
+  }
+
+  std::vector<std::vector<float>> out(channels);
+  for (auto& channel : out) channel.resize(frames);
+  if (frames == 0) return out;
+
+  file.seekg(static_cast<std::streamoff>(layout.dataOffset), std::ios::beg);
+  std::vector<uint8_t> raw(kBlockFrames * frameBytesOf(header));
+  const float scale = bytesPerSample == 2 ? 1.0f / 32768.0f : 1.0f / 2147483648.0f;
+
+  std::size_t done = 0;
+  while (done < frames) {
+    const std::size_t n = std::min(kBlockFrames, frames - done);
+    readBlock(file, raw.data(), n * frameBytesOf(header));
+    for (std::size_t i = 0; i < n; ++i) {
+      for (std::size_t c = 0; c < channels; ++c) {
+        const uint8_t* sample = raw.data() + (i * channels + c) * bytesPerSample;
+        float value = 0.0f;
+        if (header.audioFormat == 3) {
+          std::memcpy(&value, sample, sizeof(float));
+        } else if (bytesPerSample == 2) {
+          int16_t s = 0;
+          std::memcpy(&s, sample, sizeof(int16_t));
+          value = static_cast<float>(s) * scale;
+        } else {
+          int32_t s = 0;
+          std::memcpy(&s, sample, sizeof(int32_t));
+          value = static_cast<float>(s) * scale;
+        }
+        out[c][done + i] = value;
+      }
+    }
+    done += n;
+  }
+  return out;
+}
+
+std::vector<float> readRawPcmFile(const std::string& path, const ReadLimits& limits) {
   std::ifstream file(path, std::ios::binary | std::ios::ate);
   if (!file) {
     throw std::runtime_error("Cannot open raw PCM file: " + path);
@@ -247,10 +357,11 @@ std::vector<float> readRawPcmFile(const std::string& path) {
   if (byteCount <= 0 || static_cast<size_t>(byteCount) % sizeof(float) != 0) {
     throw std::runtime_error("Raw PCM file size is not a multiple of sizeof(float): " + path);
   }
-  // Same ceiling as the WAV reader: a raw PCM file has no header to bound it, and
-  // the whole buffer is allocated up front, so cap it before the allocation.
-  if (static_cast<std::size_t>(byteCount) > kMaxWavBytes) {
-    throw std::runtime_error("Raw PCM file too large (max " + std::to_string(kMaxWavBytes) +
+  // Raw PCM carries no header, so the byte cap is the only bound before the
+  // buffer is allocated; the decoded samples are one contiguous float array with
+  // no intermediate copies, so bytes bound the peak directly.
+  if (limits.maxFileBytes > 0 && static_cast<std::size_t>(byteCount) > limits.maxFileBytes) {
+    throw std::runtime_error("Raw PCM file too large (max " + std::to_string(limits.maxFileBytes) +
                              " bytes): " + path);
   }
   file.seekg(0, std::ios::beg);

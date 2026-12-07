@@ -9,6 +9,7 @@
 #pragma once
 
 #include "AudioUtils.hpp"
+#include "AudioFileReader.hpp"
 #include "ModelSingleton.hpp"
 #include "ResourceDir.hpp"
 #include "SpeakerRecord.hpp"
@@ -79,7 +80,8 @@ class SpeakerEngine final {
 
   /** Register a speaker from a reference audio file (stores embedding + reference audio). */
   SpeakerEngineRegisteredSpeaker registerSpeakerFromFile(
-      const std::string& id, const std::string& name, const std::string& path);
+      const std::string& id, const std::string& name, const std::string& path,
+      const ReadLimits& limits = ReadLimits{});
 
   std::vector<SpeakerEngineRegisteredSpeaker> listSpeakers();
   void removeSpeaker(const std::string& id);

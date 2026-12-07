@@ -111,6 +111,29 @@ into the band — fine for speech models trained on ordinary recordings, but it
 does colour the input of audio tagging and any other file-based inference. If you
 need a clean path, resample to 16 kHz yourself before calling the file APIs.
 
+### File read limits
+
+Every file-based call (`recognizeFile`, `alignFile`, `identifyFile`,
+`denoiseFile`, `processFile`, `tagFile`, `registerSpeakerFromFile`,
+`setVoiceSampleFile`) takes an optional `AudioReadLimits`:
+
+```ts
+// defaults: 1 hour decoded, 256 MiB for raw PCM
+await asr.recognizeFile(path);
+// reject anything longer than two minutes before it is decoded
+await asr.recognizeFile(path, { maxDurationSeconds: 120 });
+// bound the raw PCM path by bytes instead, since it declares no duration
+await enhancement.denoiseFile(path, { maxFileBytes: 32 * 1024 * 1024 });
+```
+
+`maxDurationSeconds` bounds the **decoded** audio. It has to exist because the
+offline recognizers take the whole utterance in a single call, so the 16 kHz mono
+result must be one contiguous buffer. WAV is bounded by it alone: the file is
+decoded in blocks of 8192 frames and never fully resident, so its size on disk
+does not matter. `maxFileBytes` exists for the raw PCM path, which carries no
+header and therefore cannot declare a duration. Both fields default to the values
+above; `0` disables the corresponding bound.
+
 ## Supported Models
 
 ### ASR

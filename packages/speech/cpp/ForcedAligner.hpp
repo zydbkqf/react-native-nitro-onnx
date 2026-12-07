@@ -5,6 +5,7 @@
 #pragma once
 
 #include "LoadOrder.hpp"
+#include "AudioFileLimits.hpp"
 
 #include "ForcedAlignerEngine.hpp"
 
@@ -26,8 +27,9 @@ class ForcedAligner : public HybridForcedAlignerSpec {
   double getSampleRate() override;
   std::shared_ptr<Promise<ForcedAlignmentResult>> align(
       const std::shared_ptr<ArrayBuffer>& samples, const std::string& text) override;
-  std::shared_ptr<Promise<ForcedAlignmentResult>> alignFile(const std::string& path,
-                                                            const std::string& text) override;
+  std::shared_ptr<Promise<ForcedAlignmentResult>> alignFile(
+      const std::string& path, const std::string& text,
+      const std::optional<AudioReadLimits>& limits) override;
   std::shared_ptr<Promise<void>> unload() override;
 
  private:

@@ -55,6 +55,15 @@ if(BUILD_ONNX_SPEECH_TESTS)
   target_link_libraries(NitroOnnxSpeechTests Threads::Threads)
   add_test(NAME NitroOnnxSpeechTests COMMAND NitroOnnxSpeechTests)
 
+  # LoadOrder is header-only and needs a promise plus a scheduler that the test
+  # can drive by hand; cpp/tests/shims stands in for NitroModules there.
+  add_executable(NitroOnnxSpeechLoadOrderTests ../cpp/tests/test_load_order.cpp)
+  target_include_directories(NitroOnnxSpeechLoadOrderTests PRIVATE
+    ../cpp/tests/shims
+    ../cpp)
+  target_link_libraries(NitroOnnxSpeechLoadOrderTests Threads::Threads)
+  add_test(NAME NitroOnnxSpeechLoadOrderTests COMMAND NitroOnnxSpeechLoadOrderTests)
+
   # Functional tests drive the real engines against vendored libraries and
   # models under $SHERPA_TEST_DATA (see cpp/tests/test_functional.cpp).
   link_directories(${_ONNX_LIB_DIR})

@@ -68,9 +68,11 @@ std::shared_ptr<Promise<EnhancedAudio>> SpeechEnhancement::denoise(
   });
 }
 
-std::shared_ptr<Promise<EnhancedAudio>> SpeechEnhancement::denoiseFile(const std::string& path) {
-  return Promise<EnhancedAudio>::async([self = shared_cast<SpeechEnhancement>(), path]() {
-    return toEnhancedAudio(self->engine_.denoiseFile(path));
+std::shared_ptr<Promise<EnhancedAudio>> SpeechEnhancement::denoiseFile(
+    const std::string& path, const std::optional<AudioReadLimits>& limits) {
+  const ReadLimits resolved = resolveReadLimits(limits);
+  return Promise<EnhancedAudio>::async([self = shared_cast<SpeechEnhancement>(), path, resolved]() {
+    return toEnhancedAudio(self->engine_.denoiseFile(path, resolved));
   });
 }
 
@@ -102,9 +104,12 @@ std::shared_ptr<Promise<void>> SpeechEnhancement::setVoiceSample(
       });
 }
 
-std::shared_ptr<Promise<void>> SpeechEnhancement::setVoiceSampleFile(const std::string& path) {
-  return Promise<void>::async(
-      [self = shared_cast<SpeechEnhancement>(), path]() { self->engine_.setVoiceSampleFromFile(path); });
+std::shared_ptr<Promise<void>> SpeechEnhancement::setVoiceSampleFile(
+    const std::string& path, const std::optional<AudioReadLimits>& limits) {
+  const ReadLimits resolved = resolveReadLimits(limits);
+  return Promise<void>::async([self = shared_cast<SpeechEnhancement>(), path, resolved]() {
+    self->engine_.setVoiceSampleFromFile(path, resolved);
+  });
 }
 
 std::shared_ptr<Promise<void>> SpeechEnhancement::reset() {

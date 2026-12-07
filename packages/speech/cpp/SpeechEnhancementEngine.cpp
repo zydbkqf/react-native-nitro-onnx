@@ -248,8 +248,10 @@ SpeechEnhancementEngineAudio SpeechEnhancementEngine::denoise(const std::vector<
   return result;
 }
 
-SpeechEnhancementEngineAudio SpeechEnhancementEngine::denoiseFile(const std::string& path) {
-  const std::vector<float> samples = isWavFile(path) ? readWavFile(path) : readRawPcmFile(path);
+SpeechEnhancementEngineAudio SpeechEnhancementEngine::denoiseFile(const std::string& path,
+                                                                  const ReadLimits& limits) {
+  const std::vector<float> samples =
+      isWavFile(path) ? readWavFile(path, limits) : readRawPcmFile(path, limits);
   return denoise(samples);
 }
 
@@ -344,8 +346,9 @@ void SpeechEnhancementEngine::setVoiceSample(const std::vector<float>& samples,
   }
 }
 
-void SpeechEnhancementEngine::setVoiceSampleFromFile(const std::string& path) {
-  setVoiceSample(readWavFile(path), 16000);
+void SpeechEnhancementEngine::setVoiceSampleFromFile(const std::string& path,
+                                                     const ReadLimits& limits) {
+  setVoiceSample(readWavFile(path, limits), 16000);
 }
 
 void SpeechEnhancementEngine::unload() {

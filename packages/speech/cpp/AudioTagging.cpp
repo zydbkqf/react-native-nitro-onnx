@@ -114,11 +114,13 @@ std::shared_ptr<Promise<std::vector<AudioTaggingEvent>>> AudioTagging::tag(
 }
 
 std::shared_ptr<Promise<std::vector<AudioTaggingEvent>>> AudioTagging::tagFile(
-    const std::string& path, std::optional<double> topK) {
+    const std::string& path, std::optional<double> topK,
+    const std::optional<AudioReadLimits>& limits) {
   const int32_t k = toTopK(topK);
+  const ReadLimits resolved = resolveReadLimits(limits);
   return Promise<std::vector<AudioTaggingEvent>>::async(
-      [self = shared_cast<AudioTagging>(), path, k]() {
-        return toEvents(self->engine_.tagFile(path, k));
+      [self = shared_cast<AudioTagging>(), path, k, resolved]() {
+        return toEvents(self->engine_.tagFile(path, k, resolved));
       });
 }
 

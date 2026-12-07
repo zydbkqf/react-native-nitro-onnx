@@ -153,10 +153,10 @@ ForcedAlignmentResultNative ForcedAlignerEngine::align(const std::vector<float>&
   return result;
 }
 
-ForcedAlignmentResultNative ForcedAlignerEngine::alignFile(const std::string& path,
-                                                           const std::string& text) {
+ForcedAlignmentResultNative ForcedAlignerEngine::alignFile(const std::string& path, const std::string& text,
+                                                           const ReadLimits& limits) {
   const std::vector<float> samples =
-      isWavFile(path) ? readWavFile(path) : readRawPcmFile(path);
+      isWavFile(path) ? readWavFile(path, limits) : readRawPcmFile(path, limits);
   return align(samples, text);
 }
 
