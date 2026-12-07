@@ -344,18 +344,23 @@ jobjectArray buildCaptureArray(JNIEnv* env, const vc::FrameSnapshot& snapshot) {
     return nullptr;
   }
   jobjectArray out = env->NewObjectArray(3, arrayClass, nullptr);
-  if (out != nullptr && !env->ExceptionCheck()) {
-    env->SetObjectArrayElement(out, 0, bytes);
-    env->SetObjectArrayElement(out, 1, shapeArray);
-    env->SetObjectArrayElement(out, 2, boxed);
-    if (env->ExceptionCheck()) {
-      env->ExceptionClear();
-      env->DeleteLocalRef(out);
-      out = nullptr;
-    }
-  } else {
+  if (out == nullptr || env->ExceptionCheck()) {
     env->ExceptionClear();
     out = nullptr;
+  } else {
+    const jobject elements[3] = {bytes, shapeArray, boxed};
+    for (jint i = 0; i < 3; ++i) {
+      env->SetObjectArrayElement(out, i, elements[i]);
+      // A store can fail even between compatible types; a half-filled array
+      // must never reach the caller, and no pending exception may survive the
+      // JNI call that raised it.
+      if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        env->DeleteLocalRef(out);
+        out = nullptr;
+        break;
+      }
+    }
   }
   env->DeleteLocalRef(bytes);
   env->DeleteLocalRef(shapeArray);
