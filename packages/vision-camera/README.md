@@ -277,8 +277,11 @@ with the last result. Nothing per-frame crosses JavaScript.
   own cover/rotation matrix.
 - One process has one capture session: calling the headless `start()` while a
   `CameraView` is mounted throws instead of opening a second binding.
-- The preview is a `SurfaceView` (`PreviewView` PERFORMANCE mode); the overlay and
-  React children are window content above it. `setZOrderOnTop` is never used.
+- The preview is a bare `SurfaceView` whose surface goes straight into the
+  `Preview` use case, letterboxed to the sensor aspect; the overlay and React
+  children are window content above it. `setZOrderOnTop` is never used.
+  `PreviewView` is deliberately not used: on some devices its internal surface
+  pipeline never completed the request, and the session configuration timed out.
 - `zoom` sets the lens ratio (`CameraControl.setZoomRatio` / `videoZoomFactor`),
   clamped to what the device reports; read `getMaxZoom()` before building a
   slider. A native pinch works without JS: the gesture updates the lens and the

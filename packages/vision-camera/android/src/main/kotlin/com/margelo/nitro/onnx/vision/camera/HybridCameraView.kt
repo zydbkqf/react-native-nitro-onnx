@@ -14,7 +14,10 @@ import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
-import androidx.camera.view.PreviewView
+import androidx.camera.core.SurfaceOrientedMeteringPointFactory
+import androidx.camera.core.SurfaceRequest
+import android.view.SurfaceHolder
+import android.view.SurfaceView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import com.facebook.react.uimanager.ThemedReactContext
@@ -29,14 +32,18 @@ import java.util.concurrent.Executors
  * One process has one session, which is why `start()` on a controller that is
  * already running headless throws instead of quietly opening a second binding.
  *
- * `PreviewView` with its default PERFORMANCE mode is a `SurfaceView`: the surface
- * sits below the window, so the overlay and the React children are simply above
- * it. `setZOrderOnTop(true)` is never called — it would flip that order and put
- * the surface over everything.
+ * The preview is a plain `SurfaceView` fed straight into the `Preview` use case:
+ * locking its own surface and handing it to `SurfaceRequest` keeps the surface
+ * request off CameraX's internal `PreviewView` pipeline, which never completed on
+ * some HyperOS devices (session configuration timed out with a list-of-surfaces
+ * future). The surface sits below the window, so the overlay and the React
+ * children are above it; `setZOrderOnTop(true)` is never called.
  */
 class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCameraViewSpec() {
   private val root = FrameLayout(reactContext)
-  private val preview = PreviewView(reactContext)
+  private val preview = SurfaceView(reactContext)
+  private var pendingSurfaceRequest: SurfaceRequest? = null
+  private var previewAspect = 4.0 / 3.0
   private val overlay = CameraOverlayView(reactContext)
 
   // The view owns the controller: one `active` state manages the session and
@@ -81,7 +88,19 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
   override val view: View get() = root
 
   init {
-    preview.scaleType = PreviewView.ScaleType.FILL_CENTER
+    preview.holder.addCallback(object : SurfaceHolder.Callback {
+      override fun surfaceCreated(holder: SurfaceHolder) {
+        // The surface arrives after the request on a first mount, so whichever
+        // comes second completes it.
+        val request = pendingSurfaceRequest ?: return
+        pendingSurfaceRequest = null
+        request.provideSurface(holder.surface, ContextCompat.getMainExecutor(reactContext)) {}
+      }
+
+      override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
+
+      override fun surfaceDestroyed(holder: SurfaceHolder) = Unit
+    })
     tapDetector = GestureDetector(reactContext, object : GestureDetector.SimpleOnGestureListener() {
       override fun onDown(event: MotionEvent) = true
 
@@ -114,6 +133,7 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
     // A Preview use case bound before the PreviewView has a size leaves CameraX
     // waiting on a surface request that never completes; start after layout instead.
     root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+      fitPreviewToAspect()
       if (active && !started) startSession()
     }
     // Props land before the first update; the listener is installed there.
@@ -174,7 +194,7 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
       val height = preview.height.takeIf { it > 0 } ?: return@post
       // View coordinates in, sensor point out: `MeteringPointFactory` is the only
       // place that knows the crop between the two.
-      val point = preview.meteringPointFactory
+      val point = SurfaceOrientedMeteringPointFactory(width.toFloat(), height.toFloat())
         .createPoint((x.coerceIn(0.0, 1.0) * width).toFloat(), (y.coerceIn(0.0, 1.0) * height).toFloat())
       control.startFocusAndMetering(
         FocusMeteringAction.Builder(point, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE)
@@ -204,6 +224,26 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
     scaleDetector?.onTouchEvent(event)
     tapDetector?.onTouchEvent(event)
     true
+  }
+
+  /** Letterbox the surface instead of stretching the sensor image into the view. */
+  private fun fitPreviewToAspect() {
+    val layout = preview.layoutParams as? FrameLayout.LayoutParams ?: return
+    val width = root.width
+    if (width <= 0) return
+    val height = (width / previewAspect).toInt()
+    if (layout.width == width && layout.height == height) return
+    layout.width = width
+    layout.height = height
+    layout.gravity = android.view.Gravity.CENTER
+    preview.layoutParams = layout
+    // The overlay maps source pixels against its own bounds, so it has to sit on
+    // the same letterboxed rectangle as the preview.
+    val overlayLayout = overlay.layoutParams as? FrameLayout.LayoutParams ?: return
+    overlayLayout.width = width
+    overlayLayout.height = height
+    overlayLayout.gravity = android.view.Gravity.CENTER
+    overlay.layoutParams = overlayLayout
   }
 
   private fun matchParent() =
@@ -317,7 +357,16 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
         overlay.setFrameGeometry(width, height, rotation, mirrored = false)
       })
       val previewCase = Preview.Builder().build().apply {
-        surfaceProvider = preview.surfaceProvider
+        surfaceProvider = Preview.SurfaceProvider { request ->
+          previewAspect = request.resolution.width.toDouble() / request.resolution.height
+          val surface = preview.holder.surface
+          if (surface != null && surface.isValid) {
+            request.provideSurface(surface, ContextCompat.getMainExecutor(reactContext)) {}
+          } else {
+            pendingSurfaceRequest = request
+          }
+          preview.post { fitPreviewToAspect() }
+        }
       }
       unbindOwnUseCases(instance)
       previewUseCase = previewCase
