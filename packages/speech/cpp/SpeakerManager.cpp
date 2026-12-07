@@ -34,7 +34,12 @@ SpeakerManager::~SpeakerManager() {
 }
 
 std::shared_ptr<Promise<void>> SpeakerManager::load(const SpeakerEmbeddingConfig& config) {
-  return Promise<void>::async([self = shared_cast<SpeakerManager>(), config]() {
+  const auto ticket = loadOrder_.next();
+  return Promise<void>::async([self = shared_cast<SpeakerManager>(), config, ticket]() {
+    // Call order, not pool order: an unload issued after this load must not run
+    // first and resolve while this engine is still being installed.
+    auto turn = self->loadOrder_.wait(ticket);
+
     SpeakerEngineConfig native;
     native.modelDir = config.modelDir;
     native.model = config.model;
@@ -135,7 +140,12 @@ std::shared_ptr<Promise<std::vector<SpeakerMatch>>> SpeakerManager::getBestMatch
 }
 
 std::shared_ptr<Promise<void>> SpeakerManager::unload() {
-  return Promise<void>::async([self = shared_cast<SpeakerManager>()]() { self->engine_.unload(); });
+  const auto ticket = loadOrder_.next();
+  return Promise<void>::async([self = shared_cast<SpeakerManager>(), ticket]() {
+    // An unload waits for the load issued before it; see LoadOrder.
+    auto turn = self->loadOrder_.wait(ticket);
+    self->engine_.unload();
+  });
 }
 
 }  // namespace margelo::nitro::onnx::speech

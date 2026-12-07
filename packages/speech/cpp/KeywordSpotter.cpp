@@ -32,7 +32,12 @@ KeywordSpotter::~KeywordSpotter() {
 }
 
 std::shared_ptr<Promise<void>> KeywordSpotter::load(const KeywordSpotterConfig& config) {
-  return Promise<void>::async([self = shared_cast<KeywordSpotter>(), config]() {
+  const auto ticket = loadOrder_.next();
+  return Promise<void>::async([self = shared_cast<KeywordSpotter>(), config, ticket]() {
+    // Call order, not pool order: an unload issued after this load must not run
+    // first and resolve while this engine is still being installed.
+    auto turn = self->loadOrder_.wait(ticket);
+
     KeywordSpotterEngineConfig native;
     native.modelDir = config.modelDir;
     native.tokensPath = config.tokensPath;
@@ -97,7 +102,11 @@ std::shared_ptr<Promise<void>> KeywordSpotter::reset() {
 }
 
 std::shared_ptr<Promise<void>> KeywordSpotter::unload() {
-  return Promise<void>::async([self = shared_cast<KeywordSpotter>()]() {
+  const auto ticket = loadOrder_.next();
+  return Promise<void>::async([self = shared_cast<KeywordSpotter>(), ticket]() {
+    // An unload waits for the load issued before it; see LoadOrder.
+    auto turn = self->loadOrder_.wait(ticket);
+
     try {
       self->engine_.unload();
     } catch (const std::exception& e) {

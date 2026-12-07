@@ -3,6 +3,8 @@
 // ------------------------------------------------------------------------------
 #pragma once
 
+#include "LoadOrder.hpp"
+
 #include "LanguageIdEngine.hpp"
 
 #include <NitroModules/Promise.hpp>
@@ -29,6 +31,7 @@ class LanguageId : public HybridLanguageIdSpec {
 
  private:
   LanguageIdEngine engine_;
+  LoadOrder loadOrder_;
 };
 
 }  // namespace margelo::nitro::onnx::speech

@@ -4,6 +4,8 @@
 // ------------------------------------------------------------------------------
 #pragma once
 
+#include "LoadOrder.hpp"
+
 #include "SourceSeparationEngine.hpp"
 
 #include <NitroModules/Promise.hpp>
@@ -33,6 +35,7 @@ class SourceSeparation : public HybridSourceSeparationSpec {
 
  private:
   SourceSeparationEngine engine_;
+  LoadOrder loadOrder_;
 };
 
 }  // namespace margelo::nitro::onnx::speech

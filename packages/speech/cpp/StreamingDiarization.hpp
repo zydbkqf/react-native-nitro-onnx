@@ -4,6 +4,8 @@
 // ------------------------------------------------------------------------------
 #pragma once
 
+#include "LoadOrder.hpp"
+
 #include "StreamingDiarizationEngine.hpp"
 
 #include <NitroModules/HybridObject.hpp>
@@ -31,6 +33,7 @@ class StreamingDiarization : public HybridStreamingDiarizationSpec {
 
  private:
   StreamingDiarizationEngine engine_;
+  LoadOrder loadOrder_;
 };
 
 }  // namespace margelo::nitro::onnx::speech

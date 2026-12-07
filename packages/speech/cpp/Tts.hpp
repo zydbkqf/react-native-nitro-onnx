@@ -3,6 +3,8 @@
 // ------------------------------------------------------------------------------
 #pragma once
 
+#include "LoadOrder.hpp"
+
 #include "TtsEngine.hpp"
 
 #include <NitroModules/Promise.hpp>
@@ -51,6 +53,7 @@ class Tts : public HybridTtsSpec {
 
  private:
   TtsEngine engine_;
+  LoadOrder loadOrder_;
   // Guards onAudioChunk_, which is set from the JS thread and read from the
   // inference thread inside the generation callback.
   mutable std::mutex callbackMutex_;

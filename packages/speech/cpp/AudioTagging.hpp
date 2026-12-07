@@ -4,6 +4,8 @@
 // ------------------------------------------------------------------------------
 #pragma once
 
+#include "LoadOrder.hpp"
+
 #include "AudioTaggingEngine.hpp"
 
 #include <NitroModules/Promise.hpp>
@@ -35,6 +37,7 @@ class AudioTagging : public HybridAudioTaggingSpec {
 
  private:
   AudioTaggingEngine engine_;
+  LoadOrder loadOrder_;
 };
 
 }  // namespace margelo::nitro::onnx::speech

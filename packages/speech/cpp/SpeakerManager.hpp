@@ -3,6 +3,8 @@
 // ------------------------------------------------------------------------------
 #pragma once
 
+#include "LoadOrder.hpp"
+
 #include "SpeakerEngine.hpp"
 
 #include <NitroModules/Promise.hpp>
@@ -49,6 +51,7 @@ class SpeakerManager : public HybridSpeakerManagerSpec {
 
  private:
   SpeakerEngine engine_;
+  LoadOrder loadOrder_;
 };
 
 }  // namespace margelo::nitro::onnx::speech

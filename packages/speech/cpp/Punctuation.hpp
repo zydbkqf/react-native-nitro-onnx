@@ -3,6 +3,8 @@
 // ------------------------------------------------------------------------------
 #pragma once
 
+#include "LoadOrder.hpp"
+
 #include "PunctuationEngine.hpp"
 
 #include <NitroModules/Promise.hpp>
@@ -30,6 +32,7 @@ class Punctuation : public HybridPunctuationSpec {
 
  private:
   PunctuationEngine engine_;
+  LoadOrder loadOrder_;
 };
 
 }  // namespace margelo::nitro::onnx::speech

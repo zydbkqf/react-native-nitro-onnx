@@ -33,7 +33,12 @@ ForcedAligner::~ForcedAligner() {
 }
 
 std::shared_ptr<Promise<void>> ForcedAligner::load(const ForcedAlignerConfig& config) {
-  return Promise<void>::async([self = shared_cast<ForcedAligner>(), config]() {
+  const auto ticket = loadOrder_.next();
+  return Promise<void>::async([self = shared_cast<ForcedAligner>(), config, ticket]() {
+    // Call order, not pool order: an unload issued after this load must not run
+    // first and resolve while this engine is still being installed.
+    auto turn = self->loadOrder_.wait(ticket);
+
     ForcedAlignerEngineConfig native;
     native.modelDir = config.modelDir;
     native.lexicon = config.lexicon;
@@ -73,7 +78,12 @@ std::shared_ptr<Promise<ForcedAlignmentResult>> ForcedAligner::alignFile(const s
 }
 
 std::shared_ptr<Promise<void>> ForcedAligner::unload() {
-  return Promise<void>::async([self = shared_cast<ForcedAligner>()]() { self->engine_.unload(); });
+  const auto ticket = loadOrder_.next();
+  return Promise<void>::async([self = shared_cast<ForcedAligner>(), ticket]() {
+    // An unload waits for the load issued before it; see LoadOrder.
+    auto turn = self->loadOrder_.wait(ticket);
+    self->engine_.unload();
+  });
 }
 
 }  // namespace margelo::nitro::onnx::speech

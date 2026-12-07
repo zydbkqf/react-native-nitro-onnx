@@ -85,7 +85,12 @@ AudioTagging::~AudioTagging() {
 }
 
 std::shared_ptr<Promise<void>> AudioTagging::load(const AudioTaggingConfig& config) {
-  return Promise<void>::async([self = shared_cast<AudioTagging>(), config]() {
+  const auto ticket = loadOrder_.next();
+  return Promise<void>::async([self = shared_cast<AudioTagging>(), config, ticket]() {
+    // Call order, not pool order: an unload issued after this load must not run
+    // first and resolve while this engine is still being installed.
+    auto turn = self->loadOrder_.wait(ticket);
+
     AudioTaggingEngineConfig native;
     native.modelDir = config.modelDir;
     native.zipformerModel = config.zipformerModel.value_or("");
@@ -123,7 +128,12 @@ std::shared_ptr<Promise<std::vector<AudioTaggingEvent>>> AudioTagging::tagFile(
 }
 
 std::shared_ptr<Promise<void>> AudioTagging::unload() {
-  return Promise<void>::async([self = shared_cast<AudioTagging>()]() { self->engine_.unload(); });
+  const auto ticket = loadOrder_.next();
+  return Promise<void>::async([self = shared_cast<AudioTagging>(), ticket]() {
+    // An unload waits for the load issued before it; see LoadOrder.
+    auto turn = self->loadOrder_.wait(ticket);
+    self->engine_.unload();
+  });
 }
 
 }  // namespace margelo::nitro::onnx::speech

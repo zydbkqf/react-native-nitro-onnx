@@ -12,7 +12,12 @@ Punctuation::~Punctuation() {
 }
 
 std::shared_ptr<Promise<void>> Punctuation::load(const PunctuationConfig& config) {
-  return Promise<void>::async([self = shared_cast<Punctuation>(), config]() {
+  const auto ticket = loadOrder_.next();
+  return Promise<void>::async([self = shared_cast<Punctuation>(), config, ticket]() {
+    // Call order, not pool order: an unload issued after this load must not run
+    // first and resolve while this engine is still being installed.
+    auto turn = self->loadOrder_.wait(ticket);
+
     PunctuationEngineConfig native;
     native.modelDir = config.modelDir;
     native.ctTransformer = config.ctTransformer.value_or("");
@@ -50,7 +55,12 @@ std::shared_ptr<Promise<std::string>> Punctuation::addPunctChunk(const std::stri
 }
 
 std::shared_ptr<Promise<void>> Punctuation::unload() {
-  return Promise<void>::async([self = shared_cast<Punctuation>()]() { self->engine_.unload(); });
+  const auto ticket = loadOrder_.next();
+  return Promise<void>::async([self = shared_cast<Punctuation>(), ticket]() {
+    // An unload waits for the load issued before it; see LoadOrder.
+    auto turn = self->loadOrder_.wait(ticket);
+    self->engine_.unload();
+  });
 }
 
 }  // namespace margelo::nitro::onnx::speech

@@ -3,6 +3,8 @@
 // ------------------------------------------------------------------------------
 #pragma once
 
+#include "LoadOrder.hpp"
+
 #include "SpeakerDiarizationEngine.hpp"
 
 #include <NitroModules/Promise.hpp>
@@ -39,6 +41,7 @@ class SpeakerDiarization : public HybridSpeakerDiarizationSpec {
 
  private:
   SpeakerDiarizationEngine engine_;
+  LoadOrder loadOrder_;
   // Guards onProgress_, which is set from the JS thread and read from the
   // inference thread inside the chunk callback.
   mutable std::mutex callbackMutex_;

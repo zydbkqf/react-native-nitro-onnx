@@ -3,6 +3,8 @@
 // ------------------------------------------------------------------------------
 #pragma once
 
+#include "LoadOrder.hpp"
+
 #include "SpeechEnhancementEngine.hpp"
 
 #include <NitroModules/Promise.hpp>
@@ -38,6 +40,7 @@ class SpeechEnhancement : public HybridSpeechEnhancementSpec {
 
  private:
   SpeechEnhancementEngine engine_;
+  LoadOrder loadOrder_;
 };
 
 }  // namespace margelo::nitro::onnx::speech

@@ -53,7 +53,12 @@ SpeakerDiarization::~SpeakerDiarization() {
 }
 
 std::shared_ptr<Promise<void>> SpeakerDiarization::load(const SpeakerDiarizationConfig& config) {
-  return Promise<void>::async([self = shared_cast<SpeakerDiarization>(), config]() {
+  const auto ticket = loadOrder_.next();
+  return Promise<void>::async([self = shared_cast<SpeakerDiarization>(), config, ticket]() {
+    // Call order, not pool order: an unload issued after this load must not run
+    // first and resolve while this engine is still being installed.
+    auto turn = self->loadOrder_.wait(ticket);
+
     SpeakerDiarizationEngineConfig native;
     native.modelDir = config.modelDir;
     native.segmentationModel = config.segmentationModel;
@@ -110,7 +115,12 @@ std::shared_ptr<Promise<DiarizationResult>> SpeakerDiarization::processFile(cons
 }
 
 std::shared_ptr<Promise<void>> SpeakerDiarization::unload() {
-  return Promise<void>::async([self = shared_cast<SpeakerDiarization>()]() { self->engine_.unload(); });
+  const auto ticket = loadOrder_.next();
+  return Promise<void>::async([self = shared_cast<SpeakerDiarization>(), ticket]() {
+    // An unload waits for the load issued before it; see LoadOrder.
+    auto turn = self->loadOrder_.wait(ticket);
+    self->engine_.unload();
+  });
 }
 
 }  // namespace margelo::nitro::onnx::speech

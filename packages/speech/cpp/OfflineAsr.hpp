@@ -3,6 +3,8 @@
 // ------------------------------------------------------------------------------
 #pragma once
 
+#include "LoadOrder.hpp"
+
 #include "AsrEngine.hpp"
 
 #include <NitroModules/Promise.hpp>
@@ -33,6 +35,7 @@ class OfflineAsr : public HybridOfflineAsrSpec {
 
  private:
   OfflineAsrEngine engine_;
+  LoadOrder loadOrder_;
 };
 
 }  // namespace margelo::nitro::onnx::speech

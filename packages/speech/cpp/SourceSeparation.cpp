@@ -53,7 +53,12 @@ SourceSeparation::~SourceSeparation() {
 }
 
 std::shared_ptr<Promise<void>> SourceSeparation::load(const SourceSeparationConfig& config) {
-  return Promise<void>::async([self = shared_cast<SourceSeparation>(), config]() {
+  const auto ticket = loadOrder_.next();
+  return Promise<void>::async([self = shared_cast<SourceSeparation>(), config, ticket]() {
+    // Call order, not pool order: an unload issued after this load must not run
+    // first and resolve while this engine is still being installed.
+    auto turn = self->loadOrder_.wait(ticket);
+
     SourceSeparationEngineConfig native;
     native.modelDir = config.modelDir;
     native.spleeterVocals = config.spleeterVocals.value_or("");
@@ -96,7 +101,12 @@ std::shared_ptr<Promise<SourceSeparationResult>> SourceSeparation::separate(
 }
 
 std::shared_ptr<Promise<void>> SourceSeparation::unload() {
-  return Promise<void>::async([self = shared_cast<SourceSeparation>()]() { self->engine_.unload(); });
+  const auto ticket = loadOrder_.next();
+  return Promise<void>::async([self = shared_cast<SourceSeparation>(), ticket]() {
+    // An unload waits for the load issued before it; see LoadOrder.
+    auto turn = self->loadOrder_.wait(ticket);
+    self->engine_.unload();
+  });
 }
 
 }  // namespace margelo::nitro::onnx::speech

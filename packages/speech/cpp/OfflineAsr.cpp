@@ -35,7 +35,12 @@ OfflineAsr::~OfflineAsr() {
 }
 
 std::shared_ptr<Promise<void>> OfflineAsr::load(const AsrModelConfig& config) {
-  return Promise<void>::async([self = shared_cast<OfflineAsr>(), config]() {
+  const auto ticket = loadOrder_.next();
+  return Promise<void>::async([self = shared_cast<OfflineAsr>(), config, ticket]() {
+    // Call order, not pool order: an unload issued after this load must not run
+    // first and resolve while this engine is still being installed.
+    auto turn = self->loadOrder_.wait(ticket);
+
     AsrEngineConfig native;
     native.type = config.type;
     native.modelDir = config.modelDir;
@@ -124,7 +129,12 @@ std::shared_ptr<Promise<std::vector<AsrResult>>> OfflineAsr::recognizeBatch(
 }
 
 std::shared_ptr<Promise<void>> OfflineAsr::unload() {
-  return Promise<void>::async([self = shared_cast<OfflineAsr>()]() { self->engine_.unload(); });
+  const auto ticket = loadOrder_.next();
+  return Promise<void>::async([self = shared_cast<OfflineAsr>(), ticket]() {
+    // An unload waits for the load issued before it; see LoadOrder.
+    auto turn = self->loadOrder_.wait(ticket);
+    self->engine_.unload();
+  });
 }
 
 }  // namespace margelo::nitro::onnx::speech

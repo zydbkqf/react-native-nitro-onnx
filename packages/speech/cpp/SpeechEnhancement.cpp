@@ -26,7 +26,12 @@ SpeechEnhancement::~SpeechEnhancement() {
 }
 
 std::shared_ptr<Promise<void>> SpeechEnhancement::load(const SpeechEnhancementConfig& config) {
-  return Promise<void>::async([self = shared_cast<SpeechEnhancement>(), config]() {
+  const auto ticket = loadOrder_.next();
+  return Promise<void>::async([self = shared_cast<SpeechEnhancement>(), config, ticket]() {
+    // Call order, not pool order: an unload issued after this load must not run
+    // first and resolve while this engine is still being installed.
+    auto turn = self->loadOrder_.wait(ticket);
+
     SpeechEnhancementEngineConfig native;
     native.modelDir = config.modelDir;
     native.model = config.model;
@@ -112,7 +117,12 @@ std::shared_ptr<Promise<void>> SpeechEnhancement::reset() {
 }
 
 std::shared_ptr<Promise<void>> SpeechEnhancement::unload() {
-  return Promise<void>::async([self = shared_cast<SpeechEnhancement>()]() { self->engine_.unload(); });
+  const auto ticket = loadOrder_.next();
+  return Promise<void>::async([self = shared_cast<SpeechEnhancement>(), ticket]() {
+    // An unload waits for the load issued before it; see LoadOrder.
+    auto turn = self->loadOrder_.wait(ticket);
+    self->engine_.unload();
+  });
 }
 
 }  // namespace margelo::nitro::onnx::speech

@@ -3,6 +3,8 @@
 // ------------------------------------------------------------------------------
 #pragma once
 
+#include "LoadOrder.hpp"
+
 #include "KeywordSpotterEngine.hpp"
 
 #include <NitroModules/Promise.hpp>
@@ -43,6 +45,7 @@ class KeywordSpotter : public HybridKeywordSpotterSpec {
   void emitKeywords(const std::vector<KeywordSpotterEngineResult>& hits);
 
   KeywordSpotterEngine engine_;
+  LoadOrder loadOrder_;
   // Callbacks are written from the JS thread and read inside the promise/worker
   // lambdas, so the optional itself is guarded.
   mutable std::mutex callbackMutex_;

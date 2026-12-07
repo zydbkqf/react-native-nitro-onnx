@@ -4,6 +4,8 @@
 // ------------------------------------------------------------------------------
 #pragma once
 
+#include "LoadOrder.hpp"
+
 #include "ForcedAlignerEngine.hpp"
 
 #include <NitroModules/HybridObject.hpp>
@@ -30,6 +32,7 @@ class ForcedAligner : public HybridForcedAlignerSpec {
 
  private:
   ForcedAlignerEngine engine_;
+  LoadOrder loadOrder_;
 };
 
 }  // namespace margelo::nitro::onnx::speech

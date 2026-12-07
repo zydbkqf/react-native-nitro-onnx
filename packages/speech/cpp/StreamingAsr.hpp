@@ -3,6 +3,8 @@
 // ------------------------------------------------------------------------------
 #pragma once
 
+#include "LoadOrder.hpp"
+
 #include "AsrEngine.hpp"
 
 #include <NitroModules/Promise.hpp>
@@ -49,6 +51,7 @@ class StreamingAsr : public HybridStreamingAsrSpec,
 
  private:
   StreamingAsrEngine engine_;
+  LoadOrder loadOrder_;
   // Nitro sets these callbacks from the JS thread while the engine worker reads
   // them; the mutex keeps the std::optional<std::function> itself safe to touch.
   mutable std::mutex callbackMutex_;
