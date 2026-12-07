@@ -5,9 +5,10 @@ import UIKit
  learns what a detection or a text line is, so a new task type needs no change
  here as long as `overlay::describe` maps it to one of the five shapes.
 
- Points are source pixels. One matrix — cover scale, sensor rotation and the
+ Points are source pixels. One matrix — contain scale, sensor rotation and the
  front mirror — maps them onto the preview, which is the only place that knows
- the view's size.
+ the view's size. Contain (not cover) keeps the overlay in the same centered
+ rect the preview layer produces with `resizeAspect`.
  */
 final class CameraOverlayView: UIView {
   private struct Primitive {
@@ -93,7 +94,7 @@ final class CameraOverlayView: UIView {
     let rotated = Int(rotationDegrees) % 180 != 0
     let sourceWidth = rotated ? imageHeight : imageWidth
     let sourceHeight = rotated ? imageWidth : imageHeight
-    let scale = max(bounds.width / sourceWidth, bounds.height / sourceHeight)
+    let scale = min(bounds.width / sourceWidth, bounds.height / sourceHeight)
     var transform = CGAffineTransform(translationX: -imageWidth / 2, y: -imageHeight / 2)
     transform = transform.rotated(by: rotationDegrees * .pi / 180)
     transform = transform.scaledBy(x: scale, y: scale)

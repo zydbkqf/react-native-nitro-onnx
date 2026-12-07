@@ -81,7 +81,10 @@ final class HybridCameraView: HybridCameraViewSpec {
 
   override init() {
     view.backgroundColor = .black
-    previewLayer.videoGravity = .resizeAspectFill
+    // Contain, matching Android: the whole frame stays visible with bars, never
+    // cropped. The overlay applies the same contain scale, so boxes still land
+    // on the pixels they describe.
+    previewLayer.videoGravity = .resizeAspect
     view.layer.addSublayer(previewLayer)
     overlay.frame = view.bounds
     overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
