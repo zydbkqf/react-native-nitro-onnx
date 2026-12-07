@@ -44,15 +44,7 @@ class LoadOrder final {
     bool startDrain = false;
     {
       std::lock_guard<std::mutex> guard(queue_->mutex);
-      queue_->jobs.emplace_back([work = std::move(work), promise]() {
-        try {
-          work();
-        } catch (...) {
-          promise->reject(std::current_exception());
-          return;
-        }
-        promise->resolve();
-      });
+      queue_->jobs.push_back(Job{std::move(work), promise});
       if (!queue_->draining) {
         queue_->draining = true;
         startDrain = true;
@@ -63,21 +55,34 @@ class LoadOrder final {
     // it. The drain keeps its worker until the queue empties, which is what
     // makes the jobs serial.
     const auto queue = queue_;
-    ThreadPool::shared().run([queue]() { drain(queue); });
+    try {
+      ThreadPool::shared().run([queue]() { drain(queue); });
+    } catch (...) {
+      // The pool refused the drain: it is already stopped, or it could not start
+      // another thread. Nobody will ever pick these jobs up, so settle them here
+      // — leaving `draining` set would park every later submit behind a drain
+      // that never runs, and the caller would wait on a promise forever.
+      fail(queue, std::current_exception());
+    }
     return promise;
   }
 
  private:
+  struct Job {
+    std::function<void()> work;
+    std::shared_ptr<Promise<void>> promise;
+  };
+
   struct Queue {
     std::mutex mutex;
-    std::deque<std::function<void()>> jobs;
+    std::deque<Job> jobs;
     /** True while a worker owns the queue; later submits must not start one. */
     bool draining = false;
   };
 
   static void drain(const std::shared_ptr<Queue>& queue) {
     while (true) {
-      std::function<void()> job;
+      Job job;
       {
         std::lock_guard<std::mutex> guard(queue->mutex);
         if (queue->jobs.empty()) {
@@ -88,7 +93,27 @@ class LoadOrder final {
         queue->jobs.pop_front();
       }
       // Each job settles its own promise and swallows its own exception.
-      job();
+      try {
+        job.work();
+      } catch (...) {
+        job.promise->reject(std::current_exception());
+        continue;
+      }
+      job.promise->resolve();
+    }
+  }
+
+  /** Rejects every queued job: only reached when no drain could be scheduled. */
+  static void fail(const std::shared_ptr<Queue>& queue, std::exception_ptr error) {
+    std::deque<Job> pending;
+    {
+      std::lock_guard<std::mutex> guard(queue->mutex);
+      pending.swap(queue->jobs);
+      queue->draining = false;
+    }
+    // Outside the lock: a listener may submit again from its own callback.
+    for (const auto& job : pending) {
+      job.promise->reject(error);
     }
   }
 
