@@ -1,11 +1,11 @@
 package com.margelo.nitro.onnx.vision.camera
 
 import android.Manifest
-import android.content.Context
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.content.Context
 import android.hardware.display.DisplayManager
 import android.os.Handler
 import android.os.Looper
@@ -13,7 +13,6 @@ import android.content.pm.PackageManager
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
-import android.graphics.Matrix
 import android.graphics.RectF
 import android.graphics.SurfaceTexture
 import android.view.Surface
@@ -37,6 +36,7 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.atan2
+import android.graphics.Matrix
 
 /**
  * The preview half of the camera: it owns the capture session, feeds every frame
@@ -64,8 +64,9 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
   // Degrees the texture has to be turned to stand upright; the camera writes the
   // sensor buffer unrotated, so without it a portrait window shows the image
   // sideways and every overlay box is offset by a quarter turn.
-  private var previewRotation = 0
-  private var sensorOrientation = 90
+  // CameraX already hands the surface a transform that makes the preview upright,
+  // so the view must not rotate again: an extra quarter turn is what made the
+  // image come out sideways on devices with a 90deg sensor.
   private val sensorAspect = 4.0 / 3.0
   /** Centered camera rectangle in root coordinates, handed to the overlay. */
   private val previewBounds = RectF()
@@ -78,35 +79,47 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
   private val camera = HybridVisionCamera().apply {
     configure(FramePolicy.LATEST, 30.0, 2.0, 0.0, 0.0, 0.0)
   }
+  /** A phone that is turned around mid-session has to be turned back upright. */
+  private val displayListener = object : DisplayManager.DisplayListener {
+    override fun onDisplayAdded(displayId: Int) = Unit
+
+    override fun onDisplayRemoved(displayId: Int) = Unit
+
+    override fun onDisplayChanged(displayId: Int) = Unit
+  }
+
   /**
-   * How the phone is held, not how the window is rotated.
+   * Follows how the phone is held, because a portrait-locked host keeps
+   * `Display.rotation` at 0 while the operator turns the phone sideways.
    *
-   * A host that locks the activity to portrait keeps `Display.rotation` at 0
-   * while the operator holds the phone sideways, and the preview then sits a
-   * quarter turn off. Only the gravity vector knows the real angle; the fused
-   * orientation sensor reports `ORIENTATION_UNKNOWN` once the phone is tilted
-   * back, which is exactly the pose a scanner is used in.
+   * The angle comes from gravity: the fused orientation sensor reports
+   * `ORIENTATION_UNKNOWN` once the phone is tilted back, which is exactly the
+   * pose a scanner is used in.
    */
   private val tiltListener = object : SensorEventListener {
     override fun onSensorChanged(event: SensorEvent) {
       val gx = event.values[0]
       val gy = event.values[1]
-      val gz = event.values[2]
-      // Lying flat there is no in-plane angle to read: keep the last one, which
-      // is what the system camera does rather than guessing a corner.
-      if (abs(gz) > FLAT_GRAVITY) {
-        candidateDegrees = -1
+      // Lying flat there is no in-plane angle: keep the last one, the way the
+      // system camera does instead of guessing a corner.
+      if (abs(event.values[2]) > FLAT_GRAVITY) {
+        candidateRotation = -1
         return
       }
-      // Zero in portrait, growing clockwise: the same counting `Display.rotation`
-      // uses, so `applyUprightRotation` can subtract it directly.
+      // Zero in portrait, growing clockwise: Surface.ROTATION counts the same
+      // way, so the quadrant can be mapped straight across.
       val angle = Math.toDegrees(atan2(gx.toDouble(), gy.toDouble()))
-      val quarters = Math.round(angle / 90.0).toInt()
-      val deviceDegrees = (((quarters % 4) + 4) % 4) * 90
-      // One noisy sample must not rotate the image: wait for it to hold. A still
-      // phone sends no further events, so the deadline needs its own timer.
-      if (deviceDegrees == candidateDegrees) return
-      candidateDegrees = deviceDegrees
+      val quadrant = (((Math.round(angle / 90.0).toInt()) % 4) + 4) % 4
+      val rotation = when (quadrant) {
+        1 -> Surface.ROTATION_90
+        2 -> Surface.ROTATION_180
+        3 -> Surface.ROTATION_270
+        else -> Surface.ROTATION_0
+      }
+      // One noisy sample must not retag every frame: wait for it to hold. A
+      // still phone sends no further events, so the deadline needs its own timer.
+      if (rotation == candidateRotation) return
+      candidateRotation = rotation
       mainHandler.removeCallbacks(settleCheck)
       mainHandler.postDelayed(settleCheck, SETTLE_MS)
     }
@@ -114,42 +127,21 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
   }
 
-  /** Applies the candidate angle once it has been held for `SETTLE_MS`. */
+  /** Applies the candidate rotation once it has been held for `SETTLE_MS`. */
   private val settleCheck = Runnable {
-    val degrees = candidateDegrees
-    if (degrees >= 0) applyUprightRotation(degrees)
-  }
-
-  /** A phone that is turned around mid-session has to be turned back upright. */
-  private val displayListener = object : DisplayManager.DisplayListener {
-    override fun onDisplayAdded(displayId: Int) = Unit
-
-    override fun onDisplayRemoved(displayId: Int) = Unit
-
-    override fun onDisplayChanged(displayId: Int) {
-      val rotation = currentDisplayRotation()
-      // The use cases follow the window, so the buffers they hand out carry the
-      // rotation metadata the overlay reads.
-      previewUseCase?.targetRotation = rotation
-      analysisUseCase?.targetRotation = rotation
-    }
-  }
-
-  /** Recomputes the texture transform for a device held at `deviceDegrees`. */
-  private fun applyUprightRotation(deviceDegrees: Int) {
-    val upright = ((sensorOrientation - deviceDegrees) + 360) % 360
-    val rotation = (360 - upright) % 360
-    if (rotation == previewRotation) return
-    previewRotation = rotation
-    fitPreviewToAspect()
+    val rotation = candidateRotation
+    if (rotation >= 0) applyPhysicalRotation(rotation)
   }
 
   private val displayManager = reactContext.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+  private val mainHandler = Handler(Looper.getMainLooper())
   private val sensorManager = reactContext.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
   private val gravitySensor = sensorManager?.getDefaultSensor(Sensor.TYPE_GRAVITY)
-  // Assume flat until the sensor says otherwise: nothing should turn before it.
-  private var candidateDegrees = -1
-  private val mainHandler = Handler(Looper.getMainLooper())
+  // The angle the operator holds the phone at, as `Surface.ROTATION_*`. The window
+  // is pinned by the host, so this is the only honest value for the buffers'
+  // metadata: a snapshot tagged with the window's rotation comes out sideways.
+  private var physicalRotation = Surface.ROTATION_0
+  private var candidateRotation = -1
   private var started = false
   // True from the moment this view starts the controller until it stops it.
   // `running` alone cannot tell our own in-flight start from a headless start().
@@ -346,8 +338,10 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
     val viewWidth = preview.width
     val viewHeight = preview.height
     if (viewWidth <= 0 || viewHeight <= 0) return
-    val rotated = previewRotation % 180 != 0
-    val uprightAspect = if (rotated) 1.0 / sensorAspect else sensorAspect
+    // CameraX turns the buffer for the pose the phone is held in, so the
+    // rectangle has to use that orientation's aspect or the image is squashed.
+    val landscape = physicalRotation == Surface.ROTATION_90 || physicalRotation == Surface.ROTATION_270
+    val uprightAspect = if (landscape) sensorAspect else 1.0 / sensorAspect
     val footprintWidth = viewWidth
     val footprintHeight = (viewWidth / uprightAspect).toInt()
     previewBounds.set(
@@ -362,16 +356,10 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
     val top = previewBounds.top
     val right = previewBounds.right
     val bottom = previewBounds.bottom
-    // Corners of the buffer as the view lays it out, mapped to the upright
-    // rectangle: the pairing is what turns the image, the rectangle is what
-    // letterboxes it without stretching.
+    // Corners of the buffer as the view lays it out, mapped onto the rectangle:
+    // this is only the letterbox, the rotation is already in the surface.
     val source = floatArrayOf(0f, 0f, viewWidth.toFloat(), 0f, viewWidth.toFloat(), viewHeight.toFloat(), 0f, viewHeight.toFloat())
-    val target = when (previewRotation) {
-      90 -> floatArrayOf(right, top, right, bottom, left, bottom, left, top)
-      180 -> floatArrayOf(right, bottom, left, bottom, left, top, right, top)
-      270 -> floatArrayOf(left, bottom, left, top, right, top, right, bottom)
-      else -> floatArrayOf(left, top, right, top, right, bottom, left, bottom)
-    }
+    val target = floatArrayOf(left, top, right, top, right, bottom, left, bottom)
     val matrix = Matrix()
     matrix.setPolyToPoly(source, 0, target, 0, 4)
     preview.setTransform(matrix)
@@ -453,6 +441,15 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
   private fun lifecycleOwner(): LifecycleOwner? =
     reactContext.currentActivity as? LifecycleOwner
 
+  /** Retags the buffers for the pose the phone is actually held in. */
+  private fun applyPhysicalRotation(rotation: Int) {
+    if (rotation == physicalRotation) return
+    physicalRotation = rotation
+    previewUseCase?.targetRotation = rotation
+    analysisUseCase?.targetRotation = rotation
+    fitPreviewToAspect()
+  }
+
   private fun startSession() {
     val target = camera
 
@@ -496,15 +493,12 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
       }
       provider?.let { unbindOwnUseCases(it) }
       provider = instance
-      val cameraInfo = runCatching { instance.getCameraInfo(CameraSelector.DEFAULT_BACK_CAMERA) }.getOrNull()
-      sensorOrientation = cameraInfo?.sensorRotationDegrees ?: 90
-      // The orientation listener corrects this within one event; the window
-      // rotation is the only angle available before it fires.
-      applyUprightRotation(currentDisplayRotationDegrees())
+      runCatching { instance.getCameraInfo(CameraSelector.DEFAULT_BACK_CAMERA) }.getOrNull()
       fitPreviewToAspect()
       val executor = Executors.newSingleThreadExecutor()
       analyzerExecutor = executor
       val analysis = ImageAnalysis.Builder()
+        .setTargetRotation(physicalRotation)
         .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
         // The same aspect as the preview: a different crop would shift every
         // overlay box relative to what the operator sees.
@@ -514,9 +508,9 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
         // The metadata's rotation follows the window, which a portrait-locked
         // host pins at 0 no matter how the phone is held. The boxes have to
         // follow the angle the texture was actually turned by instead.
-        overlay.setFrameGeometry(width, height, (360 - previewRotation) % 360, mirrored = false)
+        overlay.setFrameGeometry(width, height, 0, mirrored = false)
       })
-      val previewCase = Preview.Builder().build().apply {
+      val previewCase = Preview.Builder().setTargetRotation(physicalRotation).build().apply {
         surfaceProvider = Preview.SurfaceProvider { request ->
           pendingSurfaceRequest = request
           providePendingSurface()
@@ -578,7 +572,6 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
   override fun onDropView() {
     active = false
     displayManager?.let { runCatching { it.unregisterDisplayListener(displayListener) } }
-    runCatching { sensorManager?.unregisterListener(tiltListener) }
     detachListener()
     // A native-created HybridObject has no JS owner, so nothing else would ever
     // call dispose(): the Kotlin object alone is not enough to free the handle.
