@@ -281,7 +281,9 @@ with the last result. Nothing per-frame crosses JavaScript.
   use case. The camera writes the sensor buffer unrotated, so the view applies a
   texture transform that turns it upright and letterboxes it to the sensor
   aspect; the overlay is mapped onto that same rectangle, which is why the boxes
-  stay on what the operator sees. Image analysis is bound at `4:3` for the same
+  stay on what the operator sees. The angle comes from the orientation sensor,
+  not from the window: a host that locks the activity to portrait keeps
+  `Display.rotation` at 0 while the operator holds the phone sideways. Image analysis is bound at `4:3` for the same
   reason — a different crop would shift every box. `PreviewView` is deliberately
   not used: on some devices its internal surface pipeline never completed the
   request, and the session configuration timed out.

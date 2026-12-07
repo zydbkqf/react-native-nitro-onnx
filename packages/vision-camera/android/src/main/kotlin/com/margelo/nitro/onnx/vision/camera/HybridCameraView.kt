@@ -1,6 +1,11 @@
 package com.margelo.nitro.onnx.vision.camera
 
 import android.Manifest
+import android.content.Context
+import android.hardware.display.DisplayManager
+import android.view.OrientationEventListener
+import android.os.Handler
+import android.os.Looper
 import android.content.pm.PackageManager
 import android.view.GestureDetector
 import android.view.MotionEvent
@@ -51,6 +56,7 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
   // sensor buffer unrotated, so without it a portrait window shows the image
   // sideways and every overlay box is offset by a quarter turn.
   private var previewRotation = 0
+  private var sensorOrientation = 90
   private val sensorAspect = 4.0 / 3.0
   /** Centered camera rectangle in root coordinates, handed to the overlay. */
   private val previewBounds = RectF()
@@ -63,6 +69,49 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
   private val camera = HybridVisionCamera().apply {
     configure(FramePolicy.LATEST, 30.0, 2.0, 0.0, 0.0, 0.0)
   }
+  /**
+   * How the phone is held, not how the window is rotated.
+   *
+   * A host that locks the activity to portrait keeps `Display.rotation` at 0
+   * while the operator holds the phone sideways, and the preview then sits a
+   * quarter turn off. The sensor is the only thing that knows the real angle.
+   */
+  private val orientationListener = object : OrientationEventListener(reactContext) {
+    override fun onOrientationChanged(orientation: Int) {
+      if (orientation == ORIENTATION_UNKNOWN) return
+      val quarters = ((orientation + 45) / 90) % 4
+      // Orientation reports the clockwise tilt of the device; `Display.rotation`
+      // counts the other way, which is the form `applyUprightRotation` expects.
+      val deviceDegrees = (360 - quarters * 90) % 360
+      applyUprightRotation(deviceDegrees)
+    }
+  }
+
+  /** A phone that is turned around mid-session has to be turned back upright. */
+  private val displayListener = object : DisplayManager.DisplayListener {
+    override fun onDisplayAdded(displayId: Int) = Unit
+
+    override fun onDisplayRemoved(displayId: Int) = Unit
+
+    override fun onDisplayChanged(displayId: Int) {
+      val rotation = currentDisplayRotation()
+      // The use cases follow the window, so the buffers they hand out carry the
+      // rotation metadata the overlay reads.
+      previewUseCase?.targetRotation = rotation
+      analysisUseCase?.targetRotation = rotation
+    }
+  }
+
+  /** Recomputes the texture transform for a device held at `deviceDegrees`. */
+  private fun applyUprightRotation(deviceDegrees: Int) {
+    val upright = ((sensorOrientation - deviceDegrees) + 360) % 360
+    val rotation = (360 - upright) % 360
+    if (rotation == previewRotation) return
+    previewRotation = rotation
+    fitPreviewToAspect()
+  }
+
+  private val displayManager = reactContext.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
   private var started = false
   // True from the moment this view starts the controller until it stops it.
   // `running` alone cannot tell our own in-flight start from a headless start().
@@ -99,6 +148,8 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
 
   init {
 
+    displayManager?.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
+    runCatching { orientationListener.enable() }
     preview.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
       override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
         // The texture arrives after the request on a first mount, so whichever
@@ -286,36 +337,6 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
     preview.setTransform(matrix)
   }
 
-  /** Degrees to turn the sensor buffer so it stands upright in this window. */
-  private fun uprightRotation(sensorOrientation: Int): Int {
-    val display = reactContext.currentActivity?.display?.rotation ?: android.view.Surface.ROTATION_0
-    val displayDegrees = when (display) {
-      android.view.Surface.ROTATION_90 -> 90
-      android.view.Surface.ROTATION_180 -> 180
-      android.view.Surface.ROTATION_270 -> 270
-      else -> 0
-    }
-    return ((sensorOrientation - displayDegrees) + 360) % 360
-  }
-
-  /** Hands the camera the texture's surface; a request waits until it exists. */
-  private fun providePendingSurface() {
-    val request = pendingSurfaceRequest ?: return
-    val texture = preview.surfaceTexture ?: return
-    pendingSurfaceRequest = null
-    texture.setDefaultBufferSize(request.resolution.width, request.resolution.height)
-    request.provideSurface(Surface(texture), ContextCompat.getMainExecutor(reactContext)) {}
-  }
-
-  private fun matchParent() =
-    FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
-
-  private fun attachListener(target: HybridVisionCamera) {
-    // The view takes the controller's single result slot while mounted: a second
-    // listener would overwrite it, and drawing cannot depend on JS being awake.
-    target.setResultListener { resultJson, payloads -> publishResult(resultJson, payloads) }
-  }
-
   private fun publishResult(json: String, payloads: Array<PipelinePayload>) {
     val scheduledGeneration: Int
     synchronized(resultLock) {
@@ -348,6 +369,23 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
     onPayloads?.invoke(json, payloads)
   }
 
+  private fun providePendingSurface() {
+    val request = pendingSurfaceRequest ?: return
+    val texture = preview.surfaceTexture ?: return
+    pendingSurfaceRequest = null
+    texture.setDefaultBufferSize(request.resolution.width, request.resolution.height)
+    request.provideSurface(Surface(texture), ContextCompat.getMainExecutor(reactContext)) {}
+  }
+
+  private fun matchParent() =
+    FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+
+  private fun attachListener(target: HybridVisionCamera) {
+    // The view takes the controller's single result slot while mounted: a second
+    // listener would overwrite it, and drawing cannot depend on JS being awake.
+    target.setResultListener { resultJson, payloads -> publishResult(resultJson, payloads) }
+  }
+
   private fun unbindOwnUseCases(instance: ProcessCameraProvider) {
     val previewCase = previewUseCase
     val analysisCase = analysisUseCase
@@ -360,6 +398,16 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
 
   private fun detachListener() {
     camera.detachResultListener()
+  }
+
+  private fun currentDisplayRotation(): Int =
+    reactContext.currentActivity?.display?.rotation ?: android.view.Surface.ROTATION_0
+
+  private fun currentDisplayRotationDegrees(): Int = when (currentDisplayRotation()) {
+    android.view.Surface.ROTATION_90 -> 90
+    android.view.Surface.ROTATION_180 -> 180
+    android.view.Surface.ROTATION_270 -> 270
+    else -> 0
   }
 
   private fun lifecycleOwner(): LifecycleOwner? =
@@ -409,9 +457,10 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
       provider?.let { unbindOwnUseCases(it) }
       provider = instance
       val cameraInfo = runCatching { instance.getCameraInfo(CameraSelector.DEFAULT_BACK_CAMERA) }.getOrNull()
-      // CameraX reports the clockwise turn that would make the buffer upright on
-      // screen; a texture transform turns the other way, so the sign flips here.
-      previewRotation = (360 - uprightRotation(cameraInfo?.sensorRotationDegrees ?: 90)) % 360
+      sensorOrientation = cameraInfo?.sensorRotationDegrees ?: 90
+      // The orientation listener corrects this within one event; the window
+      // rotation is the only angle available before it fires.
+      applyUprightRotation(currentDisplayRotationDegrees())
       fitPreviewToAspect()
       val executor = Executors.newSingleThreadExecutor()
       analyzerExecutor = executor
@@ -485,6 +534,8 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
 
   override fun onDropView() {
     active = false
+    displayManager?.let { runCatching { it.unregisterDisplayListener(displayListener) } }
+    runCatching { orientationListener.disable() }
     detachListener()
     // A native-created HybridObject has no JS owner, so nothing else would ever
     // call dispose(): the Kotlin object alone is not enough to free the handle.
