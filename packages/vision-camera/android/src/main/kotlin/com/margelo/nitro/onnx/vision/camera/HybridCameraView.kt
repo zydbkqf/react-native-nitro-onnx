@@ -1,5 +1,7 @@
 package com.margelo.nitro.onnx.vision.camera
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
@@ -109,6 +111,11 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
           return true
         }
       })
+    // A Preview use case bound before the PreviewView has a size leaves CameraX
+    // waiting on a surface request that never completes; start after layout instead.
+    root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+      if (active && !started) startSession()
+    }
     // Props land before the first update; the listener is installed there.
     root.addView(preview, matchParent())
     root.addView(overlay, matchParent())
@@ -154,23 +161,27 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
     // CameraX wants a linear ratio; the bounds come from the device, so a stale
     // prop after a device switch cannot ask for more than the lens has.
     val clamped = target.coerceIn(range.minZoomRatio.toDouble(), range.maxZoomRatio.toDouble())
-    control.setZoomRatio(clamped.toFloat())
+    // CameraControl rejects calls off the UI thread, and JS calls arrive on its own.
+    preview.post { control.setZoomRatio(clamped.toFloat()) }
     currentZoom = clamped
   }
 
   override fun focusAt(x: Double, y: Double) {
-    val control = control ?: return
-    val width = preview.width.takeIf { it > 0 } ?: return
-    val height = preview.height.takeIf { it > 0 } ?: return
-    // View coordinates in, sensor point out: `MeteringPointFactory` is the only
-    // place that knows the crop between the two.
-    val point = preview.meteringPointFactory
-      .createPoint((x.coerceIn(0.0, 1.0) * width).toFloat(), (y.coerceIn(0.0, 1.0) * height).toFloat())
-    control.startFocusAndMetering(
-      FocusMeteringAction.Builder(point, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE)
-        .setAutoCancelDuration(3, java.util.concurrent.TimeUnit.SECONDS)
-        .build()
-    )
+    // CameraControl needs the UI thread; JS calls arrive on the JS thread.
+    preview.post {
+      val control = control ?: return@post
+      val width = preview.width.takeIf { it > 0 } ?: return@post
+      val height = preview.height.takeIf { it > 0 } ?: return@post
+      // View coordinates in, sensor point out: `MeteringPointFactory` is the only
+      // place that knows the crop between the two.
+      val point = preview.meteringPointFactory
+        .createPoint((x.coerceIn(0.0, 1.0) * width).toFloat(), (y.coerceIn(0.0, 1.0) * height).toFloat())
+      control.startFocusAndMetering(
+        FocusMeteringAction.Builder(point, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE)
+          .setAutoCancelDuration(3, java.util.concurrent.TimeUnit.SECONDS)
+          .build()
+      )
+    }
   }
 
   override fun getMaxZoom(): Double = (info?.zoomState?.value?.maxZoomRatio ?: 1f).toDouble()
@@ -265,6 +276,17 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
     }
     val owner = lifecycleOwner()
       ?: throw IllegalStateException("CameraView needs an Activity to bind the camera lifecycle")
+
+    // No size yet: the surface request would stall, so wait for the layout pass.
+    if (preview.width == 0 || preview.height == 0) return
+
+    // Opening without the permission makes CameraX fail asynchronously and the
+    // view would stay black with no hint. The host requests CAMERA first; flipping
+    // `active` again after the grant retries the session.
+    if (ContextCompat.checkSelfPermission(reactContext, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+      android.util.Log.w("CameraView", "camera permission not granted: request CAMERA, then set active again")
+      return
+    }
 
     attachListener(target)
     // The scheduler has to accept frames before CameraX can deliver any.

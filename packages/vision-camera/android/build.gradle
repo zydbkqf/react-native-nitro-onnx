@@ -83,14 +83,14 @@ dependencies {
   // core::Error, the session facade and the single inference gate, from core's
   // own prefab module instead of a second copy of its sources.
   implementation project(':react-native-nitro-onnx_core')
-  // Only ImageProxy is referenced; the host app brings the CameraX version it
-  // already depends on, so this package does not pin one.
-  compileOnly "androidx.camera:camera-core:1.4.2"
-  // The view adds a preview and an analysis use case; the host still owns the
-  // CameraX version, so these stay compile-only.
-  compileOnly "androidx.camera:camera-camera2:1.4.2"
-  compileOnly "androidx.camera:camera-lifecycle:1.4.2"
-  compileOnly "androidx.camera:camera-view:1.4.2"
+  // The view instantiates PreviewView and the CameraX use cases at runtime, so
+  // these must reach the consumer's runtimeClasspath. implementation keeps them
+  // off the consumer's compile classpath; a host that already pins a newer
+  // CameraX version still wins through Gradle conflict resolution.
+  implementation "androidx.camera:camera-core:1.4.2"
+  implementation "androidx.camera:camera-camera2:1.4.2"
+  implementation "androidx.camera:camera-lifecycle:1.4.2"
+  implementation "androidx.camera:camera-view:1.4.2"
 }
 
 apply from: "../nitrogen/generated/android/NitroOnnxVisionCamera+autolinking.gradle"

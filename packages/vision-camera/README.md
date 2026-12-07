@@ -252,6 +252,9 @@ with the last result. Nothing per-frame crosses JavaScript.
 ```
 
 - `active` is the only switch; mounting does not start the camera by itself.
+- The host owns the `CAMERA` permission: the view never requests it. Without it
+  the session is not opened (Android logs `camera permission not granted`);
+  request it first, then flip `active` false → true to open the session.
 - `pipeline` is replaced as a whole; the controller underneath runs with the
   defaults (`latest`, 30 fps, 2 in flight) and is configured once on mount.
   A change is installed immediately, even while the capture session is still
