@@ -369,11 +369,11 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
     val cover = resizeMode != CameraResizeMode.CONTAIN
     val viewAspect = viewWidth.toFloat() / viewHeight
     if ((viewAspect >= uprightAspect) == cover) {
-      footprintHeight = viewHeight.toFloat()
-      footprintWidth = (viewHeight * uprightAspect).toFloat()
-    } else {
       footprintWidth = viewWidth.toFloat()
       footprintHeight = (viewWidth / uprightAspect).toFloat()
+    } else {
+      footprintHeight = viewHeight.toFloat()
+      footprintWidth = (viewHeight * uprightAspect).toFloat()
     }
     previewBounds.set(
       (viewWidth - footprintWidth) / 2f,
