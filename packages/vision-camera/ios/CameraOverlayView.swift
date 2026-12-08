@@ -94,7 +94,8 @@ final class CameraOverlayView: UIView {
     let rotated = Int(rotationDegrees) % 180 != 0
     let sourceWidth = rotated ? imageHeight : imageWidth
     let sourceHeight = rotated ? imageWidth : imageHeight
-    let scale = min(bounds.width / sourceWidth, bounds.height / sourceHeight)
+    // Matches the preview layer's aspect-fill gravity: scale to cover, centered.
+    let scale = max(bounds.width / sourceWidth, bounds.height / sourceHeight)
     // `concatenating` applies the appended step after the existing one; the `...By`
     // helpers prepend, which put the half-size translation first and pushed every
     // primitive off the canvas.

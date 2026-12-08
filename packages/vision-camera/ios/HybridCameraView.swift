@@ -85,14 +85,18 @@ final class HybridCameraView: HybridCameraViewSpec {
   override init() {
     view.backgroundColor = .black
     // Contain, matching Android: the whole frame stays visible with bars, never
-    // cropped. The overlay applies the same contain scale, so boxes still land
+    // cropped. The overlay applies the same fill scale, so boxes still land
     // on the pixels they describe.
-    previewLayer.videoGravity = .resizeAspect
+    // Camera previews must fill the view; letterboxing around a live feed reads
+    // as broken layout. The overlay transform mirrors this gravity.
+    previewLayer.videoGravity = .resizeAspectFill
     view.layer.addSublayer(previewLayer)
     overlay.frame = view.bounds
     overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     // Taps must reach the root view for focus; the overlay draws, never intercepts.
     overlay.isUserInteractionEnabled = false
+    // Aspect-fill crops the source, so primitives can now land outside bounds.
+    overlay.clipsToBounds = true
     view.addSubview(overlay)
     // Pinch never fires without this: a UIView delivers only the first touch to
     // its recognizers, so a second finger never reaches UIPinchGestureRecognizer.
@@ -193,6 +197,7 @@ final class HybridCameraView: HybridCameraViewSpec {
       view.addSubview(boundsProbe)
     }
     previewLayer.frame = view.bounds
+    applyRotation()
     // Autoresizing from a zero-sized init frame is not reliable here; the
     // overlay must cover the same rect the preview letterboxes into, or its
     // contain scale becomes meaningless.
@@ -352,11 +357,31 @@ final class HybridCameraView: HybridCameraViewSpec {
     }
   }
 
-  private func rotate(_ connection: AVCaptureConnection, toUpright: Bool) {
-    if #available(iOS 17.0, *) {
-      if connection.isVideoRotationAngleSupported(90) { connection.videoRotationAngle = 90 }
-    } else if connection.isVideoOrientationSupported {
-      connection.videoOrientation = .portrait
+  /** Degrees that turn the sensor's landscape buffer upright for the current
+   * interface orientation, so the pipeline always sees an upright frame and the
+   * overlay needs no per-orientation transform. */
+  private func uprightRotationAngle() -> CGFloat {
+    switch view.window?.windowScene?.interfaceOrientation {
+    case .landscapeLeft: return 0
+    case .landscapeRight: return 180
+    case .portraitUpsideDown: return 270
+    default: return 90
+    }
+  }
+
+  private func applyRotation() {
+    let angle = uprightRotationAngle()
+    let connections = [previewLayer.connection, output?.connection(with: .video)].compactMap { $0 }
+    for connection in connections {
+      if #available(iOS 17.0, *) {
+        if connection.isVideoRotationAngleSupported(angle) {
+          connection.videoRotationAngle = angle
+        }
+      } else if connection.isVideoOrientationSupported {
+        connection.videoOrientation = angle == 90 ? .portrait
+          : angle == 270 ? .portraitUpsideDown
+          : angle == 180 ? .landscapeLeft : .landscapeRight
+      }
     }
   }
 
@@ -404,16 +429,12 @@ final class HybridCameraView: HybridCameraViewSpec {
       addedOutput = true
       // 90 degrees turns the sensor's landscape buffer upright, matching the
       // preview layer; the overlay then needs no extra rotation.
-      if let connection = dataOutput.connection(with: .video) {
-        rotate(connection, toUpright: true)
-      }
+      applyRotation()
     }
     session.commitConfiguration()
 
     previewLayer.session = session
-    if let connection = previewLayer.connection {
-      rotate(connection, toUpright: true)
-    }
+    applyRotation()
     configuredReady = addedOutput
     return configuredReady
   }
