@@ -37,6 +37,9 @@ final class HybridCameraView: HybridCameraViewSpec {
   // Pinch owns this ratio; the `zoom` prop is absolute and wins on its next
   // update, so a pinch is not undone by an unchanged prop.
   private var currentZoom: Double = 1
+  // Reports bounds changes so the preview layer follows the RN layout instead of
+  // freezing at the size it had when the props arrived.
+  private let boundsProbe = BoundsProbeView()
   private var zoomBase: Double = 1
 
   // Depth-1 main-queue slot: the native slot frees when a result is taken, so a
@@ -176,6 +179,16 @@ final class HybridCameraView: HybridCameraViewSpec {
   }
 
   func layout() {
+    // RN assigns the view's frame after the props land, and nothing calls back
+    // into this object when bounds change again (rotation, flex reflow). A
+    // preview layer sized only here would keep its first size forever, so a
+    // transparent child reports every layout pass instead.
+    if boundsProbe.superview == nil {
+      boundsProbe.onLayout = { [weak self] in self?.layout() }
+      boundsProbe.frame = view.bounds
+      boundsProbe.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+      view.addSubview(boundsProbe)
+    }
     previewLayer.frame = view.bounds
   }
 
@@ -466,3 +479,23 @@ final class CameraFrameOutput: NSObject, AVCaptureVideoDataOutputSampleBufferDel
   }
 }
 
+/** Pure layout reporter: a hybrid object is not a UIView, so it cannot observe
+ * its own bounds changing. This child fills that view, never draws and never
+ * takes a touch. */
+final class BoundsProbeView: UIView {
+  var onLayout: (() -> Void)?
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    onLayout?()
+  }
+
+  override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+    false
+  }
+
+  override var backgroundColor: UIColor? {
+    get { .clear }
+    set {}
+  }
+}
