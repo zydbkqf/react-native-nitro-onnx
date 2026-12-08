@@ -190,6 +190,10 @@ final class HybridCameraView: HybridCameraViewSpec {
       view.addSubview(boundsProbe)
     }
     previewLayer.frame = view.bounds
+    // Autoresizing from a zero-sized init frame is not reliable here; the
+    // overlay must cover the same rect the preview letterboxes into, or its
+    // contain scale becomes meaningless.
+    overlay.frame = view.bounds
   }
 
   // Props arrive as one batch; gestures and the session are read after it lands.

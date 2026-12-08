@@ -95,13 +95,18 @@ final class CameraOverlayView: UIView {
     let sourceWidth = rotated ? imageHeight : imageWidth
     let sourceHeight = rotated ? imageWidth : imageHeight
     let scale = min(bounds.width / sourceWidth, bounds.height / sourceHeight)
+    // `concatenating` applies the appended step after the existing one; the `...By`
+    // helpers prepend, which put the half-size translation first and pushed every
+    // primitive off the canvas.
     var transform = CGAffineTransform(translationX: -imageWidth / 2, y: -imageHeight / 2)
-    transform = transform.rotated(by: rotationDegrees * .pi / 180)
-    transform = transform.scaledBy(x: scale, y: scale)
-    transform = transform.translatedBy(x: bounds.width / 2, y: bounds.height / 2)
+    transform = transform.concatenating(CGAffineTransform(rotationAngle: rotationDegrees * .pi / 180))
+    transform = transform.concatenating(CGAffineTransform(scaleX: scale, y: scale))
+    transform = transform.concatenating(
+      CGAffineTransform(translationX: bounds.width / 2, y: bounds.height / 2))
     if mirrored {
-      transform = transform.concatenating(
-        CGAffineTransform(translationX: bounds.width, y: 0).scaledBy(x: -1, y: 1))
+      // Negate x, then shift back into the view: x' = bounds.width - x.
+      transform = transform.concatenating(CGAffineTransform(scaleX: -1, y: 1))
+      transform = transform.concatenating(CGAffineTransform(translationX: bounds.width, y: 0))
     }
     return transform
   }
