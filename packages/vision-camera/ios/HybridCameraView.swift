@@ -94,6 +94,9 @@ final class HybridCameraView: HybridCameraViewSpec {
     // Taps must reach the root view for focus; the overlay draws, never intercepts.
     overlay.isUserInteractionEnabled = false
     view.addSubview(overlay)
+    // Pinch never fires without this: a UIView delivers only the first touch to
+    // its recognizers, so a second finger never reaches UIPinchGestureRecognizer.
+    view.isMultipleTouchEnabled = true
   }
 
   /** Installed after `super.init`: a gesture target is `self`, which is not
