@@ -168,6 +168,7 @@ final class HybridCameraView: HybridCameraViewSpec {
 
   /** One clamp for the prop and the pinch; both end up as a lens factor. */
   private func setZoomFactor(_ target: Double) {
+    NSLog("[cam] setZoomFactor target=\(target) device=\(device != nil)")
     guard let device else { return }
     let clamped = min(max(target, Double(device.minAvailableVideoZoomFactor)),
                       Double(device.maxAvailableVideoZoomFactor))
@@ -175,9 +176,11 @@ final class HybridCameraView: HybridCameraViewSpec {
     device.videoZoomFactor = CGFloat(clamped)
     device.unlockForConfiguration()
     currentZoom = clamped
+    NSLog("[cam] zoom applied \(clamped)")
   }
 
   fileprivate func pinchBegan() {
+    NSLog("[cam] pinchBegan base=\(String(describing: device?.videoZoomFactor))")
     zoomBase = Double(device?.videoZoomFactor ?? CGFloat(currentZoom))
   }
 
@@ -362,8 +365,8 @@ final class HybridCameraView: HybridCameraViewSpec {
    * overlay needs no per-orientation transform. */
   private func uprightRotationAngle() -> CGFloat {
     switch view.window?.windowScene?.interfaceOrientation {
-    case .landscapeLeft: return 0
-    case .landscapeRight: return 180
+    case .landscapeLeft: return 180
+    case .landscapeRight: return 0
     case .portraitUpsideDown: return 270
     default: return 90
     }
