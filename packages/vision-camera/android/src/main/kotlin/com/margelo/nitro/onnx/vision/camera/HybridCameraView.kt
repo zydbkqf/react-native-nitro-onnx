@@ -78,6 +78,9 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
    * bound in), so the transform uses it instead of assuming a sensor ratio.
    */
   private var bufferAspect = 4.0 / 3.0
+
+  /** Angle CameraX wants applied to the buffer for the frame to stand upright. */
+  private var surfaceRotationDegrees = 0
   /** Centered camera rectangle in root coordinates, handed to the overlay. */
   private val previewBounds = RectF()
   private val overlay = CameraOverlayView(reactContext)
@@ -360,20 +363,21 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
     val viewWidth = preview.width
     val viewHeight = preview.height
     if (viewWidth <= 0 || viewHeight <= 0) return
-    // CameraX turns the buffer for the pose the phone is held in, but the view
-    // itself sits inside a window that has turned as well: the picture arrives
-    // a quarter turn off and has to be turned back here, which also swaps the
-    // aspect the rectangle has to use.
-    // The window may have turned: CameraX delivered the frame for the pose the
-    // camera was bound in, which leaves the picture a quarter turn off inside a
-    // rotated window. Turns are counter-clockwise quarter turns.
-    val windowTurns = currentDisplayRotationDegrees() / 90
+
+    // The window turns with the pose, so the picture has to be turned back here:
+    // the buffer stays in the sensor's own pose while the view sits in the
+    // window's. Turns are counter-clockwise quarter turns.
+    val quarterTurns = currentDisplayRotationDegrees() / 90
+    // The buffer is wider than the frame it carries, so the picture inside is
+    // squeezed along x: the frame aspect is the inverse of the buffer's, and
+    // turning the picture swaps the two.
+    val deliveredAspect = (1.0 / bufferAspect).toFloat()
+    val drawnAspect = if (quarterTurns % 2 == 0) deliveredAspect else 1f / deliveredAspect
+
     // `cover` fills the view and lets the edges crop; `contain` keeps every
     // pixel visible and leaves bars.
     val cover = resizeMode != CameraResizeMode.CONTAIN
     val viewAspect = viewWidth.toFloat() / viewHeight
-    val drawnAspect = if (windowTurns % 2 == 0) bufferAspect.toFloat() else (1.0 / bufferAspect).toFloat()
-
     val footprintWidth: Float
     val footprintHeight: Float
     if (cover) {
@@ -394,18 +398,18 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
     )
     overlay.setViewport(previewBounds)
 
-    // The buffer is stretched over the whole view, so the transform has to undo
-    // that stretch first: scale x by the ratio the buffer aspect needs and keep
-    // y at unit, which turns the picture back into its own proportions. Only
-    // then rotate, scale uniformly to the rectangle and centre it, otherwise the
-    // picture would be squashed by the view's aspect.
+    // The buffer is stretched over the whole view, so the transform first has to
+    // undo that stretch: scaling x by the ratio the buffer aspect needs and
+    // leaving y at unit restores the frame's own proportions. Only then comes
+    // the quarter turns CameraX asked for, a uniform scale into the rectangle
+    // and the centring.
     val width = viewWidth.toFloat()
     val height = viewHeight.toFloat()
-    val unstretch = (height * bufferAspect.toFloat()) / width
-    val pictureWidth = height * bufferAspect.toFloat()
+    val unstretch = (height * deliveredAspect) / width
+    val pictureWidth = height * deliveredAspect
     val pictureHeight = height
-    val turnedWidth = if (windowTurns % 2 == 0) pictureWidth else pictureHeight
-    val turnedHeight = if (windowTurns % 2 == 0) pictureHeight else pictureWidth
+    val turnedWidth = if (quarterTurns % 2 == 0) pictureWidth else pictureHeight
+    val turnedHeight = if (quarterTurns % 2 == 0) pictureHeight else pictureWidth
     val uniform = if (cover) {
       maxOf(footprintWidth / turnedWidth, footprintHeight / turnedHeight)
     } else {
@@ -415,7 +419,7 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
     val matrix = Matrix()
     matrix.postTranslate(-width / 2f, -height / 2f)
     matrix.postScale(uniform * unstretch, uniform)
-    matrix.postRotate(-90f * windowTurns)
+    matrix.postRotate(-90f * quarterTurns)
     matrix.postTranslate(previewBounds.centerX(), previewBounds.centerY())
     preview.setTransform(matrix)
   }
@@ -581,11 +585,10 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
         // held in the other orientation.
         overlay.setFrameGeometry(width, height, rotation, mirrored = false)
       })
-      // Pinned to the portrait pose on purpose: CameraX then always delivers the
-      // frame for the sensor's own pose, and the surface transform puts it into
-      // whatever pose the window has. Following `physicalRotation` here made the
-      // preview a quarter turn off, because the rotation CameraX applies on top
-      // of an already turned window is one quarter too much.
+      // Pinned to the portrait pose: CameraX then delivers the frame the way the
+      // sensor sees it, and the surface transform turns it into whatever pose the
+      // window has. Following the window here made CameraX rotate on top of an
+      // already turned view, which left the preview a quarter turn off.
       val previewCase = Preview.Builder().setTargetRotation(Surface.ROTATION_0).build().apply {
         surfaceProvider = Preview.SurfaceProvider { request ->
           pendingSurfaceRequest = request
