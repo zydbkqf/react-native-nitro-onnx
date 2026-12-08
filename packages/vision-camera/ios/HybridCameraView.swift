@@ -414,20 +414,20 @@ final class HybridCameraView: HybridCameraViewSpec {
   }
 
   private func applyRotation() {
-    // The front module sits a quarter turn off the back one, the other way round
-    // from a plain 180 flip: the back angle lands selfies 90 degrees
-    // counter-clockwise, and the mirror makes a further half turn a vertical
-    // flip instead of an upright frame.
-    var angle = uprightRotationAngle()
-    if facing == .front { angle = (angle + 270).truncatingRemainder(dividingBy: 360) }
+    // The front module is mounted mirrored, so its upright angle reflects the
+    // back one instead of offsetting it: 90 back -> 0 front in portrait, and the
+    // landscape pair swaps the same way. A fixed offset only fits one axis.
+    let back = uprightRotationAngle()
+    let angle = facing == .front ? (90 - back + 360).truncatingRemainder(dividingBy: 360) : back
     let connections = [previewLayer.connection, output?.connection(with: .video)].compactMap { $0 }
-    let front = facing == .front
     for connection in connections {
       if connection.isVideoMirroringSupported {
-        // A selfie reads as a mirror; the buffer is mirrored with it, so the
-        // overlay keeps drawing in the same space it receives.
+        // The frame stays as the sensor sees it: a mirrored selfie would read
+        // left/right swapped for OCR and for anyone tracking a real object.
+        // Auto-mirroring has to be disabled explicitly, or the preview would
+        // flip on its own for the front lens.
         connection.automaticallyAdjustsVideoMirroring = false
-        connection.isVideoMirrored = front
+        connection.isVideoMirrored = false
       }
       if #available(iOS 17.0, *) {
         if connection.isVideoRotationAngleSupported(angle) {
