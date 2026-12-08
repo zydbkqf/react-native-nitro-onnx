@@ -10,6 +10,10 @@
 // Forward declarations of C++ defined types
 // Forward declaration of `ArrayBufferHolder` to properly resolve imports.
 namespace NitroModules { class ArrayBufferHolder; }
+// Forward declaration of `CameraFacing` to properly resolve imports.
+namespace margelo::nitro::onnx::vision::camera { enum class CameraFacing; }
+// Forward declaration of `CameraResizeMode` to properly resolve imports.
+namespace margelo::nitro::onnx::vision::camera { enum class CameraResizeMode; }
 // Forward declaration of `HybridCameraFrameSpec` to properly resolve imports.
 namespace margelo::nitro::onnx::vision::camera { class HybridCameraFrameSpec; }
 // Forward declaration of `HybridCameraViewSpec` to properly resolve imports.
@@ -32,6 +36,8 @@ namespace NitroOnnxVisionCamera { class HybridCameraViewSpec_cxx; }
 namespace NitroOnnxVisionCamera { class HybridVisionCameraSpec_cxx; }
 
 // Include C++ defined types
+#include "CameraFacing.hpp"
+#include "CameraResizeMode.hpp"
 #include "HybridCameraFrameSpec.hpp"
 #include "HybridCameraViewSpec.hpp"
 #include "HybridVisionCameraSpec.hpp"
@@ -80,6 +86,36 @@ namespace margelo::nitro::onnx::vision::camera::bridge::swift {
     return optional.has_value();
   }
   inline std::vector<PipelineEntry> get_std__optional_std__vector_PipelineEntry__(const std::optional<std::vector<PipelineEntry>>& optional) noexcept {
+    return optional.value();
+  }
+  
+  // pragma MARK: std::optional<CameraFacing>
+  /**
+   * Specialized version of `std::optional<CameraFacing>`.
+   */
+  using std__optional_CameraFacing_ = std::optional<CameraFacing>;
+  inline std::optional<CameraFacing> create_std__optional_CameraFacing_(const CameraFacing& value) noexcept {
+    return std::optional<CameraFacing>(value);
+  }
+  inline bool has_value_std__optional_CameraFacing_(const std::optional<CameraFacing>& optional) noexcept {
+    return optional.has_value();
+  }
+  inline CameraFacing get_std__optional_CameraFacing_(const std::optional<CameraFacing>& optional) noexcept {
+    return optional.value();
+  }
+  
+  // pragma MARK: std::optional<CameraResizeMode>
+  /**
+   * Specialized version of `std::optional<CameraResizeMode>`.
+   */
+  using std__optional_CameraResizeMode_ = std::optional<CameraResizeMode>;
+  inline std::optional<CameraResizeMode> create_std__optional_CameraResizeMode_(const CameraResizeMode& value) noexcept {
+    return std::optional<CameraResizeMode>(value);
+  }
+  inline bool has_value_std__optional_CameraResizeMode_(const std::optional<CameraResizeMode>& optional) noexcept {
+    return optional.has_value();
+  }
+  inline CameraResizeMode get_std__optional_CameraResizeMode_(const std::optional<CameraResizeMode>& optional) noexcept {
     return optional.value();
   }
   

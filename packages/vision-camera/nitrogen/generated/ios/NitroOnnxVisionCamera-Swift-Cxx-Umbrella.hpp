@@ -8,6 +8,10 @@
 #pragma once
 
 // Forward declarations of C++ defined types
+// Forward declaration of `CameraFacing` to properly resolve imports.
+namespace margelo::nitro::onnx::vision::camera { enum class CameraFacing; }
+// Forward declaration of `CameraResizeMode` to properly resolve imports.
+namespace margelo::nitro::onnx::vision::camera { enum class CameraResizeMode; }
 // Forward declaration of `CameraStats` to properly resolve imports.
 namespace margelo::nitro::onnx::vision::camera { struct CameraStats; }
 // Forward declaration of `FramePolicy` to properly resolve imports.
@@ -26,6 +30,8 @@ namespace margelo::nitro::onnx::vision::camera { enum class PipelinePayloadDtype
 namespace margelo::nitro::onnx::vision::camera { struct PipelinePayload; }
 
 // Include C++ defined types
+#include "CameraFacing.hpp"
+#include "CameraResizeMode.hpp"
 #include "CameraStats.hpp"
 #include "FramePolicy.hpp"
 #include "HybridCameraFrameSpec.hpp"

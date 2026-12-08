@@ -15,6 +15,10 @@
 
 // Forward declaration of `PipelineEntry` to properly resolve imports.
 namespace margelo::nitro::onnx::vision::camera { struct PipelineEntry; }
+// Forward declaration of `CameraFacing` to properly resolve imports.
+namespace margelo::nitro::onnx::vision::camera { enum class CameraFacing; }
+// Forward declaration of `CameraResizeMode` to properly resolve imports.
+namespace margelo::nitro::onnx::vision::camera { enum class CameraResizeMode; }
 // Forward declaration of `PipelinePayload` to properly resolve imports.
 namespace margelo::nitro::onnx::vision::camera { struct PipelinePayload; }
 // Forward declaration of `HybridVisionCameraSpec` to properly resolve imports.
@@ -23,6 +27,8 @@ namespace margelo::nitro::onnx::vision::camera { class HybridVisionCameraSpec; }
 #include "PipelineEntry.hpp"
 #include <vector>
 #include <optional>
+#include "CameraFacing.hpp"
+#include "CameraResizeMode.hpp"
 #include <string>
 #include <functional>
 #include "PipelinePayload.hpp"
@@ -60,6 +66,10 @@ namespace margelo::nitro::onnx::vision::camera {
       virtual void setActive(bool active) = 0;
       virtual std::optional<std::vector<PipelineEntry>> getPipeline() = 0;
       virtual void setPipeline(const std::optional<std::vector<PipelineEntry>>& pipeline) = 0;
+      virtual std::optional<CameraFacing> getFacing() = 0;
+      virtual void setFacing(std::optional<CameraFacing> facing) = 0;
+      virtual std::optional<CameraResizeMode> getResizeMode() = 0;
+      virtual void setResizeMode(std::optional<CameraResizeMode> resizeMode) = 0;
       virtual std::optional<double> getZoom() = 0;
       virtual void setZoom(std::optional<double> zoom) = 0;
       virtual std::optional<bool> getTapToFocus() = 0;

@@ -64,6 +64,16 @@ void JHybridCameraViewStateUpdater::updateViewProps(jni::alias_ref<jni::JClass> 
     hybridView->setPipeline(newProps->pipeline.get());
   }
   if (oldProps == nullptr
+        ? newProps->facing.isProvided()
+        : !newProps->facing.hasSameValue(oldProps->facing)) {
+    hybridView->setFacing(newProps->facing.get());
+  }
+  if (oldProps == nullptr
+        ? newProps->resizeMode.isProvided()
+        : !newProps->resizeMode.hasSameValue(oldProps->resizeMode)) {
+    hybridView->setResizeMode(newProps->resizeMode.get());
+  }
+  if (oldProps == nullptr
         ? newProps->zoom.isProvided()
         : !newProps->zoom.hasSameValue(oldProps->zoom)) {
     hybridView->setZoom(newProps->zoom.get());

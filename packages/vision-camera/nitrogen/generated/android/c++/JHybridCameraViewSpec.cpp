@@ -9,6 +9,10 @@
 
 // Forward declaration of `PipelineEntry` to properly resolve imports.
 namespace margelo::nitro::onnx::vision::camera { struct PipelineEntry; }
+// Forward declaration of `CameraFacing` to properly resolve imports.
+namespace margelo::nitro::onnx::vision::camera { enum class CameraFacing; }
+// Forward declaration of `CameraResizeMode` to properly resolve imports.
+namespace margelo::nitro::onnx::vision::camera { enum class CameraResizeMode; }
 // Forward declaration of `PipelinePayload` to properly resolve imports.
 namespace margelo::nitro::onnx::vision::camera { struct PipelinePayload; }
 // Forward declaration of `PipelinePayloadDtype` to properly resolve imports.
@@ -22,6 +26,10 @@ namespace margelo::nitro::onnx::vision::camera { class HybridVisionCameraSpec; }
 #include "JPipelineEntry.hpp"
 #include <NitroModules/AnyMap.hpp>
 #include <NitroModules/JAnyMap.hpp>
+#include "CameraFacing.hpp"
+#include "JCameraFacing.hpp"
+#include "CameraResizeMode.hpp"
+#include "JCameraResizeMode.hpp"
 #include <string>
 #include <functional>
 #include "JFunc_void_std__string.hpp"
@@ -102,6 +110,24 @@ namespace margelo::nitro::onnx::vision::camera {
       }
       return __array;
     }(pipeline.value()) : nullptr);
+  }
+  std::optional<CameraFacing> JHybridCameraViewSpec::getFacing() {
+    static const auto method = _javaPart->javaClassStatic()->getMethod<jni::local_ref<JCameraFacing>()>("getFacing");
+    auto __result = method(_javaPart);
+    return __result != nullptr ? std::make_optional(__result->toCpp()) : std::nullopt;
+  }
+  void JHybridCameraViewSpec::setFacing(std::optional<CameraFacing> facing) {
+    static const auto method = _javaPart->javaClassStatic()->getMethod<void(jni::alias_ref<JCameraFacing> /* facing */)>("setFacing");
+    method(_javaPart, facing.has_value() ? JCameraFacing::fromCpp(facing.value()) : nullptr);
+  }
+  std::optional<CameraResizeMode> JHybridCameraViewSpec::getResizeMode() {
+    static const auto method = _javaPart->javaClassStatic()->getMethod<jni::local_ref<JCameraResizeMode>()>("getResizeMode");
+    auto __result = method(_javaPart);
+    return __result != nullptr ? std::make_optional(__result->toCpp()) : std::nullopt;
+  }
+  void JHybridCameraViewSpec::setResizeMode(std::optional<CameraResizeMode> resizeMode) {
+    static const auto method = _javaPart->javaClassStatic()->getMethod<void(jni::alias_ref<JCameraResizeMode> /* resizeMode */)>("setResizeMode");
+    method(_javaPart, resizeMode.has_value() ? JCameraResizeMode::fromCpp(resizeMode.value()) : nullptr);
   }
   std::optional<double> JHybridCameraViewSpec::getZoom() {
     static const auto method = _javaPart->javaClassStatic()->getMethod<jni::local_ref<jni::JDouble>()>("getZoom");

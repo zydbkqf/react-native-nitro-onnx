@@ -110,6 +110,18 @@ using namespace margelo::nitro::onnx::vision::camera::views;
           : !newViewProps.pipeline.hasSameValue(oldViewProps->pipeline)) {
       swiftPart.setPipeline(newViewProps.pipeline.get());
     }
+    // facing: optional
+    if (oldViewProps == nullptr
+          ? newViewProps.facing.isProvided()
+          : !newViewProps.facing.hasSameValue(oldViewProps->facing)) {
+      swiftPart.setFacing(newViewProps.facing.get());
+    }
+    // resizeMode: optional
+    if (oldViewProps == nullptr
+          ? newViewProps.resizeMode.isProvided()
+          : !newViewProps.resizeMode.hasSameValue(oldViewProps->resizeMode)) {
+      swiftPart.setResizeMode(newViewProps.resizeMode.get());
+    }
     // zoom: optional
     if (oldViewProps == nullptr
           ? newViewProps.zoom.isProvided()

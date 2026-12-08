@@ -22,6 +22,8 @@ export declare function CameraView({ onResult, onPayloads, hybridRef, children, 
     hybridRef?: import("react-native-nitro-modules").NitroViewWrappedCallback<((ref: HybridView<CameraViewProps, CameraViewMethods>) => void) | undefined> | undefined;
     active: boolean;
     pipeline?: import(".").PipelineEntry[] | undefined;
+    facing?: import("./specs/CameraView.nitro").CameraFacing | undefined;
+    resizeMode?: import("./specs/CameraView.nitro").CameraResizeMode | undefined;
     zoom?: number | undefined;
     tapToFocus?: boolean | undefined;
     onResult?: import("react-native-nitro-modules").NitroViewWrappedCallback<((resultJson: string) => void) | undefined> | undefined;

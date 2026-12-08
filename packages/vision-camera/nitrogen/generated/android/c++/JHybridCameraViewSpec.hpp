@@ -54,6 +54,10 @@ namespace margelo::nitro::onnx::vision::camera {
     void setActive(bool active) override;
     std::optional<std::vector<PipelineEntry>> getPipeline() override;
     void setPipeline(const std::optional<std::vector<PipelineEntry>>& pipeline) override;
+    std::optional<CameraFacing> getFacing() override;
+    void setFacing(std::optional<CameraFacing> facing) override;
+    std::optional<CameraResizeMode> getResizeMode() override;
+    void setResizeMode(std::optional<CameraResizeMode> resizeMode) override;
     std::optional<double> getZoom() override;
     void setZoom(std::optional<double> zoom) override;
     std::optional<bool> getTapToFocus() override;

@@ -6,6 +6,8 @@
   "validAttributes": {
     "active": true,
     "pipeline": true,
+    "facing": true,
+    "resizeMode": true,
     "zoom": true,
     "tapToFocus": true,
     "onResult": true,

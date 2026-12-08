@@ -20,6 +20,8 @@
 #include "PipelineEntry.hpp"
 #include <vector>
 #include <optional>
+#include "CameraFacing.hpp"
+#include "CameraResizeMode.hpp"
 #include <string>
 #include <functional>
 #include "PipelinePayload.hpp"
@@ -48,6 +50,8 @@ namespace margelo::nitro::onnx::vision::camera::views {
   public:
     nitro::ReactProp<bool> active;
     nitro::ReactProp<std::optional<std::vector<PipelineEntry>>> pipeline;
+    nitro::ReactProp<std::optional<CameraFacing>> facing;
+    nitro::ReactProp<std::optional<CameraResizeMode>> resizeMode;
     nitro::ReactProp<std::optional<double>> zoom;
     nitro::ReactProp<std::optional<bool>> tapToFocus;
     nitro::ReactProp<std::optional<std::function<void(const std::string& /* resultJson */)>>> onResult;
@@ -58,6 +62,8 @@ namespace margelo::nitro::onnx::vision::camera::views {
     bool hasSameProps(const HybridCameraViewProps& other) const noexcept {
       return active.hasSameValue(other.active) &&
              pipeline.hasSameValue(other.pipeline) &&
+             facing.hasSameValue(other.facing) &&
+             resizeMode.hasSameValue(other.resizeMode) &&
              zoom.hasSameValue(other.zoom) &&
              tapToFocus.hasSameValue(other.tapToFocus) &&
              onResult.hasSameValue(other.onResult) &&
@@ -69,6 +75,8 @@ namespace margelo::nitro::onnx::vision::camera::views {
     bool hasAnyProvidedProps() const noexcept {
       return active.isProvided() ||
              pipeline.isProvided() ||
+             facing.isProvided() ||
+             resizeMode.isProvided() ||
              zoom.isProvided() ||
              tapToFocus.isProvided() ||
              onResult.isProvided() ||

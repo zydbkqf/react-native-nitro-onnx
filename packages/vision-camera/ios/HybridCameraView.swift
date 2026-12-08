@@ -71,6 +71,18 @@ final class HybridCameraView: HybridCameraViewSpec {
   var zoom: Double? {
     didSet { applyZoom() }
   }
+  var facing: CameraFacing? = .back {
+    didSet {
+      guard facing != oldValue else { return }
+      switchDevice()
+    }
+  }
+  var resizeMode: CameraResizeMode? = .cover {
+    didSet {
+      guard resizeMode != oldValue else { return }
+      applyResizeMode()
+    }
+  }
   var tapToFocus: Bool? = true {
     didSet { tapTarget.enabled = tapToFocus != false }
   }
@@ -84,11 +96,8 @@ final class HybridCameraView: HybridCameraViewSpec {
 
   override init() {
     view.backgroundColor = .black
-    // Contain, matching Android: the whole frame stays visible with bars, never
-    // cropped. The overlay applies the same fill scale, so boxes still land
-    // on the pixels they describe.
-    // Camera previews must fill the view; letterboxing around a live feed reads
-    // as broken layout. The overlay transform mirrors this gravity.
+    // Camera previews fill by default; `resizeMode` switches the layer and the
+    // overlay matrix together so boxes keep landing on the pixels they describe.
     previewLayer.videoGravity = .resizeAspectFill
     view.layer.addSublayer(previewLayer)
     overlay.frame = view.bounds
@@ -160,6 +169,38 @@ final class HybridCameraView: HybridCameraViewSpec {
       try camera.setPipeline(entries: pipeline ?? [])
     } catch {
       NSLog("[CameraView] setPipeline failed: \(error)")
+    }
+  }
+
+  /** Applies the resolved gravity to both the layer and the overlay matrix. */
+  private func applyResizeMode() {
+    let cover = resizeMode != .contain
+    previewLayer.videoGravity = cover ? .resizeAspectFill : .resizeAspect
+    overlay.fills = cover
+  }
+
+  /** Rebuilds the capture input around the other lens, keeping the view's own
+   * `active` state: stopping the controller and starting it again is the only
+   * supported way to swap the camera. */
+  private func switchDevice() {
+    guard configured else { return }
+    let wasStarted = started
+    if wasStarted { stopSession() }
+    sessionQueue.async { [weak self] in
+      guard let self else { return }
+      self.session.beginConfiguration()
+      for input in self.session.inputs { self.session.removeInput(input) }
+      for output in self.session.outputs { self.session.removeOutput(output) }
+      self.session.commitConfiguration()
+      self.output = nil
+      self.device = nil
+      self.configured = false
+      self.configuredReady = false
+      guard wasStarted else { return }
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.active else { return }
+        self.startSession()
+      }
     }
   }
 
@@ -375,7 +416,14 @@ final class HybridCameraView: HybridCameraViewSpec {
   private func applyRotation() {
     let angle = uprightRotationAngle()
     let connections = [previewLayer.connection, output?.connection(with: .video)].compactMap { $0 }
+    let front = facing == .front
     for connection in connections {
+      if connection.isVideoMirroringSupported {
+        // A selfie reads as a mirror; the buffer is mirrored with it, so the
+        // overlay keeps drawing in the same space it receives.
+        connection.automaticallyAdjustsVideoMirroring = false
+        connection.isVideoMirrored = front
+      }
       if #available(iOS 17.0, *) {
         if connection.isVideoRotationAngleSupported(angle) {
           connection.videoRotationAngle = angle
@@ -408,11 +456,12 @@ final class HybridCameraView: HybridCameraViewSpec {
     session.beginConfiguration()
     session.sessionPreset = .hd1280x720
 
-    guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back),
+    let position: AVCaptureDevice.Position = facing == .front ? .front : .back
+    guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position),
           let input = try? AVCaptureDeviceInput(device: device),
           session.canAddInput(input) else {
       session.commitConfiguration()
-      NSLog("[CameraView] no back camera available")
+      NSLog("[CameraView] no camera available at position %@", position == .front ? "front" : "back")
       return false
     }
     session.addInput(input)

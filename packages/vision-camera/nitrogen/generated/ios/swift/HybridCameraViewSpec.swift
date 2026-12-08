@@ -12,6 +12,8 @@ public protocol HybridCameraViewSpec_protocol: HybridObject, HybridView {
   // Properties
   var active: Bool { get set }
   var pipeline: [PipelineEntry]? { get set }
+  var facing: CameraFacing? { get set }
+  var resizeMode: CameraResizeMode? { get set }
   var zoom: Double? { get set }
   var tapToFocus: Bool? { get set }
   var onResult: ((_ resultJson: String) -> Void)? { get set }

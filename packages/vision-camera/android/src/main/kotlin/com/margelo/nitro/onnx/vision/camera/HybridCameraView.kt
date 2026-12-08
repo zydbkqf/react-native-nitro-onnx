@@ -266,6 +266,24 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
       applyZoom()
     }
 
+  override var facing: CameraFacing? = CameraFacing.BACK
+    set(value) {
+      if (field == value) return
+      field = value
+      // The lens is the input: CameraX only swaps it by rebinding the use cases.
+      if (started) {
+        stopSession()
+        startSession()
+      }
+    }
+
+  override var resizeMode: CameraResizeMode? = CameraResizeMode.COVER
+    set(value) {
+      if (field == value) return
+      field = value
+      fitPreviewToAspect()
+    }
+
   override var tapToFocus: Boolean? = true
 
   /** Zoom is always clamped to what the device reports, never NaN or below 1. */
@@ -346,7 +364,11 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
     // Contain, not fit-width: a container wider than the picture (a landscape
     // box for a 4:3 portrait frame) would otherwise overflow vertically instead
     // of leaving side bars. The promised layout is a full letterbox.
-    if (viewWidth.toFloat() / viewHeight >= uprightAspect) {
+    // `cover` fills the view and lets the edges crop; `contain` keeps every
+    // pixel visible and leaves bars.
+    val cover = resizeMode != CameraResizeMode.CONTAIN
+    val viewAspect = viewWidth.toFloat() / viewHeight
+    if ((viewAspect >= uprightAspect) == cover) {
       footprintHeight = viewHeight.toFloat()
       footprintWidth = (viewHeight * uprightAspect).toFloat()
     } else {
@@ -422,6 +444,11 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
     // listener would overwrite it, and drawing cannot depend on JS being awake.
     target.setResultListener { resultJson, payloads -> publishResult(resultJson, payloads) }
   }
+
+  /** Bound camera for the current `facing`; one selector per session. */
+  private fun selector(): CameraSelector =
+    if (facing == CameraFacing.FRONT) CameraSelector.DEFAULT_FRONT_CAMERA
+    else CameraSelector.DEFAULT_BACK_CAMERA
 
   private fun unbindOwnUseCases(instance: ProcessCameraProvider) {
     val previewCase = previewUseCase
@@ -506,7 +533,7 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
       }
       provider?.let { unbindOwnUseCases(it) }
       provider = instance
-      runCatching { instance.getCameraInfo(CameraSelector.DEFAULT_BACK_CAMERA) }.getOrNull()
+      runCatching { instance.getCameraInfo(selector()) }.getOrNull()
       fitPreviewToAspect()
       val executor = Executors.newSingleThreadExecutor()
       analyzerExecutor = executor
@@ -536,7 +563,7 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
       previewUseCase = previewCase
       analysisUseCase = analysis
       val bound = runCatching {
-        instance.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, previewCase, analysis)
+        instance.bindToLifecycle(owner, selector(), previewCase, analysis)
       }.onFailure { error ->
         android.util.Log.e("CameraView", "bindToLifecycle failed: ${error.message}")
       }.getOrNull()

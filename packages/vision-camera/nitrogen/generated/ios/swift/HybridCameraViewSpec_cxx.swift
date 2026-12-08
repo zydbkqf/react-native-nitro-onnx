@@ -162,6 +162,40 @@ open class HybridCameraViewSpec_cxx {
     }
   }
   
+  public final var facing: bridge.std__optional_CameraFacing_ {
+    @inline(__always)
+    get {
+      return { () -> bridge.std__optional_CameraFacing_ in
+        if let __unwrappedValue = self.__implementation.facing {
+          return bridge.create_std__optional_CameraFacing_(__unwrappedValue)
+        } else {
+          return .init()
+        }
+      }()
+    }
+    @inline(__always)
+    set {
+      self.__implementation.facing = newValue.value
+    }
+  }
+  
+  public final var resizeMode: bridge.std__optional_CameraResizeMode_ {
+    @inline(__always)
+    get {
+      return { () -> bridge.std__optional_CameraResizeMode_ in
+        if let __unwrappedValue = self.__implementation.resizeMode {
+          return bridge.create_std__optional_CameraResizeMode_(__unwrappedValue)
+        } else {
+          return .init()
+        }
+      }()
+    }
+    @inline(__always)
+    set {
+      self.__implementation.resizeMode = newValue.value
+    }
+  }
+  
   public final var zoom: bridge.std__optional_double_ {
     @inline(__always)
     get {

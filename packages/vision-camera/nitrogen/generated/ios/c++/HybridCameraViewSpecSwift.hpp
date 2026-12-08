@@ -14,6 +14,10 @@ namespace NitroOnnxVisionCamera { class HybridCameraViewSpec_cxx; }
 
 // Forward declaration of `PipelineEntry` to properly resolve imports.
 namespace margelo::nitro::onnx::vision::camera { struct PipelineEntry; }
+// Forward declaration of `CameraFacing` to properly resolve imports.
+namespace margelo::nitro::onnx::vision::camera { enum class CameraFacing; }
+// Forward declaration of `CameraResizeMode` to properly resolve imports.
+namespace margelo::nitro::onnx::vision::camera { enum class CameraResizeMode; }
 // Forward declaration of `PipelinePayload` to properly resolve imports.
 namespace margelo::nitro::onnx::vision::camera { struct PipelinePayload; }
 // Forward declaration of `PipelinePayloadDtype` to properly resolve imports.
@@ -27,6 +31,8 @@ namespace margelo::nitro::onnx::vision::camera { class HybridVisionCameraSpec; }
 #include <vector>
 #include <optional>
 #include <NitroModules/AnyMap.hpp>
+#include "CameraFacing.hpp"
+#include "CameraResizeMode.hpp"
 #include <string>
 #include <functional>
 #include "PipelinePayload.hpp"
@@ -94,6 +100,20 @@ namespace margelo::nitro::onnx::vision::camera {
     }
     inline void setPipeline(const std::optional<std::vector<PipelineEntry>>& pipeline) noexcept override {
       _swiftPart.setPipeline(pipeline);
+    }
+    inline std::optional<CameraFacing> getFacing() noexcept override {
+      auto __result = _swiftPart.getFacing();
+      return __result;
+    }
+    inline void setFacing(std::optional<CameraFacing> facing) noexcept override {
+      _swiftPart.setFacing(facing);
+    }
+    inline std::optional<CameraResizeMode> getResizeMode() noexcept override {
+      auto __result = _swiftPart.getResizeMode();
+      return __result;
+    }
+    inline void setResizeMode(std::optional<CameraResizeMode> resizeMode) noexcept override {
+      _swiftPart.setResizeMode(resizeMode);
     }
     inline std::optional<double> getZoom() noexcept override {
       auto __result = _swiftPart.getZoom();

@@ -23,6 +23,10 @@ final class CameraOverlayView: UIView {
   private var imageHeight: CGFloat = 0
   private var rotationDegrees: CGFloat = 0
   private var mirrored = false
+  /** Aspect-fill like the preview layer; `false` keeps the whole frame visible. */
+  var fills = true {
+    didSet { if fills != oldValue { setNeedsDisplay() } }
+  }
 
   private let strokeColor = UIColor(red: 0, green: 0.86, blue: 0.51, alpha: 1)
   private let fillColor = UIColor(red: 1, green: 0.75, blue: 0.16, alpha: 1)
@@ -94,8 +98,10 @@ final class CameraOverlayView: UIView {
     let rotated = Int(rotationDegrees) % 180 != 0
     let sourceWidth = rotated ? imageHeight : imageWidth
     let sourceHeight = rotated ? imageWidth : imageHeight
-    // Matches the preview layer's aspect-fill gravity: scale to cover, centered.
-    let scale = max(bounds.width / sourceWidth, bounds.height / sourceHeight)
+    // Mirrors the preview layer's gravity: cover crops, contain letterboxes.
+    let scale = fills
+      ? max(bounds.width / sourceWidth, bounds.height / sourceHeight)
+      : min(bounds.width / sourceWidth, bounds.height / sourceHeight)
     // `concatenating` applies the appended step after the existing one; the `...By`
     // helpers prepend, which put the half-size translation first and pushed every
     // primitive off the canvas.

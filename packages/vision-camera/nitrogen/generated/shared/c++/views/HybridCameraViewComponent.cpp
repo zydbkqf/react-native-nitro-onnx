@@ -23,6 +23,8 @@ namespace margelo::nitro::onnx::vision::camera::views {
     react::ViewProps(context, sourceProps, rawProps, filterObjectKeys),
     active(nitro::ReactProp<bool>::fromRawValue("CameraView", "active", rawProps, sourceProps.active)),
     pipeline(nitro::ReactProp<std::optional<std::vector<PipelineEntry>>>::fromRawValue("CameraView", "pipeline", rawProps, sourceProps.pipeline)),
+    facing(nitro::ReactProp<std::optional<CameraFacing>>::fromRawValue("CameraView", "facing", rawProps, sourceProps.facing)),
+    resizeMode(nitro::ReactProp<std::optional<CameraResizeMode>>::fromRawValue("CameraView", "resizeMode", rawProps, sourceProps.resizeMode)),
     zoom(nitro::ReactProp<std::optional<double>>::fromRawValue("CameraView", "zoom", rawProps, sourceProps.zoom)),
     tapToFocus(nitro::ReactProp<std::optional<bool>>::fromRawValue("CameraView", "tapToFocus", rawProps, sourceProps.tapToFocus)),
     onResult(nitro::ReactProp<std::optional<std::function<void(const std::string& /* resultJson */)>>>::fromRawValue("CameraView", "onResult", rawProps, sourceProps.onResult)),
@@ -37,6 +39,8 @@ namespace margelo::nitro::onnx::vision::camera::views {
     switch (hashString(propName)) {
       case hashString("active"): return true;
       case hashString("pipeline"): return true;
+      case hashString("facing"): return true;
+      case hashString("resizeMode"): return true;
       case hashString("zoom"): return true;
       case hashString("tapToFocus"): return true;
       case hashString("onResult"): return true;
