@@ -19,6 +19,9 @@ android {
 
   defaultConfig {
     minSdk safeExtGet("minSdkVersion", 26)
+    // The host app's release build decides on R8; the rules it needs to keep the
+    // CameraX members our JNI bridge resolves by name travel with the AAR.
+    consumerProguardFiles "consumer-rules.pro"
 
     externalNativeBuild {
       cmake {
