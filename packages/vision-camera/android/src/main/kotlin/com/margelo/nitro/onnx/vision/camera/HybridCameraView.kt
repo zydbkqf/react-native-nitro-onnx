@@ -481,9 +481,15 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
   private fun applyPhysicalRotation(rotation: Int) {
     if (rotation == physicalRotation) return
     physicalRotation = rotation
-    previewUseCase?.targetRotation = rotation
-    analysisUseCase?.targetRotation = rotation
     fitPreviewToAspect()
+    // `targetRotation` alone does not re-orient pixels that are already on their
+    // way into the surface: CameraX applies it when it configures the stream, so
+    // the preview would keep the orientation it was bound in. Rebinding is the
+    // only way to hand the camera the new pose; the cost is one short gap.
+    if (started) {
+      stopSession()
+      startSession()
+    }
   }
 
   private fun startSession() {
