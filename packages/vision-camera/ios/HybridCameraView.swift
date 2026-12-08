@@ -116,6 +116,9 @@ final class HybridCameraView: HybridCameraViewSpec {
     tap.delegate = tapTarget
     view.addGestureRecognizer(tap)
 
+    // Missing owner leaves every pinch silently ignored: the delegate rejects
+    // the touches and the action then has nothing to drive.
+    pinchTarget.owner = self
     let pinch = UIPinchGestureRecognizer(target: pinchTarget, action: #selector(CameraPinchTarget.handle(_:)))
     pinch.cancelsTouchesInView = false
     pinch.delegate = pinchTarget
@@ -168,7 +171,6 @@ final class HybridCameraView: HybridCameraViewSpec {
 
   /** One clamp for the prop and the pinch; both end up as a lens factor. */
   private func setZoomFactor(_ target: Double) {
-    NSLog("[cam] setZoomFactor target=\(target) device=\(device != nil)")
     guard let device else { return }
     let clamped = min(max(target, Double(device.minAvailableVideoZoomFactor)),
                       Double(device.maxAvailableVideoZoomFactor))
@@ -176,11 +178,9 @@ final class HybridCameraView: HybridCameraViewSpec {
     device.videoZoomFactor = CGFloat(clamped)
     device.unlockForConfiguration()
     currentZoom = clamped
-    NSLog("[cam] zoom applied \(clamped)")
   }
 
   fileprivate func pinchBegan() {
-    NSLog("[cam] pinchBegan base=\(String(describing: device?.videoZoomFactor))")
     zoomBase = Double(device?.videoZoomFactor ?? CGFloat(currentZoom))
   }
 
