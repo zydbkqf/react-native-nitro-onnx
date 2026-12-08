@@ -414,7 +414,10 @@ final class HybridCameraView: HybridCameraViewSpec {
   }
 
   private func applyRotation() {
-    let angle = uprightRotationAngle()
+    // The front module is mounted 180 degrees off the back one, so the same
+    // angle would deliver every selfie frame upside down.
+    var angle = uprightRotationAngle()
+    if facing == .front { angle = (angle + 180).truncatingRemainder(dividingBy: 360) }
     let connections = [previewLayer.connection, output?.connection(with: .video)].compactMap { $0 }
     let front = facing == .front
     for connection in connections {
