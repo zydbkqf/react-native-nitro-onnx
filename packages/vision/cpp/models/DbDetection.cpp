@@ -59,6 +59,10 @@ void validateOptions(const DbDetectionOptions& options) {
     throw Error(Error::Code::InvalidArgument,
                 "detectPaddleDb: maxDetections must be positive");
   }
+  if (options.tensorQuarters < 0 || options.tensorQuarters > 3) {
+    throw Error(Error::Code::InvalidArgument,
+                "detectPaddleDb: tensorQuarters must be 0, 1, 2 or 3");
+  }
 }
 
 // 8-connected: a thin stroke can be diagonally connected, and treating it as
@@ -280,6 +284,24 @@ void mapQuad(Quad& quad, const vision::ImageGeometry& geometry) {
   quad.p3 = clipPoint(geometry.mapPointToSource(quad.p3), geometry);
 }
 
+// Undoes a clockwise quarter turn of the output map: a point (x, y) in the
+// turned map came from the original at one of the four positions below. `width`
+// and `height` are the turned map's size, which is why a non-square map cannot
+// be undone.
+vision::PointF unrotatePoint(vision::PointF p, std::int32_t quarters, float width,
+                             float height) {
+  switch (quarters) {
+    case 1:
+      return {.x = p.y, .y = height - p.x};
+    case 2:
+      return {.x = width - p.x, .y = height - p.y};
+    case 3:
+      return {.x = width - p.y, .y = p.x};
+    default:
+      return p;
+  }
+}
+
 vision::BoxF boundsOf(const Quad& quad) {
   return {.x0 = std::min({quad.p0.x, quad.p1.x, quad.p2.x, quad.p3.x}),
           .y0 = std::min({quad.p0.y, quad.p1.y, quad.p2.y, quad.p3.y}),
@@ -298,6 +320,12 @@ std::vector<Detection> detectPaddleDb(const core::TensorView& output,
   const std::vector<std::int64_t>& shape = output.shape;
   const std::int32_t height = static_cast<std::int32_t>(shape[shape.size() - 2]);
   const std::int32_t width = static_cast<std::int32_t>(shape[shape.size() - 1]);
+  if (options.tensorQuarters != 0 && height != width) {
+    // The turn happened around the square tensor the session was fed, so only a
+    // square probability map carries enough information to undo it.
+    throw Error(Error::Code::InvalidArgument,
+                "detectPaddleDb: tensorQuarters needs a square probability map");
+  }
   const float* data = static_cast<const float*>(output.data);
   const std::size_t total = static_cast<std::size_t>(width) * height;
   for (std::size_t i = 0; i < total; ++i) {
@@ -348,6 +376,14 @@ std::vector<Detection> detectPaddleDb(const core::TensorView& output,
                                    1.0f, 1.0f),
                             corner({rect.center, rect.ux, rect.uy, rect.vx, rect.vy, halfU, halfV},
                                    -1.0f, 1.0f));
+    if (options.tensorQuarters != 0) {
+      const float mapWidth = static_cast<float>(width);
+      const float mapHeight = static_cast<float>(height);
+      for (vision::PointF* point : {&quad.p0, &quad.p1, &quad.p2, &quad.p3}) {
+        *point = unrotatePoint(*point, options.tensorQuarters, mapWidth, mapHeight);
+      }
+      quad = orderedQuad(quad.p0, quad.p1, quad.p2, quad.p3);
+    }
     mapQuad(quad, geometry);
 
     Detection detection;

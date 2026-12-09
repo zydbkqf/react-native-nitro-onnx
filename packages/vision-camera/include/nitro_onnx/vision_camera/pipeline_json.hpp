@@ -4,7 +4,6 @@
 #include <string>
 
 #include "nitro_onnx/vision_camera/export.hpp"
-#include "nitro_onnx/vision_camera/pipeline_runner.hpp"
 
 namespace margelo::nitro {
 class AnyMap;
@@ -32,14 +31,5 @@ NITRO_ONNX_VISION_CAMERA_API std::string pipelineJson(const std::shared_ptr<marg
 // int64 when it fits, everything else a double. A context value written as an
 // integer therefore still reads back with getInt64().
 NITRO_ONNX_VISION_CAMERA_API std::shared_ptr<margelo::nitro::AnyMap> parsePipelineContext(const std::string& json);
-
-// The frame result as one JSON object: `{ sequence, timestampNs, status,
-// stageCount, elapsedNs, context, error?: { code, message } }`, and
-// `error.code` is the `core::Error::Code` name. The status is text ("completed",
-// "stageFailed", ...) rather than the enum's ordinal, so adding a status later
-// cannot silently change what JS already reads.
-NITRO_ONNX_VISION_CAMERA_API std::string pipelineResultJson(const PipelineOutcome& outcome,
-                                                           std::uint64_t sequence,
-                                                           std::uint64_t timestampNs);
 
 }  // namespace nitro_onnx::vision_camera

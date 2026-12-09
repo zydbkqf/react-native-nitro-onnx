@@ -18,10 +18,6 @@ namespace margelo::nitro::onnx::vision::camera { struct PipelineEntry; }
 namespace margelo::nitro::onnx::vision::camera { enum class CameraFacing; }
 // Forward declaration of `CameraResizeMode` to properly resolve imports.
 namespace margelo::nitro::onnx::vision::camera { enum class CameraResizeMode; }
-// Forward declaration of `PipelinePayload` to properly resolve imports.
-namespace margelo::nitro::onnx::vision::camera { struct PipelinePayload; }
-// Forward declaration of `PipelinePayloadDtype` to properly resolve imports.
-namespace margelo::nitro::onnx::vision::camera { enum class PipelinePayloadDtype; }
 // Forward declaration of `ArrayBufferHolder` to properly resolve imports.
 namespace NitroModules { class ArrayBufferHolder; }
 // Forward declaration of `HybridVisionCameraSpec` to properly resolve imports.
@@ -33,11 +29,8 @@ namespace margelo::nitro::onnx::vision::camera { class HybridVisionCameraSpec; }
 #include <NitroModules/AnyMap.hpp>
 #include "CameraFacing.hpp"
 #include "CameraResizeMode.hpp"
-#include <string>
-#include <functional>
-#include "PipelinePayload.hpp"
-#include "PipelinePayloadDtype.hpp"
 #include <NitroModules/ArrayBuffer.hpp>
+#include <functional>
 #include <NitroModules/ArrayBufferHolder.hpp>
 #include <memory>
 #include "HybridVisionCameraSpec.hpp"
@@ -129,19 +122,12 @@ namespace margelo::nitro::onnx::vision::camera {
     inline void setTapToFocus(std::optional<bool> tapToFocus) noexcept override {
       _swiftPart.setTapToFocus(tapToFocus);
     }
-    inline std::optional<std::function<void(const std::string& /* resultJson */)>> getOnResult() noexcept override {
-      auto __result = _swiftPart.getOnResult();
+    inline std::optional<std::function<void(const std::shared_ptr<ArrayBuffer>& /* frame */)>> getOnFrame() noexcept override {
+      auto __result = _swiftPart.getOnFrame();
       return __result;
     }
-    inline void setOnResult(const std::optional<std::function<void(const std::string& /* resultJson */)>>& onResult) noexcept override {
-      _swiftPart.setOnResult(onResult);
-    }
-    inline std::optional<std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>> getOnPayloads() noexcept override {
-      auto __result = _swiftPart.getOnPayloads();
-      return __result;
-    }
-    inline void setOnPayloads(const std::optional<std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>>& onPayloads) noexcept override {
-      _swiftPart.setOnPayloads(onPayloads);
+    inline void setOnFrame(const std::optional<std::function<void(const std::shared_ptr<ArrayBuffer>& /* frame */)>>& onFrame) noexcept override {
+      _swiftPart.setOnFrame(onFrame);
     }
 
   public:

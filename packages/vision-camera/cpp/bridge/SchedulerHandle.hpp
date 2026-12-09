@@ -65,24 +65,23 @@ struct SchedulerHandle {
   // is counted as dropped rather than queueing behind the new one. Only JS being
   // slow at taking results reaches that, and it shows up in stats instead of
   // turning into latency on the camera thread.
-  void publishResult(std::string json, std::vector<PipelinePayload> payloads = {}) {
+  //
+  // One blob per frame: meta, overlay, hot context and tensors all live in it,
+  // so a frame is published and taken as a single move. Splitting it would let a
+  // later frame's bytes pair with this frame's metadata.
+  void publishFrame(std::vector<std::uint8_t> frame) {
     std::lock_guard<std::mutex> guard(pipelineMutex);
     if (hasResult) ++resultDropped;
-    pendingResult = std::move(json);
-    pendingPayloads = std::move(payloads);
+    pendingFrame = std::move(frame);
     hasResult = true;
   }
 
-  // Moves the slot out; false when there is nothing new to take. Text and bytes
-  // leave together because they describe the same frame: taking them in two
-  // calls would let a publish land between them.
-  bool takeResult(std::string& out, std::vector<PipelinePayload>& payloads) {
+  // Moves the slot out; false when there is nothing new to take.
+  bool takeFrame(std::vector<std::uint8_t>& out) {
     std::lock_guard<std::mutex> guard(pipelineMutex);
     if (!hasResult) return false;
-    out = std::move(pendingResult);
-    payloads = std::move(pendingPayloads);
-    pendingResult.clear();
-    pendingPayloads.clear();
+    out = std::move(pendingFrame);
+    pendingFrame.clear();
     hasResult = false;
     return true;
   }
@@ -252,8 +251,7 @@ struct SchedulerHandle {
   // Null means no pipeline is installed; "no processor" is a Kotlin-side
   // question, so the scheduler never has to tell the two apart.
   std::shared_ptr<vision_camera::PipelineSnapshot> pipeline;
-  std::string pendingResult;
-  std::vector<PipelinePayload> pendingPayloads;
+  std::vector<std::uint8_t> pendingFrame;
   bool hasResult = false;
   std::int64_t failed = 0;
   std::int64_t resultDropped = 0;

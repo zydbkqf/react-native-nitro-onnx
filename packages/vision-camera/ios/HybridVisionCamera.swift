@@ -31,7 +31,7 @@ public class HybridVisionCamera: HybridVisionCameraSpec {
   // are synchronous native work, so they run on their own serial queue: the
   // capture thread that calls submitFrame must never wait for a stage.
   private var pipelineInstalled = false
-  private var resultListener: ((String, [PipelinePayload]) -> Void)?
+  private var resultListener: ((ArrayBuffer) -> Void)?
   private let pipelineQueue = DispatchQueue(label: "vc-pipeline", qos: .userInitiated)
 
   static let emptyStats = CameraStats(
@@ -314,7 +314,7 @@ public class HybridVisionCamera: HybridVisionCameraSpec {
     stateLock.unlock()
   }
 
-  public func setResultListener(listener: @escaping (String, [PipelinePayload]) -> Void) throws {
+  public func setResultListener(listener: @escaping (ArrayBuffer) -> Void) throws {
     // Same lock `deliverResult` reads it with: a result landing mid-swap must see
     // either the old listener or the new one, never a half-written slot.
     stateLock.lock()
@@ -459,11 +459,17 @@ public class HybridVisionCamera: HybridVisionCameraSpec {
       // 0..4: a frame ran (completed or not). 5: nothing was queued.
       let status = VCCameraRunPipeline(leased)
       if status >= 0 && status <= 4 {
-        if let pointer = VCCameraTakeResult(leased) {
-          defer { VCFreeResult(pointer) }
-          let result = pointer.pointee
-          let json = String(cString: result.json)
-          self?.deliverResult(json, HybridVisionCamera.decodePayloads(result))
+        if let result = VCCameraTakeResult(leased) {
+          defer { VCFreeResult(result) }
+          let byteCount = Int(result.pointee.frameByteCount)
+          // Ownership moves to the ArrayBuffer: no copy, and the pointer is freed
+          // when JS and native are both done with the frame.
+          if let bytes = VCTakeResultFrame(result) {
+            let frame = ArrayBuffer.wrap(dataWithoutCopy: bytes, size: byteCount) {
+              Darwin.free(UnsafeMutableRawPointer(bytes))
+            }
+            self?.deliverResult(frame)
+          }
         }
       }
       box?.release()
@@ -475,63 +481,12 @@ public class HybridVisionCamera: HybridVisionCameraSpec {
 
   /// Reads the listener under the lock: dispose sets it to nil from another
   /// thread, and a result arriving after teardown must not resurrect a view.
-  private func deliverResult(_ json: String, _ payloads: [PipelinePayload]) {
+  private func deliverResult(_ frame: ArrayBuffer) {
     stateLock.lock()
     let listener = resultListener
     stateLock.unlock()
-    listener?(json, payloads)
+    listener?(frame)
   }
-
-  /**
-   * Unpacks the native batch into Nitro structs.
-   *
-   * Each payload becomes its own owning `ArrayBuffer`. The copy is unavoidable
-   * (the floats already cross from C++), what matters is that JS ends up holding
-   * bytes it owns rather than a pointer into native memory that dies with the
-   * next frame.
-   */
-  private static func decodePayloads(_ result: VCCameraResult) -> [PipelinePayload] {
-    guard result.payloadCount > 0,
-          let keys = result.payloadKeys,
-          let types = result.payloadTypes,
-          let shapes = result.payloadShapes,
-          let bytes = result.payloadBytes else {
-      return []
-    }
-
-    var out: [PipelinePayload] = []
-    out.reserveCapacity(Int(result.payloadCount))
-    var offset = 0
-    for index in 0..<Int(result.payloadCount) {
-      let rows = Int(shapes[index * 2])
-      let dims = Int(shapes[index * 2 + 1])
-      let kind = types[index].map { String(cString: $0) } == "uint8"
-        ? PipelinePayloadDtype.uint8 : PipelinePayloadDtype.float32
-      let elementSize = kind == .uint8 ? 1 : MemoryLayout<Float>.size
-      let byteCount = rows * dims * elementSize
-      // The bytes are already in the layout JS reads: float32 little-endian, or
-      // one byte per mask pixel. `Data` preserves order, no conversion happens.
-      let data = Data(bytes: bytes + offset, count: byteCount)
-      offset += byteCount
-      // Offset bookkeeping happens before the key check: skipping a key must not
-      // shift the bytes of the payloads behind it.
-      guard let keyPointer = keys[index] else { continue }
-      do {
-        let buffer = try ArrayBuffer.copy(data: data)
-        out.append(PipelinePayload(key: String(cString: keyPointer),
-                                   rows: Double(rows),
-                                   dims: Double(dims),
-                                   dtype: kind,
-                                   data: buffer))
-      } catch {
-        // A failed allocation drops the tensor, not the frame: the JSON still
-        // says which keys were expected.
-        continue
-      }
-    }
-    return out
-  }
-
 
   private func releaseAdmission() {
     stateLock.lock()

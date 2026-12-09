@@ -1,6 +1,8 @@
 #pragma once
 
+#include <array>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -9,6 +11,7 @@
 #include "nitro_onnx/integration/export.hpp"
 #include "nitro_onnx/vision/pipeline_stage.hpp"
 #include "nitro_onnx/vision/image_geometry.hpp"
+#include "nitro_onnx/vision/preprocess.hpp"
 
 namespace nitro_onnx::models {
 struct FaceEmbedding;
@@ -19,18 +22,36 @@ namespace nitro_onnx::integration {
 namespace stage_keys {
 // A face recogniser writes `faces`. It reads `detections` like the OCR stage.
 inline constexpr std::string_view kFaces = "faces";
+// Same key the OCR stage reads, and for the same reason: a camera frame arrives
+// subsampled and no stage can invent the matrix that turns chroma into colour.
+inline constexpr std::string_view kFaceColorMatrix = "colorMatrix";
 }  // namespace stage_keys
 
-// What a face stage needs from the object that owns the session.
+// What the stage parses out of the context before calling the backend.
+struct FaceStageOptions {
+  // Absent for a decoded image, which is already packed. Required for a camera
+  // frame: a projective crop cannot sample a chroma plane.
+  std::optional<vision::YuvMatrix> colorMatrix;
+};
+
+// One face to crop, in source pixels.
 //
-// Regions, not landmarks. The detector that feeds a face stage in this package
-// is BlazeFace, whose six keypoints (left eye, right eye, nose, mouth centre,
-// left ear, right ear) are not the five points (two eyes, nose, two mouth
-// corners) ArcFace/InsightFace crop with. Passing six through and letting the
-// recogniser take the first five would line up the wrong points — the model
-// would still return a vector, and it would be a vector of the wrong face. The
-// object already derives a box-derived five-point estimate, which is honest
-// about being an estimate.
+// `landmarks` is the ArcFace five-point order (left eye, right eye, nose,
+// mouth-left, mouth-right). BlazeFace gives six different points — two eyes,
+// nose, mouth centre, two ears — so the stage builds the five it needs instead
+// of forwarding six and letting the recogniser take the first five: that would
+// line up the ears as mouth corners and produce a vector of the wrong crop. The
+// two mouth corners are estimated from the mouth centre along the eye axis, so
+// an in-plane rotation still reaches the affine solve.
+struct FaceTarget {
+  vision::BoxF box;
+  std::optional<std::array<vision::PointF, 5>> landmarks;
+  // Detector confidence, carried through so `faces` keeps the numbers that
+  // explain which crop the vector belongs to. The embedding is not a score.
+  float score = 0.0f;
+};
+
+// What a face stage needs from the object that owns the session.
 class NITRO_ONNX_INTEGRATION_API IFaceBackend {
  public:
   virtual ~IFaceBackend() = default;
@@ -39,7 +60,7 @@ class NITRO_ONNX_INTEGRATION_API IFaceBackend {
   // forgot to load says so on the first frame.
   virtual core::NativeResult<std::vector<models::FaceEmbedding>> recognize(
       const std::shared_ptr<vision::NativeImage>& image,
-      const std::vector<vision::BoxF>& regions) = 0;
+      const std::vector<FaceTarget>& targets, const FaceStageOptions& options) = 0;
 };
 
 // Reads `detections` and writes `faces`.

@@ -12,10 +12,50 @@
 namespace nitro_onnx::integration {
 namespace {
 
+
 using margelo::nitro::AnyArray;
 using margelo::nitro::AnyMap;
 using margelo::nitro::AnyObject;
 using margelo::nitro::AnyValue;
+
+// `colorMatrix` is a per-stage declaration, not frame data: it says how to read
+// the pixels the stage is handed. Only the two supported spaces and ranges parse,
+// because an unknown token must fail loudly instead of silently shifting colour.
+bool readColorMatrix(const AnyMap& context, vision::YuvMatrix* out) {
+  if (!context.isObject(std::string(stage_keys::kColorMatrix))) {
+    return false;
+  }
+  const AnyValue value = context.getAny(std::string(stage_keys::kColorMatrix));
+  const auto* object = std::get_if<AnyObject>(&value);
+  if (object == nullptr) {
+    return false;
+  }
+  const auto space = object->find("space");
+  const auto range = object->find("range");
+  if (space == object->end() || range == object->end()) {
+    return false;
+  }
+  const auto* spaceText = std::get_if<std::string>(&space->second);
+  const auto* rangeText = std::get_if<std::string>(&range->second);
+  if (spaceText == nullptr || rangeText == nullptr) {
+    return false;
+  }
+  if (*spaceText == "bt601") {
+    out->space = vision::ColorSpace::BT601;
+  } else if (*spaceText == "bt709") {
+    out->space = vision::ColorSpace::BT709;
+  } else {
+    return false;
+  }
+  if (*rangeText == "limited") {
+    out->range = vision::ColorRange::Limited;
+  } else if (*rangeText == "full") {
+    out->range = vision::ColorRange::Full;
+  } else {
+    return false;
+  }
+  return true;
+}
 
 double readNumber(const AnyObject& object, const char* key, double fallback = 0.0) {
   const auto it = object.find(key);
@@ -70,17 +110,43 @@ core::NativeStatus OcrStage::run(const std::shared_ptr<vision::NativeImage>& ima
   }
 
   const std::vector<models::Detection> detections = readDetections(context);
-  std::vector<vision::BoxF> regions;
+  std::vector<OcrRegion> regions;
   regions.reserve(detections.size());
   for (const auto& detection : detections) {
     const vision::BoxF& box = detection.box;
     if (!(box.x1 > box.x0) || !(box.y1 > box.y0)) {
       continue;
     }
-    regions.push_back(box);
+    OcrRegion region;
+    region.bounds = box;
+    if (detection.quad.has_value()) {
+      const models::Quad& quad = *detection.quad;
+      region.quad = vision::Quad{quad.p0, quad.p1, quad.p2, quad.p3};
+    }
+    regions.push_back(std::move(region));
   }
 
-  core::NativeResult<std::vector<models::RecognizedLine>> result = backend_->recognize(image, regions);
+  integration::OcrStageOptions options;
+  if (context->contains(std::string(stage_keys::kColorMatrix))) {
+    vision::YuvMatrix matrix;
+    if (!readColorMatrix(*context, &matrix)) {
+      return core::NativeError{
+          core::Error::Code::InvalidArgument,
+          "ocr stage: colorMatrix must be { space: \"bt601\" | \"bt709\", range: \"limited\" | \"full\" }"};
+    }
+    options.colorMatrix = matrix;
+  }
+
+  // The camera publishes this per frame when it knows the frame's orientation.
+  // A non-integer value is a broken producer, not a reason to fail the frame:
+  // the stage keeps its fallback instead.
+  if (context->isInt64(std::string(stage_keys::kFrameRotation))) {
+    options.frameRotation = static_cast<std::int32_t>(
+        context->getInt64(std::string(stage_keys::kFrameRotation)));
+  }
+
+  core::NativeResult<std::vector<models::RecognizedLine>> result =
+      backend_->recognize(image, regions, options);
   if (const auto* error = std::get_if<core::NativeError>(&result); error != nullptr) {
     return *error;
   }

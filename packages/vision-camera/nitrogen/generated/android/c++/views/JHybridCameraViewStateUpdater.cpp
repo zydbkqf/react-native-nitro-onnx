@@ -84,14 +84,9 @@ void JHybridCameraViewStateUpdater::updateViewProps(jni::alias_ref<jni::JClass> 
     hybridView->setTapToFocus(newProps->tapToFocus.get());
   }
   if (oldProps == nullptr
-        ? newProps->onResult.isProvided()
-        : !newProps->onResult.hasSameValue(oldProps->onResult)) {
-    hybridView->setOnResult(newProps->onResult.get());
-  }
-  if (oldProps == nullptr
-        ? newProps->onPayloads.isProvided()
-        : !newProps->onPayloads.hasSameValue(oldProps->onPayloads)) {
-    hybridView->setOnPayloads(newProps->onPayloads.get());
+        ? newProps->onFrame.isProvided()
+        : !newProps->onFrame.hasSameValue(oldProps->onFrame)) {
+    hybridView->setOnFrame(newProps->onFrame.get());
   }
 
   // Update hybridRef if it changed

@@ -21,6 +21,9 @@
 
 #include "ImageObject.hpp"
 #include "VisionConversions.hpp"
+#include "internal/yuv.hpp"
+#include "nitro_onnx/vision/image_buffer.hpp"
+#include "nitro_onnx/vision/pixel_format.hpp"
 #include "VisionIo.hpp"
 #include "nitro_onnx/session/serialized_session.hpp"
 #include "nitro_onnx/session/native_session.hpp"
@@ -642,11 +645,29 @@ std::vector<TextLine> OcrObject::recognize(
     const std::shared_ptr<Loaded>& loaded,
     const std::shared_ptr<ClassifierLoaded>& classifier,
     const std::shared_ptr<nv::NativeImage>& image,
-    const std::vector<TextRegion>& boxes) {
+    const std::vector<TextRegion>& boxes, const nitro_onnx::integration::OcrStageOptions& options) {
   if (boxes.empty()) {
     return {};
   }
-  const nv::ImageView& view = image->view();
+  const nv::ImageView& source = image->view();
+
+  // The camera path hands this stage YUV, and a projective sample cannot read a
+  // chroma plane: convert once at full resolution, then warp the packed copy.
+  // The matrix is required rather than defaulted, because the frame's own colour
+  // metadata is already gone and a guess shows up as wrong colours, not as an
+  // error. The copy only exists for subsampled sources, so a decoded image pays
+  // nothing.
+  std::optional<nv::ImageBuffer> converted;
+  if (nv::isSubsampled(nv::describe(source.format))) {
+    if (!options.colorMatrix.has_value()) {
+      throw reject(
+          "a subsampled source needs an explicit colorMatrix on this stage, "
+          "{ space: \"bt601\" | \"bt709\", range: \"limited\" | \"full\" }");
+    }
+    converted = nv::ImageBuffer::alloc(source.width, source.height, nv::PixelFormat::RGB888);
+    nv::internal::convertYuvToRgb(source, *options.colorMatrix, converted->mutableView());
+  }
+  const nv::ImageView& view = converted.has_value() ? converted->view() : source;
   std::vector<TextLine> lines;
   lines.reserve(boxes.size());
 
@@ -657,16 +678,37 @@ std::vector<TextLine> OcrObject::recognize(
     }
 
     nv::Quad quad = clippedQuad(quadOf(input), view.width, view.height);
-    if (input.quad.has_value()) {
-      // The recogniser samples the clipped quad; return the same geometry so a
-      // caller cannot see an out-of-bounds corner that was never used.
-      box.quad = std::make_shared<QuadObject>(quad);
+    // A detector reading a frame the camera handed over rotated reports
+    // horizontal text as a tall, narrow line: the character stack runs along the
+    // long axis. Warping that geometry as-is squeezes the line across its own
+    // height, so the recogniser sees a turned, stretched crop and answers with
+    // blank text. Rotating the corners by one puts the long axis on the output's
+    // x axis, which is the crop PaddleOCR's rotate step produces.
+    //
+    // Which end reads first depends on the turn the host applied. `frameRotation`
+    // is clockwise degrees to upright, so with 90 the upright x axis runs up the
+    // buffer's y axis (read backwards) and with 270 it runs down it. Without the
+    // key the camera is assumed to hand over a 90°-turned buffer, the case this
+    // package's own Android view produces.
+    {
+      const auto raw = quadExtent(quad);
+      if (raw.second > raw.first) {
+        const bool forward = options.frameRotation.has_value() &&
+                             ((*options.frameRotation % 360) + 360) % 360 == 270;
+        quad = forward ? nv::Quad{quad[1], quad[2], quad[3], quad[0]}
+                       : nv::Quad{quad[3], quad[0], quad[1], quad[2]};
+      }
     }
     const auto extent = quadExtent(quad);
     const double boxWidth = extent.first;
     const double boxHeight = extent.second;
     if (!(boxWidth > 0.0) || !(boxHeight > 0.0)) {
       throw reject("quad has no usable extent");
+    }
+    if (input.quad.has_value()) {
+      // The recogniser samples this quad; return the same geometry so a caller
+      // cannot see a corner that was never used, or the unrotated original.
+      box.quad = std::make_shared<QuadObject>(quad);
     }
 
     // PaddleOCR feeds one line at a time and derives the width from the aspect
@@ -749,7 +791,9 @@ OcrObject::StageBackend::StageBackend(std::shared_ptr<Loaded> loaded,
     : loaded_(std::move(loaded)), classifier_(std::move(classifier)) {}
 
 core::NativeResult<std::vector<models::RecognizedLine>> OcrObject::StageBackend::recognize(
-    const std::shared_ptr<nv::NativeImage>& image, const std::vector<nv::BoxF>& regions) {
+    const std::shared_ptr<nv::NativeImage>& image,
+    const std::vector<nitro_onnx::integration::OcrRegion>& regions,
+    const nitro_onnx::integration::OcrStageOptions& options) {
   if (loaded_ == nullptr) {
     return core::NativeError{core::Error::Code::InvalidArgument,
                              "ocr is not ready; call loadFromFile/loadFromBytes first"};
@@ -762,18 +806,25 @@ core::NativeResult<std::vector<models::RecognizedLine>> OcrObject::StageBackend:
     return core::NativeError{core::Error::Code::InvalidArgument, "ocr stage got a null image"};
   }
 
-  // The stage speaks in plain boxes; recognition speaks in the generated
-  // TextRegion, whose quad stays empty because a detector's box is axis-aligned.
+  // Recognition speaks in the generated TextRegion. The detector's quad travels
+  // with it: a DB line that runs vertically in the frame has to be rectified by
+  // the warp, and the axis-aligned bounds alone lose that geometry.
   std::vector<TextRegion> boxes;
   boxes.reserve(regions.size());
   for (const auto& region : regions) {
-    boxes.emplace_back(region.x0, region.y0, region.x1, region.y1, std::nullopt);
+    std::optional<std::shared_ptr<HybridQuadSpec>> quad;
+    if (region.quad.has_value()) {
+      quad = std::make_shared<QuadObject>(*region.quad);
+    }
+    boxes.emplace_back(region.bounds.x0, region.bounds.y0, region.bounds.x1, region.bounds.y1,
+                       std::move(quad));
   }
 
   try {
     // Qualified: `StageBackend::recognize` shadows the outer class's static
     // recognise, and an unqualified call resolves to the one being defined.
-    const std::vector<TextLine> lines = OcrObject::recognize(loaded, classifier, image, boxes);
+    const std::vector<TextLine> lines =
+        OcrObject::recognize(loaded, classifier, image, boxes, options);
     std::vector<models::RecognizedLine> converted;
     converted.reserve(lines.size());
     for (const auto& line : lines) {

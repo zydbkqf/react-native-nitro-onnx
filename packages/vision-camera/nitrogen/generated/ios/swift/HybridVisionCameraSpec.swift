@@ -21,7 +21,7 @@ public protocol HybridVisionCameraSpec_protocol: HybridObject {
   func stop() throws -> Void
   func setProcessor(processor: @escaping (_ frame: (any HybridCameraFrameSpec)) -> Promise<Promise<Void>>) throws -> Void
   func setPipeline(entries: [PipelineEntry]) throws -> Void
-  func setResultListener(listener: @escaping (_ resultJson: String, _ payloads: [PipelinePayload]) -> Void) throws -> Void
+  func setResultListener(listener: @escaping (_ frame: ArrayBuffer) -> Void) throws -> Void
 }
 
 public extension HybridVisionCameraSpec_protocol {

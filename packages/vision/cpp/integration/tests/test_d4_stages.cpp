@@ -158,19 +158,20 @@ class RecordingFaceBackend final : public IFaceBackend {
  public:
   core::NativeResult<std::vector<models::FaceEmbedding>> recognize(
       const std::shared_ptr<vision::NativeImage>& image,
-      const std::vector<vision::BoxF>& regions) override {
-    calls.push_back(regions);
+      const std::vector<FaceTarget>& targets,
+      const FaceStageOptions& /*options*/) override {
+    calls.push_back(targets);
     lastImage = image;
     if (fail) {
       return core::NativeError{core::Error::Code::InferenceFailed, "synthetic failure"};
     }
     std::vector<models::FaceEmbedding> faces;
-    faces.reserve(regions.size());
-    for (std::size_t index = 0; index < regions.size(); ++index) {
+    faces.reserve(targets.size());
+    for (std::size_t index = 0; index < targets.size(); ++index) {
       models::FaceEmbedding face;
       face.classId = 0;
       face.score = 0.9f;
-      face.box = regions[index];
+      face.box = targets[index].box;
       face.embedding = {1.0f, -0.5f, static_cast<float>(index)};
       faces.push_back(std::move(face));
     }
@@ -178,7 +179,7 @@ class RecordingFaceBackend final : public IFaceBackend {
   }
 
   bool fail = false;
-  std::vector<std::vector<vision::BoxF>> calls;
+  std::vector<std::vector<FaceTarget>> calls;
   std::weak_ptr<vision::NativeImage> lastImage;
 };
 
@@ -435,11 +436,12 @@ int main() {
     class RaggedBackend final : public IFaceBackend {
      public:
       core::NativeResult<std::vector<models::FaceEmbedding>> recognize(
-          const std::shared_ptr<vision::NativeImage>&, const std::vector<vision::BoxF>& boxes) override {
+          const std::shared_ptr<vision::NativeImage>&, const std::vector<FaceTarget>& targets,
+          const FaceStageOptions& /*options*/) override {
         std::vector<models::FaceEmbedding> faces;
-        for (std::size_t index = 0; index < boxes.size(); ++index) {
+        for (std::size_t index = 0; index < targets.size(); ++index) {
           models::FaceEmbedding face;
-          face.box = boxes[index];
+          face.box = targets[index].box;
           // The second face is 128-dim, the first 3: one payload cannot hold both.
           face.embedding = index == 0 ? std::vector<float>{1.0f, 2.0f, 3.0f}
                                       : std::vector<float>(128, 0.5f);
@@ -491,7 +493,9 @@ int main() {
     class FixedDetector final : public IDetectorBackend {
      public:
       core::NativeResult<std::vector<models::Detection>> detect(
-          const std::shared_ptr<vision::NativeImage>&) override {
+          const std::shared_ptr<vision::NativeImage>&,
+          const std::optional<vision::YuvMatrix>& /*frameMatrix*/,
+      std::int32_t /*frameRotation*/ = 0) override {
         models::Detection first;
         first.classId = 0;
         first.score = 0.6f;
@@ -545,14 +549,17 @@ int main() {
       writeTextLines(context, {line});
 
       const auto primitives = overlay::describe(context);
-      check(primitives.size() == 3, "overlay: one rect per detection, rect+text per line");
+      check(primitives.size() == 2, "overlay: one rect per detection and per line");
       check(primitives[0].kind == overlay::Kind::Rect, "overlay: detection becomes a rect");
       check(primitives[0].classId == 3, "overlay: class id survives for colour choice");
       check(primitives[0].points.size() == 4 && primitives[0].points[0] == 10.0f &&
                 primitives[0].points[3] == 60.0f,
             "overlay: rect keeps source coordinates");
-      check(primitives[2].kind == overlay::Kind::Text && primitives[2].text == "hello",
-            "overlay: OCR text carries its string");
+      check(primitives[1].kind == overlay::Kind::Rect &&
+                primitives[1].points.size() == 4 && primitives[1].points[0] == 5.0f &&
+                primitives[1].points[2] == 50.0f,
+            "overlay: a line is only its box; the string is the host's to draw");
+      check(primitives[1].classId == -1, "overlay: a line has no class id");
       check(overlay::describe(nullptr).empty(), "overlay: no context, nothing to draw");
     }
 

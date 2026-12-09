@@ -245,18 +245,12 @@ open class HybridVisionCameraSpec_cxx {
   }
   
   @inline(__always)
-  public final func setResultListener(listener: bridge.Func_void_std__string_std__vector_PipelinePayload_) -> bridge.Result_void_ {
+  public final func setResultListener(listener: bridge.Func_void_std__shared_ptr_ArrayBuffer_) -> bridge.Result_void_ {
     do {
-      try self.__implementation.setResultListener(listener: { () -> (String, [PipelinePayload]) -> Void in
-        let __wrappedFunction = bridge.wrap_Func_void_std__string_std__vector_PipelinePayload_(listener)
-        return { (__resultJson: String, __payloads: [PipelinePayload]) -> Void in
-          __wrappedFunction.call(std.string(__resultJson), { () -> bridge.std__vector_PipelinePayload_ in
-            var __vector = bridge.create_std__vector_PipelinePayload_(__payloads.count)
-            for __item in __payloads {
-              __vector.push_back(__item)
-            }
-            return __vector
-          }())
+      try self.__implementation.setResultListener(listener: { () -> (ArrayBuffer) -> Void in
+        let __wrappedFunction = bridge.wrap_Func_void_std__shared_ptr_ArrayBuffer_(listener)
+        return { (__frame: ArrayBuffer) -> Void in
+          __wrappedFunction.call(__frame)
         }
       }())
       return bridge.create_Result_void_()

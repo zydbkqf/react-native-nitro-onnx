@@ -31,28 +31,23 @@ int VCCameraInstallPipeline(VCCameraHandle handle, int count, const double* stag
 /// Runs one frame. Returns PipelineStatus (0 completed, 1 noPipeline, 2 stageMissing,
 /// 3 stageFailed, 4 frameUnavailable), or 5 when nothing was queued.
 int VCCameraRunPipeline(VCCameraHandle handle);
-/// The newest result: JSON plus the tensors that do not fit in it. NULL when the
-/// slot is empty. Free the whole thing with `VCFreeResult`.
+/// The newest result: one frame buffer, `NXRF` and little-endian, exactly what
+/// Kotlin receives through JNI. NULL when the slot is empty. Free the whole
+/// thing with `VCFreeResult`.
 ///
-/// One call for text and bytes: they describe the same frame, and fetching them
-/// in two calls would let a frame land in between.
+/// The owner of the bytes transfers to the caller: Swift wraps this pointer in an
+/// `ArrayBuffer` without copying, so there is no second buffer per frame.
 typedef struct VCCameraResult {
-  /// malloc'd UTF-8 JSON, NUL-terminated.
-  char* json;
-  int payloadCount;
-  /// `payloadCount` NUL-terminated keys (malloc'd array of malloc'd strings).
-  const char** payloadKeys;
-  /// `payloadCount` element types, "float32" or "uint8".
-  const char** payloadTypes;
-  /// Two ints per payload: rows, dims.
-  const int* payloadShapes;
-  /// Every payload's bytes, row-major, back to back. Floats are little-endian
-  /// float32, a mask is one byte per pixel.
-  const uint8_t* payloadBytes;
-  long long payloadByteCount;
+  /// malloc'd frame bytes; the caller takes ownership before `VCFreeResult` is
+  /// dropped without freeing this pointer.
+  uint8_t* frame;
+  long long frameByteCount;
 } VCCameraResult;
 
 VCCameraResult* VCCameraTakeResult(VCCameraHandle handle);
+/// Hands the frame bytes over: the returned pointer belongs to the caller and
+/// must be freed with `free`; `VCFreeResult` stops owning it from here on.
+uint8_t* VCTakeResultFrame(VCCameraResult* result);
 void VCFreeResult(VCCameraResult* result);
 
 /// Returns 0 on accept, otherwise notRunning(1), fpsLimit(2), backpressure(3),

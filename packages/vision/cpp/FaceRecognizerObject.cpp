@@ -21,7 +21,12 @@
 
 #include "ImageObject.hpp"
 
+#include <cstdio>
+#include <string>
 #include "nitro_onnx/models/face.hpp"
+#include "nitro_onnx/vision/image_buffer.hpp"
+#include "nitro_onnx/vision/pixel_format.hpp"
+#include "internal/yuv.hpp"
 #include "SessionOptions.hpp"
 #include "VisionConversions.hpp"
 #include "VisionDecode.hpp"
@@ -352,7 +357,8 @@ FaceRecognizerObject::StageBackend::StageBackend(std::shared_ptr<EmbeddingEngine
 
 core::NativeResult<std::vector<models::FaceEmbedding>>
 FaceRecognizerObject::StageBackend::recognize(const std::shared_ptr<nv::NativeImage>& image,
-                                              const std::vector<nv::BoxF>& regions) {
+                                              const std::vector<ni::FaceTarget>& targets,
+                                              const ni::FaceStageOptions& options) {
   if (engine_ == nullptr) {
     return core::NativeError{core::Error::Code::InvalidArgument,
                              "face stage: recogniser is not ready"};
@@ -364,7 +370,7 @@ FaceRecognizerObject::StageBackend::recognize(const std::shared_ptr<nv::NativeIm
   const std::shared_ptr<EmbeddingEngine> engine = engine_;
 
   std::vector<models::FaceEmbedding> faces;
-  if (regions.empty()) {
+  if (targets.empty()) {
     // A frame with no faces is a normal frame. The key still gets written with
     // an empty array, so "ran and found nothing" stays distinguishable from
     // "never ran" without the model being invoked for nothing.
@@ -372,10 +378,34 @@ FaceRecognizerObject::StageBackend::recognize(const std::shared_ptr<nv::NativeIm
   }
 
   try {
+    // The camera path hands this stage YUV, and a projective crop cannot read a
+    // chroma plane: convert once at full resolution and align on the packed copy.
+    // The matrix is required rather than defaulted — the frame's own colour
+    // metadata is already gone, and a guess shows up as a wrong embedding, not as
+    // an error. A decoded image is already packed and pays nothing.
+    std::optional<nv::ImageBuffer> converted;
+    if (nv::isSubsampled(nv::describe(image->view().format))) {
+      if (!options.colorMatrix.has_value()) {
+        return core::NativeError{
+            core::Error::Code::InvalidArgument,
+            "face stage: a subsampled source needs an explicit colorMatrix, "
+            "{ space: \"bt601\" | \"bt709\", range: \"limited\" | \"full\" }"};
+      }
+      converted = nv::ImageBuffer::alloc(image->view().width, image->view().height,
+                                         nv::PixelFormat::RGB888);
+      nv::internal::convertYuvToRgb(image->view(), *options.colorMatrix,
+                                    converted->mutableView());
+    }
+    const std::shared_ptr<nv::NativeImage> source =
+        converted.has_value() ? nv::nativeImage(std::make_shared<nv::ImageBuffer>(std::move(*converted)))
+                              : image;
+
     std::vector<std::array<nv::PointF, 5>> points;
-    points.reserve(regions.size());
-    for (const nv::BoxF& box : regions) {
-      points.push_back(pointsFromBoxF(box));
+    points.reserve(targets.size());
+    for (const ni::FaceTarget& target : targets) {
+      // Detector landmarks carry the in-plane rotation; the box estimate cannot.
+      points.push_back(target.landmarks.has_value() ? *target.landmarks
+                                                    : pointsFromBoxF(target.box));
     }
 
     if (engine->supportsBatch() && points.size() > 1) {
@@ -383,14 +413,16 @@ FaceRecognizerObject::StageBackend::recognize(const std::shared_ptr<nv::NativeIm
       aligned.reserve(points.size());
       for (const auto& five : points) {
         nv::ImageBuffer crop =
-            nv::alignFace(image->view(), five, engine->inputWidth(), engine->inputHeight());
+            nv::alignFace(source->view(), five, engine->inputWidth(), engine->inputHeight());
         aligned.push_back(nv::nativeImage(std::make_shared<nv::ImageBuffer>(std::move(crop))));
       }
       const std::vector<std::vector<float>> vectors = engine->embedBatch(aligned);
       faces.reserve(vectors.size());
       for (std::size_t index = 0; index < vectors.size(); ++index) {
         models::FaceEmbedding face;
-        face.box = index < regions.size() ? regions[index] : regions.back();
+        const ni::FaceTarget& target = index < targets.size() ? targets[index] : targets.back();
+        face.box = target.box;
+        face.score = target.score;
         face.embedding = vectors[index];
         faces.push_back(std::move(face));
       }
@@ -399,11 +431,12 @@ FaceRecognizerObject::StageBackend::recognize(const std::shared_ptr<nv::NativeIm
 
     faces.reserve(points.size());
     for (std::size_t index = 0; index < points.size(); ++index) {
-      nv::ImageBuffer aligned = nv::alignFace(image->view(), points[index],
+      nv::ImageBuffer aligned = nv::alignFace(source->view(), points[index],
                                               engine->inputWidth(), engine->inputHeight());
       auto buffer = std::make_shared<nv::ImageBuffer>(std::move(aligned));
       models::FaceEmbedding face;
-      face.box = regions[index];
+      face.box = targets[index].box;
+      face.score = targets[index].score;
       face.embedding = engine->embed(*nv::nativeImage(buffer));
       faces.push_back(std::move(face));
     }

@@ -31,6 +31,10 @@ CoreErrorCode toCoreCode(Error::Code code) {
       return CoreErrorCode::UnsupportedType;
     case Error::Code::OutOfMemory:
       return CoreErrorCode::OutOfMemory;
+    case Error::Code::Timeout:
+      return CoreErrorCode::Timeout;
+    case Error::Code::Cancelled:
+      return CoreErrorCode::Cancelled;
     case Error::Code::DecodeFailed:
     case Error::Code::Internal:
       return CoreErrorCode::InternalError;

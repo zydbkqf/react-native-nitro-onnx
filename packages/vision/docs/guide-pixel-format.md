@@ -75,6 +75,37 @@ input: {
 Guessing the matrix surfaces as a colour shift, not an error — set `space` and
 `range` from the camera/source metadata.
 
+A frame from `@react-native-nitro-onnx/vision-camera` carries its own matrix:
+the capture adapter declares it per frame (`bt601`/`limited` for CameraX's 8-bit
+`YUV_420_888`, and on iOS it is read from the buffer's
+`kCVImageBufferYCbCrMatrix` attachment plus the `420v`/`420f` range), and every
+stage receives it as `colorMatrix` alongside `frameRotation`. A camera pipeline
+therefore needs no colour key at all:
+
+```ts
+[
+  { stageHandle: detector.stageHandle, context: { outputs: ["detections"] } },
+  { stageHandle: ocr.stageHandle, context: { outputs: ["detections", "text"] } },
+]
+```
+
+A matrix named in a pipeline entry still wins over the frame's, which is what a
+host that mixes sources wants. A YUV buffer handed to `detectImage` or a stage
+directly has no producer to declare for it, so it needs one passed explicitly
+(`input.colorMatrix` for a detector, `colorMatrix` in the stage context); without
+it the call fails with `invalid_argument` rather than guessing.
+
+The stage converts a subsampled frame to RGB888 once per call, then warps the
+crops from that packed copy.
+
+A camera also publishes `frameRotation` (clockwise degrees to upright, `0`, `90`,
+`180` or `270`) into every stage's context, per frame. A text line that runs
+vertically in a turned buffer — the normal case for a portrait phone — is read
+along its long axis, and the rotation says which end of that axis comes first.
+Without the key the stage assumes a 90°-turned buffer, which is what
+`vision-camera` produces on Android; a host that hands over upright frames
+should send `0`.
+
 ## Copy and ownership rules
 
 - Views borrow memory; buffers own it. Native code never returns a view into a

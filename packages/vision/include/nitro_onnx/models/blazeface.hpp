@@ -20,7 +20,8 @@ struct BlazeFaceOptions {
 // Expects two outputs:
 //   regressors      [1, N, 16]  (box: x, y, w, h, then six keypoints; scaled by
 //                                the 128-pixel input)
-//   classificators  [1, N, 1]   (already sigmoid-activated confidence)
+//   classificators  [1, N, 1]   (confidence; a head whose maximum exceeds 1 is
+//                                treated as raw logits and sigmoid-activated)
 // N must be 896. Scores and boxes are mapped through `geometry` into source
 // pixels. Keypoints keep BlazeFace's order: left eye, right eye, nose tip,
 // mouth centre, left ear lobe, right ear lobe.

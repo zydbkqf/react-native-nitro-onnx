@@ -78,6 +78,9 @@ class DetectorObject final : public HybridDetectorSpec {
     std::int32_t sourceWidth = 0;
     std::int32_t sourceHeight = 0;
     nitro_onnx::vision::PixelFormat sourceFormat = nitro_onnx::vision::PixelFormat::Unknown;
+    // The matrix the cached plan was compiled with. A frame that declares a
+    // different one (another source) invalidates the plan like a size change does.
+    std::optional<nitro_onnx::vision::YuvMatrix> planMatrix;
   };
 
   std::shared_ptr<Promise<void>> load(std::vector<std::uint8_t> bytes, std::string path,
@@ -101,7 +104,9 @@ class DetectorObject final : public HybridDetectorSpec {
   static nitro_onnx::core::NativeResult<std::vector<nitro_onnx::models::Detection>>
   decodeDetections(const std::shared_ptr<Loaded>& loaded,
                    const std::shared_ptr<nitro_onnx::vision::NativeImage>& image,
-                   const DetectParams& params);
+                   const DetectParams& params,
+                   const std::optional<nitro_onnx::vision::YuvMatrix>& matrixOverride = std::nullopt,
+                   std::int32_t frameRotation = 0);
 
   // Static: a running detect must not depend on the JS-visible object staying
   // alive. Everything it needs is in `loaded`, `image` and `params`.
@@ -134,7 +139,9 @@ class DetectorObject final : public HybridDetectorSpec {
     explicit StageBackend(std::shared_ptr<Loaded> loaded);
 
     nitro_onnx::core::NativeResult<std::vector<nitro_onnx::models::Detection>> detect(
-        const std::shared_ptr<nitro_onnx::vision::NativeImage>& image) override;
+        const std::shared_ptr<nitro_onnx::vision::NativeImage>& image,
+        const std::optional<nitro_onnx::vision::YuvMatrix>& frameMatrix = std::nullopt,
+        std::int32_t frameRotation = 0) override;
 
    private:
     std::shared_ptr<Loaded> loaded_;

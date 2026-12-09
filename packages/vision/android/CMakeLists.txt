@@ -24,6 +24,28 @@ add_subdirectory(${NITRO_ONNX_VISION_ROOT}/thirdparty ${CMAKE_CURRENT_BINARY_DIR
 # target, and core's module is `NitroOnnxCore` inside it.
 find_package(react-native-nitro-onnx_core REQUIRED CONFIG)
 
+# Core's prefab package from a Gradle project dependency is header-only: the
+# generated config declares an INTERFACE target with no IMPORTED_LOCATION, so
+# linking it resolves nothing. AGP really publishes the .so under its
+# prefab_package output, and Gradle points NITRO_ONNX_CORE_PREFAB_DIR there.
+# Linking by directory keeps CMake from copying a second libNitroOnnxCore.so
+# into this module; the APK gets core's own copy.
+get_target_property(NITRO_ONNX_CORE_LOCATION react-native-nitro-onnx_core::NitroOnnxCore IMPORTED_LOCATION)
+if(NOT NITRO_ONNX_CORE_LOCATION)
+  if(NOT DEFINED NITRO_ONNX_CORE_PREFAB_DIR)
+    message(FATAL_ERROR "core resolved as header-only and NITRO_ONNX_CORE_PREFAB_DIR is unset")
+  endif()
+  string(TOLOWER "${CMAKE_BUILD_TYPE}" NITRO_ONNX_CORE_BUILD_TYPE)
+  if(NOT NITRO_ONNX_CORE_BUILD_TYPE STREQUAL "debug")
+    set(NITRO_ONNX_CORE_BUILD_TYPE "release")
+  endif()
+  set(NITRO_ONNX_CORE_SHARED_DIR
+      "${NITRO_ONNX_CORE_PREFAB_DIR}/${NITRO_ONNX_CORE_BUILD_TYPE}/prefab/modules/NitroOnnxCore/libs/android.${CMAKE_ANDROID_ARCH_ABI}")
+  if(NOT EXISTS "${NITRO_ONNX_CORE_SHARED_DIR}/libNitroOnnxCore.so")
+    message(FATAL_ERROR "libNitroOnnxCore.so not found in ${NITRO_ONNX_CORE_SHARED_DIR}")
+  endif()
+endif()
+
 # The version this binary is built against, read from core's package.json, so
 # JNI_OnLoad can compare it with the .so the loader actually resolved.
 include(${NITRO_ONNX_CORE_ROOT}/cmake/native_version.cmake)
@@ -125,6 +147,9 @@ endif()
 # shared libraries into the build output, which would put a second
 # libonnxruntime.so into this AAR next to the one runtime-android ships.
 target_link_directories(NitroOnnxVision PRIVATE "${NITRO_ONNX_ORT_SHARED_DIR}/${ANDROID_ABI}")
+if(NITRO_ONNX_CORE_SHARED_DIR)
+  target_link_directories(NitroOnnxVision PRIVATE "${NITRO_ONNX_CORE_SHARED_DIR}")
+endif()
 
 target_compile_definitions(
   NitroOnnxVision PRIVATE
@@ -167,3 +192,9 @@ target_link_libraries(
   webp
   ${CMAKE_DL_LIBS}
 )
+
+# Header-only prefab for core: the imported target only carries include
+# directories, so the .so has to be named explicitly.
+if(NITRO_ONNX_CORE_SHARED_DIR)
+  target_link_libraries(NitroOnnxVision "${NITRO_ONNX_CORE_SHARED_DIR}/libNitroOnnxCore.so")
+endif()

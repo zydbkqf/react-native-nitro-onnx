@@ -1,5 +1,6 @@
 #include "nitro_onnx/vision_camera/pipeline_json.hpp"
 
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <cstdint>
@@ -13,6 +14,7 @@
 #include <NitroModules/AnyMap.hpp>
 
 #include "nitro_onnx/core/error.hpp"
+#include "nitro_onnx/vision_camera/context_binary.hpp"
 #include "nitro_onnx/integration/overlay.hpp"
 
 namespace nitro_onnx::vision_camera {
@@ -413,148 +415,6 @@ std::shared_ptr<margelo::nitro::AnyMap> parsePipelineContext(const std::string& 
     map->setAny(key, value);
   }
   return map;
-}
-
-namespace {
-
-const char* statusName(PipelineStatus status) {
-  switch (status) {
-    case PipelineStatus::Completed: return "completed";
-    case PipelineStatus::NoPipeline: return "noPipeline";
-    case PipelineStatus::StageMissing: return "stageMissing";
-    case PipelineStatus::StageFailed: return "stageFailed";
-    case PipelineStatus::FrameUnavailable: return "frameUnavailable";
-  }
-  return "unknown";
-}
-
-void appendUnsigned(std::string& out, std::uint64_t value) {
-  char buffer[24];
-  const auto result = std::to_chars(buffer, buffer + sizeof(buffer), value);
-  out.append(buffer, result.ptr);
-}
-
-void appendSigned(std::string& out, std::int64_t value) {
-  char buffer[24];
-  const auto result = std::to_chars(buffer, buffer + sizeof(buffer), value);
-  out.append(buffer, result.ptr);
-}
-
-void appendKey(std::string& out, const char* key) {
-  out.push_back('"');
-  out.append(key);
-  out.append("\":");
-}
-
-
-// The overlay travels with the result so a preview can draw it without asking JS.
-// Points stay in source pixels — the same space the stages wrote them in — and
-// the view applies one matrix (cover + rotation + mirror) to all of them, so this
-// side never needs to know the view's size.
-void writeOverlay(std::string& out, const std::shared_ptr<margelo::nitro::AnyMap>& context) {
-  const auto primitives = ::nitro_onnx::integration::overlay::describe(context);
-  out.push_back('[');
-  for (std::size_t index = 0; index < primitives.size(); ++index) {
-    const auto& primitive = primitives[index];
-    if (index != 0) out.push_back(',');
-    out.push_back('{');
-    appendKey(out, "kind");
-    switch (primitive.kind) {
-      case ::nitro_onnx::integration::overlay::Kind::Rect: writeString(out, "rect"); break;
-      case ::nitro_onnx::integration::overlay::Kind::Polygon: writeString(out, "polygon"); break;
-      case ::nitro_onnx::integration::overlay::Kind::Line: writeString(out, "line"); break;
-      case ::nitro_onnx::integration::overlay::Kind::Point: writeString(out, "point"); break;
-      case ::nitro_onnx::integration::overlay::Kind::Text: writeString(out, "text"); break;
-    }
-    out.push_back(',');
-    appendKey(out, "points");
-    out.push_back('[');
-    for (std::size_t pointIndex = 0; pointIndex < primitive.points.size(); ++pointIndex) {
-      if (pointIndex != 0) out.push_back(',');
-      writeNumber(out, static_cast<double>(primitive.points[pointIndex]));
-    }
-    out.push_back(']');
-    if (!primitive.text.empty()) {
-      out.push_back(',');
-      appendKey(out, "text");
-      writeString(out, primitive.text);
-    }
-    out.push_back(',');
-    appendKey(out, "score");
-    writeNumber(out, static_cast<double>(primitive.score));
-    out.push_back(',');
-    appendKey(out, "classId");
-    appendSigned(out, primitive.classId);
-    if (primitive.rotation != 0) {
-      out.push_back(',');
-      appendKey(out, "rotation");
-      writeNumber(out, static_cast<double>(primitive.rotation));
-    }
-    out.push_back('}');
-  }
-  out.push_back(']');
-}
-
-}  // namespace
-
-std::string pipelineResultJson(const PipelineOutcome& outcome, std::uint64_t sequence,
-                               std::uint64_t timestampNs) {
-  std::string out;
-  out.reserve(96);
-  out.push_back('{');
-  appendKey(out, "sequence");
-  appendUnsigned(out, sequence);
-  out.push_back(',');
-  appendKey(out, "timestampNs");
-  appendUnsigned(out, timestampNs);
-  out.push_back(',');
-  appendKey(out, "status");
-  writeString(out, statusName(outcome.status));
-  out.push_back(',');
-  appendKey(out, "stageCount");
-  appendUnsigned(out, outcome.stageCount);
-  out.push_back(',');
-  appendKey(out, "stageIndex");
-  // Signed: -1 means "the frame did not stop at any stage". Unsigned would print
-  // 18446744073709551615, which a JS consumer reads as a huge index, not as "none".
-  appendSigned(out, outcome.stageIndex);
-  out.push_back(',');
-  appendKey(out, "elapsedNs");
-  appendUnsigned(out, outcome.elapsedNs);
-  out.push_back(',');
-  appendKey(out, "context");
-  writeObject(out, outcome.context != nullptr ? outcome.context->getMap() : AnyObject{});
-  out.push_back(',');
-  // Names only, no shapes: the payloads themselves carry `{key, rows, dims}`.
-  // Listing keys here keeps the JSON self-describing for a consumer that only
-  // reads it — "this frame produced an embedding" — without repeating bytes.
-  appendKey(out, "payloadKeys");
-  out.push_back('[');
-  for (std::size_t index = 0; index < outcome.payloads.size(); ++index) {
-    if (index != 0) out.push_back(',');
-    writeString(out, outcome.payloads[index].key);
-  }
-  out.push_back(']');
-  out.push_back(',');
-  appendKey(out, "overlay");
-  writeOverlay(out, outcome.overlayContext != nullptr ? outcome.overlayContext : outcome.context);
-  if (outcome.status == PipelineStatus::StageFailed || outcome.status == PipelineStatus::StageMissing) {
-    out.push_back(',');
-    appendKey(out, "error");
-    out.push_back('{');
-    // The name, not the number: JS reading `code === 4` would silently break
-    // whenever the enum gains a value in the middle. `Error::Code` values travel
-    // as the same int they were cast from (PipelineRunner), so the round trip is
-    // exact and an out-of-range value degrades to "Unknown".
-    appendKey(out, "code");
-    writeString(out, core::toString(static_cast<core::Error::Code>(outcome.errorCode)));
-    out.push_back(',');
-    appendKey(out, "message");
-    writeString(out, outcome.message);
-    out.push_back('}');
-  }
-  out.push_back('}');
-  return out;
 }
 
 }  // namespace nitro_onnx::vision_camera

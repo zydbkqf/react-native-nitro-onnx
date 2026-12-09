@@ -36,6 +36,10 @@ inline const char* wireCode(nitro_onnx::vision::Error::Code code) noexcept {
       return "out_of_memory";
     case nitro_onnx::vision::Error::Code::Internal:
       return "internal";
+    case nitro_onnx::vision::Error::Code::Timeout:
+      return "timeout";
+    case nitro_onnx::vision::Error::Code::Cancelled:
+      return "cancelled";
   }
   return "internal";
 }
@@ -60,6 +64,10 @@ nitro_onnx::vision::Error::Code coreToVisionCode(nitro_onnx::core::Error::Code c
       return nitro_onnx::vision::Error::Code::UnsupportedOperation;
     case CoreCode::OutOfMemory:
       return nitro_onnx::vision::Error::Code::OutOfMemory;
+    case CoreCode::Timeout:
+      return nitro_onnx::vision::Error::Code::Timeout;
+    case CoreCode::Cancelled:
+      return nitro_onnx::vision::Error::Code::Cancelled;
     case CoreCode::ModelLoadFailed:
     case CoreCode::SessionCreationFailed:
     case CoreCode::InferenceFailed:

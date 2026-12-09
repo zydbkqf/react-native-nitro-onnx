@@ -46,6 +46,11 @@ struct NativeDetectOptions {
   // classificators, so both names must be requested in `run.outputNames`.
   std::string_view outputName;
 
+  // Quarter turns clockwise applied to the tensor before inference, undone on
+  // the boxes coming out. Only YOLO decodes with a rotation contract today; any
+  // other mode rejects a non-zero value instead of ignoring it.
+  std::int32_t tensorQuarters = 0;
+
   models::DetectionOptions detection;
   models::DbDetectionOptions dbDetection;
   models::DocumentQuadOptions documentQuad;

@@ -15,6 +15,8 @@
 #include "nitro_onnx/vision_camera/camera_frame.hpp"
 #include "nitro_onnx/vision_camera/frame_scheduler.hpp"
 #include "nitro_onnx/vision_camera/js_stage.hpp"
+#include "nitro_onnx/vision_camera/context_binary.hpp"
+#include "nitro_onnx/vision_camera/pipeline_frame.hpp"
 #include "nitro_onnx/vision_camera/pipeline_json.hpp"
 #include "nitro_onnx/vision_camera/pipeline_runner.hpp"
 #include "../android/ImageProxyLease.hpp"
@@ -464,8 +466,10 @@ jint runPipeline(SchedulerHandle& h) {
   // failed stage from JS's side: it produced no result.
   if (outcome.status != vc::PipelineStatus::Completed) h.countFailed();
   h.recordElapsed(outcome.elapsedNs);
-  h.publishResult(vc::pipelineResultJson(outcome, metadata.sequence, metadata.timestampNs),
-                  std::move(outcome.payloads));
+  // One blob: metadata, overlay, the hot context records and every tensor the
+  // frame produced. Encoding happens here, on the pipeline thread, so the UI
+  // thread only copies bytes across and hands them to JS.
+  h.publishFrame(vc::pipelineFrameBinary(outcome, metadata.sequence, metadata.timestampNs));
   return static_cast<jint>(outcome.status);
 }
 
@@ -486,76 +490,24 @@ Java_com_margelo_nitro_onnx_vision_camera_HybridVisionCamera_nativeRunPipeline(
   }
 }
 
-// Moves the newest result out, or null when there is nothing new.
-//
-// One call for text and bytes: they describe the same frame, and taking them in
-// two calls would let a publish land in between, pairing frame N's JSON with
-// frame N+1's vectors.
-//
-// Layout of the returned Object[]:
-//   0: byte[]  JSON (UTF-8; bytes because modified-UTF-8 would split surrogates)
-//   1: String[] payload keys
-//   2: int[]   payload shapes, two per payload (rows, dims)
-//   3: float[] payload values, all payloads concatenated, row-major
-JNIEXPORT jobjectArray JNICALL
+// Moves the newest result out as one byte[] holding the whole frame blob, or
+// null when there is nothing new. See pipeline_frame.hpp for the layout: one
+// buffer is what makes a result cost one copy instead of a JSON string plus an
+// array per tensor.
+JNIEXPORT jbyteArray JNICALL
 Java_com_margelo_nitro_onnx_vision_camera_HybridVisionCamera_nativeTakeResult(
     JNIEnv* env, jclass, jlong handle) {
   auto* h = toHandle(handle);
   if (h == nullptr) return nullptr;
-  // takeResult moves vectors and strings; a bad_alloc here must become a null
-  // return, not an exception crossing the JNI boundary.
+  // takeFrame moves a vector; a bad_alloc here must become a null return, not an
+  // exception crossing the JNI boundary.
   try {
-    std::string json;
-    std::vector<vc::PipelinePayload> payloads;
-    if (!h->takeResult(json, payloads)) {
-      return nullptr;
-    }
-
-    // Five elements, one batch: json text, keys, element types, shapes (rows,dims
-    // pairs), and the bytes of every payload concatenated. Splitting the transfer
-    // would let a later frame's bytes pair with this frame's JSON.
-    jclass objectClass = env->FindClass("java/lang/Object");
-    if (objectClass == nullptr) return nullptr;
-    jobjectArray out = env->NewObjectArray(5, objectClass, nullptr);
-    if (out == nullptr) return nullptr;
-
-    env->SetObjectArrayElement(out, 0, writeUtf8(env, json));
-
-    const jsize count = static_cast<jsize>(payloads.size());
-    jclass stringClass = env->FindClass("java/lang/String");
-    jobjectArray keys = env->NewObjectArray(count, stringClass, nullptr);
-    jobjectArray types = env->NewObjectArray(count, stringClass, nullptr);
-    std::vector<jint> shapes(static_cast<std::size_t>(count) * 2, 0);
-    std::vector<std::uint8_t> bytes;
-    for (jsize index = 0; index < count; ++index) {
-      const auto& payload = payloads[static_cast<std::size_t>(index)];
-      // Keys and type names are our own ASCII constants (`embedding`, `faces`,
-      // `float32`, `uint8`); a non-ASCII key would need the byte[] treatment the
-      // JSON already uses.
-      env->SetObjectArrayElement(keys, index, env->NewStringUTF(payload.key.c_str()));
-      env->SetObjectArrayElement(types, index, env->NewStringUTF(
-          payload.kind == ::nitro_onnx::vision::TensorKind::Uint8 ? "uint8" : "float32"));
-      shapes[static_cast<std::size_t>(index) * 2] = static_cast<jint>(payload.rows);
-      shapes[static_cast<std::size_t>(index) * 2 + 1] = static_cast<jint>(payload.dims);
-      if (payload.kind == ::nitro_onnx::vision::TensorKind::Uint8) {
-        bytes.insert(bytes.end(), payload.bytes.begin(), payload.bytes.end());
-      } else {
-        const auto* first = reinterpret_cast<const std::uint8_t*>(payload.values.data());
-        bytes.insert(bytes.end(), first, first + payload.values.size() * sizeof(float));
-      }
-    }
-    env->SetObjectArrayElement(out, 1, keys);
-    env->SetObjectArrayElement(out, 2, types);
-
-    jintArray shapeArray = env->NewIntArray(static_cast<jsize>(shapes.size()));
-    if (!shapes.empty()) env->SetIntArrayRegion(shapeArray, 0, static_cast<jsize>(shapes.size()), shapes.data());
-    env->SetObjectArrayElement(out, 3, shapeArray);
-
-    jbyteArray valueArray = env->NewByteArray(static_cast<jsize>(bytes.size()));
-    if (!bytes.empty()) env->SetByteArrayRegion(valueArray, 0, static_cast<jsize>(bytes.size()),
-                                                 reinterpret_cast<const jbyte*>(bytes.data()));
-    env->SetObjectArrayElement(out, 4, valueArray);
-
+    std::vector<std::uint8_t> frame;
+    if (!h->takeFrame(frame)) return nullptr;
+    jbyteArray out = env->NewByteArray(static_cast<jsize>(frame.size()));
+    if (out == nullptr || frame.empty()) return out;
+    env->SetByteArrayRegion(out, 0, static_cast<jsize>(frame.size()),
+                            reinterpret_cast<const jbyte*>(frame.data()));
     return out;
   } catch (...) {
     return nullptr;

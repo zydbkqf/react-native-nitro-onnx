@@ -13,30 +13,30 @@ class AnyMap;
 
 namespace nitro_onnx::integration::overlay {
 
-// The five shapes a native overlay knows how to draw. Anything a model produces
+// The four shapes a native overlay knows how to draw. Anything a model produces
 // is translated into one of these first, so the overlay renderer never learns
 // what a `Detection` or a `TextLine` is.
+//
+// There is no text shape on purpose: a string is not geometry, and where and how
+// big to draw it is a decision the host app owns. Recognised lines arrive as
+// rects, and the strings stay in the context for the app to render itself.
 enum class Kind : std::uint8_t {
   Rect = 0,
   Polygon = 1,
   Line = 2,
   Point = 3,
-  Text = 4,
 };
 
 // One drawable item, in the coordinate space of the frame the model saw
 // (source pixels, not view pixels). The view applies one matrix to all of them.
 //
-// `points` is x,y pairs: a Rect carries 4 floats, a Polygon n*2, a Line 4, a
-// Point 2, and Text 2 (its anchor). `rotation` is degrees, counter-clockwise,
-// and only meaningful for Text.
+// `points` is x,y pairs: a Rect carries 4 floats, a Polygon n*2, a Line 4 and a
+// Point 2.
 struct Primitive {
   Kind kind = Kind::Rect;
   std::vector<float> points;
-  std::string text;
   float score = 0.0f;
   std::int32_t classId = -1;
-  float rotation = 0.0f;
 };
 
 // Reads the keys the stages already wrote (`detections`, `text`, `faces`,

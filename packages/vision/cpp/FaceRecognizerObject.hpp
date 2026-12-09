@@ -63,7 +63,8 @@ class FaceRecognizerObject final : public HybridFaceRecognizerSpec {
 
     nitro_onnx::core::NativeResult<std::vector<nitro_onnx::models::FaceEmbedding>> recognize(
         const std::shared_ptr<nitro_onnx::vision::NativeImage>& image,
-        const std::vector<nitro_onnx::vision::BoxF>& regions) override;
+        const std::vector<nitro_onnx::integration::FaceTarget>& targets,
+        const nitro_onnx::integration::FaceStageOptions& options) override;
 
    private:
     std::shared_ptr<EmbeddingEngine> engine_;

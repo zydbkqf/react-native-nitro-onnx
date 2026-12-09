@@ -15,10 +15,6 @@ namespace margelo::nitro::onnx::vision::camera { enum class FramePolicy; }
 namespace margelo::nitro::onnx::vision::camera { class HybridCameraFrameSpec; }
 // Forward declaration of `PipelineEntry` to properly resolve imports.
 namespace margelo::nitro::onnx::vision::camera { struct PipelineEntry; }
-// Forward declaration of `PipelinePayload` to properly resolve imports.
-namespace margelo::nitro::onnx::vision::camera { struct PipelinePayload; }
-// Forward declaration of `PipelinePayloadDtype` to properly resolve imports.
-namespace margelo::nitro::onnx::vision::camera { enum class PipelinePayloadDtype; }
 
 #include "CameraStats.hpp"
 #include "JCameraStats.hpp"
@@ -40,12 +36,7 @@ namespace margelo::nitro::onnx::vision::camera { enum class PipelinePayloadDtype
 #include "JPipelineEntry.hpp"
 #include <NitroModules/AnyMap.hpp>
 #include <NitroModules/JAnyMap.hpp>
-#include <string>
-#include "PipelinePayload.hpp"
-#include "JFunc_void_std__string_std__vector_PipelinePayload_.hpp"
-#include "JPipelinePayload.hpp"
-#include "PipelinePayloadDtype.hpp"
-#include "JPipelinePayloadDtype.hpp"
+#include "JFunc_void_std__shared_ptr_ArrayBuffer_.hpp"
 
 namespace margelo::nitro::onnx::vision::camera {
 
@@ -128,9 +119,9 @@ namespace margelo::nitro::onnx::vision::camera {
       return __array;
     }(entries));
   }
-  void JHybridVisionCameraSpec::setResultListener(const std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>& listener) {
-    static const auto method = _javaPart->javaClassStatic()->getMethod<void(jni::alias_ref<JFunc_void_std__string_std__vector_PipelinePayload_::javaobject> /* listener */)>("setResultListener_cxx");
-    method(_javaPart, JFunc_void_std__string_std__vector_PipelinePayload__cxx::fromCpp(listener));
+  void JHybridVisionCameraSpec::setResultListener(const std::function<void(const std::shared_ptr<ArrayBuffer>& /* frame */)>& listener) {
+    static const auto method = _javaPart->javaClassStatic()->getMethod<void(jni::alias_ref<JFunc_void_std__shared_ptr_ArrayBuffer_::javaobject> /* listener */)>("setResultListener_cxx");
+    method(_javaPart, JFunc_void_std__shared_ptr_ArrayBuffer__cxx::fromCpp(listener));
   }
 
 } // namespace margelo::nitro::onnx::vision::camera

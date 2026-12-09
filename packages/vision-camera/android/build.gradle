@@ -17,6 +17,11 @@ android {
   compileSdk safeExtGet("compileSdkVersion", 34)
   ndkVersion safeExtGet("ndkVersion", "28.2.13676358")
 
+// Core ships its symbols as a prefab module; see the arguments below for why the
+// consumer cannot link it through the generated config.
+def corePrefabDir = new File(file("../../core"), "android/build/intermediates/prefab_package")
+def visionPrefabDir = new File(file("../../vision"), "android/build/intermediates/prefab_package")
+
   defaultConfig {
     minSdk safeExtGet("minSdkVersion", 26)
     // The host app's release build decides on R8; the rules it needs to keep the
@@ -26,7 +31,12 @@ android {
     externalNativeBuild {
       cmake {
         cppFlags "-fexceptions -frtti -std=c++20"
-        arguments "-DANDROID_STL=c++_shared"
+        // AGP hands core (a Gradle project dependency) over as a header-only
+        // prefab package, so its exported target has no IMPORTED_LOCATION and
+        // nothing would link libNitroOnnxCore.so. Point CMake at the directory
+        // prefab packaging wrote the .so to instead.
+        arguments "-DANDROID_STL=c++_shared", "-DNITRO_ONNX_CORE_PREFAB_DIR=" + corePrefabDir.absolutePath,
+                    "-DNITRO_ONNX_VISION_PREFAB_DIR=" + visionPrefabDir.absolutePath
         abiFilters(*reactNativeArchitectures())
       }
     }
@@ -41,6 +51,16 @@ android {
   buildFeatures {
     buildConfig false
     prefab true
+  }
+
+  // This AAR links libNitroOnnxCore.so and libNitroOnnxVision.so by path, so AGP
+  // copies both into its jniLibs. They already travel in their own AARs, and two
+  // copies of the same path make the app's native library merge fail, so they are
+  // left out here: the app still gets exactly one of each, from vision and core.
+  packagingOptions {
+    jniLibs {
+      excludes += ["**/libNitroOnnxCore.so", "**/libNitroOnnxVision.so"]
+    }
   }
 
   compileOptions {
@@ -97,3 +117,14 @@ dependencies {
 }
 
 apply from: "../nitrogen/generated/android/NitroOnnxVisionCamera+autolinking.gradle"
+
+// CMake links core's .so by path, so core has to finish prefab packaging first.
+afterEvaluate {
+  tasks.configureEach { task ->
+    if (task.name ==~ /(configure|build)CMake(Debug|Release)\[.*/) {
+      def type = task.name.contains("Release") ? "release" : "debug"
+      task.dependsOn(":react-native-nitro-onnx_core:prefab${type.capitalize()}Package")
+      task.dependsOn(":react-native-nitro-onnx_vision:prefab${type.capitalize()}Package")
+    }
+  }
+}

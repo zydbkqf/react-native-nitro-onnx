@@ -2,7 +2,10 @@
 
 #if defined(NITRO_ONNX_INTEGRATION_HAVE_ANYMAP)
 
+#include <array>
+#include <cmath>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <utility>
 #include <variant>
@@ -52,6 +55,70 @@ AnyObject faceToObject(const models::FaceEmbedding& face, std::int64_t embedding
 
 }  // namespace
 
+namespace {
+
+// ArcFace order is left eye, right eye, nose, mouth-left, mouth-right. BlazeFace
+// names its six points, so pick the four that carry the geometry and split the
+// mouth centre along the eye axis to get the two corners. Ear points are dropped:
+// they sit outside the crop and would skew the solve.
+std::optional<std::array<vision::PointF, 5>> landmarksFromKeypoints(
+    const models::Detection& detection) {
+  if (!detection.keypoints.has_value()) {
+    return std::nullopt;
+  }
+  std::optional<vision::PointF> leftEye;
+  std::optional<vision::PointF> rightEye;
+  std::optional<vision::PointF> nose;
+  std::optional<vision::PointF> mouth;
+  for (const models::Keypoint& keypoint : *detection.keypoints) {
+    if (keypoint.name == "left_eye") {
+      leftEye = keypoint.point;
+    } else if (keypoint.name == "right_eye") {
+      rightEye = keypoint.point;
+    } else if (keypoint.name == "nose") {
+      nose = keypoint.point;
+    } else if (keypoint.name == "mouth") {
+      mouth = keypoint.point;
+    }
+  }
+  if (!leftEye || !rightEye || !nose || !mouth) {
+    return std::nullopt;
+  }
+  // The names are the model's own labels, not this frame's geometry: a turned
+  // phone rewrites which eye lands where, and a similarity solve cannot fix a
+  // mirrored triangle. So the order is chosen by handedness instead — the
+  // template's (eye, eye, nose) triangle turns one way, and the source is made
+  // to match it. That also keeps the mouth corners on the same side.
+  vision::PointF eyeA = *leftEye;
+  vision::PointF eyeB = *rightEye;
+  {
+    const float cross = (eyeB.x - eyeA.x) * (nose->y - eyeA.y) -
+                        (eyeB.y - eyeA.y) * (nose->x - eyeA.x);
+    if (cross < 0.0f) {
+      std::swap(eyeA, eyeB);
+    }
+  }
+  const float dx = eyeB.x - eyeA.x;
+  const float dy = eyeB.y - eyeA.y;
+  const float eyeDistance = std::sqrt(dx * dx + dy * dy);
+  if (!(eyeDistance > 1.0f)) {
+    return std::nullopt;
+  }
+  const float ax = dx / eyeDistance;
+  const float ay = dy / eyeDistance;
+  // Template mouth width is 0.83 of the eye distance, so half of it is 0.41.
+  const float halfMouth = eyeDistance * 0.41f;
+  return std::array<vision::PointF, 5>{{
+      eyeA,
+      eyeB,
+      *nose,
+      vision::PointF{mouth->x - ax * halfMouth, mouth->y - ay * halfMouth},
+      vision::PointF{mouth->x + ax * halfMouth, mouth->y + ay * halfMouth},
+  }};
+}
+
+}  // namespace
+
 FaceStage::FaceStage(std::shared_ptr<IFaceBackend> backend): backend_(std::move(backend)) {}
 
 core::NativeStatus FaceStage::run(const std::shared_ptr<vision::NativeImage>& image,
@@ -75,26 +142,65 @@ core::NativeStatus FaceStage::run(const std::shared_ptr<vision::NativeImage>& im
   }
 
   const std::vector<models::Detection> detections = readDetections(context);
-  std::vector<vision::BoxF> regions;
-  regions.reserve(detections.size());
+  std::vector<FaceTarget> targets;
+  targets.reserve(detections.size());
   for (const auto& detection : detections) {
     const vision::BoxF& box = detection.box;
     if (!(box.x1 > box.x0) || !(box.y1 > box.y0)) {
       continue;
     }
     bool duplicate = false;
-    for (const vision::BoxF& kept : regions) {
-      if (kept.x0 == box.x0 && kept.y0 == box.y0 && kept.x1 == box.x1 && kept.y1 == box.y1) {
+    for (const FaceTarget& kept : targets) {
+      if (kept.box.x0 == box.x0 && kept.box.y0 == box.y0 && kept.box.x1 == box.x1 &&
+          kept.box.y1 == box.y1) {
         duplicate = true;
         break;
       }
     }
-    if (!duplicate) {
-      regions.push_back(box);
+    if (duplicate) {
+      continue;
     }
+    FaceTarget target;
+    target.box = box;
+    target.score = detection.score;
+    target.landmarks = landmarksFromKeypoints(detection);
+    targets.push_back(std::move(target));
   }
 
-  core::NativeResult<std::vector<models::FaceEmbedding>> result = backend_->recognize(image, regions);
+  FaceStageOptions options;
+  if (context->contains(std::string(stage_keys::kFaceColorMatrix))) {
+    if (!context->isObject(std::string(stage_keys::kFaceColorMatrix))) {
+      return core::NativeError{
+          core::Error::Code::InvalidArgument,
+          "face stage: colorMatrix must be an object { space, range }"};
+    }
+    const AnyValue value = context->getAny(std::string(stage_keys::kFaceColorMatrix));
+    const auto* object = std::get_if<AnyObject>(&value);
+    if (object == nullptr) {
+      return core::NativeError{core::Error::Code::InvalidArgument,
+                               "face stage: colorMatrix must be an object { space, range }"};
+    }
+    const auto space = object->find("space");
+    const auto range = object->find("range");
+    const auto* spaceText =
+        space == object->end() ? nullptr : std::get_if<std::string>(&space->second);
+    const auto* rangeText =
+        range == object->end() ? nullptr : std::get_if<std::string>(&range->second);
+    vision::YuvMatrix matrix;
+    if (spaceText == nullptr || rangeText == nullptr ||
+        !(*spaceText == "bt601" || *spaceText == "bt709") ||
+        !(*rangeText == "limited" || *rangeText == "full")) {
+      return core::NativeError{
+          core::Error::Code::InvalidArgument,
+          "face stage: colorMatrix must be { space: \"bt601\" | \"bt709\", range: \"limited\" | \"full\" }"};
+    }
+    matrix.space = *spaceText == "bt601" ? vision::ColorSpace::BT601 : vision::ColorSpace::BT709;
+    matrix.range = *rangeText == "limited" ? vision::ColorRange::Limited : vision::ColorRange::Full;
+    options.colorMatrix = matrix;
+  }
+
+  core::NativeResult<std::vector<models::FaceEmbedding>> result =
+      backend_->recognize(image, targets, options);
   if (const auto* error = std::get_if<core::NativeError>(&result); error != nullptr) {
     return *error;
   }

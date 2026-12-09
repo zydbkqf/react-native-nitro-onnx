@@ -19,8 +19,6 @@ namespace margelo::nitro::onnx::vision::camera { struct PipelineEntry; }
 namespace margelo::nitro::onnx::vision::camera { enum class CameraFacing; }
 // Forward declaration of `CameraResizeMode` to properly resolve imports.
 namespace margelo::nitro::onnx::vision::camera { enum class CameraResizeMode; }
-// Forward declaration of `PipelinePayload` to properly resolve imports.
-namespace margelo::nitro::onnx::vision::camera { struct PipelinePayload; }
 // Forward declaration of `HybridVisionCameraSpec` to properly resolve imports.
 namespace margelo::nitro::onnx::vision::camera { class HybridVisionCameraSpec; }
 
@@ -29,9 +27,8 @@ namespace margelo::nitro::onnx::vision::camera { class HybridVisionCameraSpec; }
 #include <optional>
 #include "CameraFacing.hpp"
 #include "CameraResizeMode.hpp"
-#include <string>
+#include <NitroModules/ArrayBuffer.hpp>
 #include <functional>
-#include "PipelinePayload.hpp"
 #include <memory>
 #include "HybridVisionCameraSpec.hpp"
 
@@ -74,10 +71,8 @@ namespace margelo::nitro::onnx::vision::camera {
       virtual void setZoom(std::optional<double> zoom) = 0;
       virtual std::optional<bool> getTapToFocus() = 0;
       virtual void setTapToFocus(std::optional<bool> tapToFocus) = 0;
-      virtual std::optional<std::function<void(const std::string& /* resultJson */)>> getOnResult() = 0;
-      virtual void setOnResult(const std::optional<std::function<void(const std::string& /* resultJson */)>>& onResult) = 0;
-      virtual std::optional<std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>> getOnPayloads() = 0;
-      virtual void setOnPayloads(const std::optional<std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>>& onPayloads) = 0;
+      virtual std::optional<std::function<void(const std::shared_ptr<ArrayBuffer>& /* frame */)>> getOnFrame() = 0;
+      virtual void setOnFrame(const std::optional<std::function<void(const std::shared_ptr<ArrayBuffer>& /* frame */)>>& onFrame) = 0;
 
     public:
       // Methods

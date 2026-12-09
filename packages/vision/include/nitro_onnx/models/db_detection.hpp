@@ -18,6 +18,11 @@ struct DbDetectionOptions {
   // Components smaller than this in model pixels are noise.
   std::int32_t minSize = 3;
   std::int32_t maxDetections = 300;
+  // Clockwise quarter turns the caller applied to the tensor before inference,
+  // 0..3. The decoder turns the quads back around the map's own size so they
+  // land in the frame the host still holds. A map that is not square cannot
+  // describe such a turn and is rejected.
+  std::int32_t tensorQuarters = 0;
 };
 
 // PaddleOCR DB (Differentiable Binarization) output decoder.

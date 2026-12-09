@@ -4,13 +4,24 @@ Feeds camera frames into the native Vision pipeline. JavaScript holds a
 `CameraFrame` handle, never pixels — which is the whole reason the work runs
 through `setPipeline` instead of a JS `processor(frame)`.
 
+## Requirements
+
+`react-native-nitro-modules` >= 0.37.0. `CameraView` exposes a view-level callback
+(`onFrame`), and the generated view spec relies on the callback support that
+version introduced; the other packages keep the 0.35.8 floor.
+
+Frames carry `frameRotation` and `colorMatrix` themselves, declared by the capture
+adapter (CameraX's 8-bit `YUV_420_888` is BT.601 limited; on iOS the matrix and
+range come from the `CVPixelBuffer` attachments). Stages therefore receive both
+without the pipeline naming them.
+
 ## The native pipeline
 
 ```ts
 import { getOnnxVision } from "@react-native-nitro-onnx/vision";
 import {
   getVisionCamera,
-  parsePipelineResult,
+  parsePipelineFrame,
 } from "@react-native-nitro-onnx/vision-camera";
 
 const vision = getOnnxVision();
@@ -29,17 +40,21 @@ camera.setPipeline([
   },
 ]);
 
-// Two arguments: the JSON (structure) and the tensors (bytes). They are
-// published and taken as one batch, so the vectors always belong to this JSON.
-camera.setResultListener((json, payloads) => {
-  const result = parsePipelineResult(json);
+// One argument: the whole frame as a single buffer. Meta, overlay primitives,
+// the text lines and the tensors live in its sections, so nothing is parsed twice
+// and no frame can be paired with another frame's bytes.
+camera.setResultListener((frame) => {
+  const result = parsePipelineFrame(frame);
+  if (!result) {
+    // Wrong magic or wrong version: refused rather than read at wrong offsets.
+    return;
+  }
   if (result.status === "completed") {
-    for (const box of result.context.detections) draw(box);
+    for (const box of result.detections) draw(box);
   } else if (result.error) {
     // `code` is an Error::Code name, not an ordinal.
     console.warn(result.error.code, result.error.message);
   }
-  // result.payloadKeys lists what the second argument carries; [] means none.
 });
 
 camera.start();
@@ -177,31 +192,36 @@ failed, or its dimension differs from the first one — a ragged set is never
 truncated to fit). With no payload sink every row is `-1`: the JSON never claims
 a row that does not exist.
 
-### Tensors travel beside the JSON
+### Tensors are sections of the frame
 
-Anything that is a dense array of floats is shipped as an `ArrayBuffer` in the
-listener's second argument, not through `context`:
+Anything that is a dense array of floats is a section in the same buffer, keyed
+by name, never JSON:
 
 ```ts
-import { findPayload, payloadFloats, payloadRow } from "@react-native-nitro-onnx/vision-camera";
+import { payloadFloats, payloadRow } from "@react-native-nitro-onnx/vision-camera";
 
-camera.setResultListener((json, payloads) => {
-  const result = parsePipelineResult(json);
+camera.setResultListener((frame) => {
+  const result = parsePipelineFrame(frame);
+  if (!result) return;
+  const faces = result.payloads.faces;
   for (const face of result.context.faces ?? []) {
-    if (face.embeddingRow < 0) continue;
-    const vector = payloadRow(findPayload(payloads, "faces")!, face.embeddingRow); // Float32Array
+    if (face.embeddingRow < 0 || !faces) continue;
+    const vector = payloadRow(faces, face.embeddingRow); // Float32Array view
   }
-  const whole = findPayload(payloads, "embedding");
-  if (whole) compare(payloadFloats(whole));  // zero-copy view of whole.data
+  const whole = result.payloads.embedding;
+  if (whole) compare(payloadFloats(whole));
 });
 ```
 
-- `PipelinePayload = { key, rows, dims, dtype, data: ArrayBuffer }`. `dtype` is
-  `float32` (little-endian, row-major) or `uint8` (one byte per pixel). Both
-  views are zero-copy: `payloadFloats(p)` is `new Float32Array(p.data)`,
-  `payloadBytes(p)` is `new Uint8Array(p.data)`. 512 floats cost 2 kB instead of
-  a 10 kB JSON string plus 512 boxed numbers; a mask costs one byte per pixel
-  instead of 1.33× in base64.
+- `TensorPayload = { dtype, rows, dims, data: ArrayBufferView }`. `dtype` is
+  `float32` (little-endian, row-major) or `uint8` (one byte per pixel), and `data`
+  is a view over the frame buffer — nothing is copied.
+- The view is valid as long as the caller holds the frame. Handing it to another
+  thread or keeping it past the callback means reading a buffer the native side
+  may have handed back; copy then.
+- `result.text` and `result.detections` are the decoded lines/boxes, and
+  `result.context` keeps them under `text` / `detections` in the flat shape the
+  old JSON used, so existing readers do not need a second code path.
 - `segments` masks ride as `dtype: 'uint8'`: each JSON item has `width/height`
   and `maskRow` (`-1` when that mask was ragged or missing). A missing mask is
   never truncated — a truncated mask is a wrong value.
@@ -245,8 +265,7 @@ with the last result. Nothing per-frame crosses JavaScript.
   pipeline={[
     { stageHandle: detector.stageHandle, context: { outputs: ["detections"] } },
   ]}
-  onResult={(json) => console.log(parsePipelineResult(json).status)}
-  onPayloads={(json, payloads) => console.log(payloads.map((p) => p.key))}
+  onFrame={(frame) => console.log(parsePipelineFrame(frame)?.status)}
   style={{ flex: 1 }}
 />
 ```
@@ -267,10 +286,8 @@ with the last result. Nothing per-frame crosses JavaScript.
   binding: pipeline and capture are independent lifetimes.
 - The overlay is always drawn: the primitives are derived from the result and
   rendered natively, there is no switch to hide them.
-- `onResult` carries the same JSON as `setResultListener`, without tensors.
-- `onPayloads` carries the bytes that belong to that JSON: `embedding`, masks.
-  It receives the same JSON string as `onResult` for the same frame, so a
-  listener that only wants tensors ignores the first argument.
+- `onFrame` carries the same buffer `setResultListener` receives, tensors and
+  overlay included.
 - The result slot belongs to the view while it is mounted. `getController()` is
   the escape hatch for `stats` or a processor; `setResultListener` on it would
   fight the view, so it is deliberately not the recommended path.
@@ -278,9 +295,12 @@ with the last result. Nothing per-frame crosses JavaScript.
   `onDropView()` and iOS releases it with the view's `deinit`. A reference kept
   past unmount is dead — do not cache it.
 - The overlay is derived natively from the result context (`overlay::describe`);
-  the JSON gains an `overlay: [{kind, points, text?, score, classId, rotation?}]`
-  array whose points are **source pixels**. The view maps them with the preview's
-  own cover/rotation matrix.
+  the JSON gains an `overlay: [{kind, points, score, classId}]` array whose points
+  are **source pixels**. `kind` is `rect`, `polygon`, `line` or `point`; there is
+  no text primitive on purpose. A recognised line arrives as its rect and its
+  string stays in the result context, because font, size and anchor are choices
+  only the app can make. The view maps the geometry with the preview's own
+  cover/rotation matrix.
 - One process has one capture session: calling the headless `start()` while a
   `CameraView` is mounted throws instead of opening a second binding.
 - The preview is a `TextureView` whose surface goes straight into the `Preview`
@@ -389,9 +409,9 @@ walks the app's *direct* dependencies, so the transitive install is not enough:
 ```json
 {
   "dependencies": {
-    "@react-native-nitro-onnx/core": "0.3.16",
-    "@react-native-nitro-onnx/vision": "0.3.16",
-    "@react-native-nitro-onnx/vision-camera": "0.3.16"
+    "@react-native-nitro-onnx/core": "0.3.17",
+    "@react-native-nitro-onnx/vision": "0.3.17",
+    "@react-native-nitro-onnx/vision-camera": "0.3.17"
   }
 }
 ```

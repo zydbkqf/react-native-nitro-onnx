@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -29,6 +30,19 @@ struct NativeRunOnImageOptions {
   std::string_view inputName;
   // Empty means every model output, in metadata order.
   std::vector<std::string> outputNames;
+  // Clockwise quarter turns applied to the preprocessed tensor before it reaches
+  // the session: 0..3, where 1 turns the buffer 90 degrees clockwise. Camera
+  // buffers arrive sideways, and a detector asked to look at a sideways picture
+  // simply sees a worse picture (an upright 0.93 score drops to 0.22 at 90
+  // degrees on a desk scene), so the tensor is straightened instead of the frame:
+  // rotating a YUV plane needs a chroma-aware copy, rotating a finished square
+  // tensor is a permutation.
+  //
+  // Only square outputs are supported, because the rotation must not change the
+  // tensor's shape. Anything else is rejected rather than silently skipped: a
+  // caller asking for a rotation and getting none would keep the low scores and
+  // have nothing to point at.
+  std::int32_t tensorQuarters = 0;
 };
 
 // Synchronous on the calling thread: preprocess, then infer, no dispatch. `src`

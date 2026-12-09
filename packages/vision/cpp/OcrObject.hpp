@@ -86,11 +86,14 @@ class OcrObject final : public HybridOcrSpec {
 
   // Static: recognition must keep working after the JS handle is released, and
   // it only needs `loaded`, the optional classifier, `image` and `boxes`.
+  // `options` says how to read a subsampled frame: the camera path feeds YUV and
+  // the warp needs packed RGB, so the frame is converted once per call.
   static std::vector<TextLine> recognize(
       const std::shared_ptr<Loaded>& loaded,
       const std::shared_ptr<ClassifierLoaded>& classifier,
       const std::shared_ptr<nitro_onnx::vision::NativeImage>& image,
-      const std::vector<TextRegion>& boxes);
+      const std::vector<TextRegion>& boxes,
+      const nitro_onnx::integration::OcrStageOptions& options = {});
 
   // Shared with the load worker so a load outliving the JS handle never touches
   // a destroyed `this`.
@@ -114,7 +117,8 @@ class OcrObject final : public HybridOcrSpec {
 
     nitro_onnx::core::NativeResult<std::vector<nitro_onnx::models::RecognizedLine>> recognize(
         const std::shared_ptr<nitro_onnx::vision::NativeImage>& image,
-        const std::vector<nitro_onnx::vision::BoxF>& regions) override;
+        const std::vector<nitro_onnx::integration::OcrRegion>& regions,
+        const nitro_onnx::integration::OcrStageOptions& options) override;
 
    private:
     std::shared_ptr<Loaded> loaded_;

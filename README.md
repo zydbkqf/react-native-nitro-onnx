@@ -60,8 +60,10 @@ rule, so the inactive copy stays out of the APK and Gradle never reports "2 file
 path". Pass `-PnitroOnnxForcePlainArm64=true` to select the plain arm64-v8a build explicitly.
 
 Requirements: React Native >= 0.78, `react-native-nitro-modules` >= 0.35.8, Xcode 15 / Android
-NDK 26, Android minSdk 24, iOS 15.0+. Prebuilt binaries ship inside the packages, so nothing is
-downloaded or compiled at install time.
+NDK 26, Android minSdk 24, iOS 15.0+. `@react-native-nitro-onnx/vision-camera` is the exception:
+its `CameraView` uses view-level callbacks, so that package alone needs >= 0.37.0 while the
+detector, OCR and speech packages keep running on 0.35.8. Prebuilt binaries ship inside the
+packages, so nothing is downloaded or compiled at install time.
 
 The Qualcomm QAIRT runtime (`libQnnHtp.so` and friends) is never bundled — Qualcomm's license does
 not allow redistribution. Point `QNN_ROOT` at your own QAIRT install instead; see

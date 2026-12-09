@@ -21,8 +21,6 @@ namespace margelo::nitro::onnx::vision::camera { enum class FramePolicy; }
 namespace margelo::nitro::onnx::vision::camera { class HybridCameraFrameSpec; }
 // Forward declaration of `PipelineEntry` to properly resolve imports.
 namespace margelo::nitro::onnx::vision::camera { struct PipelineEntry; }
-// Forward declaration of `PipelinePayload` to properly resolve imports.
-namespace margelo::nitro::onnx::vision::camera { struct PipelinePayload; }
 
 #include "CameraStats.hpp"
 #include "FramePolicy.hpp"
@@ -33,8 +31,6 @@ namespace margelo::nitro::onnx::vision::camera { struct PipelinePayload; }
 #include <functional>
 #include "PipelineEntry.hpp"
 #include <vector>
-#include <string>
-#include "PipelinePayload.hpp"
 
 namespace margelo::nitro::onnx::vision::camera {
 
@@ -75,7 +71,7 @@ namespace margelo::nitro::onnx::vision::camera {
       virtual void stop() = 0;
       virtual void setProcessor(const std::function<std::shared_ptr<Promise<std::shared_ptr<Promise<void>>>>(const std::shared_ptr<HybridCameraFrameSpec>& /* frame */)>& processor) = 0;
       virtual void setPipeline(const std::vector<PipelineEntry>& entries) = 0;
-      virtual void setResultListener(const std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>& listener) = 0;
+      virtual void setResultListener(const std::function<void(const std::shared_ptr<ArrayBuffer>& /* frame */)>& listener) = 0;
 
     protected:
       // Hybrid Setup

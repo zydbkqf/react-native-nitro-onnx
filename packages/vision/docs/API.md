@@ -225,6 +225,8 @@ try {
 | `decode_failed` | Container parsed but pixel data could not be produced |
 | `out_of_memory` | Allocation size overflow or actual allocation failure |
 | `internal` | Invariant broken; a bug in the package |
+| `timeout` | A pipeline stage function did not answer within its `timeoutMs` deadline |
+| `cancelled` | The frame was withdrawn before the stage finished (`stop()` / `release()`) |
 
 `error.message` says why. A rejection that does not carry a coded prefix remains a
 plain `Error`.

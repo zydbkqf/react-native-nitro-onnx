@@ -22,10 +22,6 @@ namespace NitroModules { class ArrayBufferHolder; }
 namespace margelo::nitro::onnx::vision::camera { class HybridCameraFrameSpec; }
 // Forward declaration of `PipelineEntry` to properly resolve imports.
 namespace margelo::nitro::onnx::vision::camera { struct PipelineEntry; }
-// Forward declaration of `PipelinePayload` to properly resolve imports.
-namespace margelo::nitro::onnx::vision::camera { struct PipelinePayload; }
-// Forward declaration of `PipelinePayloadDtype` to properly resolve imports.
-namespace margelo::nitro::onnx::vision::camera { enum class PipelinePayloadDtype; }
 
 #include "CameraStats.hpp"
 #include "FramePolicy.hpp"
@@ -38,9 +34,6 @@ namespace margelo::nitro::onnx::vision::camera { enum class PipelinePayloadDtype
 #include "PipelineEntry.hpp"
 #include <vector>
 #include <NitroModules/AnyMap.hpp>
-#include <string>
-#include "PipelinePayload.hpp"
-#include "PipelinePayloadDtype.hpp"
 
 #include "NitroOnnxVisionCamera-Swift-Cxx-Umbrella.hpp"
 
@@ -143,7 +136,7 @@ namespace margelo::nitro::onnx::vision::camera {
         std::rethrow_exception(__result.error());
       }
     }
-    inline void setResultListener(const std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>& listener) override {
+    inline void setResultListener(const std::function<void(const std::shared_ptr<ArrayBuffer>& /* frame */)>& listener) override {
       auto __result = _swiftPart.setResultListener(listener);
       if (__result.hasError()) [[unlikely]] {
         std::rethrow_exception(__result.error());

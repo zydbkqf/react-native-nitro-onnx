@@ -1,5 +1,5 @@
 import type { HybridView, HybridViewMethods, HybridViewProps } from 'react-native-nitro-modules';
-import type { PipelineEntry, PipelinePayload, VisionCamera } from './VisionCamera.nitro';
+import type { PipelineEntry, VisionCamera } from './VisionCamera.nitro';
 /**
  * The preview side of the camera: it owns a `VisionCamera` controller, opens
  * the capture session, feeds every frame through `pipeline` and draws the
@@ -45,17 +45,11 @@ export interface CameraViewProps extends HybridViewProps {
      */
     tapToFocus?: boolean;
     /**
-     * The same JSON `setResultListener` would receive, minus the payload bytes.
+     * One frame blob, the same bytes `setResultListener` would receive.
      * The view owns the result slot while mounted, so set this instead of calling
      * `setResultListener` — a second listener would fight for the same slot.
      */
-    onResult?: (resultJson: string) => void;
-    /**
-     * The tensors that belong to the JSON just published: embedding, masks.
-     * Separate from `onResult` because a hybrid view prop cannot carry bytes
-     * mixed into the JSON, and most listeners do not want them.
-     */
-    onPayloads?: (resultJson: string, payloads: PipelinePayload[]) => void;
+    onFrame?: (frame: ArrayBuffer) => void;
 }
 export interface CameraViewMethods extends HybridViewMethods {
     /**

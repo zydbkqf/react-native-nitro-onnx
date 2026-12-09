@@ -244,14 +244,14 @@ open class HybridCameraViewSpec_cxx {
     }
   }
   
-  public final var onResult: bridge.std__optional_std__function_void_const_std__string_____resultJson______ {
+  public final var onFrame: bridge.std__optional_std__function_void_const_std__shared_ptr_ArrayBuffer______frame______ {
     @inline(__always)
     get {
-      return { () -> bridge.std__optional_std__function_void_const_std__string_____resultJson______ in
-        if let __unwrappedValue = self.__implementation.onResult {
-          return bridge.create_std__optional_std__function_void_const_std__string_____resultJson______({ () -> bridge.Func_void_std__string in
-            let __closureWrapper = Func_void_std__string(__unwrappedValue)
-            return bridge.create_Func_void_std__string(__closureWrapper.toUnsafe())
+      return { () -> bridge.std__optional_std__function_void_const_std__shared_ptr_ArrayBuffer______frame______ in
+        if let __unwrappedValue = self.__implementation.onFrame {
+          return bridge.create_std__optional_std__function_void_const_std__shared_ptr_ArrayBuffer______frame______({ () -> bridge.Func_void_std__shared_ptr_ArrayBuffer_ in
+            let __closureWrapper = Func_void_std__shared_ptr_ArrayBuffer_(__unwrappedValue)
+            return bridge.create_Func_void_std__shared_ptr_ArrayBuffer_(__closureWrapper.toUnsafe())
           }())
         } else {
           return .init()
@@ -260,51 +260,13 @@ open class HybridCameraViewSpec_cxx {
     }
     @inline(__always)
     set {
-      self.__implementation.onResult = { () -> ((_ resultJson: String) -> Void)? in
-        if bridge.has_value_std__optional_std__function_void_const_std__string_____resultJson______(newValue) {
-          let __unwrapped = bridge.get_std__optional_std__function_void_const_std__string_____resultJson______(newValue)
-          return { () -> (String) -> Void in
-            let __wrappedFunction = bridge.wrap_Func_void_std__string(__unwrapped)
-            return { (__resultJson: String) -> Void in
-              __wrappedFunction.call(std.string(__resultJson))
-            }
-          }()
-        } else {
-          return nil
-        }
-      }()
-    }
-  }
-  
-  public final var onPayloads: bridge.std__optional_std__function_void_const_std__string_____resultJson_____const_std__vector_PipelinePayload______payloads______ {
-    @inline(__always)
-    get {
-      return { () -> bridge.std__optional_std__function_void_const_std__string_____resultJson_____const_std__vector_PipelinePayload______payloads______ in
-        if let __unwrappedValue = self.__implementation.onPayloads {
-          return bridge.create_std__optional_std__function_void_const_std__string_____resultJson_____const_std__vector_PipelinePayload______payloads______({ () -> bridge.Func_void_std__string_std__vector_PipelinePayload_ in
-            let __closureWrapper = Func_void_std__string_std__vector_PipelinePayload_(__unwrappedValue)
-            return bridge.create_Func_void_std__string_std__vector_PipelinePayload_(__closureWrapper.toUnsafe())
-          }())
-        } else {
-          return .init()
-        }
-      }()
-    }
-    @inline(__always)
-    set {
-      self.__implementation.onPayloads = { () -> ((_ resultJson: String, _ payloads: [PipelinePayload]) -> Void)? in
-        if bridge.has_value_std__optional_std__function_void_const_std__string_____resultJson_____const_std__vector_PipelinePayload______payloads______(newValue) {
-          let __unwrapped = bridge.get_std__optional_std__function_void_const_std__string_____resultJson_____const_std__vector_PipelinePayload______payloads______(newValue)
-          return { () -> (String, [PipelinePayload]) -> Void in
-            let __wrappedFunction = bridge.wrap_Func_void_std__string_std__vector_PipelinePayload_(__unwrapped)
-            return { (__resultJson: String, __payloads: [PipelinePayload]) -> Void in
-              __wrappedFunction.call(std.string(__resultJson), { () -> bridge.std__vector_PipelinePayload_ in
-                var __vector = bridge.create_std__vector_PipelinePayload_(__payloads.count)
-                for __item in __payloads {
-                  __vector.push_back(__item)
-                }
-                return __vector
-              }())
+      self.__implementation.onFrame = { () -> ((_ frame: ArrayBuffer) -> Void)? in
+        if bridge.has_value_std__optional_std__function_void_const_std__shared_ptr_ArrayBuffer______frame______(newValue) {
+          let __unwrapped = bridge.get_std__optional_std__function_void_const_std__shared_ptr_ArrayBuffer______frame______(newValue)
+          return { () -> (ArrayBuffer) -> Void in
+            let __wrappedFunction = bridge.wrap_Func_void_std__shared_ptr_ArrayBuffer_(__unwrapped)
+            return { (__frame: ArrayBuffer) -> Void in
+              __wrappedFunction.call(__frame)
             }
           }()
         } else {

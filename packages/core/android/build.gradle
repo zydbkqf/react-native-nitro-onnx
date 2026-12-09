@@ -11,6 +11,14 @@ def reactNativeArchitectures() {
 
 apply plugin: 'com.android.library'
 
+// Keep the library name in a variable: React Native's CLI greps this file for an
+// inline library-name assignment to decide whether the package is an RN codegen
+// library. A literal there makes autolinking emit add_subdirectory(<codegen dir>)
+// plus react_codegen_libNitroOnnxCore, which does not exist and breaks the
+// consumer app's CMake configure. Comments must not spell that pattern out either.
+def prefabLibraryName = "libNitroOnnxCore"
+
+
 // ONNX Runtime is shipped by runtime-android, the same way runtime-ios supplies
 // it on iOS. Resolved through Node so pnpm and nested node_modules layouts work,
 // with the monorepo layout as the fallback.
@@ -75,7 +83,7 @@ android {
   // which surfaces as undefined nitro_onnx::core::* in vision and in the camera.
   prefab {
     create("NitroOnnxCore") {
-      libraryName = "libNitroOnnxCore"
+      libraryName = prefabLibraryName
       headers = "${projectDir}/../include"
     }
   }

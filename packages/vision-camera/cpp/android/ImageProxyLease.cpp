@@ -314,6 +314,12 @@ jint submit(JNIEnv* env, bridge::SchedulerHandle& handle, jobject proxy, jlong t
   metadata.format = mapping.view.format;
   metadata.timestampNs = static_cast<std::uint64_t>(timestampNs);
   metadata.sequence = static_cast<std::uint64_t>(sequence);
+  // Declared, not detected: CameraX hands out 8-bit YUV_420_888, and the whole
+  // Android stack (YuvImage, the JPEG encoder, MediaCodec's 8-bit profiles) treats
+  // that stream as BT.601 limited range. Camera2 publishes no key for the YUV
+  // matrix, so this is the producer stating its own format rather than a stage
+  // guessing one.
+  metadata.yuv = nv::YuvMatrix{nv::ColorSpace::BT601, nv::ColorRange::Limited};
 
   jobject global = env->NewGlobalRef(proxy);
   if (global == nullptr) {

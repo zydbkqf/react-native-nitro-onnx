@@ -536,16 +536,32 @@ DetectorObject::DetectParams DetectorObject::resolveParams(
 // the boxes, not the hybrid objects, so both paths share this one decode.
 core::NativeResult<std::vector<models::Detection>> DetectorObject::decodeDetections(
     const std::shared_ptr<Loaded>& loaded,
-    const std::shared_ptr<nv::NativeImage>& image, const DetectParams& params) {
+    const std::shared_ptr<nv::NativeImage>& image, const DetectParams& params,
+    const std::optional<nv::YuvMatrix>& matrixOverride, std::int32_t frameRotation) {
   std::shared_ptr<nv::NativePipeline> pipeline;
   {
     std::lock_guard<std::mutex> guard(loaded->compileMutex);
     const nv::ImageView& view = image->view();
+    // A frame-declared matrix replaces the configured one for this plan: the
+    // config is static, while the matrix describes the source in front of the
+    // lens. The plan remembers which matrix it was built with, so a source that
+    // stops declaring one goes back to the configured matrix instead of keeping
+    // a stale conversion.
+    const std::optional<nv::YuvMatrix> effective =
+        matrixOverride.has_value() ? matrixOverride : loaded->preprocess.colorMatrix;
+    const bool matrixDiffers =
+        !loaded->planMatrix.has_value() != !effective.has_value() ||
+        (effective.has_value() &&
+         (loaded->planMatrix->space != effective->space ||
+          loaded->planMatrix->range != effective->range));
     if (!loaded->plan.valid() || !loaded->sourceKnown ||
         loaded->sourceWidth != view.width || loaded->sourceHeight != view.height ||
-        loaded->sourceFormat != view.format) {
-      loaded->plan = nv::PreprocessPlan::compile(view, loaded->preprocess);
+        loaded->sourceFormat != view.format || matrixDiffers) {
+      nv::PreprocessOptions preprocess = loaded->preprocess;
+      preprocess.colorMatrix = effective;
+      loaded->plan = nv::PreprocessPlan::compile(view, preprocess);
       loaded->pipeline = nv::nativePipeline(loaded->plan);
+      loaded->planMatrix = effective;
       loaded->sourceKnown = true;
       loaded->sourceWidth = view.width;
       loaded->sourceHeight = view.height;
@@ -558,6 +574,19 @@ core::NativeResult<std::vector<models::Detection>> DetectorObject::decodeDetecti
   nv::TensorBuffer scratch = nv::TensorBuffer::alloc(output.shape, output.dtype);
 
   ni::NativeDetectOptions native;
+  // A camera buffer that is not upright makes a detector see a worse picture, so
+  // the tensor is straightened and the boxes come back through the inverse turn.
+  // YOLO and DB both decode in tensor space, so both can undo it; the remaining
+  // families are trained and used on frames their host already orients, and
+  // pretending otherwise would move their boxes without a tested mapping. For
+  // OCR this is load-bearing in a second way: the recogniser crops the raw
+  // buffer, so DB must hand it lines in the buffer's own coordinates or every
+  // crop is sideways text.
+  const std::int32_t rotation = ((frameRotation % 360) + 360) % 360;
+  if (rotation != 0 &&
+      (loaded->type == DetectorType::YOLO || loaded->type == DetectorType::PADDLE_DB)) {
+    native.tensorQuarters = rotation / 90;
+  }
   native.run.inputName = loaded->inputName;
   // DetectOptions no longer carries output selection: the session was created
   // for the model's declared inputs and outputs, and the decoder only needs the
@@ -723,7 +752,8 @@ DetectorObject::StageBackend::StageBackend(std::shared_ptr<Loaded> loaded)
     : loaded_(std::move(loaded)) {}
 
 core::NativeResult<std::vector<models::Detection>> DetectorObject::StageBackend::detect(
-    const std::shared_ptr<nv::NativeImage>& image) {
+    const std::shared_ptr<nv::NativeImage>& image,
+    const std::optional<nv::YuvMatrix>& frameMatrix, std::int32_t frameRotation) {
   if (loaded_ == nullptr) {
     return core::NativeError{core::Error::Code::InvalidArgument,
                              "detector stage: detector is not ready"};
@@ -739,7 +769,7 @@ core::NativeResult<std::vector<models::Detection>> DetectorObject::StageBackend:
   // runs with, so its output cannot differ from a detectImage without options.
   const DetectParams params = resolveParams(*loaded, std::nullopt);
   try {
-    return decodeDetections(loaded, image, params);
+    return decodeDetections(loaded, image, params, frameMatrix, frameRotation);
   } catch (const std::exception& error) {
     // The stage contract is a returned error, never a thrown one: a throw here
     // would cross into the camera's frame loop, which has no JS frame to reject.

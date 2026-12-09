@@ -1,4 +1,5 @@
 import UIKit
+import NitroModules
 
 /**
  Draws the primitives the pipeline put in `overlay` and nothing else: it never
@@ -14,11 +15,11 @@ final class CameraOverlayView: UIView {
   private struct Primitive {
     let kind: String
     let points: [CGFloat]
-    let text: String
-    let rotation: CGFloat
   }
 
   private var primitives: [Primitive] = []
+  /** Source-to-view scale used by the last draw, so strokes keep one weight. */
+  private var drawScale: CGFloat = 1
   private var imageWidth: CGFloat = 0
   private var imageHeight: CGFloat = 0
   private var rotationDegrees: CGFloat = 0
@@ -53,41 +54,119 @@ final class CameraOverlayView: UIView {
     setNeedsDisplay()
   }
 
-  /** Takes the result JSON; the primitives are already flattened by native code. */
-  func accept(_ resultJson: String) {
-    guard let data = resultJson.data(using: .utf8),
-          let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
-    if let context = root["context"] as? [String: Any],
-       let width = context["imageWidth"] as? NSNumber,
-       let height = context["imageHeight"] as? NSNumber,
-       width.intValue > 0, height.intValue > 0 {
-      imageWidth = CGFloat(width.intValue)
-      imageHeight = CGFloat(height.intValue)
+  // Header offsets of the frame blob, mirroring pipeline_frame.hpp.
+  private static let headerSize = 56
+  private static let versionOffset = 4
+  private static let imageWidthOffset = 44
+  private static let imageHeightOffset = 48
+  private static let keyCountOffset = 52
+  private static let sectionCountOffset = 54
+  private static let keysOffset = 56
+  private static let sectionEntrySize = 20
+  private static let sectionOverlay: UInt8 = 4
+  private static let frameVersion: UInt16 = 1
+
+  /**
+   * Takes one frame buffer; the overlay primitives are a section of it, in
+   * source pixels, so nothing is re-derived here.
+   *
+   * Magic and version are checked before any offset is trusted: a stale or
+   * foreign buffer read as geometry is worse than a frame that does not draw.
+   */
+  func accept(_ frame: ArrayBuffer) {
+    let size = Int(frame.size)
+    guard size >= Self.headerSize else { return }
+    let base = frame.data
+    let bytes = UnsafeRawBufferPointer(start: base, count: size)
+    guard bytes[0] == 0x4E, bytes[1] == 0x58, bytes[2] == 0x52, bytes[3] == 0x46 else { return }
+    let version = readU16(bytes, Self.versionOffset)
+    guard version == Self.frameVersion else { return }
+
+    let width = readU32(bytes, Self.imageWidthOffset)
+    let height = readU32(bytes, Self.imageHeightOffset)
+    if width > 0, height > 0 {
+      imageWidth = CGFloat(width)
+      imageHeight = CGFloat(height)
     }
-    let items = root["overlay"] as? [[String: Any]] ?? []
-    primitives = items.compactMap { item in
-      guard let kind = item["kind"] as? String,
-            let points = item["points"] as? [NSNumber], points.count >= 2 else { return nil }
-      return Primitive(kind: kind,
-                       points: points.map { CGFloat($0.doubleValue) },
-                       text: item["text"] as? String ?? "",
-                       rotation: CGFloat((item["rotation"] as? NSNumber)?.doubleValue ?? 0))
+
+    let keyCount = Int(readU16(bytes, Self.keyCountOffset))
+    let sectionCount = Int(readU16(bytes, Self.sectionCountOffset))
+    // The key table is variable length, so the section table starts where the
+    // key lengths say it does, not at a constant offset.
+    var cursor = Self.keysOffset
+    for _ in 0..<keyCount {
+      let length = Int(readU32(bytes, cursor))
+      cursor += 4 + length
     }
+    let blobStart = cursor + sectionCount * Self.sectionEntrySize
+
+    var parsed: [Primitive] = []
+    for index in 0..<sectionCount {
+      let entry = cursor + index * Self.sectionEntrySize
+      guard entry + Self.sectionEntrySize <= size else { break }
+      guard bytes[entry + 2] == Self.sectionOverlay else { continue }
+      let offset = Int(readU32(bytes, entry + 12))
+      let length = Int(readU32(bytes, entry + 16))
+      guard length >= 4, blobStart + offset + length <= size else { continue }
+      parsed = readOverlay(bytes, blobStart + offset)
+    }
+    primitives = parsed
     setNeedsDisplay()
+  }
+
+  /** u32 count, then per item u8 kind, u8 reserved, i32 classId, f32 score, u16 points, f32 pairs. */
+  private func readOverlay(_ bytes: UnsafeRawBufferPointer, _ start: Int) -> [Primitive] {
+    let count = Int(readU32(bytes, start))
+    var cursor = start + 4
+    var out: [Primitive] = []
+    out.reserveCapacity(count)
+    let names = ["rect", "polygon", "line", "point"]
+    for _ in 0..<count {
+      guard cursor + 12 <= bytes.count else { break }
+      let kind = bytes[cursor]
+      // The header's u16 counts floats, not pairs: a rect writes four of them.
+      let pointCount = Int(readU16(bytes, cursor + 10))
+      cursor += 12
+      guard cursor + pointCount * 4 <= bytes.count else { break }
+      var values: [CGFloat] = []
+      values.reserveCapacity(pointCount)
+      for index in 0..<pointCount {
+        values.append(CGFloat(readF32(bytes, cursor + index * 4)))
+      }
+      cursor += pointCount * 4
+      guard kind < names.count else { continue }
+      out.append(Primitive(kind: names[Int(kind)], points: values))
+    }
+    return out
+  }
+
+  private func readU16(_ bytes: UnsafeRawBufferPointer, _ offset: Int) -> UInt16 {
+    UInt16(bytes[offset]) | (UInt16(bytes[offset + 1]) << 8)
+  }
+
+  private func readU32(_ bytes: UnsafeRawBufferPointer, _ offset: Int) -> UInt32 {
+    UInt32(bytes[offset]) | (UInt32(bytes[offset + 1]) << 8) |
+      (UInt32(bytes[offset + 2]) << 16) | (UInt32(bytes[offset + 3]) << 24)
+  }
+
+  private func readF32(_ bytes: UnsafeRawBufferPointer, _ offset: Int) -> Float {
+    Float(bitPattern: readU32(bytes, offset))
   }
 
   override func draw(_ rect: CGRect) {
     guard !primitives.isEmpty, imageWidth > 0, imageHeight > 0,
           let context = UIGraphicsGetCurrentContext() else { return }
     context.saveGState()
-    context.concatenate(computeTransform())
+    let transform = computeTransform()
+    context.concatenate(transform)
+    // Magnitude of the transform's basis, so mirroring cannot make it negative.
+    drawScale = max(sqrt(transform.a * transform.a + transform.b * transform.b), 0.001)
     for primitive in primitives {
       switch primitive.kind {
       case "rect": drawRect(context, primitive.points)
       case "polygon": drawPolygon(context, primitive.points)
       case "line": drawLine(context, primitive.points)
       case "point": drawPoint(context, primitive.points)
-      case "text": drawText(context, primitive)
       default: break
       }
     }
@@ -121,7 +200,9 @@ final class CameraOverlayView: UIView {
   private func drawRect(_ context: CGContext, _ points: [CGFloat]) {
     guard points.count >= 4 else { return }
     context.setStrokeColor(strokeColor.cgColor)
-    context.setLineWidth(3)
+    // Line widths are in source pixels and the transform scales them up, so the
+    // weight is divided by the same scale: one thickness on screen at any crop.
+    context.setLineWidth(2.5 / drawScale)
     context.stroke(CGRect(x: points[0], y: points[1],
                           width: points[2] - points[0], height: points[3] - points[1]))
   }
@@ -129,7 +210,7 @@ final class CameraOverlayView: UIView {
   private func drawPolygon(_ context: CGContext, _ points: [CGFloat]) {
     guard points.count >= 6 else { return }
     context.setStrokeColor(strokeColor.cgColor)
-    context.setLineWidth(3)
+    context.setLineWidth(2.5 / drawScale)
     context.beginPath()
     context.move(to: CGPoint(x: points[0], y: points[1]))
     var index = 2
@@ -144,7 +225,7 @@ final class CameraOverlayView: UIView {
   private func drawLine(_ context: CGContext, _ points: [CGFloat]) {
     guard points.count >= 4 else { return }
     context.setStrokeColor(fillColor.cgColor)
-    context.setLineWidth(6)
+    context.setLineWidth(4 / drawScale)
     context.move(to: CGPoint(x: points[0], y: points[1]))
     context.addLine(to: CGPoint(x: points[2], y: points[3]))
     context.strokePath()
@@ -154,20 +235,5 @@ final class CameraOverlayView: UIView {
     guard points.count >= 2 else { return }
     context.setFillColor(fillColor.cgColor)
     context.fillEllipse(in: CGRect(x: points[0] - 6, y: points[1] - 6, width: 12, height: 12))
-  }
-
-  private func drawText(_ context: CGContext, _ primitive: Primitive) {
-    guard primitive.points.count >= 2, !primitive.text.isEmpty else { return }
-    context.saveGState()
-    // `rotation` is counter-clockwise degrees; the flipped context turns that
-    // into UIKit's clockwise rotation, hence the sign below.
-    context.translateBy(x: primitive.points[0], y: primitive.points[1])
-    context.rotate(by: -primitive.rotation * .pi / 180)
-    let attributes: [NSAttributedString.Key: Any] = [
-      .font: UIFont.systemFont(ofSize: 16),
-      .foregroundColor: UIColor.white
-    ]
-    (primitive.text as NSString).draw(at: .zero, withAttributes: attributes)
-    context.restoreGState()
   }
 }

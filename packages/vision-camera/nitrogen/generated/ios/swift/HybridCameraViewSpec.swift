@@ -16,8 +16,7 @@ public protocol HybridCameraViewSpec_protocol: HybridObject, HybridView {
   var resizeMode: CameraResizeMode? { get set }
   var zoom: Double? { get set }
   var tapToFocus: Bool? { get set }
-  var onResult: ((_ resultJson: String) -> Void)? { get set }
-  var onPayloads: ((_ resultJson: String, _ payloads: [PipelinePayload]) -> Void)? { get set }
+  var onFrame: ((_ frame: ArrayBuffer) -> Void)? { get set }
 
   // Methods
   func focusAt(x: Double, y: Double) throws -> Void

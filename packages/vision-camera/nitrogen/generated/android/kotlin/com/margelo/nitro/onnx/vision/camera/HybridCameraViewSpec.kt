@@ -11,6 +11,7 @@ import androidx.annotation.Keep
 import com.facebook.jni.HybridData
 import com.facebook.proguard.annotations.DoNotStrip
 import dalvik.annotation.optimization.FastNative
+import com.margelo.nitro.core.ArrayBuffer
 import com.margelo.nitro.core.HybridObject
 import com.margelo.nitro.views.HybridView
 
@@ -63,32 +64,18 @@ abstract class HybridCameraViewSpec: HybridView() {
   @set:Keep
   abstract var tapToFocus: Boolean?
   
-  abstract var onResult: ((resultJson: String) -> Unit)?
+  abstract var onFrame: ((frame: ArrayBuffer) -> Unit)?
   
-  private var onResult_cxx: Func_void_std__string?
+  private var onFrame_cxx: Func_void_std__shared_ptr_ArrayBuffer_?
     @Keep
     @DoNotStrip
     get() {
-      return onResult?.let { Func_void_std__string_java(it) }
+      return onFrame?.let { Func_void_std__shared_ptr_ArrayBuffer__java(it) }
     }
     @Keep
     @DoNotStrip
     set(value) {
-      onResult = value?.let { it }
-    }
-  
-  abstract var onPayloads: ((resultJson: String, payloads: Array<PipelinePayload>) -> Unit)?
-  
-  private var onPayloads_cxx: Func_void_std__string_std__vector_PipelinePayload_?
-    @Keep
-    @DoNotStrip
-    get() {
-      return onPayloads?.let { Func_void_std__string_std__vector_PipelinePayload__java(it) }
-    }
-    @Keep
-    @DoNotStrip
-    set(value) {
-      onPayloads = value?.let { it }
+      onFrame = value?.let { it }
     }
 
   // Methods

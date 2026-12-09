@@ -22,9 +22,8 @@
 #include <optional>
 #include "CameraFacing.hpp"
 #include "CameraResizeMode.hpp"
-#include <string>
+#include <NitroModules/ArrayBuffer.hpp>
 #include <functional>
-#include "PipelinePayload.hpp"
 #include <memory>
 #include "HybridCameraViewSpec.hpp"
 
@@ -54,8 +53,7 @@ namespace margelo::nitro::onnx::vision::camera::views {
     nitro::ReactProp<std::optional<CameraResizeMode>> resizeMode;
     nitro::ReactProp<std::optional<double>> zoom;
     nitro::ReactProp<std::optional<bool>> tapToFocus;
-    nitro::ReactProp<std::optional<std::function<void(const std::string& /* resultJson */)>>> onResult;
-    nitro::ReactProp<std::optional<std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>>> onPayloads;
+    nitro::ReactProp<std::optional<std::function<void(const std::shared_ptr<ArrayBuffer>& /* frame */)>>> onFrame;
     nitro::ReactProp<std::optional<std::function<void(const std::shared_ptr<HybridCameraViewSpec>& /* ref */)>>> hybridRef;
 
     [[nodiscard]]
@@ -66,8 +64,7 @@ namespace margelo::nitro::onnx::vision::camera::views {
              resizeMode.hasSameValue(other.resizeMode) &&
              zoom.hasSameValue(other.zoom) &&
              tapToFocus.hasSameValue(other.tapToFocus) &&
-             onResult.hasSameValue(other.onResult) &&
-             onPayloads.hasSameValue(other.onPayloads) &&
+             onFrame.hasSameValue(other.onFrame) &&
              hybridRef.hasSameValue(other.hybridRef);
     }
 
@@ -79,8 +76,7 @@ namespace margelo::nitro::onnx::vision::camera::views {
              resizeMode.isProvided() ||
              zoom.isProvided() ||
              tapToFocus.isProvided() ||
-             onResult.isProvided() ||
-             onPayloads.isProvided() ||
+             onFrame.isProvided() ||
              hybridRef.isProvided();
     }
 

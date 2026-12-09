@@ -68,14 +68,28 @@ std::shared_ptr<AnyMap> contextWithDetections(const std::vector<vision::BoxF>& b
   return context;
 }
 
+// A detector that emits its own geometry, like the Paddle DB one: the quad has
+// to survive the context so the recogniser can rectify a rotated line.
+std::shared_ptr<AnyMap> contextWithQuad(const vision::BoxF& bounds, const models::Quad& quad) {
+  const auto context = AnyMap::make();
+  models::Detection detection;
+  detection.classId = 0;
+  detection.score = 0.9f;
+  detection.box = bounds;
+  detection.quad = quad;
+  writeDetections(context, std::vector<models::Detection>{detection});
+  return context;
+}
+
 // Stands in for the hybrid object: records what the stage asked for and answers
 // with one line per region, so the round trip is checkable value by value.
 class RecordingBackend final : public IOcrBackend {
  public:
   core::NativeResult<std::vector<models::RecognizedLine>> recognize(
       const std::shared_ptr<vision::NativeImage>& image,
-      const std::vector<vision::BoxF>& regions) override {
+      const std::vector<OcrRegion>& regions, const OcrStageOptions& options) override {
     calls.push_back(regions);
+    lastOptions = options;
     lastImage = image;
     if (fail) {
       return core::NativeError{core::Error::Code::InferenceFailed, "synthetic failure"};
@@ -86,7 +100,7 @@ class RecordingBackend final : public IOcrBackend {
       models::RecognizedLine line;
       line.text = "line" + std::to_string(lines.size());
       line.score = 0.75f;
-      line.box = region;
+      line.box = region.bounds;
       line.rotation = 0;
       lines.push_back(std::move(line));
     }
@@ -94,7 +108,8 @@ class RecordingBackend final : public IOcrBackend {
   }
 
   bool fail = false;
-  std::vector<std::vector<vision::BoxF>> calls;
+  OcrStageOptions lastOptions;
+  std::vector<std::vector<OcrRegion>> calls;
   std::weak_ptr<vision::NativeImage> lastImage;
 };
 
@@ -173,6 +188,48 @@ int main() {
           "the stage leaves the detector's output alone");
   }
 
+  // --- A detector that reports its own quad --------------------------------
+  {
+    const auto backend = std::make_shared<RecordingBackend>();
+    OcrStage stage(backend);
+    // A vertical text line: the long axis is the one along the characters, so
+    // the axis-aligned bounds alone would lose the rotation the warp needs.
+    const auto context = contextWithQuad({196.0f, 324.0f, 216.0f, 371.0f},
+                                         models::Quad{{196.0f, 324.0f},
+                                                      {216.0f, 324.0f},
+                                                      {216.0f, 371.0f},
+                                                      {196.0f, 371.0f}});
+    check(stage.run(image, context).index() == 0, "a quad detection succeeds");
+    check(backend->calls.size() == 1 && backend->calls[0].size() == 1, "one region handed over");
+    check(backend->calls[0][0].quad.has_value(), "the detector's quad reaches the recogniser");
+    check(backend->calls[0][0].bounds.y1 == 371.0f, "bounds travel unchanged");
+  }
+
+  // --- The camera's own frame rotation --------------------------------------
+  {
+    const auto backend = std::make_shared<RecordingBackend>();
+    OcrStage stage(backend);
+    const auto context = contextWithDetections({vision::BoxF{1.0f, 1.0f, 20.0f, 40.0f}});
+    context->setInt64(std::string(stage_keys::kFrameRotation), 90);
+    check(stage.run(image, context).index() == 0, "a frame rotation is not a failure");
+    check(backend->lastOptions.frameRotation.has_value() &&
+              *backend->lastOptions.frameRotation == 90,
+          "frameRotation reaches the recogniser");
+  }
+  {
+    const auto backend = std::make_shared<RecordingBackend>();
+    OcrStage stage(backend);
+    const auto context = contextWithDetections({vision::BoxF{1.0f, 1.0f, 20.0f, 40.0f}});
+    context->setInt64(std::string(stage_keys::kFrameRotation), 90);
+    check(stage.run(image, context).index() == 0, "rotation present");
+    const auto bare = contextWithDetections({vision::BoxF{1.0f, 1.0f, 20.0f, 40.0f}});
+    const auto second = std::make_shared<RecordingBackend>();
+    OcrStage other(second);
+    check(other.run(image, bare).index() == 0, "rotation absent");
+    check(!second->lastOptions.frameRotation.has_value(),
+          "an absent rotation stays absent, so the stage keeps its fallback");
+  }
+
   // --- Degenerate boxes ------------------------------------------------------
   {
     const auto backend = std::make_shared<RecordingBackend>();
@@ -211,7 +268,8 @@ int main() {
     class FixedDetector final : public IDetectorBackend {
      public:
       core::NativeResult<std::vector<models::Detection>> detect(
-          const std::shared_ptr<vision::NativeImage>&) override {
+          const std::shared_ptr<vision::NativeImage>&,
+          const std::optional<vision::YuvMatrix>& /*frameMatrix*/) override {
         std::vector<models::Detection> detections;
         for (int index = 0; index < 2; ++index) {
           models::Detection detection;

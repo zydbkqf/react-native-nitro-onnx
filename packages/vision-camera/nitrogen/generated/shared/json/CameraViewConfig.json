@@ -10,8 +10,7 @@
     "resizeMode": true,
     "zoom": true,
     "tapToFocus": true,
-    "onResult": true,
-    "onPayloads": true,
+    "onFrame": true,
     "hybridRef": true
   }
 }

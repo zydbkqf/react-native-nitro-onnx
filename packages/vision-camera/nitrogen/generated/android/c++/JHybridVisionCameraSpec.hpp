@@ -62,7 +62,7 @@ namespace margelo::nitro::onnx::vision::camera {
     void stop() override;
     void setProcessor(const std::function<std::shared_ptr<Promise<std::shared_ptr<Promise<void>>>>(const std::shared_ptr<HybridCameraFrameSpec>& /* frame */)>& processor) override;
     void setPipeline(const std::vector<PipelineEntry>& entries) override;
-    void setResultListener(const std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>& listener) override;
+    void setResultListener(const std::function<void(const std::shared_ptr<ArrayBuffer>& /* frame */)>& listener) override;
 
   private:
     jni::global_ref<JHybridVisionCameraSpec::JavaPart> _javaPart;

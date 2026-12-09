@@ -3,6 +3,7 @@
 #if defined(NITRO_ONNX_INTEGRATION_HAVE_ANYMAP)
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <utility>
 #include <variant>
@@ -68,6 +69,43 @@ AnyObject boxToObject(const models::Detection& detection) {
   return object;
 }
 
+// Reads `colorMatrix` as { space: "bt601"|"bt709", range: "limited"|"full" }.
+// Absent is different from malformed: absent means the producer declared nothing,
+// malformed means the producer is broken and the frame fails rather than
+// silently converting with the wrong matrix.
+core::NativeResult<std::optional<vision::YuvMatrix>> readColorMatrix(
+    const std::shared_ptr<AnyMap>& context) {
+  const std::string key("colorMatrix");
+  if (!context->contains(key)) {
+    return std::nullopt;
+  }
+  if (!context->isObject(key)) {
+    return core::NativeError{core::Error::Code::InvalidArgument,
+                             "colorMatrix must be an object { space, range }"};
+  }
+  const AnyValue value = context->getAny(key);
+  const auto* object = std::get_if<AnyObject>(&value);
+  if (object == nullptr) {
+    return core::NativeError{core::Error::Code::InvalidArgument,
+                             "colorMatrix must be an object { space, range }"};
+  }
+  const auto space = object->find("space");
+  const auto range = object->find("range");
+  const auto* spaceText = space == object->end() ? nullptr : std::get_if<std::string>(&space->second);
+  const auto* rangeText = range == object->end() ? nullptr : std::get_if<std::string>(&range->second);
+  if (spaceText == nullptr || rangeText == nullptr ||
+      !(*spaceText == "bt601" || *spaceText == "bt709") ||
+      !(*rangeText == "limited" || *rangeText == "full")) {
+    return core::NativeError{
+        core::Error::Code::InvalidArgument,
+        "colorMatrix must be { space: \"bt601\" | \"bt709\", range: \"limited\" | \"full\" }"};
+  }
+  vision::YuvMatrix matrix;
+  matrix.space = *spaceText == "bt601" ? vision::ColorSpace::BT601 : vision::ColorSpace::BT709;
+  matrix.range = *rangeText == "limited" ? vision::ColorRange::Limited : vision::ColorRange::Full;
+  return std::optional<vision::YuvMatrix>(matrix);
+}
+
 }  // namespace
 
 DetectorStage::DetectorStage(std::shared_ptr<IDetectorBackend> backend): backend_(std::move(backend)) {}
@@ -85,7 +123,29 @@ core::NativeStatus DetectorStage::run(const std::shared_ptr<vision::NativeImage>
     return core::NativeError{core::Error::Code::InvalidArgument, "detector stage got a null context"};
   }
 
-  core::NativeResult<std::vector<models::Detection>> result = backend_->detect(image);
+  // Same key the OCR and face stages read: the capture adapter declares what its
+  // planes mean, and this stage only passes it on. A frame without one stays
+  // ambiguous, and the plan says so when it needs to convert chroma.
+  const core::NativeResult<std::optional<vision::YuvMatrix>> matrix = readColorMatrix(context);
+  if (const auto* error = std::get_if<core::NativeError>(&matrix); error != nullptr) {
+    return *error;
+  }
+  // The same per-frame orientation the OCR stage reads. Only multiples of 90
+  // make sense for a buffer, and a value the camera cannot have produced is a
+  // broken producer: fail the frame rather than guess a direction.
+  std::int32_t frameRotation = 0;
+  if (context->isInt64(std::string(stage_keys::kFrameRotation))) {
+    const std::int64_t declared = context->getInt64(std::string(stage_keys::kFrameRotation));
+    if (declared % 90 != 0 || declared < 0 || declared > 359) {
+      return core::NativeError{core::Error::Code::InvalidArgument,
+                               "frameRotation must be 0, 90, 180 or 270, got " +
+                                   std::to_string(declared)};
+    }
+    frameRotation = static_cast<std::int32_t>(declared);
+  }
+
+  core::NativeResult<std::vector<models::Detection>> result =
+      backend_->detect(image, std::get<std::optional<vision::YuvMatrix>>(matrix), frameRotation);
   if (const auto* error = std::get_if<core::NativeError>(&result); error != nullptr) {
     return *error;
   }

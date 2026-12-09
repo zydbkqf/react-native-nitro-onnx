@@ -80,17 +80,6 @@ export interface AnyMap {
  * native-side and owned by the receiver, so it stays valid for as long as JS
  * keeps it; no copy happens at the JS boundary.
  */
-/** Nitro cannot inline a string union; `segments` masks ride as uint8 here. */
-export type PipelinePayloadDtype = 'float32' | 'uint8';
-
-export interface PipelinePayload {
-  /** The stage key it was written under, e.g. "embedding", "faces", "segments". */
-  key: string;
-  rows: number;
-  dims: number;
-  dtype: PipelinePayloadDtype;
-  data: ArrayBuffer;
-}
 
 /** One installed link in the native pipeline. */
 export interface PipelineEntry {
@@ -245,7 +234,7 @@ export interface VisionCamera extends HybridObject<CameraPlatforms> {
    * embedding costs 2 kB of bytes instead of 7 kB of text plus 512 boxed
    * numbers. An empty array means the frame produced no tensor.
    */
-  setResultListener(listener: (resultJson: string, payloads: PipelinePayload[]) => void): void;
+  setResultListener(listener: (frame: ArrayBuffer) => void): void;
   readonly stats: CameraStats;
   readonly running: boolean;
 }

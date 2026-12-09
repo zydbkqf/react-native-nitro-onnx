@@ -21,12 +21,46 @@
 #include "nitro_onnx/vision/yuv_layout.hpp"
 #include "nitro_onnx/vision_camera/camera_frame.hpp"
 #include "nitro_onnx/vision_camera/frame_scheduler.hpp"
+#include "nitro_onnx/vision_camera/pipeline_frame.hpp"
+#include "nitro_onnx/vision_camera/context_binary.hpp"
 #include "nitro_onnx/vision_camera/pipeline_json.hpp"
 #include "nitro_onnx/vision_camera/pipeline_runner.hpp"
 #include "../cpp/bridge/SchedulerHandle.hpp"
 
 namespace vc = nitro_onnx::vision_camera;
 namespace nv = nitro_onnx::vision;
+
+// The chroma convention of a captured buffer, read from the buffer itself.
+//
+// AVFoundation attaches the matrix for every video data output, so this is a
+// read, not a guess: `420v` is video range and `420f` is full range, and those are
+// the only two formats this bridge accepts. A buffer that carries no attachment
+// falls back to what AVFoundation uses for its own camera output at that size,
+// which is the same claim a producer would make.
+nv::YuvMatrix matrixOf(CVPixelBufferRef buffer) {
+  nv::YuvMatrix matrix;
+  const OSType format = CVPixelBufferGetPixelFormatType(buffer);
+  matrix.range = format == kCVPixelFormatType_420YpCbCr8PlanarFullRange ||
+                         format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
+                     ? nv::ColorRange::Full
+                     : nv::ColorRange::Limited;
+  CFTypeRef attachment =
+      CVBufferGetAttachment(buffer, kCVImageBufferYCbCrMatrixKey, nullptr);
+  if (attachment != nullptr && CFGetTypeID(attachment) == CFStringGetTypeID()) {
+    const CFStringRef text = static_cast<CFStringRef>(attachment);
+    if (CFStringCompare(text, kCVImageBufferYCbCrMatrix_ITU_R_709_2, 0) == kCFCompareEqualTo) {
+      matrix.space = nv::ColorSpace::BT709;
+      return matrix;
+    }
+    if (CFStringCompare(text, kCVImageBufferYCbCrMatrix_ITU_R_601_4, 0) == kCFCompareEqualTo) {
+      matrix.space = nv::ColorSpace::BT601;
+      return matrix;
+    }
+  }
+  matrix.space = CVPixelBufferGetHeight(buffer) >= 720 ? nv::ColorSpace::BT709
+                                                       : nv::ColorSpace::BT601;
+  return matrix;
+}
 
 namespace {
 
@@ -227,6 +261,9 @@ int VCCameraSubmit(VCCameraHandle handle, CVPixelBufferRef pixelBuffer, long lon
   metadata.format = mapping.view.format;
   metadata.timestampNs = static_cast<std::uint64_t>(timestampNs);
   metadata.sequence = static_cast<std::uint64_t>(sequence);
+  // Declared by the buffer, read by this bridge, consumed by the stages: a
+  // camera frame no longer needs the caller to name its colour matrix.
+  metadata.yuv = matrixOf(pixelBuffer);
 
   auto* locked = new LockedBuffer{pixelBuffer, true};
   auto lease = std::make_unique<nv::FrameLeaseSource>(
@@ -356,8 +393,9 @@ int VCCameraRunPipeline(VCCameraHandle handle) {
 
   if (outcome.status != vc::PipelineStatus::Completed) h->countFailed();
   h->recordElapsed(outcome.elapsedNs);
-  h->publishResult(vc::pipelineResultJson(outcome, metadata.sequence, metadata.timestampNs),
-                   std::move(outcome.payloads));
+  // One blob per frame: meta, overlay primitives, the text lines and the tensors
+  // are sections of it, so a result is taken as a single move.
+  h->publishFrame(vc::pipelineFrameBinary(outcome, metadata.sequence, metadata.timestampNs));
   return static_cast<int>(outcome.status);
 }
 
@@ -423,93 +461,36 @@ void VCFreeSnapshot(VCFrameSnapshot* snapshot) {
 VCCameraResult* VCCameraTakeResult(VCCameraHandle handle) {
   auto* h = toHandle(handle);
   if (h == nullptr) return nullptr;
-  std::string json;
-  std::vector<vc::PipelinePayload> payloads;
-  if (!h->takeResult(json, payloads)) return nullptr;
+  std::vector<std::uint8_t> frame;
+  if (!h->takeFrame(frame)) return nullptr;
 
   auto* result = static_cast<VCCameraResult*>(std::calloc(1, sizeof(VCCameraResult)));
   if (result == nullptr) return nullptr;
 
-  result->json = static_cast<char*>(std::malloc(json.size() + 1));
-  if (result->json == nullptr) {
+  // A malloc'd copy, owned by the caller onwards: Swift wraps it in an
+  // ArrayBuffer with no further copy, and frees it when that buffer dies.
+  result->frameByteCount = static_cast<long long>(frame.size());
+  result->frame = static_cast<uint8_t*>(std::malloc(frame.empty() ? 1 : frame.size()));
+  if (result->frame == nullptr) {
     std::free(result);
     return nullptr;
   }
-  std::memcpy(result->json, json.data(), json.size());
-  result->json[json.size()] = '\0';
-
-  const int count = static_cast<int>(payloads.size());
-  result->payloadCount = count;
-  result->payloadKeys =
-      static_cast<const char**>(std::calloc(static_cast<std::size_t>(count), sizeof(char*)));
-  result->payloadTypes =
-      static_cast<const char**>(std::calloc(static_cast<std::size_t>(count), sizeof(char*)));
-  result->payloadShapes =
-      static_cast<const int*>(std::calloc(static_cast<std::size_t>(count) * 2, sizeof(int)));
-  std::size_t total = 0;
-  for (const auto& payload : payloads) {
-    total += payload.kind == ::nitro_onnx::vision::TensorKind::Uint8 ? payload.bytes.size()
-                                                       : payload.values.size() * sizeof(float);
-  }
-  result->payloadBytes = static_cast<const uint8_t*>(std::malloc(total == 0 ? 1 : total));
-  result->payloadByteCount = static_cast<long long>(total);
-
-  // A partial failure here would hand Swift arrays it cannot trust; free what
-  // exists and report "nothing new" instead.
-  if ((count > 0 && (result->payloadKeys == nullptr || result->payloadTypes == nullptr ||
-                     result->payloadShapes == nullptr)) ||
-      result->payloadBytes == nullptr) {
-    VCFreeResult(result);
-    return nullptr;
-  }
-
-  std::size_t offset = 0;
-  for (int index = 0; index < count; ++index) {
-    const auto& payload = payloads[static_cast<std::size_t>(index)];
-    auto* key = static_cast<char*>(std::malloc(payload.key.size() + 1));
-    if (key == nullptr) {
-      VCFreeResult(result);
-      return nullptr;
-    }
-    std::memcpy(key, payload.key.data(), payload.key.size());
-    key[payload.key.size()] = '\0';
-    const_cast<const char**>(result->payloadKeys)[index] = key;
-
-    // Both strings are our own ASCII constants, so a pointer into the static
-    // literal is enough — no copy, and no owner to free.
-    const_cast<const char**>(result->payloadTypes)[index] =
-        payload.kind == ::nitro_onnx::vision::TensorKind::Uint8 ? "uint8" : "float32";
-
-    auto* shapes = const_cast<int*>(result->payloadShapes);
-    shapes[index * 2] = static_cast<int>(payload.rows);
-    shapes[index * 2 + 1] = static_cast<int>(payload.dims);
-
-    auto* out = const_cast<uint8_t*>(result->payloadBytes) + offset;
-    if (payload.kind == ::nitro_onnx::vision::TensorKind::Uint8) {
-      if (!payload.bytes.empty()) {
-        std::memcpy(out, payload.bytes.data(), payload.bytes.size());
-        offset += payload.bytes.size();
-      }
-    } else if (!payload.values.empty()) {
-      const std::size_t size = payload.values.size() * sizeof(float);
-      std::memcpy(out, payload.values.data(), size);
-      offset += size;
-    }
-  }
+  if (!frame.empty()) std::memcpy(result->frame, frame.data(), frame.size());
   return result;
+}
+
+uint8_t* VCTakeResultFrame(VCCameraResult* result) {
+  if (result == nullptr) return nullptr;
+  auto* frame = result->frame;
+  result->frame = nullptr;
+  return frame;
 }
 
 void VCFreeResult(VCCameraResult* result) {
   if (result == nullptr) return;
-  std::free(result->json);
-  if (result->payloadKeys != nullptr) {
-    for (int index = 0; index < result->payloadCount; ++index) {
-      std::free(const_cast<char*>(result->payloadKeys[index]));
-    }
-    std::free(const_cast<char**>(result->payloadKeys));
-  }
-  std::free(const_cast<char**>(result->payloadTypes));
-  std::free(const_cast<int*>(result->payloadShapes));
-  std::free(const_cast<uint8_t*>(result->payloadBytes));
+  // `frame` is only freed here when the caller never took ownership of it; a
+  // consumer that wrapped it in an ArrayBuffer frees that pointer itself and
+  // clears this field through VCTakeResultFrame.
+  std::free(result->frame);
   std::free(result);
 }

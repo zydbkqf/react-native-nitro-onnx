@@ -6,6 +6,7 @@ import com.facebook.proguard.annotations.DoNotStrip
 import com.margelo.nitro.core.AnyMap
 import com.margelo.nitro.core.ArrayBuffer
 import com.margelo.nitro.core.Promise
+import org.json.JSONArray
 import org.json.JSONObject
 import android.graphics.ImageFormat
 import android.graphics.Rect
@@ -69,7 +70,7 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
   // is synchronous native work, so it runs on its own thread: the camera thread
   // that calls submitFrame must never wait for a stage.
   private var pipelineInstalled = false
-  private var resultListener: ((resultJson: String, payloads: Array<PipelinePayload>) -> Unit)? = null
+  private var resultListener: ((frame: ArrayBuffer) -> Unit)? = null
   private var pipelineWorker: ExecutorService? = null
 
   // A frame that is still open reads the ImageReader's buffers through the
@@ -226,7 +227,7 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
     synchronized(stateLock) { pipelineInstalled = stageCount > 0 }
   }
 
-  override fun setResultListener(listener: (resultJson: String, payloads: Array<PipelinePayload>) -> Unit) {
+  override fun setResultListener(listener: (frame: ArrayBuffer) -> Unit) {
     // The pipeline worker takes the listener under the same lock: a detach that
     // lands mid-frame must not be observed half-applied, and the last read must
     // not see a stale one either.
@@ -242,14 +243,34 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
    * AnyMap only holds JSON values, so the text form is exact. An explicit null
    * is encoded as `null` rather than dropped: `PipelineValue` allows it, and a
    * stage may distinguish "absent" from "set to null".
+   *
+   * Nested values are wrapped explicitly. `JSONObject.put` keeps a raw `Map`
+   * as-is, and `org.json` then writes it through `toString()`, which turns
+   * `{ space: "bt601", range: "limited" }` into a quoted string instead of a
+   * nested object: the native parser sees a string where a stage expects an
+   * object, and a per-stage declaration like `colorMatrix` can never arrive.
+   * Arrays happened to survive, which is why `outputs` worked and this did not.
    */
   private fun encodeContext(context: AnyMap): String {
-    val map = context.toHashMap()
     val json = JSONObject()
-    for ((key, value) in map) {
-      json.put(key, value ?: JSONObject.NULL)
+    for ((key, value) in context.toHashMap()) {
+      json.put(key, jsonValue(value))
     }
     return json.toString()
+  }
+
+  /** One value, converted into what `org.json` actually serialises structurally. */
+  private fun jsonValue(value: Any?): Any = when (value) {
+    null -> JSONObject.NULL
+    is AnyMap -> jsonValue(value.toHashMap())
+    is Map<*, *> -> JSONObject().apply {
+      for ((key, entry) in value) {
+        if (key != null) put(key.toString(), jsonValue(entry))
+      }
+    }
+    is Iterable<*> -> JSONArray().apply { for (entry in value) put(jsonValue(entry)) }
+    is Array<*> -> JSONArray().apply { for (entry in value) put(jsonValue(entry)) }
+    else -> value
   }
 
   /**
@@ -491,9 +512,8 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
             if (status in 0..4) nativeTakeResult(h) else null
           }
           if (packed != null) {
-            val json = String(packed[0] as ByteArray, Charsets.UTF_8)
             val listener = synchronized(stateLock) { resultListener }
-            listener?.invoke(json, decodePayloads(packed))
+            listener?.invoke(toArrayBuffer(packed))
           }
         } catch (t: Throwable) {
           // A throwing listener must not wedge the pump; the native slot is
@@ -514,43 +534,17 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
   }
 
   /**
-   * Unpacks the native result batch into Nitro structs.
+   * Wraps the frame blob in an owning `ArrayBuffer`.
    *
-   * Every payload becomes an owning `ArrayBuffer` over a direct buffer: the
-   * floats were already copied across JNI, so this is the one copy JS never
-   * sees. Owning matters — a non-owning buffer is only safe on the JS thread
-   * inside the synchronous call, and this one outlives that by design.
+   * The bytes were already copied across JNI, so this is the one copy JS never
+   * sees. Owning matters: a non-owning buffer is only safe on the JS thread
+   * inside the synchronous call, and the listener may outlive that.
    */
-  private fun decodePayloads(packed: Array<Any>): Array<PipelinePayload> {
-    val keys = packed[1] as Array<String>
-    val types = packed[2] as Array<String>
-    val shapes = packed[3] as IntArray
-    val bytes = packed[4] as ByteArray
-
-    val out = Array(keys.size) { index ->
-      val rows = shapes[index * 2]
-      val dims = shapes[index * 2 + 1]
-      val kind = if (types[index] == "uint8") PipelinePayloadDtype.UINT8 else PipelinePayloadDtype.FLOAT32
-      val byteCount = rows * dims * if (kind == PipelinePayloadDtype.UINT8) 1 else 4
-      val direct = ByteBuffer.allocateDirect(byteCount).order(ByteOrder.nativeOrder())
-      if (byteCount > 0) {
-        // A byte offset, not a per-payload index: the payloads share one flat
-        // byte array in element order, so each slice starts where the previous
-        // one ended — 4 bytes per float, 1 per mask pixel.
-        direct.put(bytes, byteOffset(shapes, types, index), byteCount)
-      }
-      PipelinePayload(keys[index], rows.toDouble(), dims.toDouble(), kind, ArrayBuffer.wrap(direct))
-    }
-    return out
-  }
-
-  private fun byteOffset(shapes: IntArray, types: Array<String>, index: Int): Int {
-    var sum = 0
-    for (before in 0 until index) {
-      val count = shapes[before * 2] * shapes[before * 2 + 1]
-      sum += count * if (types[before] == "uint8") 1 else 4
-    }
-    return sum
+  private fun toArrayBuffer(bytes: ByteArray): ArrayBuffer {
+    val direct = ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder())
+    direct.put(bytes)
+    direct.flip()
+    return ArrayBuffer.wrap(direct)
   }
 
   private fun releaseAdmission() {
@@ -730,6 +724,6 @@ class HybridVisionCamera : HybridVisionCameraSpec() {
     /** Confirms the handoff: removes the frame and its reservation. */
     @JvmStatic private external fun nativeConsumeSnapshot(handle: Long, sequence: Long)
 
-    @JvmStatic private external fun nativeTakeResult(handle: Long): Array<Any>?
+    @JvmStatic private external fun nativeTakeResult(handle: Long): ByteArray?
   }
 }

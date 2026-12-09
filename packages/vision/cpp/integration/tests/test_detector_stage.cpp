@@ -105,7 +105,9 @@ class HarnessBackend final : public IDetectorBackend {
   explicit HarnessBackend(Harness& harness): harness_(harness) {}
 
   core::NativeResult<std::vector<models::Detection>> detect(
-      const std::shared_ptr<vision::NativeImage>& image) override {
+      const std::shared_ptr<vision::NativeImage>& image,
+      const std::optional<vision::YuvMatrix>& /*frameMatrix*/,
+      std::int32_t /*frameRotation*/ = 0) override {
     // A camera frame and a harness frame are different pixels, so only the
     // harness' own handle can be run here; anything else is a contract bug.
     if (image.get() != harness_.native.get()) {
@@ -121,7 +123,9 @@ class HarnessBackend final : public IDetectorBackend {
 class FailingBackend final : public IDetectorBackend {
  public:
   core::NativeResult<std::vector<models::Detection>> detect(
-      const std::shared_ptr<vision::NativeImage>&) override {
+      const std::shared_ptr<vision::NativeImage>&,
+      const std::optional<vision::YuvMatrix>& /*frameMatrix*/,
+      std::int32_t /*frameRotation*/ = 0) override {
     return core::NativeError{core::Error::Code::InternalError, "backend exploded"};
   }
 };

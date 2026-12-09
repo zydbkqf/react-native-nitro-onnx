@@ -50,7 +50,14 @@ NativeResult<std::vector<models::Detection>> runOnImageDetectImpl(
     const vision::NativePipeline& pipeline, const vision::NativeImage& image,
     vision::TensorBuffer& scratch, const session::NativeSession& session,
     const NativeDetectOptions& options) {
-  auto ran = runOnImage(pipeline, image, scratch, session, options.run);
+  if (options.tensorQuarters != 0 && options.mode != NativeDetectOptions::Mode::Yolo &&
+      options.mode != NativeDetectOptions::Mode::PaddleDb) {
+    return NativeError{Error::Code::UnsupportedType,
+                       "tensorQuarters is only wired into the YOLO and PaddleDb decoders"};
+  }
+  NativeRunOnImageOptions run = options.run;
+  run.tensorQuarters = options.tensorQuarters;
+  auto ran = runOnImage(pipeline, image, scratch, session, run);
   if (const NativeError* error = std::get_if<NativeError>(&ran)) {
     return *error;
   }
@@ -100,9 +107,11 @@ NativeResult<std::vector<models::Detection>> runOnImageDetectImpl(
 
   try {
     switch (options.mode) {
-      case NativeDetectOptions::Mode::PaddleDb:
-        return models::detectPaddleDb(borrow(outputs.at(index)), pipeline.geometry(),
-                                      options.dbDetection);
+      case NativeDetectOptions::Mode::PaddleDb: {
+        models::DbDetectionOptions db = options.dbDetection;
+        db.tensorQuarters = options.tensorQuarters;
+        return models::detectPaddleDb(borrow(outputs.at(index)), pipeline.geometry(), db);
+      }
       case NativeDetectOptions::Mode::DocumentQuad: {
         const auto quad = models::detectDocumentQuad(borrow(outputs.at(index)),
                                                      pipeline.geometry(), options.documentQuad);
@@ -130,9 +139,11 @@ NativeResult<std::vector<models::Detection>> runOnImageDetectImpl(
       case NativeDetectOptions::Mode::MoveNet:
         return models::detectMoveNet(borrow(outputs.at(index)), pipeline.geometry(),
                                      options.movenet);
-      case NativeDetectOptions::Mode::Yolo:
-        return models::detectYolo(borrow(outputs.at(index)), pipeline.geometry(),
-                                  options.detection);
+      case NativeDetectOptions::Mode::Yolo: {
+        models::DetectionOptions detection = options.detection;
+        detection.tensorQuarters = options.tensorQuarters;
+        return models::detectYolo(borrow(outputs.at(index)), pipeline.geometry(), detection);
+      }
     }
   } catch (const models::Error& error) {
     return NativeError{toCoreCode(error.code()), error.what()};

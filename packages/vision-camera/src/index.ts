@@ -14,7 +14,6 @@ import type {
   FrameDropReason,
   FramePolicy,
   PipelineEntry,
-  PipelinePayload,
   PipelineValue,
   VisionCamera,
   VisionCameraOptions,
@@ -27,7 +26,6 @@ export type {
   FrameDropReason,
   FramePolicy,
   PipelineEntry,
-  PipelinePayload,
   PipelineValue,
   VisionCamera,
   VisionCameraOptions,
@@ -84,30 +82,420 @@ export function closeAfter(processor: CameraProcessor): CameraProcessor {
   };
 }
 
-/** Shape of the JSON text `setResultListener` receives. */
-export interface PipelineResult {
+/** Status of one frame, in the order pipeline_runner.hpp declares them. */
+const FRAME_STATUS = [
+  'completed',
+  'noPipeline',
+  'stageMissing',
+  'stageFailed',
+  'frameUnavailable',
+] as const;
+
+export type FrameStatus = (typeof FRAME_STATUS)[number];
+
+/**
+ * Error codes by name. The frame carries the ordinal to keep the header fixed,
+ * and this table turns it back into the name the rest of the API uses.
+ */
+const ERROR_CODES = [
+  'InvalidArgument',
+  'UnsupportedType',
+  'ProviderUnavailable',
+  'ProviderInitializationFailed',
+  'ModelLoadFailed',
+  'SessionCreationFailed',
+  'InferenceFailed',
+  'OutOfMemory',
+  'InternalError',
+  'Timeout',
+  'Cancelled',
+] as const;
+
+/** One tensor from the frame, viewed over the frame buffer instead of copied. */
+export interface TensorPayload {
+  dtype: 'float32' | 'uint8';
+  rows: number;
+  dims: number;
+  /** A view on the frame's own bytes; valid as long as the caller holds the frame. */
+  data: ArrayBufferView;
+}
+
+/** A frame's result, decoded from the one buffer `setResultListener` receives. */
+export interface PipelineFrame {
   sequence: number;
   timestampNs: number;
-  status:
-    | "completed"
-    | "noPipeline"
-    | "stageMissing"
-    | "stageFailed"
-    | "frameUnavailable";
+  elapsedNs: number;
+  status: FrameStatus;
   stageCount: number;
   /** Stage that stopped the frame; -1 when nothing did. */
   stageIndex: number;
-  elapsedNs: number;
-  context: Record<string, PipelineValue>;
-  /** Keys of the tensors delivered in the listener's second argument. */
-  payloadKeys: string[];
-  /** Present only for `stageFailed` / `stageMissing`; `code` is an Error::Code name. */
+  imageWidth: number;
+  imageHeight: number;
   error?: { code: string; message: string };
+  /**
+   * Everything the stages produced, minus the tensors: `text` and `detections`
+   * in the flat shape the JSON used, plus the scalar keys as they were.
+   */
+  context: Record<string, PipelineValue | ContextTextLine[] | ContextDetection[]>;
+  /** The same lines and boxes, decoded into fields rather than boxed maps. */
+  text: ContextTextLine[];
+  detections: ContextDetection[];
+  payloads: Record<string, TensorPayload>;
 }
 
-/** Parses the result once and gives it a type; the JSON itself stays the contract. */
-export function parsePipelineResult(json: string): PipelineResult {
-  return JSON.parse(json) as PipelineResult;
+/** One recognized line, decoded from the frame's context section. */
+export interface ContextTextLine {
+  text: string;
+  score: number;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+/** One detection, decoded from the frame's context section. */
+export interface ContextDetection {
+  classId: number;
+  score: number;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  quad?: [number, number, number, number, number, number, number, number];
+  keypoints?: { x: number; y: number; score: number }[];
+}
+
+export interface DecodedContext {
+  text: ContextTextLine[];
+  detections: ContextDetection[];
+}
+
+/** Version this decoder understands; anything else is refused, not guessed. */
+const FRAME_VERSION = 1;
+const CONTEXT_BINARY_VERSION = 1;
+
+/** Section kinds, in the order pipeline_frame.hpp declares them. */
+const SECTION_UINT8 = 1;
+const SECTION_FLOAT32 = 2;
+const SECTION_CONTEXT = 3;
+const SECTION_OVERLAY = 4;
+const SECTION_JSON = 5;
+const SECTION_UTF8 = 6;
+
+/** Fixed header offsets, little-endian. */
+const H_VERSION = 4;
+const H_STATUS = 6;
+const H_SEQUENCE = 8;
+const H_TIMESTAMP = 16;
+const H_ELAPSED = 24;
+const H_STAGE_COUNT = 32;
+const H_STAGE_INDEX = 36;
+const H_ERROR_CODE = 40;
+const H_IMAGE_WIDTH = 44;
+const H_IMAGE_HEIGHT = 48;
+const H_KEY_COUNT = 52;
+const H_SECTION_COUNT = 54;
+const H_KEYS = 56;
+const SECTION_ENTRY_SIZE = 20;
+const HEADER_SIZE = 56;
+
+/**
+ * Decodes UTF-8 without `TextDecoder`.
+ *
+ * Hermes ships no `TextDecoder`, so the obvious call throws on device even
+ * though it works under Node. This walks the bytes instead: continuation bytes
+ * are shifted in, four-byte sequences are turned into surrogate pairs.
+ */
+function decodeUtf8(bytes: Uint8Array): string {
+  let out = '';
+  let i = 0;
+  while (i < bytes.length) {
+    const lead = bytes[i];
+    i += 1;
+    if (lead < 0x80) {
+      out += String.fromCharCode(lead);
+      continue;
+    }
+    const extra =
+      lead >= 0xf0 ? 3
+      : lead >= 0xe0 ? 2
+      : lead >= 0xc0 ? 1
+      : 0;
+    if (extra === 0 || i + extra > bytes.length) {
+      // Malformed lead byte: keep the length contract and skip it.
+      continue;
+    }
+    let code = lead & (0x3f >> extra);
+    for (let k = 0; k < extra; k += 1) {
+      const next = bytes[i + k];
+      if ((next & 0xc0) !== 0x80) {
+        code = -1;
+        break;
+      }
+      code = (code << 6) | (next & 0x3f);
+    }
+    i += extra;
+    if (code < 0) continue;
+    if (code > 0xffff) {
+      code -= 0x10000;
+      out += String.fromCharCode(0xd800 + (code >> 10), 0xdc00 + (code & 0x3ff));
+    } else {
+      out += String.fromCharCode(code);
+    }
+  }
+  return out;
+}
+
+/**
+ * Decodes the context section: the `text` and `detections` record stream.
+ *
+ * Everything is little-endian and length-prefixed; strings are UTF-8 slices of
+ * exactly `byteLen`, so a reader never scans for a terminator. Walks with a
+ * bounds-checked cursor instead of trusting the counts: a truncated buffer is
+ * reported as `undefined` rather than throwing a RangeError deep in a camera
+ * callback.
+ */
+export function decodeContextPayload(bytes: Uint8Array): DecodedContext | undefined {
+  if (bytes.byteLength < 12) return undefined;
+  if (bytes[0] !== 0x4e || bytes[1] !== 0x58 || bytes[2] !== 0x43 || bytes[3] !== 0x42) {
+    return undefined;
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const version = view.getUint16(4, true);
+  if (version !== CONTEXT_BINARY_VERSION) return undefined;
+
+  let cursor = 8;
+  const need = (n: number) => cursor + n <= bytes.byteLength;
+
+  const lineCount = (() => {
+    if (!need(4)) return -1;
+    const value = view.getUint32(cursor, true);
+    cursor += 4;
+    return value;
+  })();
+  if (lineCount < 0) return undefined;
+
+  const text: ContextTextLine[] = [];
+  for (let i = 0; i < lineCount; i += 1) {
+    if (!need(4)) return undefined;
+    const byteLen = view.getUint32(cursor, true);
+    cursor += 4;
+    if (!need(byteLen + 20)) return undefined;
+    const slice = bytes.subarray(cursor, cursor + byteLen);
+    cursor += byteLen;
+    const score = view.getFloat32(cursor, true);
+    const x0 = view.getFloat32(cursor + 4, true);
+    const y0 = view.getFloat32(cursor + 8, true);
+    const x1 = view.getFloat32(cursor + 12, true);
+    const y1 = view.getFloat32(cursor + 16, true);
+    cursor += 20;
+    text.push({ text: decodeUtf8(slice), score, x0, y0, x1, y1 });
+  }
+
+  const detectionCount = (() => {
+    if (!need(4)) return -1;
+    const value = view.getUint32(cursor, true);
+    cursor += 4;
+    return value;
+  })();
+  if (detectionCount < 0) return undefined;
+
+  const detections: ContextDetection[] = [];
+  for (let i = 0; i < detectionCount; i += 1) {
+    if (!need(24)) return undefined;
+    const classId = view.getInt32(cursor, true);
+    const score = view.getFloat32(cursor + 4, true);
+    const x0 = view.getFloat32(cursor + 8, true);
+    const y0 = view.getFloat32(cursor + 12, true);
+    const x1 = view.getFloat32(cursor + 16, true);
+    const y1 = view.getFloat32(cursor + 20, true);
+    cursor += 24;
+
+    if (!need(1)) return undefined;
+    const hasQuad = bytes[cursor];
+    cursor += 1;
+    let quad: ContextDetection['quad'];
+    if (hasQuad) {
+      if (!need(32)) return undefined;
+      quad = [
+        view.getFloat32(cursor, true),
+        view.getFloat32(cursor + 4, true),
+        view.getFloat32(cursor + 8, true),
+        view.getFloat32(cursor + 12, true),
+        view.getFloat32(cursor + 16, true),
+        view.getFloat32(cursor + 20, true),
+        view.getFloat32(cursor + 24, true),
+        view.getFloat32(cursor + 28, true),
+      ];
+      cursor += 32;
+    }
+
+    if (!need(4)) return undefined;
+    const keypointCount = view.getUint32(cursor, true);
+    cursor += 4;
+    if (!need(keypointCount * 12)) return undefined;
+    const keypoints: { x: number; y: number; score: number }[] = [];
+    for (let k = 0; k < keypointCount; k += 1) {
+      keypoints.push({
+        x: view.getFloat32(cursor, true),
+        y: view.getFloat32(cursor + 4, true),
+        score: view.getFloat32(cursor + 8, true),
+      });
+      cursor += 12;
+    }
+
+    detections.push({
+      classId,
+      score,
+      x0,
+      y0,
+      x1,
+      y1,
+      ...(quad ? { quad } : {}),
+      ...(keypoints.length > 0 ? { keypoints } : {}),
+    });
+  }
+
+  return { text, detections };
+}
+
+/**
+ * Decodes the one buffer a frame arrives in.
+ *
+ * The buffer is refused, not partially read, when the magic or the version does
+ * not match: a consumer that reads fields at the wrong offsets produces boxes
+ * that look plausible and are wrong, which is the worst failure mode here.
+ */
+export function parsePipelineFrame(frame: ArrayBuffer): PipelineFrame | undefined {
+  if (frame.byteLength < HEADER_SIZE) return undefined;
+  const bytes = new Uint8Array(frame);
+  if (bytes[0] !== 0x4e || bytes[1] !== 0x58 || bytes[2] !== 0x52 || bytes[3] !== 0x46) {
+    return undefined;
+  }
+  const view = new DataView(frame);
+  if (view.getUint16(H_VERSION, true) !== FRAME_VERSION) return undefined;
+
+  const statusIndex = view.getUint8(H_STATUS);
+  const status = FRAME_STATUS[statusIndex] ?? 'frameUnavailable';
+  const keyCount = view.getUint16(H_KEY_COUNT, true);
+  const sectionCount = view.getUint16(H_SECTION_COUNT, true);
+
+  // Keys first: they are length-prefixed, so the section table starts wherever
+  // the last one ends rather than at a fixed offset.
+  const keys: string[] = [];
+  let cursor = H_KEYS;
+  for (let i = 0; i < keyCount; i += 1) {
+    if (cursor + 4 > frame.byteLength) return undefined;
+    const length = view.getUint32(cursor, true);
+    cursor += 4;
+    if (cursor + length > frame.byteLength) return undefined;
+    keys.push(decodeUtf8(bytes.subarray(cursor, cursor + length)));
+    cursor += length;
+  }
+  const tableStart = cursor;
+  const blobStart = tableStart + sectionCount * SECTION_ENTRY_SIZE;
+
+  const result: PipelineFrame = {
+    sequence: view.getFloat64(H_SEQUENCE, true),
+    timestampNs: view.getFloat64(H_TIMESTAMP, true),
+    elapsedNs: view.getFloat64(H_ELAPSED, true),
+    status,
+    stageCount: view.getUint32(H_STAGE_COUNT, true),
+    stageIndex: view.getInt32(H_STAGE_INDEX, true),
+    imageWidth: view.getUint32(H_IMAGE_WIDTH, true),
+    imageHeight: view.getUint32(H_IMAGE_HEIGHT, true),
+    context: {},
+    text: [],
+    detections: [],
+    payloads: {},
+  };
+
+  const errorCode = view.getInt32(H_ERROR_CODE, true);
+  const errorMessage = findSection(bytes, view, tableStart, sectionCount, blobStart, keys, SECTION_UTF8);
+  if (status === 'stageFailed' || status === 'stageMissing') {
+    result.error = {
+      code: ERROR_CODES[errorCode] ?? 'InternalError',
+      message: errorMessage ? decodeUtf8(errorMessage) : '',
+    };
+  }
+
+  for (let index = 0; index < sectionCount; index += 1) {
+    const entry = tableStart + index * SECTION_ENTRY_SIZE;
+    if (entry + SECTION_ENTRY_SIZE > frame.byteLength) return undefined;
+    const dtype = view.getUint8(entry + 2);
+    const rows = view.getUint32(entry + 4, true);
+    const dims = view.getUint32(entry + 8, true);
+    const offset = view.getUint32(entry + 12, true);
+    const length = view.getUint32(entry + 16, true);
+    if (blobStart + offset + length > frame.byteLength) return undefined;
+    const start = blobStart + offset;
+
+    if (dtype === SECTION_CONTEXT) {
+      const decoded = decodeContextPayload(bytes.subarray(start, start + length));
+      if (decoded) {
+        result.text = decoded.text;
+        result.detections = decoded.detections;
+      }
+      continue;
+    }
+    if (dtype === SECTION_JSON) {
+      if (length === 0) continue;
+      // Only the leftover scalars stay JSON; the hot arrays never reach it.
+      Object.assign(result.context, JSON.parse(decodeUtf8(bytes.subarray(start, start + length))));
+      continue;
+    }
+    // Overlay and error text are for the native preview; JS reads neither.
+    if (dtype !== SECTION_UINT8 && dtype !== SECTION_FLOAT32) continue;
+
+    const keyIndex = view.getUint16(entry, true);
+    const key = keys[keyIndex] ?? '';
+    if (key === '') continue;
+    // A float payload is read through the same bytes it was written with, so the
+    // caller gets a view, not a copied array. Native pads every blob to 4 bytes,
+    // but a frame from an older build could still land unaligned: copying those
+    // floats is the only alternative to throwing inside a camera callback.
+    const data =
+      dtype === SECTION_FLOAT32
+        ? start % 4 === 0
+          ? new Float32Array(frame, start, length >> 2)
+          : new Float32Array(frame.slice(start, start + length))
+        : new Uint8Array(frame, start, length);
+    result.payloads[key] = {
+      dtype: dtype === SECTION_FLOAT32 ? 'float32' : 'uint8',
+      rows,
+      dims,
+      data,
+    };
+  }
+
+  // `context` keeps the shape the JSON used, so a consumer that already reads
+  // `context.text` does not need a second code path.
+  if (result.text.length > 0) result.context.text = result.text;
+  if (result.detections.length > 0) result.context.detections = result.detections;
+  return result;
+}
+
+/** Bytes of one section, by dtype; the first match wins. */
+function findSection(
+  bytes: Uint8Array,
+  view: DataView,
+  tableStart: number,
+  sectionCount: number,
+  blobStart: number,
+  _keys: string[],
+  dtype: number,
+): Uint8Array | undefined {
+  for (let index = 0; index < sectionCount; index += 1) {
+    const entry = tableStart + index * SECTION_ENTRY_SIZE;
+    if (entry + SECTION_ENTRY_SIZE > bytes.byteLength) return undefined;
+    if (view.getUint8(entry + 2) !== dtype) continue;
+    const offset = view.getUint32(entry + 12, true);
+    const length = view.getUint32(entry + 16, true);
+    if (blobStart + offset + length > bytes.byteLength) return undefined;
+    const start = blobStart + offset;
+    return bytes.subarray(start, start + length);
+  }
+  return undefined;
 }
 
 /**
@@ -139,67 +527,53 @@ export function elapsedPercentilesMs(
 }
 
 /**
- * The payload's bytes as floats.
+ * The payload's values as floats.
  *
- * `PipelinePayload.data` is already an `ArrayBuffer` — a view costs nothing,
- * unlike reading a JSON number array. Little-endian is assumed, which holds on
- * every platform this package runs on (ARM and x86 alike); a big-endian host
- * would need a byte swap.
- *
- * `rows × dims` is row-major: for `faces`, row `i` is the face whose
- * `embeddingRow` is `i`.
+ * `TensorPayload.data` is already a view on the frame buffer, so this costs
+ * nothing; `rows × dims` is row-major, where for `faces` row `i` is the face
+ * whose `embeddingRow` is `i`.
  */
-export function payloadFloats(payload: PipelinePayload): Float32Array {
+export function payloadFloats(payload: TensorPayload): Float32Array {
   if (payload.dtype !== 'float32') {
     // Reading a uint8 mask as float32 would produce garbage, not smaller numbers.
-    throw new Error(`payload "${payload.key}" is ${payload.dtype}, not float32`);
+    throw new Error(`payload is ${payload.dtype}, not float32`);
   }
-  return new Float32Array(payload.data);
+  return payload.data as Float32Array;
 }
 
 /**
  * The payload's bytes as unsigned 8-bit values — `segments` masks arrive here.
  *
- * Also a view over the same `ArrayBuffer`, so a mask costs no copy; one byte is
- * one pixel, row-major.
+ * Also a view over the frame buffer, so a mask costs no copy; one byte is one
+ * pixel, row-major.
  */
-export function payloadBytes(payload: PipelinePayload): Uint8Array {
+export function payloadBytes(payload: TensorPayload): Uint8Array {
   if (payload.dtype !== 'uint8') {
-    throw new Error(`payload "${payload.key}" is ${payload.dtype}, not uint8`);
+    throw new Error(`payload is ${payload.dtype}, not uint8`);
   }
-  return new Uint8Array(payload.data);
+  return payload.data as Uint8Array;
 }
 
 /** Row `index` of a float payload, or `undefined` when the index is out of range. */
-export function payloadRow(payload: PipelinePayload, index: number): Float32Array | undefined {
+export function payloadRow(payload: TensorPayload, index: number): Float32Array | undefined {
   if (index < 0 || index >= payload.rows) {
     return undefined;
   }
-  const dims = payload.dims;
-  const row = index * dims;
-  return payloadFloats(payload).subarray(row, row + dims);
+  const row = index * payload.dims;
+  return payloadFloats(payload).subarray(row, row + payload.dims);
 }
 
 /**
  * Row `index` of a uint8 payload — one mask per row for `segments`.
  *
- * `maskRow` in the JSON points here; `-1` means the mask was ragged or missing.
+ * `maskRow` in the context points here; `-1` means the mask was ragged or missing.
  */
-export function payloadByteRow(payload: PipelinePayload, index: number): Uint8Array | undefined {
+export function payloadByteRow(payload: TensorPayload, index: number): Uint8Array | undefined {
   if (index < 0 || index >= payload.rows) {
     return undefined;
   }
-  const dims = payload.dims;
-  const row = index * dims;
-  return payloadBytes(payload).subarray(row, row + dims);
-}
-
-/** The payload stored under `key`, or `undefined` when the frame produced none. */
-export function findPayload(
-  payloads: readonly PipelinePayload[],
-  key: string,
-): PipelinePayload | undefined {
-  return payloads.find((payload) => payload.key === key);
+  const row = index * payload.dims;
+  return payloadBytes(payload).subarray(row, row + payload.dims);
 }
 
 export { CameraView } from './CameraView'

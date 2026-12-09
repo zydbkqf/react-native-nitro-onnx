@@ -4,6 +4,7 @@
 // failures located by index) and the result shape (declared outputs only, JSON
 // for the platform leg).
 // ------------------------------------------------------------------------------
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -14,6 +15,7 @@
 
 #include "nitro_onnx/vision/image_buffer.hpp"
 #include "nitro_onnx/vision/pipeline_stage.hpp"
+#include "nitro_onnx/vision_camera/pipeline_frame.hpp"
 #include "nitro_onnx/vision_camera/pipeline_json.hpp"
 #include "nitro_onnx/vision_camera/pipeline_runner.hpp"
 #include "nitro_onnx/vision_camera/run_cancellation.hpp"
@@ -21,6 +23,9 @@
 using namespace nitro_onnx;
 using namespace nitro_onnx::vision_camera;
 namespace vc = nitro_onnx::vision_camera;
+// The one tensor key these tests look for in a frame's key table.
+const std::string kEmbeddingKey = "embedding";
+
 using margelo::nitro::AnyArray;
 using margelo::nitro::AnyMap;
 
@@ -164,9 +169,12 @@ int main() {
     check(outcome.payloads[0].key == "embedding" && outcome.payloads[0].dims == 3,
           "the payload keeps its key and shape");
     check(outcome.payloads[0].values[1] == -1.5f, "values survive the frame");
-    const std::string withPayload = pipelineResultJson(outcome, 1, 2);
-    check(withPayload.find("\"payloadKeys\":[\"embedding\"]") != std::string::npos,
-          "the JSON names the payload without embedding its bytes");
+    // The frame names the tensor in its key table; the values are a section, so
+    // a consumer can skip them without paying for a decode.
+    const auto frame = pipelineFrameBinary(outcome, 1, 2);
+    check(std::search(frame.begin(), frame.end(), kEmbeddingKey.begin(), kEmbeddingKey.end()) !=
+              frame.end(),
+          "the frame names the payload in its key table");
   }
   {
     auto stage = std::make_shared<EmbeddingStage>();
@@ -176,8 +184,10 @@ int main() {
         {PipelineEntry{vision::stageHandleOf(stage), params({"detections"})}});
     const PipelineOutcome outcome = PipelineRunner(snapshot).run(harness.access());
     check(outcome.payloads.empty(), "an undeclared tensor is filtered out");
-    check(pipelineResultJson(outcome, 1, 2).find("\"payloadKeys\":[]") != std::string::npos,
-          "the JSON says so, instead of leaving the key implied");
+    const auto emptyFrame = pipelineFrameBinary(outcome, 1, 2);
+    check(std::search(emptyFrame.begin(), emptyFrame.end(), kEmbeddingKey.begin(),
+                      kEmbeddingKey.end()) == emptyFrame.end(),
+          "a filtered tensor leaves no key behind");
   }
 
   // ---- a two-stage chain ---------------------------------------------------

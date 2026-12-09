@@ -37,8 +37,7 @@ export interface CameraViewComponentProps extends CameraViewProps {
  * renderer — and puts `children` above the preview. Everything else is native.
  */
 export function CameraView({
-  onResult,
-  onPayloads,
+  onFrame,
   hybridRef,
   children,
   style,
@@ -60,8 +59,7 @@ export function CameraView({
     {
       ...props,
       style: derivedStyle,
-      onResult: onResult ? callback(onResult) : undefined,
-      onPayloads: onPayloads ? callback(onPayloads) : undefined,
+      onFrame: onFrame ? callback(onFrame) : undefined,
       hybridRef: hybridRef ? callback(hybridRef) : undefined,
     },
     children,

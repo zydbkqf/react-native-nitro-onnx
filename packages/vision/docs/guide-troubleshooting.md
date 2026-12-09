@@ -23,6 +23,8 @@ try {
 | `decode_failed` | Container parsed but pixels could not be produced | File not truncated; decoder can read the format; source resolution sane |
 | `out_of_memory` | Size overflow or allocation failure | Lower resolution/mask extent/batch size; check device memory; `maxMaskExtent` / `maxBatchSize` |
 | `internal` | Invariant broken; package bug | Capture device, build, model, repro steps; do not retry silently in production |
+| `timeout` | A JS/native stage did not answer within `timeoutMs` | Raise the stage deadline for slow work, or move the work off the frame path; do not treat it as a package bug |
+| `cancelled` | The frame was withdrawn (`stop()` / `release()`) before the stage finished | Expected during teardown and rapid stop/start; drop the result instead of retrying |
 
 ## Common symptoms
 

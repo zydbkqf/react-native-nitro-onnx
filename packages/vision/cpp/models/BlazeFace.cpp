@@ -91,6 +91,24 @@ std::vector<vision::PointF> anchorCenters() {
   return centers;
 }
 
+float iou(const vision::BoxF& a, const vision::BoxF& b);
+
+// One face fires on anchors a couple of stride steps apart, and those boxes can
+// overlap less than half while still being the same face: adjacent cells at the
+// same scale produce centres one anchor apart with identical offsets. IoU alone
+// keeps them, so a candidate also counts as a duplicate when its centre sits
+// within four fifths of the better box's size — the unit that scales with how
+// large the face is on screen. Two real faces side by side stay further apart.
+bool duplicates(const vision::BoxF& candidate, const vision::BoxF& better, float iouThreshold) {
+  if (iou(candidate, better) > iouThreshold) {
+    return true;
+  }
+  const float limit = 0.8f * std::max(better.x1 - better.x0, better.y1 - better.y0);
+  const float dx = (candidate.x0 + candidate.x1) * 0.5f - (better.x0 + better.x1) * 0.5f;
+  const float dy = (candidate.y0 + candidate.y1) * 0.5f - (better.y0 + better.y1) * 0.5f;
+  return dx * dx + dy * dy < limit * limit;
+}
+
 float iou(const vision::BoxF& a, const vision::BoxF& b) {
   const float x0 = std::max(a.x0, b.x0);
   const float y0 = std::max(a.y0, b.y0);
@@ -135,9 +153,23 @@ std::vector<Detection> detectBlazeFace(const core::TensorView& regressors,
   constexpr std::array<const char*, kKeypoints> names = {
       "left_eye", "right_eye", "nose", "mouth", "left_ear", "right_ear"};
 
+  // The classificator head is a probability in some exports and a raw logit in
+  // others — the MediaPipe tflite graph itself ships logits. Only a logit can
+  // exceed 1, so one such value means the whole head needs a sigmoid; without
+  // it the scores leak above 1 and `scoreThreshold` measures the wrong thing.
+  float scoreMax = -std::numeric_limits<float>::infinity();
+  for (std::int32_t i = 0; i < kAnchors; ++i) {
+    const float raw = scoreData[static_cast<std::size_t>(i) * scoreStride];
+    if (std::isfinite(raw) && raw > scoreMax) {
+      scoreMax = raw;
+    }
+  }
+  const bool headHoldsLogits = scoreMax > 1.0f;
+
   std::vector<Detection> candidates;
   for (std::int32_t i = 0; i < kAnchors; ++i) {
-    const float score = scoreData[static_cast<std::size_t>(i) * scoreStride];
+    const float rawScore = scoreData[static_cast<std::size_t>(i) * scoreStride];
+    const float score = headHoldsLogits ? 1.0f / (1.0f + std::exp(-rawScore)) : rawScore;
     if (!std::isfinite(score) || score < options.scoreThreshold) {
       continue;
     }
@@ -183,20 +215,67 @@ std::vector<Detection> detectBlazeFace(const core::TensorView& regressors,
   std::sort(candidates.begin(), candidates.end(), [](const Detection& a, const Detection& b) {
     return a.score > b.score;
   });
+  // Weighted non-max suppression, the way MediaPipe's own face detector does it.
+  // One face fires on several neighbouring anchors, and those boxes sit a few
+  // pixels apart: their IoU stays under any useful threshold, so greedy NMS
+  // returns three or four boxes over one face. Overlapping candidates are instead
+  // averaged by score into a single box, which keeps two faces two detections
+  // while collapsing one face to one.
+  std::vector<bool> merged(candidates.size(), false);
   std::vector<Detection> kept;
   kept.reserve(candidates.size());
-  for (Detection& candidate : candidates) {
-    bool suppressed = false;
-    for (const Detection& other : kept) {
-      if (iou(candidate.box, other.box) > options.iouThreshold) {
-        suppressed = true;
-        break;
-      }
-    }
-    if (suppressed) {
+  for (std::size_t i = 0; i < candidates.size(); ++i) {
+    if (merged[i]) {
       continue;
     }
-    kept.push_back(std::move(candidate));
+    merged[i] = true;
+    std::vector<std::size_t> group{i};
+    for (std::size_t j = i + 1; j < candidates.size(); ++j) {
+      if (merged[j]) {
+        continue;
+      }
+      if (duplicates(candidates[j].box, candidates[i].box, options.iouThreshold)) {
+        merged[j] = true;
+        group.push_back(j);
+      }
+    }
+    Detection mergedDetection = candidates[i];
+    if (group.size() > 1) {
+      float weight = 0.0f;
+      for (const std::size_t index : group) {
+        weight += candidates[index].score;
+      }
+      if (weight > 0.0f) {
+        float x0 = 0.0f;
+        float y0 = 0.0f;
+        float x1 = 0.0f;
+        float y1 = 0.0f;
+        const std::size_t landmarkCount =
+            mergedDetection.keypoints.has_value() ? mergedDetection.keypoints->size() : 0;
+        std::vector<vision::PointF> points(landmarkCount, vision::PointF{0.0f, 0.0f});
+        const std::size_t pointCount = points.size();
+        for (const std::size_t index : group) {
+          const Detection& member = candidates[index];
+          // The group's own best score stays the reported one: summing would
+          // push a single face above 1.0 and read as a stronger hit than it is.
+          x0 += member.box.x0 * member.score;
+          y0 += member.box.y0 * member.score;
+          x1 += member.box.x1 * member.score;
+          y1 += member.box.y1 * member.score;
+          const std::size_t memberCount =
+              member.keypoints.has_value() ? member.keypoints->size() : 0;
+          for (std::size_t k = 0; k < pointCount && k < memberCount; ++k) {
+            points[k].x += member.keypoints->at(k).point.x * member.score;
+            points[k].y += member.keypoints->at(k).point.y * member.score;
+          }
+        }
+        mergedDetection.box = {x0 / weight, y0 / weight, x1 / weight, y1 / weight};
+        for (std::size_t k = 0; k < landmarkCount; ++k) {
+          mergedDetection.keypoints->at(k).point = {points[k].x / weight, points[k].y / weight};
+        }
+      }
+    }
+    kept.push_back(std::move(mergedDetection));
     if (static_cast<std::int32_t>(kept.size()) >= options.maxDetections) {
       break;
     }

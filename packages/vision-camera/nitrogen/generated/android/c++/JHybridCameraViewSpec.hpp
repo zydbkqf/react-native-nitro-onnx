@@ -62,10 +62,8 @@ namespace margelo::nitro::onnx::vision::camera {
     void setZoom(std::optional<double> zoom) override;
     std::optional<bool> getTapToFocus() override;
     void setTapToFocus(std::optional<bool> tapToFocus) override;
-    std::optional<std::function<void(const std::string& /* resultJson */)>> getOnResult() override;
-    void setOnResult(const std::optional<std::function<void(const std::string& /* resultJson */)>>& onResult) override;
-    std::optional<std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>> getOnPayloads() override;
-    void setOnPayloads(const std::optional<std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>>& onPayloads) override;
+    std::optional<std::function<void(const std::shared_ptr<ArrayBuffer>& /* frame */)>> getOnFrame() override;
+    void setOnFrame(const std::optional<std::function<void(const std::shared_ptr<ArrayBuffer>& /* frame */)>>& onFrame) override;
 
   public:
     // Methods

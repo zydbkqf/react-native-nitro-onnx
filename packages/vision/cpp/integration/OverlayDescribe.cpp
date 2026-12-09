@@ -59,21 +59,16 @@ std::vector<Primitive> describe(const std::shared_ptr<margelo::nitro::AnyMap>& c
     primitives.push_back(rectFromBox(detection.box, detection.classId, detection.score));
   }
 
+  // Recognised lines are described as their boxes only. The string itself stays
+  // in the context for the host to place: a built-in label has to pick a font,
+  // a size and an anchor that only the app knows, and a wrong guess is worse
+  // than no label.
   const auto lines = readTextLines(context);
   for (const auto& line : lines) {
     if (boxIsDegenerate(line.box)) {
       continue;
     }
     primitives.push_back(rectFromBox(line.box, -1, line.score));
-    Primitive text;
-    text.kind = Kind::Text;
-    text.points = {line.box.x0, line.box.y0};
-    text.text = line.text;
-    text.score = line.score;
-    // A line recognised upside down is rotated 180 by the classifier, so the
-    // renderer needs that to not draw it mirrored on screen.
-    text.rotation = line.rotation == 0 ? 0.0f : 180.0f;
-    primitives.push_back(std::move(text));
   }
 
   const auto faces = readFaces(context);

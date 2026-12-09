@@ -4,7 +4,9 @@
 #include "nitro_onnx/vision_camera/run_cancellation.hpp"
 
 #include <chrono>
+#include <cstdint>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include <NitroModules/AnyMap.hpp>
@@ -14,6 +16,24 @@ namespace nitro_onnx::vision_camera {
 namespace {
 
 namespace vc = nitro_onnx::vision;
+
+// Clockwise degrees the consumer must apply to make the buffer upright, which is
+// what CameraX's `rotationDegrees` and EXIF both mean.
+constexpr std::string_view kFrameRotation = "frameRotation";
+
+// The same key the OCR and face stages read. Only the producer can fill it: the
+// capture stack knows which matrix its planes were built with, and no stage can
+// recover that from the samples alone.
+constexpr std::string_view kColorMatrix = "colorMatrix";
+
+std::int64_t rotationDegreesOf(vc::FrameOrientation orientation) {
+  switch (orientation) {
+    case vc::FrameOrientation::Rotate90: return 90;
+    case vc::FrameOrientation::Rotate180: return 180;
+    case vc::FrameOrientation::Rotate270: return 270;
+    default: return 0;
+  }
+}
 
 std::uint64_t nowNs() {
   const auto now = std::chrono::steady_clock::now().time_since_epoch();
@@ -128,6 +148,20 @@ PipelineOutcome PipelineRunner::run(vc::FrameAccess access, std::uint64_t startG
   // readable exactly as long as the image does, and both die at the end of this
   // call. An async stage would have to copy its input — that is the contract.
   auto owner = std::make_shared<vc::FrameAccess>(std::move(access));
+  // The frame's own orientation rides along: geometry a stage derives from pixels
+  // (an OCR line that runs vertically in a 90°-turned buffer) cannot be read
+  // correctly without it, and the metadata is the only place that knows.
+  frame->setInt64(std::string(kFrameRotation), rotationDegreesOf(owner->metadata().orientation));
+  // Declared by the capture adapter, never inferred here: a camera that knows it
+  // emits 8-bit BT.601 limited range says so once, and the stages that have to
+  // convert chroma read it like any other context key. An entry in the pipeline
+  // context still wins, because the merge above ran first.
+  if (const auto& yuv = owner->metadata().yuv; yuv.has_value()) {
+    margelo::nitro::AnyObject matrix;
+    matrix.emplace("space", yuv->space == vc::ColorSpace::BT601 ? "bt601" : "bt709");
+    matrix.emplace("range", yuv->range == vc::ColorRange::Limited ? "limited" : "full");
+    frame->setObject(std::string(kColorMatrix), matrix);
+  }
   const auto image = vc::nativeImage(owner->view(), owner, vc::PixelHosting::Native);
   if (image == nullptr) {
     outcome.status = PipelineStatus::FrameUnavailable;

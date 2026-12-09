@@ -428,6 +428,37 @@ int main() {
     check(detections[0].classId == 4, "the filter ran before the cap");
   }
 
+  // ---- a box found on a turned tensor comes back in buffer pixels ----------
+  {
+    // The upright box is (80,80)-(120,120) on a 400 square source. Each quarter
+    // turn moves that box around, and undoing the turn has to land on the same
+    // pixels again: the scores were the reason for turning, the coordinates are
+    // the contract that must survive it.
+    constexpr std::int64_t channels = 6;
+    // The anchor axis has to stay the longer one for the layout sniffing.
+    constexpr std::int64_t anchors = 40;
+    struct Case {
+      std::int32_t quarters;
+      float cx;
+      float cy;
+    };
+    // 90 clockwise put the box at (280,80)-(320,120); 180 at (280,280); 270 at
+    // (80,280).
+    const Case cases[] = {{1, 300.0f, 100.0f}, {2, 300.0f, 300.0f}, {3, 100.0f, 300.0f}};
+    for (const Case& item : cases) {
+      std::vector<float> data(static_cast<std::size_t>(channels) * anchors, 0.0f);
+      putChannelFirst(data, channels, anchors, 0, item.cx, item.cy, 40.0f, 40.0f, {0.9f, 0.1f});
+      DetectionOptions options;
+      options.tensorQuarters = item.quarters;
+      const auto detections =
+          detectYolo(viewOf(data, {1, channels, anchors}), identity(400, 400), options);
+      check(detections.size() == 1, "a turned tensor still yields the one detection");
+      check(near(detections[0].box.x0, 80.0f) && near(detections[0].box.y0, 80.0f) &&
+                near(detections[0].box.x1, 120.0f) && near(detections[0].box.y1, 120.0f),
+            "the inverse turn restores the upright box");
+    }
+  }
+
   if (failures == 0) {
     std::printf("models detection tests passed\n");
   }

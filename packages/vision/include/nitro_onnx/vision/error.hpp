@@ -19,6 +19,11 @@ public:
     DecodeFailed,         // container parsed but pixel data could not be produced
     OutOfMemory,          // allocation size overflow or actual allocation failure
     Internal,             // invariant broken; a bug in vision
+    // A stage gave up instead of producing a result: the stage function did not
+    // answer within its deadline, or stop()/release() withdrew the frame first.
+    // Both differ from Internal in that the caller caused them and can retry.
+    Timeout,
+    Cancelled,
   };
 
   Error(Code code, const std::string& message);

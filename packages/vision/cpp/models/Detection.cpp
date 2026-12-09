@@ -74,14 +74,46 @@ vision::BoxF clipToSource(const vision::BoxF& box, const vision::ImageGeometry& 
   return clipped;
 }
 
+// A box found on a tensor that was turned to stand upright is in that turn's
+// coordinates. Undoing the turn here keeps geometry the plain scale+translation
+// it is documented to be: the alternative was teaching the sampler to rotate a
+// YUV frame, which a camera buffer cannot do without a chroma-aware copy.
+vision::BoxF unrotateBox(const vision::BoxF& box, std::int32_t quarters, float width,
+                         float height) {
+  const float x0 = box.x0;
+  const float y0 = box.y0;
+  const float x1 = box.x1;
+  const float y1 = box.y1;
+  switch (quarters) {
+    case 1:
+      // A 90 degree turn put (x, y) at (height - y, x).
+      return vision::BoxF{std::min(y0, y1), height - std::max(x0, x1), std::max(y0, y1),
+                          height - std::min(x0, x1)};
+    case 2:
+      return vision::BoxF{width - x1, height - y1, width - x0, height - y0};
+    case 3:
+      // A 270 degree turn put (x, y) at (y, width - x).
+      return vision::BoxF{width - std::max(y0, y1), std::min(x0, x1),
+                          width - std::min(y0, y1), std::max(x0, x1)};
+    default:
+      return box;
+  }
+}
+
 // Mapping, clipping and the degenerate check happen before suppression. A box
 // that collapses inside the letterbox padding is not a detection: it must not
 // take a slot, and it must not suppress a real box either.
 std::vector<Candidate> mapToSource(std::vector<Candidate> candidates,
-                                   const vision::ImageGeometry& geometry) {
+                                   const vision::ImageGeometry& geometry,
+                                   std::int32_t tensorQuarters = 0) {
   std::vector<Candidate> mapped;
   mapped.reserve(candidates.size());
+  const float outputWidth = static_cast<float>(geometry.outputWidth());
+  const float outputHeight = static_cast<float>(geometry.outputHeight());
   for (Candidate& candidate : candidates) {
+    if (tensorQuarters != 0) {
+      candidate.box = unrotateBox(candidate.box, tensorQuarters, outputWidth, outputHeight);
+    }
     const vision::BoxF source = clipToSource(geometry.mapBoxToSource(candidate.box), geometry);
     if (!(source.x1 > source.x0) || !(source.y1 > source.y0)) {
       continue;
@@ -201,7 +233,7 @@ std::vector<Detection> decodeEndToEnd(const core::TensorView& output,
   // in any order (YOLOv10 happens to sort by score, other NMS-free heads do not),
   // and the public contract says best first, so it is the decoder's promise to
   // keep rather than the exporter's.
-  std::vector<Candidate> mapped = mapToSource(std::move(candidates), geometry);
+  std::vector<Candidate> mapped = mapToSource(std::move(candidates), geometry, options.tensorQuarters);
   std::sort(mapped.begin(), mapped.end(), [](const Candidate& a, const Candidate& b) {
     return a.score > b.score;
   });
@@ -298,7 +330,7 @@ std::vector<Detection> decodeRaw(const core::TensorView& output,
     candidates.push_back(candidate);
   }
 
-  std::vector<Candidate> mapped = mapToSource(std::move(candidates), geometry);
+  std::vector<Candidate> mapped = mapToSource(std::move(candidates), geometry, options.tensorQuarters);
   const std::vector<Candidate> kept = suppress(std::move(mapped), options.iouThreshold);
   return toDetections(kept, static_cast<std::size_t>(options.maxDetections));
 }
@@ -310,6 +342,19 @@ std::vector<Detection> detectYolo(const core::TensorView& output,
                                   const DetectionOptions& options) {
   validateOptions(options);
   validateOutput(output);
+  // The rotation is undone inside the output extent, which only works when that
+  // extent is square: a quarter turn of a non-square tensor changes its shape,
+  // and no preprocess plan produces one.
+  if (options.tensorQuarters != 0 && options.tensorQuarters != 1 &&
+      options.tensorQuarters != 2 && options.tensorQuarters != 3) {
+    throw Error(Error::Code::InvalidArgument, "detectYolo: tensorQuarters must be 0..3");
+  }
+  if (options.tensorQuarters != 0 && geometry.outputWidth() != geometry.outputHeight()) {
+    throw Error(Error::Code::InvalidArgument,
+                "detectYolo: tensorQuarters needs a square output, got " +
+                    std::to_string(geometry.outputWidth()) + "x" +
+                    std::to_string(geometry.outputHeight()));
+  }
   if (options.endToEnd) {
     return decodeEndToEnd(output, geometry, options);
   }

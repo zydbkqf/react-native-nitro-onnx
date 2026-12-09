@@ -18,7 +18,7 @@ export interface CameraViewComponentProps extends CameraViewProps {
  * React requires — a plain function prop would be turned into `true` by the
  * renderer — and puts `children` above the preview. Everything else is native.
  */
-export declare function CameraView({ onResult, onPayloads, hybridRef, children, style, previewAspectRatio, ...props }: CameraViewComponentProps): import("react").FunctionComponentElement<Omit<{
+export declare function CameraView({ onFrame, hybridRef, children, style, previewAspectRatio, ...props }: CameraViewComponentProps): import("react").FunctionComponentElement<Omit<{
     hybridRef?: import("react-native-nitro-modules").NitroViewWrappedCallback<((ref: HybridView<CameraViewProps, CameraViewMethods>) => void) | undefined> | undefined;
     active: boolean;
     pipeline?: import(".").PipelineEntry[] | undefined;
@@ -26,8 +26,7 @@ export declare function CameraView({ onResult, onPayloads, hybridRef, children, 
     resizeMode?: import("./specs/CameraView.nitro").CameraResizeMode | undefined;
     zoom?: number | undefined;
     tapToFocus?: boolean | undefined;
-    onResult?: import("react-native-nitro-modules").NitroViewWrappedCallback<((resultJson: string) => void) | undefined> | undefined;
-    onPayloads?: import("react-native-nitro-modules").NitroViewWrappedCallback<((resultJson: string, payloads: import(".").PipelinePayload[]) => void) | undefined> | undefined;
+    onFrame?: import("react-native-nitro-modules").NitroViewWrappedCallback<((frame: ArrayBuffer) => void) | undefined> | undefined;
 } & import("react-native").ViewProps, "ref"> & {
     ref?: React.Ref<import("react-native").HostInstance> | undefined;
 }>;

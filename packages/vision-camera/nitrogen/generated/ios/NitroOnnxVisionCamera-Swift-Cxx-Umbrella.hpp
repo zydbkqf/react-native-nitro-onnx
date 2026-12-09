@@ -24,10 +24,6 @@ namespace margelo::nitro::onnx::vision::camera { class HybridCameraViewSpec; }
 namespace margelo::nitro::onnx::vision::camera { class HybridVisionCameraSpec; }
 // Forward declaration of `PipelineEntry` to properly resolve imports.
 namespace margelo::nitro::onnx::vision::camera { struct PipelineEntry; }
-// Forward declaration of `PipelinePayloadDtype` to properly resolve imports.
-namespace margelo::nitro::onnx::vision::camera { enum class PipelinePayloadDtype; }
-// Forward declaration of `PipelinePayload` to properly resolve imports.
-namespace margelo::nitro::onnx::vision::camera { struct PipelinePayload; }
 
 // Include C++ defined types
 #include "CameraFacing.hpp"
@@ -38,8 +34,6 @@ namespace margelo::nitro::onnx::vision::camera { struct PipelinePayload; }
 #include "HybridCameraViewSpec.hpp"
 #include "HybridVisionCameraSpec.hpp"
 #include "PipelineEntry.hpp"
-#include "PipelinePayload.hpp"
-#include "PipelinePayloadDtype.hpp"
 #include <NitroModules/AnyMap.hpp>
 #include <NitroModules/ArrayBuffer.hpp>
 #include <NitroModules/Promise.hpp>
@@ -48,7 +42,6 @@ namespace margelo::nitro::onnx::vision::camera { struct PipelinePayload; }
 #include <functional>
 #include <memory>
 #include <optional>
-#include <string>
 #include <vector>
 
 // C++ helpers for Swift

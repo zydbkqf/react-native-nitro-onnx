@@ -35,6 +35,9 @@
 | `ImageEmbedder` | image-to-vector | flat vector or reducible tensor |
 | `FaceRecognizer` | ArcFace backbone | face embedding vector |
 
+The two embedding rows carry alignment and preprocessing constraints the table
+cannot show; see [Embedding models](#embedding-models-imageembedder-and-facerecognizer).
+
 ## Model sources
 
 Prefer the official source; the prebuilt ONNX column lists ready-to-use ONNX
@@ -61,6 +64,44 @@ weights (an author release or a community mirror) when one is available.
 - `—` means neither an official ONNX nor a verified community ONNX was listed for
   that family.
 
+## Embedding models: ImageEmbedder and FaceRecognizer
+
+Both objects run the same engine and take the model from the caller, so neither
+ships a fixed weight set. What differs is the contract the graph has to satisfy.
+
+`ImageEmbedder` — any image-to-vector backbone (CLIP vision tower, an image
+retrieval model, a classifier used as a feature extractor). The engine reads the
+input size, layout and channel order from the model, so only the parts the graph
+cannot describe need stating: `resizeMode` defaults to `stretch` (embedding
+models are trained on whole-image resize, not letterbox), and `output.pooling`
+defaults to `none`, i.e. the graph must already emit a flat vector or a tensor
+that reduces to one.
+
+`FaceRecognizer` — an ArcFace-style backbone. The library supplies the alignment
+and the preprocessing, which pins the model down more than the generic box above
+suggests:
+
+- **Alignment**: a 5-point ArcFace template on a 112x112 canvas
+  (`FaceAlign.cpp`); the points come from the BlazeFace keypoints, and a
+  detection without landmarks falls back to a plain box crop. A model trained on
+  a different template or on unaligned crops loads fine and scores poorly.
+- **Preprocessing**: `(x / 255 - 0.5) / 0.5` in RGB, `stretch` resize, applied by
+  default (`faceNormalize`). Override only if the graph was trained otherwise.
+- **Input**: one face per run, NCHW; the extent is read from the model, and 112x112
+  is the size the template assumes.
+- **Output**: a flat embedding (`pooling` `none`) or a reducible tensor;
+  `dimensions` is inferred from the output shape when not given. 512 is typical
+  (w600k_r50, mobilefacenet); smaller backbones are fine as long as the vector
+  stays consistent between enrolment and verification.
+- **Normalisation**: L2 by default, so cosine similarity is a plain dot product.
+
+Int8-quantised exports of these backbones work; they are what was verified on
+device.
+
+A bad embedding does not raise an error: it shows up as a cosine of ~0.0 between
+two frames of the same face. Check the warp first (landmarks detected, the face
+actually inside the box) before suspecting the model.
+
 ## Input configuration
 
 `input` overrides what the model declares in its metadata; omit fields to inherit
@@ -79,8 +120,9 @@ the model's own input shape and layout.
 
 - `outputName`: choose a non-first output; empty means the first output.
 - Segmenter: `protoOutputName` defaults to the second output.
-- Embedder/face: `output.pooling` (`none` / `mean` / `cls`), `output.layout`,
-  `output.dimensions`, `output.normalize`.
+- Embedder/face: `output.pooling` (`none` / `mean` / `cls`, default `none`),
+  `output.layout`, `output.dimensions` (inferred when omitted), `output.normalize`
+  (default on, see [Embedding models](#embedding-models-imageembedder-and-facerecognizer)).
 - OCR: `blankIndex` (default 0), `softmax` when the graph does not bake softmax
   in; `charset` is the dictionary in model order excluding blank.
 

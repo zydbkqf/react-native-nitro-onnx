@@ -134,17 +134,11 @@ using namespace margelo::nitro::onnx::vision::camera::views;
           : !newViewProps.tapToFocus.hasSameValue(oldViewProps->tapToFocus)) {
       swiftPart.setTapToFocus(newViewProps.tapToFocus.get());
     }
-    // onResult: optional
+    // onFrame: optional
     if (oldViewProps == nullptr
-          ? newViewProps.onResult.isProvided()
-          : !newViewProps.onResult.hasSameValue(oldViewProps->onResult)) {
-      swiftPart.setOnResult(newViewProps.onResult.get());
-    }
-    // onPayloads: optional
-    if (oldViewProps == nullptr
-          ? newViewProps.onPayloads.isProvided()
-          : !newViewProps.onPayloads.hasSameValue(oldViewProps->onPayloads)) {
-      swiftPart.setOnPayloads(newViewProps.onPayloads.get());
+          ? newViewProps.onFrame.isProvided()
+          : !newViewProps.onFrame.hasSameValue(oldViewProps->onFrame)) {
+      swiftPart.setOnFrame(newViewProps.onFrame.get());
     }
 
     // Update hybridRef if it changed

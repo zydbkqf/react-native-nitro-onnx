@@ -22,10 +22,6 @@ namespace margelo::nitro::onnx::vision::camera { class HybridCameraViewSpec; }
 namespace margelo::nitro::onnx::vision::camera { class HybridVisionCameraSpec; }
 // Forward declaration of `PipelineEntry` to properly resolve imports.
 namespace margelo::nitro::onnx::vision::camera { struct PipelineEntry; }
-// Forward declaration of `PipelinePayloadDtype` to properly resolve imports.
-namespace margelo::nitro::onnx::vision::camera { enum class PipelinePayloadDtype; }
-// Forward declaration of `PipelinePayload` to properly resolve imports.
-namespace margelo::nitro::onnx::vision::camera { struct PipelinePayload; }
 
 // Forward declarations of Swift defined types
 // Forward declaration of `HybridCameraFrameSpec_cxx` to properly resolve imports.
@@ -42,8 +38,6 @@ namespace NitroOnnxVisionCamera { class HybridVisionCameraSpec_cxx; }
 #include "HybridCameraViewSpec.hpp"
 #include "HybridVisionCameraSpec.hpp"
 #include "PipelineEntry.hpp"
-#include "PipelinePayload.hpp"
-#include "PipelinePayloadDtype.hpp"
 #include <NitroModules/AnyMap.hpp>
 #include <NitroModules/ArrayBuffer.hpp>
 #include <NitroModules/ArrayBufferHolder.hpp>
@@ -54,7 +48,6 @@ namespace NitroOnnxVisionCamera { class HybridVisionCameraSpec_cxx; }
 #include <functional>
 #include <memory>
 #include <optional>
-#include <string>
 #include <vector>
 
 /**
@@ -149,88 +142,40 @@ namespace margelo::nitro::onnx::vision::camera::bridge::swift {
     return optional.value();
   }
   
-  // pragma MARK: std::function<void(const std::string& /* resultJson */)>
+  // pragma MARK: std::function<void(const std::shared_ptr<ArrayBuffer>& /* frame */)>
   /**
-   * Specialized version of `std::function<void(const std::string&)>`.
+   * Specialized version of `std::function<void(const std::shared_ptr<ArrayBuffer>&)>`.
    */
-  using Func_void_std__string = std::function<void(const std::string& /* resultJson */)>;
+  using Func_void_std__shared_ptr_ArrayBuffer_ = std::function<void(const std::shared_ptr<ArrayBuffer>& /* frame */)>;
   /**
-   * Wrapper class for a `std::function<void(const std::string& / * resultJson * /)>`, this can be used from Swift.
+   * Wrapper class for a `std::function<void(const std::shared_ptr<ArrayBuffer>& / * frame * /)>`, this can be used from Swift.
    */
-  class Func_void_std__string_Wrapper final {
+  class Func_void_std__shared_ptr_ArrayBuffer__Wrapper final {
   public:
-    explicit Func_void_std__string_Wrapper(std::function<void(const std::string& /* resultJson */)>&& func): _function(std::make_unique<std::function<void(const std::string& /* resultJson */)>>(std::move(func))) {}
-    inline void call(std::string resultJson) const noexcept {
-      _function->operator()(resultJson);
+    explicit Func_void_std__shared_ptr_ArrayBuffer__Wrapper(std::function<void(const std::shared_ptr<ArrayBuffer>& /* frame */)>&& func): _function(std::make_unique<std::function<void(const std::shared_ptr<ArrayBuffer>& /* frame */)>>(std::move(func))) {}
+    inline void call(ArrayBufferHolder frame) const noexcept {
+      _function->operator()(frame.getArrayBuffer());
     }
   private:
-    std::unique_ptr<std::function<void(const std::string& /* resultJson */)>> _function;
+    std::unique_ptr<std::function<void(const std::shared_ptr<ArrayBuffer>& /* frame */)>> _function;
   } SWIFT_NONCOPYABLE;
-  Func_void_std__string create_Func_void_std__string(void* NON_NULL swiftClosureWrapper) noexcept;
-  inline Func_void_std__string_Wrapper wrap_Func_void_std__string(Func_void_std__string value) noexcept {
-    return Func_void_std__string_Wrapper(std::move(value));
+  Func_void_std__shared_ptr_ArrayBuffer_ create_Func_void_std__shared_ptr_ArrayBuffer_(void* NON_NULL swiftClosureWrapper) noexcept;
+  inline Func_void_std__shared_ptr_ArrayBuffer__Wrapper wrap_Func_void_std__shared_ptr_ArrayBuffer_(Func_void_std__shared_ptr_ArrayBuffer_ value) noexcept {
+    return Func_void_std__shared_ptr_ArrayBuffer__Wrapper(std::move(value));
   }
   
-  // pragma MARK: std::optional<std::function<void(const std::string& /* resultJson */)>>
+  // pragma MARK: std::optional<std::function<void(const std::shared_ptr<ArrayBuffer>& /* frame */)>>
   /**
-   * Specialized version of `std::optional<std::function<void(const std::string& / * resultJson * /)>>`.
+   * Specialized version of `std::optional<std::function<void(const std::shared_ptr<ArrayBuffer>& / * frame * /)>>`.
    */
-  using std__optional_std__function_void_const_std__string_____resultJson______ = std::optional<std::function<void(const std::string& /* resultJson */)>>;
-  inline std::optional<std::function<void(const std::string& /* resultJson */)>> create_std__optional_std__function_void_const_std__string_____resultJson______(const std::function<void(const std::string& /* resultJson */)>& value) noexcept {
-    return std::optional<std::function<void(const std::string& /* resultJson */)>>(value);
+  using std__optional_std__function_void_const_std__shared_ptr_ArrayBuffer______frame______ = std::optional<std::function<void(const std::shared_ptr<ArrayBuffer>& /* frame */)>>;
+  inline std::optional<std::function<void(const std::shared_ptr<ArrayBuffer>& /* frame */)>> create_std__optional_std__function_void_const_std__shared_ptr_ArrayBuffer______frame______(const std::function<void(const std::shared_ptr<ArrayBuffer>& /* frame */)>& value) noexcept {
+    return std::optional<std::function<void(const std::shared_ptr<ArrayBuffer>& /* frame */)>>(value);
   }
-  inline bool has_value_std__optional_std__function_void_const_std__string_____resultJson______(const std::optional<std::function<void(const std::string& /* resultJson */)>>& optional) noexcept {
+  inline bool has_value_std__optional_std__function_void_const_std__shared_ptr_ArrayBuffer______frame______(const std::optional<std::function<void(const std::shared_ptr<ArrayBuffer>& /* frame */)>>& optional) noexcept {
     return optional.has_value();
   }
-  inline std::function<void(const std::string& /* resultJson */)> get_std__optional_std__function_void_const_std__string_____resultJson______(const std::optional<std::function<void(const std::string& /* resultJson */)>>& optional) noexcept {
-    return optional.value();
-  }
-  
-  // pragma MARK: std::vector<PipelinePayload>
-  /**
-   * Specialized version of `std::vector<PipelinePayload>`.
-   */
-  using std__vector_PipelinePayload_ = std::vector<PipelinePayload>;
-  inline std::vector<PipelinePayload> create_std__vector_PipelinePayload_(size_t size) noexcept {
-    std::vector<PipelinePayload> vector;
-    vector.reserve(size);
-    return vector;
-  }
-  
-  // pragma MARK: std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>
-  /**
-   * Specialized version of `std::function<void(const std::string&, const std::vector<PipelinePayload>&)>`.
-   */
-  using Func_void_std__string_std__vector_PipelinePayload_ = std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>;
-  /**
-   * Wrapper class for a `std::function<void(const std::string& / * resultJson * /, const std::vector<PipelinePayload>& / * payloads * /)>`, this can be used from Swift.
-   */
-  class Func_void_std__string_std__vector_PipelinePayload__Wrapper final {
-  public:
-    explicit Func_void_std__string_std__vector_PipelinePayload__Wrapper(std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>&& func): _function(std::make_unique<std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>>(std::move(func))) {}
-    inline void call(std::string resultJson, std::vector<PipelinePayload> payloads) const noexcept {
-      _function->operator()(resultJson, payloads);
-    }
-  private:
-    std::unique_ptr<std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>> _function;
-  } SWIFT_NONCOPYABLE;
-  Func_void_std__string_std__vector_PipelinePayload_ create_Func_void_std__string_std__vector_PipelinePayload_(void* NON_NULL swiftClosureWrapper) noexcept;
-  inline Func_void_std__string_std__vector_PipelinePayload__Wrapper wrap_Func_void_std__string_std__vector_PipelinePayload_(Func_void_std__string_std__vector_PipelinePayload_ value) noexcept {
-    return Func_void_std__string_std__vector_PipelinePayload__Wrapper(std::move(value));
-  }
-  
-  // pragma MARK: std::optional<std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>>
-  /**
-   * Specialized version of `std::optional<std::function<void(const std::string& / * resultJson * /, const std::vector<PipelinePayload>& / * payloads * /)>>`.
-   */
-  using std__optional_std__function_void_const_std__string_____resultJson_____const_std__vector_PipelinePayload______payloads______ = std::optional<std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>>;
-  inline std::optional<std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>> create_std__optional_std__function_void_const_std__string_____resultJson_____const_std__vector_PipelinePayload______payloads______(const std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>& value) noexcept {
-    return std::optional<std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>>(value);
-  }
-  inline bool has_value_std__optional_std__function_void_const_std__string_____resultJson_____const_std__vector_PipelinePayload______payloads______(const std::optional<std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>>& optional) noexcept {
-    return optional.has_value();
-  }
-  inline std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)> get_std__optional_std__function_void_const_std__string_____resultJson_____const_std__vector_PipelinePayload______payloads______(const std::optional<std::function<void(const std::string& /* resultJson */, const std::vector<PipelinePayload>& /* payloads */)>>& optional) noexcept {
+  inline std::function<void(const std::shared_ptr<ArrayBuffer>& /* frame */)> get_std__optional_std__function_void_const_std__shared_ptr_ArrayBuffer______frame______(const std::optional<std::function<void(const std::shared_ptr<ArrayBuffer>& /* frame */)>>& optional) noexcept {
     return optional.value();
   }
   

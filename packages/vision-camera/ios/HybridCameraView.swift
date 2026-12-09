@@ -1,5 +1,6 @@
 import AVFoundation
 import UIKit
+import NitroModules
 
 /**
  The preview half of the camera: it owns a `VisionCamera` controller and the
@@ -57,8 +58,7 @@ final class HybridCameraView: HybridCameraViewSpec {
   // so an old failed start cannot stop the controller a newer round just started.
   // Always taken before `resultLock`.
   private let controllerLock = NSLock()
-  private var pendingResultJson: String?
-  private var pendingPayloads: [PipelinePayload] = []
+  private var pendingFrame: ArrayBuffer?
   private var resultDrainPending = false
 
   // Props
@@ -86,8 +86,7 @@ final class HybridCameraView: HybridCameraViewSpec {
   var tapToFocus: Bool? = true {
     didSet { tapTarget.enabled = tapToFocus != false }
   }
-  var onResult: ((_ resultJson: String) -> Void)?
-  var onPayloads: ((_ resultJson: String, _ payloads: [PipelinePayload]) -> Void)?
+  var onFrame: ((_ frame: ArrayBuffer) -> Void)?
   // The controller is configured from the start, so a pipeline change never
   // waits for the async capture bind: the two lifetimes are independent.
   var pipeline: [PipelineEntry]? {
@@ -183,9 +182,14 @@ final class HybridCameraView: HybridCameraViewSpec {
    * `active` state: stopping the controller and starting it again is the only
    * supported way to swap the camera. */
   private func switchDevice() {
+    // Nothing is bound yet: the first configure reads `facing` itself, so a
+    // switch that lands before it has nothing to undo.
     guard configured else { return }
-    let wasStarted = started
-    if wasStarted { stopSession() }
+    // Stop unconditionally: props arrive as one batch, so the first start can be
+    // still queued with `started` false while the session already runs. Leaving
+    // the controller running makes the restart below bail as "headless" and the
+    // preview stays black with no input bound.
+    stopSession()
     sessionQueue.async { [weak self] in
       guard let self else { return }
       self.session.beginConfiguration()
@@ -196,7 +200,10 @@ final class HybridCameraView: HybridCameraViewSpec {
       self.device = nil
       self.configured = false
       self.configuredReady = false
-      guard wasStarted else { return }
+      // Restart on the view's own state, not on `started`: props arrive as one
+      // batch, so `facing` often lands while the first start is still queued and
+      // `started` is false — trusting it tore the session down and left the
+      // preview black.
       DispatchQueue.main.async { [weak self] in
         guard let self, self.active else { return }
         self.startSession()
@@ -262,15 +269,14 @@ final class HybridCameraView: HybridCameraViewSpec {
 
   private func attachListener(_ target: HybridVisionCamera) {
     // The view owns the controller's single result slot while mounted.
-    try? target.setResultListener { [weak self] json, payloads in
-      self?.publishResult(json, payloads)
+    try? target.setResultListener { [weak self] frame in
+      self?.publishResult(frame)
     }
   }
 
-  private func publishResult(_ json: String, _ payloads: [PipelinePayload]) {
+  private func publishResult(_ frame: ArrayBuffer) {
     resultLock.lock()
-    pendingResultJson = json
-    pendingPayloads = payloads
+    pendingFrame = frame
     if resultDrainPending {
       resultLock.unlock()
       return
@@ -286,18 +292,15 @@ final class HybridCameraView: HybridCameraViewSpec {
   private func drainResult(_ scheduledGeneration: Int) {
     resultLock.lock()
     resultDrainPending = false
-    let json = pendingResultJson
-    let payloads = pendingPayloads
+    let frame = pendingFrame
     let drainedGeneration = generation
-    pendingResultJson = nil
-    pendingPayloads = []
+    pendingFrame = nil
     resultLock.unlock()
 
     // Read under the same lock as the write: a stop must not race the guard.
-    guard let json, scheduledGeneration == drainedGeneration, active else { return }
-    overlay.accept(json)
-    onResult?(json)
-    onPayloads?(json, payloads)
+    guard let frame, scheduledGeneration == drainedGeneration, active else { return }
+    overlay.accept(frame)
+    onFrame?(frame)
   }
 
   private func detachListener() {
@@ -365,8 +368,7 @@ final class HybridCameraView: HybridCameraViewSpec {
     generation += 1
     // An in-flight start belongs to a round that is already over.
     startGeneration += 1
-    pendingResultJson = nil
-    pendingPayloads = []
+    pendingFrame = nil
     resultLock.unlock()
     // A frame already in flight settles; nothing new is accepted.
     try? camera.stop()
@@ -422,12 +424,12 @@ final class HybridCameraView: HybridCameraViewSpec {
     let connections = [previewLayer.connection, output?.connection(with: .video)].compactMap { $0 }
     for connection in connections {
       if connection.isVideoMirroringSupported {
-        // The frame stays as the sensor sees it: a mirrored selfie would read
-        // left/right swapped for OCR and for anyone tracking a real object.
-        // Auto-mirroring has to be disabled explicitly, or the preview would
-        // flip on its own for the front lens.
+        // Preview follows the selfie convention (mirrored for the front lens);
+        // the delivered frame stays as the sensor sees it, or OCR would read
+        // left/right swapped. Auto-mirroring is pinned off so the two connections
+        // cannot drift apart between rotation updates.
         connection.automaticallyAdjustsVideoMirroring = false
-        connection.isVideoMirrored = false
+        connection.isVideoMirrored = connection === previewLayer.connection && facing == .front
       }
       if #available(iOS 17.0, *) {
         if connection.isVideoRotationAngleSupported(angle) {
@@ -446,7 +448,7 @@ final class HybridCameraView: HybridCameraViewSpec {
     let width = CVPixelBufferGetWidth(buffer)
     let height = CVPixelBufferGetHeight(buffer)
     DispatchQueue.main.async { [weak self] in
-      self?.overlay.setFrameGeometry(width: width, height: height, rotationDegrees: 0, mirrored: false)
+      self?.overlay.setFrameGeometry(width: width, height: height, rotationDegrees: 0, mirrored: self?.facing == .front)
     }
     _ = camera.submitFrame(buffer, timestampNs: timestampNs)
   }

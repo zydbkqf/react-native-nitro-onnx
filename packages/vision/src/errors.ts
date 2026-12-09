@@ -14,7 +14,9 @@ export type ErrorCode =
   | "unsupported_operation"
   | "decode_failed"
   | "out_of_memory"
-  | "internal";
+  | "internal"
+  | "timeout"
+  | "cancelled";
 
 const WIRE_PREFIX = /^nv::([a-z_]+): /;
 
@@ -25,6 +27,8 @@ const ERROR_CODES: ReadonlySet<ErrorCode> = new Set([
   "decode_failed",
   "out_of_memory",
   "internal",
+  "timeout",
+  "cancelled",
 ]);
 
 /** A rejected vision call. `code` classifies the failure; `message` says why. */

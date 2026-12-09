@@ -1,6 +1,8 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -10,6 +12,8 @@
 #include "nitro_onnx/integration/export.hpp"
 #include "nitro_onnx/models/ocr.hpp"
 #include "nitro_onnx/vision/pipeline_stage.hpp"
+#include "nitro_onnx/vision/preprocess.hpp"
+#include "nitro_onnx/vision/warp.hpp"
 
 namespace nitro_onnx::integration {
 
@@ -17,7 +21,27 @@ namespace stage_keys {
 // Detector writes `kDetections`; OCR reads it and writes `kText`, one object per
 // line, flattened the same way boxes are.
 inline constexpr std::string_view kText = "text";
+// Declares how the stage reads a subsampled frame; see OcrStageOptions. A string
+// key so the same declaration works from JS without a codegen'd enum.
+inline constexpr std::string_view kColorMatrix = "colorMatrix";
 }  // namespace stage_keys
+
+// One region to read: the detector's geometry when it has one, because a warp
+// along a tilted quad rectifies the line, while its axis-aligned bounds would
+// squeeze a rotated line into a strip the recogniser cannot read.
+struct OcrRegion {
+  vision::BoxF bounds;              // axis-aligned, source pixels
+  std::optional<vision::Quad> quad;  // absent for a plain YOLO box
+};
+
+// How to read the frame this stage got. A camera hands the stage subsampled
+// YUV, and a quad warp cannot sample a chroma plane with one coordinate pair per
+// output pixel: the backend converts the frame to RGB888 first, which needs an
+// explicit matrix because the frame's own colour metadata does not survive.
+struct OcrStageOptions {
+  std::optional<vision::YuvMatrix> colorMatrix;
+  std::optional<std::int32_t> frameRotation;
+};
 
 // What an OCR stage needs from the object that owns the session: a snapshot of
 // the currently loaded recogniser (and optional classifier), turned into text.
@@ -30,7 +54,7 @@ class NITRO_ONNX_INTEGRATION_API IOcrBackend {
   // is loaded before returning empty, so a misconfigured pipeline says so.
   virtual core::NativeResult<std::vector<models::RecognizedLine>> recognize(
       const std::shared_ptr<vision::NativeImage>& image,
-      const std::vector<vision::BoxF>& regions) = 0;
+      const std::vector<OcrRegion>& regions, const OcrStageOptions& options) = 0;
 };
 
 // Reads `detections` written by a detector stage and writes `text`.

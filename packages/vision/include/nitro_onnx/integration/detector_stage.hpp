@@ -2,6 +2,7 @@
 
 #include <memory>
 #include <string>
+#include <cstdint>
 #include <string_view>
 #include <vector>
 
@@ -18,6 +19,10 @@ namespace stage_keys {
 inline constexpr std::string_view kDetections = "detections";
 inline constexpr std::string_view kImageWidth = "imageWidth";
 inline constexpr std::string_view kImageHeight = "imageHeight";
+// Clockwise degrees a host applied to reach the upright image, published per
+// frame by the camera adapter. Declared here rather than in a stage header: it
+// describes the frame, and every stage that reasons about orientation reads it.
+inline constexpr std::string_view kFrameRotation = "frameRotation";
 }  // namespace stage_keys
 
 // What a detector stage needs from the object that owns the session.
@@ -32,8 +37,20 @@ class NITRO_ONNX_INTEGRATION_API IDetectorBackend {
   virtual ~IDetectorBackend() = default;
   // Takes the same handle the stage received rather than a reference: the
   // backend hands it straight to the plan, which needs the shared owner anyway.
+  // `frameMatrix` is the matrix the capture adapter declared for this frame. It
+  // wins over the one baked into the model config, which cannot see a per-frame
+  // fact: the same detector runs on whatever source the pipeline feeds it, and
+  // the source is what knows its own chroma convention.
+  //
+  // `frameRotation` is the same per-frame declaration for orientation: clockwise
+  // degrees that turn the buffer upright. A detector can undo it in tensor space
+  // and hand the boxes back in buffer pixels, which is the only way to give a
+  // sideways camera stream to a model trained on upright pictures without
+  // rotating a YUV plane.
   virtual core::NativeResult<std::vector<models::Detection>> detect(
-      const std::shared_ptr<vision::NativeImage>& image) = 0;
+      const std::shared_ptr<vision::NativeImage>& image,
+      const std::optional<vision::YuvMatrix>& frameMatrix = std::nullopt,
+      std::int32_t frameRotation = 0) = 0;
 };
 
 // Runs one detector over the frame and writes its boxes into the context.

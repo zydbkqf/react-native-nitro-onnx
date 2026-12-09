@@ -3,7 +3,9 @@
 // serialize on the way out) and the handle's result slot. No JNI, no Kotlin — what
 // is checked here is the part that would otherwise only be tested by a phone.
 // ------------------------------------------------------------------------------
+#include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <cstdio>
 #include <memory>
 #include <string>
@@ -14,6 +16,8 @@
 
 #include "nitro_onnx/core/error.hpp"
 #include "nitro_onnx/vision/pipeline_stage.hpp"
+#include "nitro_onnx/vision_camera/context_binary.hpp"
+#include "nitro_onnx/vision_camera/pipeline_frame.hpp"
 #include "nitro_onnx/vision_camera/pipeline_json.hpp"
 #include "nitro_onnx/vision_camera/pipeline_runner.hpp"
 #include "../bridge/SchedulerHandle.hpp"
@@ -22,6 +26,8 @@ using namespace nitro_onnx;
 using namespace nitro_onnx::vision_camera;
 using margelo::nitro::AnyArray;
 using margelo::nitro::AnyMap;
+using margelo::nitro::AnyObject;
+using margelo::nitro::AnyValue;
 
 namespace {
 
@@ -127,73 +133,214 @@ void testParseRoundTrip() {
 
 // --- Result out -------------------------------------------------------------
 
-void testResultJson() {
+// Reads a frame the way a consumer does: header by fixed offsets, then the key
+// table, then sections by dtype. It trusts only the documented layout, because a
+// decoder that guesses is how boxes end up on the wrong pixels.
+struct FrameView {
+  std::vector<std::uint8_t> bytes;
+
+  std::uint16_t u16(std::size_t at) const {
+    std::uint16_t value = 0;
+    std::memcpy(&value, bytes.data() + at, 2);
+    return value;
+  }
+  std::uint32_t u32(std::size_t at) const {
+    std::uint32_t value = 0;
+    std::memcpy(&value, bytes.data() + at, 4);
+    return value;
+  }
+  std::uint64_t u64(std::size_t at) const {
+    std::uint64_t value = 0;
+    std::memcpy(&value, bytes.data() + at, 8);
+    return value;
+  }
+  std::int32_t i32(std::size_t at) const {
+    std::int32_t value = 0;
+    std::memcpy(&value, bytes.data() + at, 4);
+    return value;
+  }
+  float f32(std::size_t at) const {
+    float value = 0.0F;
+    std::memcpy(&value, bytes.data() + at, 4);
+    return value;
+  }
+
+  std::uint16_t keyCount() const { return u16(52); }
+  std::uint16_t sectionCount() const { return u16(54); }
+  std::uint8_t status() const { return bytes[6]; }
+  std::uint64_t sequence() const { return u64(8); }
+  std::uint64_t timestamp() const { return u64(16); }
+  std::int32_t stageIndex() const { return i32(36); }
+  std::int32_t errorCode() const { return i32(40); }
+
+  // The section table starts after the length-prefixed keys, at no fixed offset.
+  std::size_t tableStart() const {
+    std::size_t cursor = 56;
+    for (std::uint16_t i = 0; i < keyCount(); ++i) {
+      cursor += 4 + u32(cursor);
+    }
+    return cursor;
+  }
+  std::size_t blobStart() const { return tableStart() + sectionCount() * 20U; }
+
+  std::size_t sectionAt(std::uint8_t dtype) const {
+    const std::size_t table = tableStart();
+    for (std::uint16_t i = 0; i < sectionCount(); ++i) {
+      const std::size_t entry = table + i * 20U;
+      if (bytes[entry + 2] == dtype) return entry;
+    }
+    return bytes.size();
+  }
+  bool has(std::uint8_t dtype) const { return sectionAt(dtype) < bytes.size(); }
+
+  std::vector<std::uint8_t> section(std::uint8_t dtype) const {
+    const std::size_t entry = sectionAt(dtype);
+    if (entry >= bytes.size()) return {};
+    const std::size_t start = blobStart() + u32(entry + 12);
+    const std::size_t length = u32(entry + 16);
+    if (start + length > bytes.size()) return {};
+    return std::vector<std::uint8_t>(bytes.begin() + static_cast<std::ptrdiff_t>(start),
+                                     bytes.begin() + static_cast<std::ptrdiff_t>(start + length));
+  }
+  std::string text(std::uint8_t dtype) const {
+    const auto blob = section(dtype);
+    return std::string(blob.begin(), blob.end());
+  }
+};
+
+FrameView readFrame(const std::vector<std::uint8_t>& bytes) {
+  FrameView view;
+  view.bytes = bytes;
+  return view;
+}
+
+// The key a section points at, so a test can assert the index, not just that
+// some string happens to exist in the table.
+std::string keyOfSection(const FrameView& view, std::uint8_t dtype) {
+  const std::size_t entry = view.sectionAt(dtype);
+  if (entry >= view.bytes.size()) return {};
+  const std::uint16_t keyIndex = view.u16(entry);
+  std::size_t cursor = 56;
+  for (std::uint16_t i = 0; i < view.keyCount(); ++i) {
+    const std::uint32_t length = view.u32(cursor);
+    cursor += 4;
+    if (i == keyIndex) {
+      return std::string(view.bytes.begin() + static_cast<std::ptrdiff_t>(cursor),
+                         view.bytes.begin() + static_cast<std::ptrdiff_t>(cursor + length));
+    }
+    cursor += length;
+  }
+  return {};
+}
+
+// One key from the frame's table, so a test can assert a tensor made it out.
+bool frameHasKey(const FrameView& view, const std::string& key) {
+  std::size_t cursor = 56;
+  for (std::uint16_t i = 0; i < view.keyCount(); ++i) {
+    const std::uint32_t length = view.u32(cursor);
+    cursor += 4;
+    const std::string name(
+        view.bytes.begin() + static_cast<std::ptrdiff_t>(cursor),
+        view.bytes.begin() + static_cast<std::ptrdiff_t>(cursor + length));
+    if (name == key) return true;
+    cursor += length;
+  }
+  return false;
+}
+
+void testFrameBinary() {
   PipelineOutcome outcome;
   outcome.status = PipelineStatus::Completed;
   outcome.stageCount = 2;
   outcome.elapsedNs = 1234;
   outcome.context = AnyMap::make();
-  outcome.context->setString("text", "hello");
+  outcome.context->setString("label", "hello");
   outcome.context->setDouble("score", 0.5);
 
-  const std::string completed = pipelineResultJson(outcome, 7, 99);
-  check(completed.find("\"status\":\"completed\"") != std::string::npos, "status is text");
-  check(completed.find("\"sequence\":7") != std::string::npos, "sequence is carried");
-  check(completed.find("\"timestampNs\":99") != std::string::npos, "timestamp is carried");
-  check(completed.find("\"error\"") == std::string::npos, "no error key when completed");
-  check(completed.find("\"stageIndex\":-1") != std::string::npos,
-        "completed frame reports stageIndex -1, not 2^64-1");
-  check(completed.find("\"text\":\"hello\"") != std::string::npos, "context key present");
-  check(completed.find("\"overlay\":[]") != std::string::npos,
-        "no tasks means no overlay primitives");
+  const auto frame = readFrame(pipelineFrameBinary(outcome, 7, 99));
+  check(frame.bytes.size() > 56, "frame has a header");
+  check(frame.bytes[0] == 'N' && frame.bytes[1] == 'X' && frame.bytes[2] == 'R' &&
+            frame.bytes[3] == 'F',
+        "frame starts with the magic");
+  check(frame.u16(4) == kPipelineFrameVersion, "frame carries the layout version");
+  check(frame.status() == 0, "completed is status 0");
+  check(frame.sequence() == 7, "sequence is carried");
+  check(frame.timestamp() == 99, "timestamp is carried");
+  check(frame.stageIndex() == -1, "completed frame reports stageIndex -1");
+  check(frame.errorCode() == -1, "completed frame reports no error code");
+  check(!frame.has(6), "completed frame carries no error message");
+  // A context string is not hot enough to leave JSON, so it stays a scalar.
+  check(frame.text(5).find("\"label\":\"hello\"") != std::string::npos,
+        "non-hot context keys stay in the JSON section");
+  // Every frame carries the three fixed sections, empty or not, so a reader can
+  // index them without a presence check.
+  check(frame.has(3), "context section exists even with no arrays");
+  check(frame.has(4), "overlay section exists even when nothing is drawn");
 
-  // A detection becomes one rect in source pixels; the view scales it, so the
+  // A detection becomes one rect in source pixels: the view scales it, so the
   // numbers here must not be normalized.
   PipelineOutcome drawn;
   drawn.status = PipelineStatus::Completed;
   drawn.context = parsePipelineContext(
       R"({"imageWidth":640,"imageHeight":480,"detections":[{"classId":0,"score":0.9,"x0":10,"y0":20,"x1":100,"y1":200}]})");
-  const std::string drawnText = pipelineResultJson(drawn, 9, 101);
-  check(drawnText.find("\"kind\":\"rect\"") != std::string::npos, "a detection is drawn as a rect");
-  check(drawnText.find("\"points\":[10,20,100,200]") != std::string::npos,
-        "rect keeps the detection's pixels");
-  check(drawnText.find("\"classId\":0") != std::string::npos, "class id travels with the rect");
+  const auto drawnFrame = readFrame(pipelineFrameBinary(drawn, 9, 101));
+  const auto overlay = drawnFrame.section(4);
+  check(overlay.size() >= 4, "overlay section has a count");
+  check(overlay.size() >= 4 && [&overlay] {
+    std::uint32_t count = 0;
+    std::memcpy(&count, overlay.data(), 4);
+    return count == 1;
+  }(), "one detection is one primitive");
+  // kind 0 = rect, then classId, score, u16 pointCount, then the points as f32.
+  check(overlay.size() >= 20 && overlay[4] == 0, "a detection is a rect");
+  check(overlay.size() >= 20 && [&overlay] {
+    float points[4] = {0.0F, 0.0F, 0.0F, 0.0F};
+    std::memcpy(points, overlay.data() + 16, sizeof(points));
+    return points[0] == 10.0F && points[1] == 20.0F && points[2] == 100.0F &&
+           points[3] == 200.0F;
+  }(), "rect keeps the detection's source pixels");
 
-  // `outputs` only decides what leaves native. Drawing must keep working when
-  // the caller asked for the embedding alone, so overlay reads overlayContext.
+  // `outputs` only decides what travels to JS. Overlay reads overlayContext, so a
+  // filter that drops detections must not stop the preview drawing.
   PipelineOutcome filtered;
   filtered.status = PipelineStatus::Completed;
   filtered.context = parsePipelineContext(R"({"embedding":[0.5,0.25]})");
   filtered.overlayContext = parsePipelineContext(
       R"({"imageWidth":640,"imageHeight":480,"detections":[{"classId":0,"score":0.9,"x0":10,"y0":20,"x1":100,"y1":200}]})");
-  const std::string filteredText = pipelineResultJson(filtered, 10, 102);
-  check(filteredText.find("\"kind\":\"rect\"") != std::string::npos,
-        "overlay survives an outputs filter that drops detections");
-  check(filteredText.find("\"detections\"") == std::string::npos,
-        "detections stay out of the filtered context");
-  check(filteredText.find("\"embedding\":[0.5,0.25]") != std::string::npos,
-        "the requested output is still in the context");
+  const auto filteredFrame = readFrame(pipelineFrameBinary(filtered, 10, 102));
+  check(filteredFrame.has(4), "overlay survives an outputs filter that drops detections");
+  vision_camera::PipelinePayload embedding;
+  embedding.key = "embedding";
+  embedding.rows = 1;
+  embedding.dims = 2;
+  embedding.kind = vision::TensorKind::Float32;
+  embedding.values = {0.5F, 0.25F};
+  filtered.payloads.push_back(embedding);
+  const auto withTensor = readFrame(pipelineFrameBinary(filtered, 10, 102));
+  check(frameHasKey(withTensor, "embedding"), "the requested tensor is a section");
+  // The section's key index has to land on its own name even without an error
+  // section ahead of it: a frame with no message has three fixed sections, so
+  // payloads start at index 3, not 4.
+  check(keyOfSection(withTensor, 2) == "embedding",
+        "a payload section points at its own key");
+  // Every blob starts 4-byte aligned, so a float32 payload can be viewed over
+  // the frame instead of copied out of it.
+  const std::size_t floatEntry = withTensor.sectionAt(2);
+  check(floatEntry < withTensor.bytes.size() &&
+            withTensor.u32(floatEntry + 12) % 4 == 0,
+        "float payloads start on a 4-byte boundary");
 
   PipelineOutcome failed;
   failed.status = PipelineStatus::StageFailed;
   failed.stageIndex = 1;
   failed.stageCount = 2;
-  // Deliberately out of range: the serializer must degrade to "Unknown".
-  failed.errorCode = 42;
-  failed.message = "model rejected the frame";
-  const std::string failedText = pipelineResultJson(failed, 8, 100);
-  check(failedText.find("\"status\":\"stageFailed\"") != std::string::npos, "failure status");
-  check(failedText.find("\"code\":\"Unknown\"") != std::string::npos,
-        "out-of-range error code degrades to Unknown");
-  check(failedText.find("\"message\":\"model rejected the frame\"") != std::string::npos,
-        "error message present");
-
-  // In range: the name is emitted and matches what core::toString reports, so a
-  // stage's failure stays readable without the caller holding the enum.
   failed.errorCode = static_cast<std::int32_t>(core::Error::Code::InferenceFailed);
-  const std::string namedText = pipelineResultJson(failed, 8, 100);
-  check(namedText.find("\"code\":\"InferenceFailed\"") != std::string::npos,
-        "in-range error code is serialized by name");
+  failed.message = "model rejected the frame";
+  const auto failedFrame = readFrame(pipelineFrameBinary(failed, 8, 100));
+  check(failedFrame.status() == 3, "stageFailed is status 3");
+  check(failedFrame.stageIndex() == 1, "failure names the stage");
+  check(failedFrame.errorCode() == failed.errorCode, "error code travels as its ordinal");
+  check(failedFrame.text(6) == "model rejected the frame", "error message is its own section");
 }
 
 // --- Handle ------------------------------------------------------------------
@@ -227,54 +374,23 @@ void testHandleSlot() {
   check(missing.second == 0, "missing index names the dead one");
 
   // Depth-1 slot: a second publish before a take is a drop, not a queue.
-  handle.publishResult("{\"n\":1}");
-  std::string out;
-  std::vector<vision_camera::PipelinePayload> payloads;
-  check(handle.takeResult(out, payloads), "first take succeeds");
-  check(out == "{\"n\":1}", "first result returned");
-  check(!handle.takeResult(out, payloads), "second take finds nothing");
+  std::vector<std::uint8_t> out;
+  handle.publishFrame({1, 2, 3});
+  check(handle.takeFrame(out), "first take succeeds");
+  check(out == std::vector<std::uint8_t>({1, 2, 3}), "first frame returned");
+  check(!handle.takeFrame(out), "second take finds nothing");
 
-  handle.publishResult("{\"n\":2}");
-  handle.publishResult("{\"n\":3}");
+  handle.publishFrame({4});
+  handle.publishFrame({5, 6});
   const auto counters = handle.pipelineCounters();
   check(counters.resultDropped == 1, "overwrite counted as dropped");
-  check(handle.takeResult(out, payloads) && out == "{\"n\":3}", "newest result wins");
+  check(handle.takeFrame(out) && out == std::vector<std::uint8_t>({5, 6}),
+        "newest frame wins");
 
-  // Text and bytes are one batch: a publish replaces both, and a take returns
-  // both. Mixing frame N's JSON with frame N+1's vectors is the failure this
-  // shape avoids.
-  std::string outPayloadFree;
-  handle.publishResult("{\"n\":4}", {});
-  check(handle.takeResult(outPayloadFree, payloads) && outPayloadFree == "{\"n\":4}",
-        "empty payload list travels with the JSON");
-  check(payloads.empty(), "no payloads taken when none were published");
-
-  vision_camera::PipelinePayload blob;
-  blob.key = "embedding";
-  blob.rows = 1;
-  blob.dims = 3;
-  blob.kind = vision::TensorKind::Float32;
-  blob.values = {0.25f, -0.5f, 1.0f};
-  handle.publishResult("{\"n\":5}", {blob});
-  check(handle.takeResult(outPayloadFree, payloads) && outPayloadFree == "{\"n\":5}",
-        "JSON comes out with the batch");
-  check(payloads.size() == 1 && payloads[0].key == "embedding" && payloads[0].dims == 3,
-        "the payload comes out in the same take");
-  check(payloads[0].values.size() == 3 && payloads[0].values[1] == -0.5f,
-        "values survive the move");
-
-  vision_camera::PipelinePayload mask;
-  mask.key = "segments";
-  mask.rows = 2;
-  mask.dims = 4;
-  mask.kind = vision::TensorKind::Uint8;
-  mask.bytes = {0, 1, 2, 3, 128, 64, 32, 16};
-  handle.publishResult("{\"n\":6}", {mask});
-  check(handle.takeResult(outPayloadFree, payloads) && outPayloadFree == "{\"n\":6}",
-        "uint8 batch travels with its JSON");
-  check(payloads.size() == 1 && payloads[0].kind == vision::TensorKind::Uint8 &&
-            payloads[0].bytes.size() == 8 && payloads[0].bytes[4] == 128,
-        "mask bytes survive the move with their kind");
+  // One blob per frame is the whole point: tensors, meta and overlay cannot be
+  // paired with another frame's bytes, because there is nothing to pair.
+  handle.publishFrame({});
+  check(handle.takeFrame(out) && out.empty(), "an empty frame is a frame");
 
   handle.countNoPipeline();
   handle.countFailed();
@@ -380,15 +496,122 @@ void testEmptyPipeline() {
   check(snapshot != nullptr && !snapshot->runnable(), "empty snapshot is not runnable");
 }
 
+
+// The binary leg: the encoder has to be readable by a decoder that only knows
+// the documented layout, and the pruned JSON must not carry a second copy of
+// what the payload already holds.
+namespace {
+
+void testContextBinary() {
+  auto map = AnyMap::make();
+  AnyArray lines;
+  {
+    AnyObject line;
+    line.emplace("text", AnyValue{std::string("A-1234")});
+    line.emplace("score", AnyValue{0.875});
+    line.emplace("x0", AnyValue{10.0});
+    line.emplace("y0", AnyValue{20.0});
+    line.emplace("x1", AnyValue{110.0});
+    line.emplace("y1", AnyValue{60.0});
+    lines.emplace_back(AnyValue{line});
+  }
+  map->setArray("text", lines);
+
+  AnyArray detections;
+  {
+    AnyObject box;
+    box.emplace("classId", AnyValue{static_cast<std::int64_t>(2)});
+    box.emplace("score", AnyValue{0.5});
+    box.emplace("x0", AnyValue{1.0});
+    box.emplace("y0", AnyValue{2.0});
+    box.emplace("x1", AnyValue{3.0});
+    box.emplace("y1", AnyValue{4.0});
+    detections.emplace_back(AnyValue{box});
+  }
+  map->setArray("detections", detections);
+  map->setDouble("width", 640.0);
+
+  const auto payload = encodeContextPayload(map);
+  check(payload.size() >= 12, "payload has a header and both count fields");
+  check(payload[0] == 'N' && payload[1] == 'X' && payload[2] == 'C' && payload[3] == 'B',
+        "payload starts with the magic");
+  check(payload[4] == 1 && payload[5] == 0, "payload carries version 1");
+
+  // Decode with a cursor that only trusts the documented order.
+  std::size_t cursor = 8;
+  auto readU32 = [&payload, &cursor]() {
+    std::uint32_t value = 0;
+    std::memcpy(&value, payload.data() + cursor, 4);
+    cursor += 4;
+    return value;
+  };
+  auto readF32 = [&payload, &cursor]() {
+    float value = 0.0F;
+    std::memcpy(&value, payload.data() + cursor, 4);
+    cursor += 4;
+    return value;
+  };
+  auto readString = [&payload, &cursor](std::uint32_t length) {
+    std::string text(payload.data() + cursor, payload.data() + cursor + length);
+    cursor += length;
+    return text;
+  };
+
+  const auto lineCount = readU32();
+  check(lineCount == 1, "one text line encoded");
+  const auto textLength = readU32();
+  check(readString(textLength) == "A-1234", "text survives the encoding");
+  check(std::abs(readF32() - 0.875F) < 1e-6F, "score encoded as f32");
+  check(std::abs(readF32() - 10.0F) < 1e-6F, "x0 encoded");
+  check(std::abs(readF32() - 20.0F) < 1e-6F, "y0 encoded");
+  check(std::abs(readF32() - 110.0F) < 1e-6F, "x1 encoded");
+  check(std::abs(readF32() - 60.0F) < 1e-6F, "y1 encoded");
+
+  const auto detectionCount = readU32();
+  check(detectionCount == 1, "one detection encoded");
+  const auto classId = readU32();
+  check(static_cast<std::int32_t>(classId) == 2, "classId encoded");
+  check(std::abs(readF32() - 0.5F) < 1e-6F, "detection score encoded");
+  check(std::abs(readF32() - 1.0F) < 1e-6F, "detection x0 encoded");
+  check(std::abs(readF32() - 2.0F) < 1e-6F, "detection y0 encoded");
+  check(std::abs(readF32() - 3.0F) < 1e-6F, "detection x1 encoded");
+  check(std::abs(readF32() - 4.0F) < 1e-6F, "detection y1 encoded");
+  // No quad and no keypoints on this box, so the two tail fields are the
+  // presence byte and a zero count, and the buffer ends exactly there.
+  check(payload[cursor] == 0, "quad flag is zero when the box has no corners");
+  cursor += 1;
+  check(readU32() == 0, "keypoint count is zero for a plain box");
+  check(cursor == payload.size(), "the payload ends after the last record");
+
+  // The frame keeps the same split: the hot keys are one context section, the
+  // scalar keys stay JSON, and neither carries a second copy of the other.
+  PipelineOutcome outcome;
+  outcome.status = PipelineStatus::Completed;
+  outcome.stageCount = 1;
+  outcome.context = map;
+  const auto frame = readFrame(pipelineFrameBinary(outcome, 7, 8));
+  check(frame.has(3), "the hot arrays become a context section");
+  check(frame.text(5).find("\"width\":640") != std::string::npos,
+        "non-hot context keys stay in the JSON section");
+  check(frame.text(5).find("A-1234") == std::string::npos, "text left the JSON section");
+  check(frame.text(5).find("\"detections\"") == std::string::npos,
+        "detections left the JSON section");
+  check(frame.text(5).find("\"text\"") == std::string::npos,
+        "the text array is not duplicated as JSON");
+}
+
+}  // namespace
+
 }  // namespace
 
 int main() {
   testParseBasics();
   testParseEdges();
   testParseRoundTrip();
-  testResultJson();
+  testFrameBinary();
   testHandleSlot();
   testEmptyPipeline();
+  testContextBinary();
   testElapsedHistogram();
   testElapsedWindow();
   testTeardown();

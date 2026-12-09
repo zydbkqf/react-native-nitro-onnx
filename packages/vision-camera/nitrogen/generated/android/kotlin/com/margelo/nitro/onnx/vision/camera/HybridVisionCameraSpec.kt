@@ -70,11 +70,11 @@ abstract class HybridVisionCameraSpec: HybridObject() {
   @Keep
   abstract fun setPipeline(entries: Array<PipelineEntry>): Unit
   
-  abstract fun setResultListener(listener: (resultJson: String, payloads: Array<PipelinePayload>) -> Unit): Unit
+  abstract fun setResultListener(listener: (frame: ArrayBuffer) -> Unit): Unit
   
   @DoNotStrip
   @Keep
-  private fun setResultListener_cxx(listener: Func_void_std__string_std__vector_PipelinePayload_): Unit {
+  private fun setResultListener_cxx(listener: Func_void_std__shared_ptr_ArrayBuffer_): Unit {
     val __result = setResultListener(listener)
     return __result
   }

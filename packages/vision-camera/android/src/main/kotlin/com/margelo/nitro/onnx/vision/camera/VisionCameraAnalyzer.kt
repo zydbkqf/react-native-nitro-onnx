@@ -11,6 +11,7 @@ import androidx.camera.core.ImageProxy
  * until the native lease is released, which is what keeps the pixel pointers
  * valid while the processor runs.
  */
+
 class VisionCameraAnalyzer(
   private val camera: HybridVisionCamera,
   /** Frame geometry, for the overlay: the buffer's size and its rotation. */

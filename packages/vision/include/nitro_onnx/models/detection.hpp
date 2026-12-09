@@ -66,6 +66,12 @@ struct DetectionOptions {
   // (YOLOv10) and heads that do suppress produce the same shape, and only the
   // latter could be described as having applied a traditional NMS pass.
   bool endToEnd = false;
+
+  // Quarter turns clockwise already applied to the input tensor before the model
+  // saw it. The decoder undoes them here, in tensor space, so every box still
+  // comes back in the source pixels the caller handed in. Absent on an image
+  // that arrived upright, which is the common case.
+  std::int32_t tensorQuarters = 0;
 };
 
 // YOLO (v8 / v11 family) output decoder.

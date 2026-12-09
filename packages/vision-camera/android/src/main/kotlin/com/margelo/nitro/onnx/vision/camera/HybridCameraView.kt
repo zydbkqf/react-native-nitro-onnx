@@ -28,9 +28,13 @@ import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.core.SurfaceOrientedMeteringPointFactory
 import androidx.camera.core.SurfaceRequest
+import androidx.camera.core.UseCaseGroup
+import androidx.camera.core.ViewPort
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
+import android.util.Rational
 import com.facebook.react.uimanager.ThemedReactContext
+import com.margelo.nitro.core.ArrayBuffer
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import kotlin.math.abs
@@ -78,11 +82,19 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
    * bound in), so the transform uses it instead of assuming a sensor ratio.
    */
   private var bufferAspect = 4.0 / 3.0
+  // The buffer the overlay draws in, and the turn that takes it to the pose the
+  // window shows. The preview transform and the overlay share both, so a box and
+  // the picture it belongs to are placed by the same turn and the same scale.
+  private val lastPreviewMatrix = Matrix()
+  @Volatile private var frameWidth = 640
+  @Volatile private var frameHeight = 480
+  @Volatile private var frameRotation = 0
 
   /** Angle CameraX wants applied to the buffer for the frame to stand upright. */
   private var surfaceRotationDegrees = 0
   /** Centered camera rectangle in root coordinates, handed to the overlay. */
   private val previewBounds = RectF()
+  private val pictureBounds = RectF()
   private val overlay = CameraOverlayView(reactContext)
 
   // The view owns the controller: one `active` state manages the session and
@@ -178,8 +190,7 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
   // without this a busy UI thread would queue one closure per frame; drawing
   // only ever needs the newest one.
   private val resultLock = Any()
-  private var pendingResultJson: String? = null
-  private var pendingPayloads: Array<PipelinePayload> = emptyArray()
+  private var pendingFrame: ArrayBuffer? = null
   private var resultDrainPending = false
 
   override val view: View get() = root
@@ -264,9 +275,7 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
       applyPipeline()
     }
 
-  override var onResult: ((resultJson: String) -> Unit)? = null
-
-  override var onPayloads: ((resultJson: String, payloads: Array<PipelinePayload>) -> Unit)? = null
+  override var onFrame: ((frame: ArrayBuffer) -> Unit)? = null
 
   override var zoom: Double? = null
     set(value) {
@@ -359,6 +368,9 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
    * the buffer sideways (a SurfaceView ignores the transform entirely), and
    * resizing the view box would change the resolution CameraX picks.
    */
+  private fun quarterTurns(): Int = currentDisplayRotationDegrees() / 90
+
+
   private fun fitPreviewToAspect() {
     val viewWidth = preview.width
     val viewHeight = preview.height
@@ -368,6 +380,7 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
     // the buffer stays in the sensor's own pose while the view sits in the
     // window's. Turns are counter-clockwise quarter turns.
     val quarterTurns = currentDisplayRotationDegrees() / 90
+    val qOdd = quarterTurns % 2 != 0
     // The buffer is wider than the frame it carries, so the picture inside is
     // squeezed along x: the frame aspect is the inverse of the buffer's, and
     // turning the picture swaps the two.
@@ -396,7 +409,6 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
       (viewWidth + footprintWidth) / 2f,
       (viewHeight + footprintHeight) / 2f,
     )
-    overlay.setViewport(previewBounds)
 
     // The buffer is stretched over the whole view, so the transform first has to
     // undo that stretch: scaling x by the ratio the buffer aspect needs and
@@ -422,13 +434,25 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
     matrix.postRotate(-90f * quarterTurns)
     matrix.postTranslate(previewBounds.centerX(), previewBounds.centerY())
     preview.setTransform(matrix)
+    lastPreviewMatrix.set(matrix)
+    // The overlay maps frame pixels into what the user actually sees, so it needs
+    // the drawn picture rather than the view box: under `cover` the picture is
+    // bigger than the view and cropped, and the two aspects only agree in portrait.
+    val displayWidth = if (quarterTurns % 2 == 0) width * uniform * unstretch else height * uniform
+    val displayHeight = if (quarterTurns % 2 == 0) height * uniform else width * uniform * unstretch
+    pictureBounds.set(
+      previewBounds.centerX() - displayWidth / 2f,
+      previewBounds.centerY() - displayHeight / 2f,
+      previewBounds.centerX() + displayWidth / 2f,
+      previewBounds.centerY() + displayHeight / 2f,
+    )
+    overlay.setPictureRect(pictureBounds)
   }
 
-  private fun publishResult(json: String, payloads: Array<PipelinePayload>) {
+  private fun publishFrame(frame: ArrayBuffer) {
     val scheduledGeneration: Int
     synchronized(resultLock) {
-      pendingResultJson = json
-      pendingPayloads = payloads
+      pendingFrame = frame
       if (resultDrainPending) return
       resultDrainPending = true
       scheduledGeneration = generation
@@ -438,22 +462,22 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
 
   private fun drainResult(scheduledGeneration: Int) {
     var drainedGeneration = 0
-    val (json, payloads) = synchronized(resultLock) {
+    val frame = synchronized(resultLock) {
       resultDrainPending = false
       drainedGeneration = generation
-      val value = pendingResultJson
-      val bytes = pendingPayloads
-      pendingResultJson = null
-      pendingPayloads = emptyArray()
-      value to bytes
+      val value = pendingFrame
+      pendingFrame = null
+      value
     }
-    if (json == null) return
+    if (frame == null) return
     // A stop or unmount bumps generation: whatever was queued before it must not
     // reach JS or paint over a newer state. Read under the same lock as the write.
     if (scheduledGeneration != drainedGeneration || !active) return
-    overlay.accept(json, null)
-    onResult?.invoke(json)
-    onPayloads?.invoke(json, payloads)
+    // The overlay reads the same bytes JS does, so the preview never needs a
+    // second derivation of the geometry.
+    val bytes = frame.getBuffer(false)
+    overlay.accept(bytes)
+    onFrame?.invoke(frame)
   }
 
   private fun providePendingSurface() {
@@ -476,7 +500,7 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
   private fun attachListener(target: HybridVisionCamera) {
     // The view takes the controller's single result slot while mounted: a second
     // listener would overwrite it, and drawing cannot depend on JS being awake.
-    target.setResultListener { resultJson, payloads -> publishResult(resultJson, payloads) }
+    target.setResultListener { frame -> publishFrame(frame) }
   }
 
   /** Bound camera for the current `facing`; one selector per session. */
@@ -515,6 +539,12 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
   private fun applyPhysicalRotation(rotation: Int) {
     if (rotation == physicalRotation) return
     physicalRotation = rotation
+    // CameraX keeps handing out buffers tagged for the rotation the use case was
+    // built with. Retagging is what lets the analyser report 0 for a window that
+    // already matches the sensor, instead of the 90 it reports while pinned to the
+    // pose the view was first laid out in — that stale tag is what made the model
+    // look at a sideways picture in landscape.
+    analysisUseCase?.targetRotation = rotation
     fitPreviewToAspect()
   }
 
@@ -569,6 +599,14 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
       fitPreviewToAspect()
       val executor = Executors.newSingleThreadExecutor()
       analyzerExecutor = executor
+      // Both use cases get the same crop: different view ports would shift every
+      // overlay box against the picture even though both are 4:3.
+      val viewPort = runCatching {
+        ViewPort.Builder(
+          Rational(preview.width, preview.height),
+          physicalRotation,
+        ).build()
+      }.getOrNull()
       val analysis = ImageAnalysis.Builder()
         .setTargetRotation(physicalRotation)
         .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
@@ -577,13 +615,28 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
         .setTargetAspectRatio(AspectRatio.RATIO_4_3)
         .build()
       analysis.setAnalyzer(executor, VisionCameraAnalyzer(target) { width, height, rotation ->
-        // With targetRotation pinned to the physical angle, CameraX turns the
-        // preview upright and reports the same clockwise angle as
-        // `rotationDegrees` for the raw buffer. The JPEG encoder already applies
-        // it (ImageProxyLease), so the overlay has to as well: a box drawn in raw
-        // space on an upright preview is a quarter turn off when the phone is
-        // held in the other orientation.
-        overlay.setFrameGeometry(width, height, rotation, mirrored = false)
+        // `rotation` is measured against the target the analysis asked for, which
+        // is the pose the operator holds the phone in — not the pose the window
+        // is in, because the host may pin the window. The picture on screen is in
+        // the window's pose, so the turn that reaches the screen is the buffer's
+        // own turn minus the window's. Taking the buffer's turn alone leaves the
+        // boxes a quarter turn off as soon as the window turns.
+        val seen = ((rotation - currentDisplayRotationDegrees() + 180) % 360 + 360) % 360
+        // The preview mirrors the front camera whatever the pose, so the boxes
+        // have to be mirrored the same way; skipping it leaves them on the
+        // opposite side of the picture.
+        val mirrored = facing == CameraFacing.FRONT
+        // The overlay draws in the same coordinate space the model saw, so it
+        // turns the frame by the buffer's own rotation — the same value the
+        // detector rotated the tensor with — and not by the window-compensated
+        // `seen`, which only describes how the preview got here.
+        overlay.setFrameGeometry(width, height, rotation, mirrored = mirrored)
+        if (width != frameWidth || height != frameHeight || seen != frameRotation) {
+          frameWidth = width
+          frameHeight = height
+          frameRotation = seen
+          preview.post { fitPreviewToAspect() }
+        }
       })
       // Pinned to the portrait pose: CameraX then delivers the frame the way the
       // sensor sees it, and the surface transform turns it into whatever pose the
@@ -598,8 +651,12 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
       unbindOwnUseCases(instance)
       previewUseCase = previewCase
       analysisUseCase = analysis
+      val group = viewPort?.let {
+        UseCaseGroup.Builder().addUseCase(previewCase).addUseCase(analysis).setViewPort(it).build()
+      }
       val bound = runCatching {
-        instance.bindToLifecycle(owner, selector(), previewCase, analysis)
+        if (group != null) instance.bindToLifecycle(owner, selector(), group)
+        else instance.bindToLifecycle(owner, selector(), previewCase, analysis)
       }.onFailure { error ->
         android.util.Log.e("CameraView", "bindToLifecycle failed: ${error.message}")
       }.getOrNull()
@@ -617,8 +674,7 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
   private fun stopSession() {
     synchronized(resultLock) {
       generation++
-      pendingResultJson = null
-      pendingPayloads = emptyArray()
+      pendingFrame = null
     }
     // Stop first: a frame already inside the pipeline still reads the reader's
     // buffers, so the use cases have to stay bound until it leaves. Unbinding
