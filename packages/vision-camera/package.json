@@ -1,6 +1,6 @@
 {
   "name": "@react-native-nitro-onnx/vision-camera",
-  "version": "0.3.16",
+  "version": "0.3.17",
   "description": "VisionCamera frame bridge for react-native-nitro-onnx: camera frames reach the native Vision pipeline without passing through JavaScript",
   "license": "MIT",
   "author": {
@@ -14,13 +14,13 @@
     "directory": "packages/vision-camera"
   },
   "dependencies": {
-    "@react-native-nitro-onnx/core": "0.3.16",
-    "@react-native-nitro-onnx/vision": "0.3.16"
+    "@react-native-nitro-onnx/core": "0.3.17",
+    "@react-native-nitro-onnx/vision": "0.3.17"
   },
   "peerDependencies": {
     "react": "*",
     "react-native": ">=0.78.0",
-    "react-native-nitro-modules": ">=0.35.8"
+    "react-native-nitro-modules": ">=0.37.0"
   },
   "publishConfig": {
     "access": "public"
