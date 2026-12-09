@@ -60,9 +60,10 @@ private const val SETTLE_MS = 400L
 /** `|z|` beyond this fraction of g means the phone lies flat, within ~23deg. */
 private const val FLAT_GRAVITY = 0.92f * SensorManager.GRAVITY_EARTH
 /**
- * How long a stop waits for the frame inside the pipeline to leave before it
- * unbinds. `camera.stop()` cancels the run, so a frame returns within one stage
- * timeout; the bound only exists so a stuck worker cannot pin the reader.
+ * How long one round of a stop waits for the frame inside the pipeline to leave
+ * before it checks again. `camera.stop()` cancels the run, so a frame normally
+ * returns within one stage timeout; the value is only the poll interval, because
+ * a timeout must never be read as "the buffers are safe to recycle".
  */
 private const val PIPELINE_IDLE_TIMEOUT_MS = 1000L
 
@@ -693,6 +694,13 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
    * left the frame it was running: unbinding recycles buffers that frame may
    * still be reading. The wait runs off the UI thread, so `active = false` stays
    * a cheap state flip.
+   *
+   * A timeout is not permission to unbind. `camera.stop()` cancels the run, but
+   * it cannot interrupt synchronous inference already inside ONNX Runtime: a
+   * large model or a big input outlives any fixed wait, and unbinding under it
+   * hands the worker recycled pixels. So the wait repeats instead of giving up;
+   * the use cases stay bound, and the start path is held back by
+   * `unbindInProgress` until the frame really leaves.
    */
   private fun unbindWhenIdle(instance: ProcessCameraProvider) {
     val previewCase = previewUseCase
@@ -702,8 +710,13 @@ class HybridCameraView(private val reactContext: ThemedReactContext) : HybridCam
     if (previewCase == null && analysisCase == null) return
     unbindInProgress = true
     Thread {
-      if (!camera.awaitPipelineIdle(PIPELINE_IDLE_TIMEOUT_MS)) {
-        android.util.Log.w("CameraView", "pipeline frame still running at stop; unbinding anyway")
+      var waitedMs = 0L
+      while (!camera.awaitPipelineIdle(PIPELINE_IDLE_TIMEOUT_MS)) {
+        waitedMs += PIPELINE_IDLE_TIMEOUT_MS
+        android.util.Log.w(
+          "CameraView",
+          "pipeline frame still running after ${waitedMs}ms; keeping the use cases bound",
+        )
       }
       mainHandler.post {
         instance.unbind(previewCase, analysisCase)

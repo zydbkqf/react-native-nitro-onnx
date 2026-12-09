@@ -33,7 +33,11 @@ inline constexpr std::uint16_t kPipelineFrameVersion = 1;
 //   sections: u16 keyIndex (0xFFFF = none) | u8 dtype | u8 reserved
 //             | u32 rows | u32 dims | u32 offset | u32 length
 //   blobs     (offset/length are relative to the blob area, which starts right
-//              after the section table)
+//              after the section table. Every blob is padded - inside the blob
+//              area - so that `blobStart + offset` is a multiple of 4, which is
+//              what a typed array view needs; the offset is that multiple plus
+//              whatever padding preceded the blob, not necessarily a multiple of
+//              4 itself)
 //
 // `dtype` tells the reader how to interpret a blob:
 //   1 uint8   - tensor bytes, rows x dims
@@ -41,7 +45,9 @@ inline constexpr std::uint16_t kPipelineFrameVersion = 1;
 //   3 context - the `text` / `detections` record stream (see context_binary.hpp)
 //   4 overlay - drawable primitives, byte-for-byte in source pixels:
 //               u32 count, then per item u8 kind, u8 reserved, i32 classId,
-//               f32 score, u16 pointCount, pointCount * 2 f32
+//               f32 score, u16 pointCount, then exactly pointCount f32 scalars
+//               (4 for a rect, 8 for a polygon) - pointCount counts floats, not
+//               points, which is how both readers consume it
 //   5 json    - the context keys that stayed small, as JSON text
 //   6 utf8    - an error message
 //

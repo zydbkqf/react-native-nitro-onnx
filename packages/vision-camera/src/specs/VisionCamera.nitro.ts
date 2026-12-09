@@ -42,11 +42,11 @@ export type FrameDropReason =
   | "released";
 
 /**
- * Values a stage may pass along. Deliberately the JSON-compatible subset: the map
- * crosses the JNI/ObjC boundary as text on the result path and is probed key by
- * key from Kotlin/Swift, so anything else (functions, Dates, TypedArrays) would
- * have to be silently dropped or mangled. Constraining it here turns that into a
- * compile error instead of a runtime surprise.
+ * Values a stage may pass along. Deliberately the JSON-compatible subset: the
+ * small context keys are the ones that still travel as text (`__meta` in the
+ * frame), and anything else (functions, Dates, TypedArrays) would have to be
+ * silently dropped or mangled. Constraining it here turns that into a compile
+ * error instead of a runtime surprise.
  */
 export type PipelineValue =
   | null
@@ -72,8 +72,8 @@ export interface AnyMap {
 }
 
 /**
- * A tensor that does not fit the JSON result: the stage hands its bytes over
- * beside the JSON instead of turning them into text.
+ * A tensor that does not fit the small-key context: the stage hands its bytes
+ * over as a frame section instead of turning them into text.
  *
  * `data` is `rows × dims` elements, row-major, little-endian: `float32` for an
  * embedding, one byte per pixel (`uint8`) for a mask. The buffer is created
@@ -217,22 +217,24 @@ export interface VisionCamera extends HybridObject<CameraPlatforms> {
    */
   setPipeline(entries: PipelineEntry[]): void;
   /**
-   * Called at most once per frame with the result as JSON text, because the
-   * result keys are chosen by the stages, not by the camera: a fixed record type
-   * would either flatten the contract or grow a field per stage.
+   * Called at most once per frame with one binary frame: an `NXRF` blob that
+   * carries the header, the result keys and their blobs in a single buffer, so
+   * a frame costs one cross-boundary copy instead of a JSON string build plus a
+   * `JSON.parse` of boxed numbers. `parsePipelineFrame` in `index.ts` turns it
+   * into `PipelineFrame`; the layout is documented in
+   * `include/nitro_onnx/vision_camera/pipeline_frame.hpp`.
    *
-   * The shape is `{ sequence, timestampNs, status, stageCount, stageIndex,
-   * elapsedNs, context, payloadKeys, error?: { code: string, message } }`, where `status` is one of
-   * `completed`, `noPipeline`, `stageMissing`, `stageFailed`,
-   * `frameUnavailable`, and `error.code` is `core::Error::Code` by name
-   * (`InvalidArgument`, `InferenceFailed`, `OutOfMemory`, …), not by number. Results are kept in a depth-1 slot: a slow JS consumer
-   * loses the intermediate ones (`stats.resultDropped`) instead of applying
+   * `status` is one of `completed`, `noPipeline`, `stageMissing`,
+   * `stageFailed`, `frameUnavailable`, and `error.code` is `core::Error::Code`
+   * by name (`InvalidArgument`, `InferenceFailed`, `OutOfMemory`, …), not by
+   * number. Results are kept in a depth-1 slot: a slow JS consumer loses the
+   * intermediate ones (`stats.resultDropped`) instead of applying
    * backpressure.
    *
-   * Tensors (embeddings today) do not ride the JSON: they arrive in `payloads`
-   * and the JSON only lists their keys under `payloadKeys`. A 512-float
-   * embedding costs 2 kB of bytes instead of 7 kB of text plus 512 boxed
-   * numbers. An empty array means the frame produced no tensor.
+   * Tensors (embeddings today) are payload sections keyed by the name the stage
+   * gave them, and `text` / `detections` are a record stream rather than JSON.
+   * A 512-float embedding costs 2 kB of bytes instead of 7 kB of text plus 512
+   * boxed numbers.
    */
   setResultListener(listener: (frame: ArrayBuffer) => void): void;
   readonly stats: CameraStats;

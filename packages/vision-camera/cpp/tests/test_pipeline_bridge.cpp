@@ -323,12 +323,33 @@ void testFrameBinary() {
   // payloads start at index 3, not 4.
   check(keyOfSection(withTensor, 2) == "embedding",
         "a payload section points at its own key");
-  // Every blob starts 4-byte aligned, so a float32 payload can be viewed over
-  // the frame instead of copied out of it.
+  // Every blob starts 4-byte aligned in absolute terms, so a float32 payload can
+  // be viewed over the frame instead of copied out of it. The offset alone is
+  // relative to the blob area, and the blob area starts after keys of arbitrary
+  // length: asserting `offset % 4` passes even when blobStart is 190.
   const std::size_t floatEntry = withTensor.sectionAt(2);
   check(floatEntry < withTensor.bytes.size() &&
-            withTensor.u32(floatEntry + 12) % 4 == 0,
-        "float payloads start on a 4-byte boundary");
+            (withTensor.blobStart() + withTensor.u32(floatEntry + 12)) % 4 == 0,
+        "float payloads start on an absolute 4-byte boundary");
+
+  // Key lengths decide where the blob area begins, so one key of each residue
+  // has to leave the float aligned: 1, 4 and 8 bytes is 13, not a multiple of 4.
+  for (const std::string key : {"a", "mask", "segments"}) {
+    PipelineOutcome keyed;
+    keyed.status = PipelineStatus::Completed;
+    vision_camera::PipelinePayload payload;
+    payload.key = key;
+    payload.rows = 1;
+    payload.dims = 1;
+    payload.kind = vision::TensorKind::Float32;
+    payload.values = {1.0F};
+    keyed.payloads.push_back(payload);
+    const auto keyedFrame = readFrame(pipelineFrameBinary(keyed, 1, 2));
+    const std::size_t entry = keyedFrame.sectionAt(2);
+    check(entry < keyedFrame.bytes.size() &&
+              (keyedFrame.blobStart() + keyedFrame.u32(entry + 12)) % 4 == 0,
+          "a float payload stays aligned when the key is \"" + key + "\"");
+  }
 
   PipelineOutcome failed;
   failed.status = PipelineStatus::StageFailed;

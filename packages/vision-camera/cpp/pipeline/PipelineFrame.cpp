@@ -223,10 +223,14 @@ std::vector<std::uint8_t> pipelineFrameBinary(const PipelineOutcome& outcome,
     out[entry + 1] = static_cast<std::uint8_t>((section.keyIndex >> 8) & 0xFF);
     out[entry + 2] = section.dtype;
     out[entry + 3] = 0;
-    // Every blob starts on a 4-byte boundary. A typed array view cannot be
-    // created at an unaligned offset, and a consumer that has to copy the floats
-    // out of the frame defeats the point of handing it one buffer.
-    while (((out.size() - blobStart) % 4) != 0) out.push_back(0);
+    // Pad against the absolute position, not against the blob area: the keys
+    // before the table are arbitrary byte lengths ("mask" is 4 bytes, "segments"
+    // is 8, a missing error section shifts everything again), so the blob area
+    // can start unaligned and relative padding would leave the float blob at an
+    // odd address. A typed array view cannot be created there, and a consumer
+    // that has to copy the floats out defeats the point of one buffer. The
+    // offset below picks up the padding, so readers never need to know about it.
+    while ((out.size() % 4) != 0) out.push_back(0);
 
     std::vector<std::uint8_t> fields;
     fields.reserve(14);

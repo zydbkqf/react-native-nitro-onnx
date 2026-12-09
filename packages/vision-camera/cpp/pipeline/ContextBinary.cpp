@@ -142,8 +142,17 @@ std::vector<std::uint8_t> encodeContextPayload(
       } else {
         putU8(out, 1);
         for (std::size_t i = 0; i < 8; ++i) {
-          const auto* value = std::get_if<double>(&(*quadArray)[i]);
-          putF32(out, static_cast<float>(value != nullptr ? *value : 0.0));
+          // Quad corners come from a detector's context, so they may be doubles
+          // or the int64 that JSON parsing produces for a whole number. Reading
+          // only the double arm wrote 0 for every integer corner.
+          const auto& element = (*quadArray)[i];
+          double value = 0.0;
+          if (const auto* number = std::get_if<double>(&element); number != nullptr) {
+            value = *number;
+          } else if (const auto* integer = std::get_if<std::int64_t>(&element); integer != nullptr) {
+            value = static_cast<double>(*integer);
+          }
+          putF32(out, static_cast<float>(value));
         }
       }
 

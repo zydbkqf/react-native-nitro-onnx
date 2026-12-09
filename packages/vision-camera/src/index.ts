@@ -200,6 +200,25 @@ const SECTION_ENTRY_SIZE = 20;
 const HEADER_SIZE = 56;
 
 /**
+ * Reads a little-endian u64 as a number.
+ *
+ * Native writes these with `putU64`, so reading them as `getFloat64` pulls the
+ * integer's bits through the IEEE-754 decoder: sequence 7 comes out around
+ * 3.5e-323 and every timestamp reads as zero. The halves are combined by hand
+ * instead of using `getBigUint64`, which Hermes only gained late and which
+ * would hand a BigInt to a `number` field.
+ *
+ * Nanosecond clocks pass 2^53, so the last ~200 ns of a timestamp is lost in
+ * the conversion. That is below one frame's jitter; the alternative is a
+ * BigInt API and a breaking type change.
+ */
+function readU64(view: DataView, at: number): number {
+  const low = view.getUint32(at, true);
+  const high = view.getUint32(at + 4, true);
+  return high * 0x100000000 + low;
+}
+
+/**
  * Decodes UTF-8 without `TextDecoder`.
  *
  * Hermes ships no `TextDecoder`, so the obvious call throws on device even
@@ -396,9 +415,9 @@ export function parsePipelineFrame(frame: ArrayBuffer): PipelineFrame | undefine
   const blobStart = tableStart + sectionCount * SECTION_ENTRY_SIZE;
 
   const result: PipelineFrame = {
-    sequence: view.getFloat64(H_SEQUENCE, true),
-    timestampNs: view.getFloat64(H_TIMESTAMP, true),
-    elapsedNs: view.getFloat64(H_ELAPSED, true),
+    sequence: readU64(view, H_SEQUENCE),
+    timestampNs: readU64(view, H_TIMESTAMP),
+    elapsedNs: readU64(view, H_ELAPSED),
     status,
     stageCount: view.getUint32(H_STAGE_COUNT, true),
     stageIndex: view.getInt32(H_STAGE_INDEX, true),

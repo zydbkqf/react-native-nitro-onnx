@@ -25,6 +25,14 @@ constexpr int32_t kTargetSampleRate = 16000;
 // Frames decoded per block: keeps the scratch copies small without turning a
 // 100 MB file into thousands of reads.
 constexpr std::size_t kBlockFrames = 8192;
+/**
+ * Channel count ceiling. The fmt chunk declares channels in a u16, and a WAV
+ * that claims 65535 of them makes one block buffer `kBlockFrames * channels *
+ * bytesPerSample` - about 2 GiB for 32-bit samples - before a single frame is
+ * decoded, which the duration cap cannot prevent because it bounds samples,
+ * not the per-block scratch. 8 covers 7.1; speech input never needs more.
+ */
+constexpr std::size_t kMaxChannels = 8;
 /** Bytes of a `fmt ` chunk the reader actually parses (WAVEFORMAT base fields). */
 constexpr std::size_t kFmtBaseBytes = 16;
 
@@ -93,6 +101,10 @@ WavHeader parseFmtChunk(const uint8_t* data, size_t size) {
   }
   if (h.numChannels == 0 || h.sampleRate == 0 || h.bitsPerSample == 0) {
     throw std::runtime_error("Invalid WAV header: zero channels, zero sample rate, or zero bits per sample");
+  }
+  if (h.numChannels > kMaxChannels) {
+    throw std::runtime_error("Unsupported WAV channel count: " + std::to_string(h.numChannels) +
+                             " (max " + std::to_string(kMaxChannels) + ")");
   }
   if (bytesPerSampleOf(h) == 0) {
     throw std::runtime_error("Unsupported WAV sample format: format=" +
@@ -248,8 +260,11 @@ std::vector<float> readWavFile(const std::string& path, const ReadLimits& limits
   if (frames == 0) return out;
 
   file.seekg(static_cast<std::streamoff>(layout.dataOffset), std::ios::beg);
-  std::vector<uint8_t> raw(kBlockFrames * frameBytes);
-  std::vector<float> mono(std::min(kBlockFrames, frames));
+  // Sized to the frames this file actually has: a header that declares one
+  // frame must not allocate a full block's worth of scratch.
+  const std::size_t blockFrames = std::min(kBlockFrames, frames);
+  std::vector<uint8_t> raw(blockFrames * frameBytes);
+  std::vector<float> mono(blockFrames);
 
   if (!needsResample) {
     // Already 16 kHz: decode block by block straight into the result - the only
@@ -342,7 +357,7 @@ std::vector<std::vector<float>> readWavFileChannels(const std::string& path, int
   if (frames == 0) return out;
 
   file.seekg(static_cast<std::streamoff>(layout.dataOffset), std::ios::beg);
-  std::vector<uint8_t> raw(kBlockFrames * frameBytesOf(header));
+  std::vector<uint8_t> raw(std::min(kBlockFrames, frames) * frameBytesOf(header));
   const float scale = bytesPerSample == 2 ? 1.0f / 32768.0f : 1.0f / 2147483648.0f;
 
   std::size_t done = 0;
