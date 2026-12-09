@@ -59,7 +59,9 @@ def visionPrefabDir = new File(file("../../vision"), "android/build/intermediate
   // left out here: the app still gets exactly one of each, from vision and core.
   packagingOptions {
     jniLibs {
-      excludes += ["**/libNitroOnnxCore.so", "**/libNitroOnnxVision.so"]
+      // core, vision and nitro-modules each ship their own artifact; this AAR
+      // only ships libNitroOnnxVisionCamera.so.
+      excludes += ["**/libNitroOnnxCore.so", "**/libNitroOnnxVision.so", "**/libNitroModules.so"]
     }
   }
 

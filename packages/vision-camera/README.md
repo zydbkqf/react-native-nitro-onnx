@@ -409,9 +409,9 @@ walks the app's *direct* dependencies, so the transitive install is not enough:
 ```json
 {
   "dependencies": {
-    "@react-native-nitro-onnx/core": "0.3.17",
-    "@react-native-nitro-onnx/vision": "0.3.17",
-    "@react-native-nitro-onnx/vision-camera": "0.3.17"
+    "@react-native-nitro-onnx/core": "0.3.18",
+    "@react-native-nitro-onnx/vision": "0.3.18",
+    "@react-native-nitro-onnx/vision-camera": "0.3.18"
   }
 }
 ```

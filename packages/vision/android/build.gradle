@@ -155,6 +155,15 @@ android {
   }
 
   packagingOptions {
+    // This AAR ships only what this package builds. libNitroOnnxCore.so is linked
+    // through prefab, so AGP copies core's artifact into this module's jniLibs
+    // even though core's own AAR already carries it; the same holds for
+    // libNitroModules.so, which react-native-nitro-modules owns. Left in, every
+    // consumer app would merge two identical paths and either fail or, with a
+    // pickFirst, silently pin whichever copy won.
+    jniLibs {
+      excludes += ["**/libNitroOnnxCore.so", "**/libNitroModules.so"]
+    }
     excludes = [
             "META-INF",
             "META-INF/**",
