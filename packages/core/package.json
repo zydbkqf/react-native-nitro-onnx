@@ -21,6 +21,8 @@
     "cmake",
     "CMakeLists.txt",
     "android",
+    "!android/build",
+    "!android/.cxx",
     "common",
     "RNNitroOnnxCore.podspec",
     "Package.swift",
