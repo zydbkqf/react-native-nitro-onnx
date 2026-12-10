@@ -292,6 +292,42 @@ std::string findSkelDir() {
   return {};
 }
 
+// An app that bundles its own QAIRT has to supply a skel from the same build:
+// the vendor image only carries one for the version it shipped, and a mismatched
+// pair fails backendCreate with QNN_COMMON_ERROR_INCOMPATIBLE_BINARIES. The app
+// copy therefore wins over the vendor directories and overrides their preset.
+std::string appSkelDir() {
+  const char* explicitDir = std::getenv("NITRO_ONNX_QNN_SKEL_DIR");
+  if (explicitDir != nullptr && *explicitDir != '\0' && directoryHasHtpSkel(explicitDir)) {
+    return explicitDir;
+  }
+  // The files dir is not visible to native code, so the package name comes from
+  // the process command line; /data/data is a symlink to /data/user/0.
+  char commandLine[256] = {};
+  FILE* file = std::fopen("/proc/self/cmdline", "rb");
+  if (file == nullptr) {
+    return {};
+  }
+  const size_t length = std::fread(commandLine, 1, sizeof(commandLine) - 1, file);
+  std::fclose(file);
+  if (length == 0) {
+    return {};
+  }
+  const std::string package(commandLine, std::strlen(commandLine));
+  if (package.empty() || package.find('/') != std::string::npos) {
+    return {};
+  }
+  static const char* templates[] = {"/data/user/0/%s/files/qnn", "/data/data/%s/files/qnn"};
+  for (const char* pattern : templates) {
+    char buffer[320];
+    std::snprintf(buffer, sizeof(buffer), pattern, package.c_str());
+    if (directoryHasHtpSkel(buffer)) {
+      return buffer;
+    }
+  }
+  return {};
+}
+
 // QNN availability is staged, not a single "two .so files exist" check. The
 // fields mirror the probe states reported to callers: libraries located,
 // fastrpc present, an HTP skel located (vendor image or app-provided
@@ -306,6 +342,7 @@ struct QnnPaths {
   std::string adsp;
   bool skelFromSystem = false;
   bool skelFromEnvironment = false;
+  bool skelFromApp = false;
   // File existence is not runtime availability. When the libraries come from a
   // vendor directory, this records whether dlopen on the absolute paths worked
   // in this process.
@@ -349,15 +386,32 @@ const QnnPaths& qnnPaths() {
       }
     }
 
+    // The app copy only pairs with the bundled backend. When the backend comes
+    // from a vendor directory, that directory's own Skel is the matching one.
+    if (result.ok() && !result.backendIsAbsolute) {
+      const std::string appDir = appSkelDir();
+      if (!appDir.empty()) {
+        // The bundled skel pairs with the bundled backend, so it replaces the
+        // vendor one even when the vendor directory has a skel of its own.
+        result.adsp = appDir;
+        result.skelFromApp = true;
+      }
+    }
+
     if (result.ok() && !result.adsp.empty()) {
       result.skelFromSystem = true;
       // Read and write in one critical section: the variable is ours to
       // advertise only while nobody else is inside it.
       const std::lock_guard<std::recursive_mutex> lock(envMutex());
       const char* existing = std::getenv("ADSP_LIBRARY_PATH");
-      // An empty value is as good as unset: leaving it would advertise a skel
-      // directory that the DSP never searches.
-      if (existing == nullptr || *existing == '\0') {
+      if (result.skelFromApp) {
+        setenv("ADSP_LIBRARY_PATH", result.adsp.c_str(), 1);
+        std::fprintf(stderr,
+                     "[nitro-onnx] ADSP_LIBRARY_PATH overridden to app-bundled skel %s\n",
+                     result.adsp.c_str());
+      } else if (existing == nullptr || *existing == '\0') {
+        // An empty value is as good as unset: leaving it would advertise a skel
+        // directory that the DSP never searches.
         setenv("ADSP_LIBRARY_PATH", result.adsp.c_str(), 1);
         std::fprintf(stderr, "[nitro-onnx] ADSP_LIBRARY_PATH set to %s\n", result.adsp.c_str());
       } else {
@@ -514,7 +568,21 @@ Availability availabilityFor(const std::string& canonical,
                 "libQnnSystem.so cannot be resolved by soname; pass an absolute backend_path "
                 "next to a bundled libQnnSystem.so"};
       }
-      const bool skelFound = environmentHasHtpSkel() || !findSkelDir().empty();
+      // Pair the caller's backend with an app-bundled skel when one exists: the
+      // vendor skel belongs to whatever version the image shipped. A backend
+      // named from a vendor directory keeps that directory's own skel instead.
+      const bool vendorBackend = customBackend.compare(0, 7, "/vendor") == 0 ||
+                                 customBackend.compare(0, 5, "/odm/") == 0 ||
+                                 customBackend.compare(0, 8, "/system/") == 0;
+      const std::string appDir = vendorBackend ? std::string() : appSkelDir();
+      if (!appDir.empty()) {
+        const std::lock_guard<std::recursive_mutex> lock(envMutex());
+        setenv("ADSP_LIBRARY_PATH", appDir.c_str(), 1);
+        std::fprintf(stderr,
+                     "[nitro-onnx] ADSP_LIBRARY_PATH overridden to app-bundled skel %s\n",
+                     appDir.c_str());
+      }
+      const bool skelFound = !appDir.empty() || environmentHasHtpSkel() || !findSkelDir().empty();
       if (!skelFound) {
         return {false,
                 "no HTP skel found; set ADSP_LIBRARY_PATH to a directory holding "

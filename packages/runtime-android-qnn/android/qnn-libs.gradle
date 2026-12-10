@@ -14,8 +14,9 @@
 //
 // Stub / core libraries are ARM ELF, so they go to jniLibs and land in
 // lib/arm64-v8a/. Skel is a Hexagon DSP binary the ARM linker cannot load, so it
-// ships in assets and the native layer extracts it and points ADSP_LIBRARY_PATH
-// at the extracted copy before the first QNN dlopen.
+// ships in assets; QnnSkelInstaller extracts it into files/qnn at startup and
+// core points ADSP_LIBRARY_PATH at that copy before the first QNN dlopen. A
+// bundled libQnnHtp.so only pairs with a Skel from the same QAIRT build.
 
 def qnnRoot = project.findProperty("QNN_ROOT") ?: System.getenv("QNN_ROOT")
 def qnnHtpVersions = ((project.findProperty("QNN_HTP_VERSIONS") ?: System.getenv("QNN_HTP_VERSIONS")) ?: "")
@@ -55,6 +56,12 @@ tasks.register("copyQnnJniLibs", Copy) {
 
   into project.file("${project.buildDir}/qnnJniLibs/arm64-v8a")
 
+  // Copy only adds files: narrowing QNN_HTP_VERSIONS would otherwise keep the
+  // previous Stub in the APK.
+  doFirst {
+    project.delete(destinationDir)
+  }
+
   // Always needed: HTP backend, its prepare stage, the system library and the
   // CPU backend used for unsupported ops.
   from("${qnnRoot}/lib/aarch64-android") {
@@ -92,6 +99,11 @@ tasks.register("copyQnnSkelAssets", Copy) {
   description = "Copies Hexagon QNN Skel binaries into the APK assets for runtime extraction."
 
   into project.file("${project.buildDir}/qnnAssets/qnn")
+
+  // Same as the Stub copy: stale Skel files must not survive a version change.
+  doFirst {
+    project.delete(destinationDir)
+  }
 
   if (!qnnHtpVersions.isEmpty()) {
     qnnHtpVersions.each { v ->

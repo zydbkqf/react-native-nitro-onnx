@@ -8,5 +8,17 @@
       back to CPU when the library is absent.
     -->
     <uses-native-library android:name="libcdsprpc.so" android:required="false" />
+
+    <!--
+      Extracts assets/qnn/libQnnHtpV*Skel.so into files/qnn at startup. The DSP
+      loads the skeleton by path, so the APK asset has to reach the filesystem
+      before any QNN session is created. A ContentProvider is the only hook that
+      runs that early without the host app calling into the module.
+    -->
+    <provider
+      android:name="com.margelo.nitro.onnx.runtime.android.qnn.QnnSkelInstaller"
+      android:authorities="${applicationId}.nitro-onnx-qnn-skel"
+      android:exported="false"
+      android:initOrder="1000" />
   </application>
 </manifest>

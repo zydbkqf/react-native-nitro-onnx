@@ -63,12 +63,18 @@ native libraries uncompressed and maps them straight out of the APK (`extractNat
 by default), a Skel placed in `jniLibs` would have no path to hand to the DSP and would sit in
 the APK unused. It ships to `assets/qnn/` instead and is extracted at runtime:
 
-1. `OnnxSpeechPackage.ensureResources()` calls `extractQnnSkel()`, which copies
-   `assets/qnn/*Skel.so` into `<filesDir>/qnn` (skipped when an equal-sized copy is already
-   there) and prepends that directory to `ADSP_LIBRARY_PATH`.
-2. Only afterwards is a recogniser created, so `libQnnHtp.so` is `dlopen`ed with the DSP search
-   path already in place. `ADSP_LIBRARY_PATH` is read when the backend loads its Skel and only
-   takes effect once per process, which is why extraction happens at startup instead of lazily.
+1. `QnnSkelInstaller` (a `ContentProvider` declared by this module) copies `assets/qnn/*Skel.so`
+   into `<filesDir>/qnn` before any application code runs. Speech has the same job in
+   `OnnxSpeechPackage.ensureResources()` and reuses that directory.
+2. Core's QNN discovery then prefers that copy over the vendor image and overrides
+   `ADSP_LIBRARY_PATH` with it, because a bundled `libQnnHtp.so` only pairs with a Skel from the
+   same QAIRT build. The vendor image usually carries an older Skel (2.24 on a Snapdragon 8
+   Elite), which fails `backendCreate` with `QNN_COMMON_ERROR_INCOMPATIBLE_BINARIES`. When no
+   app copy exists, the vendor directory and its own Skel are used as before.
+3. Only afterwards is a session or recogniser created, so `libQnnHtp.so` is `dlopen`ed with the
+   DSP search path already in place. `ADSP_LIBRARY_PATH` is read when the backend loads its Skel
+   and only takes effect once per process, which is why extraction happens at startup instead of
+   lazily. `NITRO_ONNX_QNN_SKEL_DIR` overrides the directory for experiments.
 
 **The vendor fastrpc library has to be declared.** `libQnnHtp.so` only lists
 `libc/libm/libdl/liblog` as `DT_NEEDED` — it `dlopen`s the vendor library `libcdsprpc.so` at
