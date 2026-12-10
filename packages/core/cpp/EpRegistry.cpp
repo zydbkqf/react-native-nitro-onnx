@@ -317,7 +317,11 @@ std::string appSkelDir() {
   if (package.empty() || package.find('/') != std::string::npos) {
     return {};
   }
-  static const char* templates[] = {"/data/user/0/%s/files/qnn", "/data/data/%s/files/qnn"};
+  // /data/user/0 is where QnnSkelInstaller and core's own default live;
+  // /data/user_de is the device-protected files dir speech extracts into, so a
+  // speech build's copy is found instead of falling back to the vendor Skel.
+  static const char* templates[] = {"/data/user/0/%s/files/qnn", "/data/user_de/0/%s/files/qnn",
+                                    "/data/data/%s/files/qnn"};
   for (const char* pattern : templates) {
     char buffer[320];
     std::snprintf(buffer, sizeof(buffer), pattern, package.c_str());

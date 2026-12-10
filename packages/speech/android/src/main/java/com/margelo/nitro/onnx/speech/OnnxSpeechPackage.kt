@@ -67,9 +67,11 @@ class OnnxSpeechPackage : ReactPackage {
 
       // Idempotent (size-checked); must run before any QNN session is created
       // because ADSP_LIBRARY_PATH is read when the backend loads its Skel.
+      // The same filesDir that holds silero_vad.onnx, so a QNN build has one
+      // skeleton copy on disk and core's QNN discovery finds it in an app that
+      // also loads the ORT provider.
       try {
-        val qncCtx = context.createDeviceProtectedStorageContext()
-        extractQnnSkel(context.assets, qncCtx.filesDir.absolutePath)
+        extractQnnSkel(context.assets, filesDir.absolutePath)
       } catch (e: Exception) {
         Log.w(TAG, "Failed to extract QNN Skel binaries", e)
       }
