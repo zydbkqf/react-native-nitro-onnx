@@ -63,12 +63,15 @@ void NitroTextNer::assertLoadedUnderLock() {
 }
 
 void NitroTextNer::assertNoRunInFlight() {
-  // The check and the reservation have to be one step, or two callers racing
-  // from different native threads could both observe zero.
-  int expected = 0;
-  if (!inFlight_.compare_exchange_strong(expected, 1)) {
+  // Admission has to share the state mutex with unload(): checking Loaded and
+  // taking the reservation separately lets an unload slip in between, flip the
+  // state to Unloading and free the engine under a running task.
+  std::unique_lock lock(mutex_);
+  assertLoadedUnderLock();
+  if (inFlight_.load() != 0) {
     throw TextException(TextErrorCode::RunInProgress, "another task is still running");
   }
+  inFlight_.store(1);
 }
 
 std::shared_ptr<Promise<void>> NitroTextNer::load(const TextModelConfig& config) {
@@ -298,13 +301,13 @@ std::shared_ptr<Promise<std::vector<std::vector<EntityResult>>>> NitroTextNer::e
 }
 
 std::shared_ptr<Promise<void>> NitroTextNer::unload() {
-  if (inFlight_.load() != 0) {
-    // A run still holds the engine through its own shared_ptr, so resolving here
-    // would free nothing and let the next load() alias the old session.
-    throw TextException(TextErrorCode::UnloadInFlight, "a task is still running");
-  }
   {
     std::unique_lock lock(mutex_);
+    // Checked under the same lock as admission: a run admitted just before this
+    // point must make unload fail, not run against a freed engine.
+    if (inFlight_.load() != 0) {
+      throw TextException(TextErrorCode::UnloadInFlight, "a task is still running");
+    }
     if (state_ == State::Idle) {
       return Promise<void>::async([]() {});
     }

@@ -169,10 +169,23 @@ void NitroTextTokenizer::assertLoaded() {
 }
 
 void NitroTextTokenizer::assertNoRunInFlight() {
+  // Admission has to share the state mutex with unload(): checking Loaded and
+  // taking the reservation separately lets an unload slip in between, flip the
+  // state to Unloading and free the adapter under a running task.
+  std::unique_lock lock(mutex_);
+  switch (state_) {
+    case State::Loaded:
+      break;
+    case State::Loading:
+      throw TextException(TextErrorCode::LoadInProgress, "a load is still in progress");
+    case State::Unloading:
+    case State::Idle:
+      throw TextException(TextErrorCode::NotLoaded, "load() has not completed");
+  }
   if (inFlight_.load() != 0) {
     throw TextException(TextErrorCode::RunInProgress, "another task is still running");
   }
-  inFlight_.fetch_add(1);
+  inFlight_.store(1);
 }
 
 std::shared_ptr<Promise<void>> NitroTextTokenizer::load(const TextTokenizerConfig& config) {
@@ -313,9 +326,9 @@ std::shared_ptr<Promise<std::vector<std::string>>> NitroTextTokenizer::decode(co
   }
   const size_t batchSize = static_cast<size_t>(rawBatchSize);
   const size_t sequenceLength = static_cast<size_t>(rawSequenceLength);
-  if (batchSize == 0 && sequenceLength == 0) {
+  if (batchSize == 0 || sequenceLength == 0) {
     inFlight_.fetch_sub(1);
-    throw TextException(TextErrorCode::InvalidInput, "batchSize and sequenceLength must not both be zero");
+    throw TextException(TextErrorCode::InvalidInput, "batchSize and sequenceLength must be at least 1");
   }
 
   // Shape checks happen before the thread hop: a mismatched buffer is a caller
@@ -478,11 +491,13 @@ std::shared_ptr<Promise<std::vector<std::vector<PosToken>>>> NitroTextTokenizer:
 }
 
 std::shared_ptr<Promise<void>> NitroTextTokenizer::unload() {
-  if (inFlight_.load() != 0) {
-    throw TextException(TextErrorCode::UnloadInFlight, "a task is still running");
-  }
   {
     std::unique_lock lock(mutex_);
+    // Checked under the same lock as admission: a run admitted just before this
+    // point must make unload fail, or the worker would keep using adapter_.
+    if (inFlight_.load() != 0) {
+      throw TextException(TextErrorCode::UnloadInFlight, "a task is still running");
+    }
     if (state_ == State::Loading || state_ == State::Unloading) {
       throw TextException(TextErrorCode::LoadInProgress, "a load or unload is still in progress");
     }
