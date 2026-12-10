@@ -29,6 +29,8 @@ namespace margelo::nitro::onnx::text { class HybridTextPosSpec; }
 namespace margelo::nitro::onnx::text { class HybridTextSummarizerSpec; }
 // Forward declaration of `HybridTextCompleterSpec` to properly resolve imports.
 namespace margelo::nitro::onnx::text { class HybridTextCompleterSpec; }
+// Forward declaration of `HybridTextGrammarCheckerSpec` to properly resolve imports.
+namespace margelo::nitro::onnx::text { class HybridTextGrammarCheckerSpec; }
 // Forward declaration of `HybridTextLanguageDetectorSpec` to properly resolve imports.
 namespace margelo::nitro::onnx::text { class HybridTextLanguageDetectorSpec; }
 // Forward declaration of `HybridTextSpellCheckerSpec` to properly resolve imports.
@@ -39,6 +41,16 @@ namespace margelo::nitro::onnx::text { class HybridTextSentenceSegmenterSpec; }
 namespace margelo::nitro::onnx::text { class HybridTextReadabilityAnalyzerSpec; }
 // Forward declaration of `HybridTextKeywordExtractorSpec` to properly resolve imports.
 namespace margelo::nitro::onnx::text { class HybridTextKeywordExtractorSpec; }
+// Forward declaration of `HybridTextPunctuatorSpec` to properly resolve imports.
+namespace margelo::nitro::onnx::text { class HybridTextPunctuatorSpec; }
+// Forward declaration of `HybridTextRerankerSpec` to properly resolve imports.
+namespace margelo::nitro::onnx::text { class HybridTextRerankerSpec; }
+// Forward declaration of `HybridTextDependencyParserSpec` to properly resolve imports.
+namespace margelo::nitro::onnx::text { class HybridTextDependencyParserSpec; }
+// Forward declaration of `HybridTextLemmatizerSpec` to properly resolve imports.
+namespace margelo::nitro::onnx::text { class HybridTextLemmatizerSpec; }
+// Forward declaration of `HybridTextCjkSpellCheckerSpec` to properly resolve imports.
+namespace margelo::nitro::onnx::text { class HybridTextCjkSpellCheckerSpec; }
 
 #include "TextComponent.hpp"
 #include <vector>
@@ -50,11 +62,17 @@ namespace margelo::nitro::onnx::text { class HybridTextKeywordExtractorSpec; }
 #include "HybridTextPosSpec.hpp"
 #include "HybridTextSummarizerSpec.hpp"
 #include "HybridTextCompleterSpec.hpp"
+#include "HybridTextGrammarCheckerSpec.hpp"
 #include "HybridTextLanguageDetectorSpec.hpp"
 #include "HybridTextSpellCheckerSpec.hpp"
 #include "HybridTextSentenceSegmenterSpec.hpp"
 #include "HybridTextReadabilityAnalyzerSpec.hpp"
 #include "HybridTextKeywordExtractorSpec.hpp"
+#include "HybridTextPunctuatorSpec.hpp"
+#include "HybridTextRerankerSpec.hpp"
+#include "HybridTextDependencyParserSpec.hpp"
+#include "HybridTextLemmatizerSpec.hpp"
+#include "HybridTextCjkSpellCheckerSpec.hpp"
 
 namespace margelo::nitro::onnx::text {
 
@@ -95,11 +113,17 @@ namespace margelo::nitro::onnx::text {
       virtual std::shared_ptr<HybridTextPosSpec> createPos() = 0;
       virtual std::shared_ptr<HybridTextSummarizerSpec> createSummarizer() = 0;
       virtual std::shared_ptr<HybridTextCompleterSpec> createCompleter() = 0;
+      virtual std::shared_ptr<HybridTextGrammarCheckerSpec> createGrammarChecker() = 0;
       virtual std::shared_ptr<HybridTextLanguageDetectorSpec> createLanguageDetector() = 0;
       virtual std::shared_ptr<HybridTextSpellCheckerSpec> createSpellChecker() = 0;
       virtual std::shared_ptr<HybridTextSentenceSegmenterSpec> createSentenceSegmenter() = 0;
       virtual std::shared_ptr<HybridTextReadabilityAnalyzerSpec> createReadabilityAnalyzer() = 0;
       virtual std::shared_ptr<HybridTextKeywordExtractorSpec> createKeywordExtractor() = 0;
+      virtual std::shared_ptr<HybridTextPunctuatorSpec> createPunctuator() = 0;
+      virtual std::shared_ptr<HybridTextRerankerSpec> createReranker() = 0;
+      virtual std::shared_ptr<HybridTextDependencyParserSpec> createDependencyParser() = 0;
+      virtual std::shared_ptr<HybridTextLemmatizerSpec> createLemmatizer() = 0;
+      virtual std::shared_ptr<HybridTextCjkSpellCheckerSpec> createCjkSpellChecker() = 0;
 
     protected:
       // Hybrid Setup

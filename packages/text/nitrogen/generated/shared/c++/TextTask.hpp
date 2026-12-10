@@ -33,6 +33,7 @@ namespace margelo::nitro::onnx::text {
     CLASSIFICATION      SWIFT_NAME(classification) = 1,
     NER      SWIFT_NAME(ner) = 2,
     POS      SWIFT_NAME(pos) = 3,
+    RERANK      SWIFT_NAME(rerank) = 4,
   } CLOSED_ENUM;
 
 } // namespace margelo::nitro::onnx::text
@@ -49,6 +50,7 @@ namespace margelo::nitro {
         case hashString("classification"): return margelo::nitro::onnx::text::TextTask::CLASSIFICATION;
         case hashString("ner"): return margelo::nitro::onnx::text::TextTask::NER;
         case hashString("pos"): return margelo::nitro::onnx::text::TextTask::POS;
+        case hashString("rerank"): return margelo::nitro::onnx::text::TextTask::RERANK;
         default: [[unlikely]]
           throw std::invalid_argument("Cannot convert \"" + unionValue + "\" to enum TextTask - invalid value!");
       }
@@ -59,6 +61,7 @@ namespace margelo::nitro {
         case margelo::nitro::onnx::text::TextTask::CLASSIFICATION: return JSIConverter<std::string>::toJSI(runtime, "classification");
         case margelo::nitro::onnx::text::TextTask::NER: return JSIConverter<std::string>::toJSI(runtime, "ner");
         case margelo::nitro::onnx::text::TextTask::POS: return JSIConverter<std::string>::toJSI(runtime, "pos");
+        case margelo::nitro::onnx::text::TextTask::RERANK: return JSIConverter<std::string>::toJSI(runtime, "rerank");
         default: [[unlikely]]
           throw std::invalid_argument("Cannot convert TextTask to JS - invalid value: "
                                     + std::to_string(static_cast<int>(arg)) + "!");
@@ -74,6 +77,7 @@ namespace margelo::nitro {
         case hashString("classification"):
         case hashString("ner"):
         case hashString("pos"):
+        case hashString("rerank"):
           return true;
         default:
           return false;

@@ -1,0 +1,222 @@
+#include "LemmaEngine.hpp"
+
+#include <algorithm>
+#include <cctype>
+
+#include "base/utf8_offset.hpp"
+#include "base/word_splitter.hpp"
+
+namespace nitro::onnx::text {
+
+namespace {
+
+// Lower-case only the ASCII letters; lemma resources are English.
+std::string asciiLower(const std::string& word) {
+  std::string out = word;
+  for (char& character : out) {
+    if (character >= 'A' && character <= 'Z') {
+      character = static_cast<char>(character - 'A' + 'a');
+    }
+  }
+  return out;
+}
+
+bool allAsciiLetters(const std::string& word) {
+  if (word.empty()) return false;
+  for (char character : word) {
+    if (!((character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z'))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// A doubled consonant before the suffix was produced by the inflection
+// (`stopped -> stop`, `running -> run`); undo it only at the tail.
+bool dropDoubledTail(std::string& stem) {
+  const size_t length = stem.size();
+  if (length < 3) return false;
+  const char last = static_cast<char>(std::tolower(stem[length - 1]));
+  const char previous = static_cast<char>(std::tolower(stem[length - 2]));
+  if (last != previous) return false;
+  if (!(last == 'b' || last == 'd' || last == 'g' || last == 'l' || last == 'm' || last == 'n' ||
+        last == 'p' || last == 'r' || last == 't')) {
+    return false;
+  }
+  stem.pop_back();
+  return true;
+}
+
+bool endsWith(const std::string& word, const char* suffix) {
+  const size_t suffixLength = std::string_view(suffix).size();
+  return word.size() >= suffixLength &&
+         word.compare(word.size() - suffixLength, suffixLength, suffix) == 0;
+}
+
+bool isVowel(char character) {
+  character = static_cast<char>(std::tolower(character));
+  return character == 'a' || character == 'e' || character == 'i' || character == 'o' ||
+         character == 'u';
+}
+
+// The stem keeps at least two letters and one vowel; `-s` on `bus`/`this` and
+// `-ss` words must not fire.
+bool usableStem(const std::string& stem) {
+  if (stem.size() < 2) return false;
+  return std::any_of(stem.begin(), stem.end(), isVowel);
+}
+
+}  // namespace
+
+LemmaDictionaryStatus LemmaDictionary::load(std::string_view bytes) {
+  if (validateUtf8(bytes) != OffsetMapStatus::Ok) return LemmaDictionaryStatus::InvalidUtf8;
+
+  entries_.clear();
+  size_t lineStart = 0;
+  while (lineStart <= bytes.size()) {
+    size_t lineEnd = bytes.find('\n', lineStart);
+    if (lineEnd == std::string_view::npos) lineEnd = bytes.size();
+    std::string_view line = bytes.substr(lineStart, lineEnd - lineStart);
+    if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+    lineStart = lineEnd + 1;
+
+    if (line.empty()) continue;
+    if (line.front() == '#') continue;
+
+    const size_t tab = line.find('\t');
+    if (tab == std::string_view::npos) return LemmaDictionaryStatus::InvalidLine;
+    std::string_view word = line.substr(0, tab);
+    std::string_view lemma = line.substr(tab + 1);
+    if (word.empty() || lemma.empty() || lemma.find('\t') != std::string_view::npos) {
+      return LemmaDictionaryStatus::InvalidLine;
+    }
+    if (!entries_.emplace(std::string(word), std::string(lemma)).second) {
+      return LemmaDictionaryStatus::DuplicateEntry;
+    }
+  }
+  return LemmaDictionaryStatus::Ok;
+}
+
+const std::string* LemmaDictionary::lookup(const std::string& word) const {
+  const auto exact = entries_.find(word);
+  if (exact != entries_.end()) return &exact->second;
+  const auto lower = entries_.find(asciiLower(word));
+  return lower == entries_.end() ? nullptr : &lower->second;
+}
+
+std::string restoreByRule(const std::string& word, const LemmaDictionary& dictionary) {
+  if (!allAsciiLetters(word)) return {};
+  const std::string lower = asciiLower(word);
+  if (lower.size() < 3) return {};
+
+  // -ies -> y (`studies` -> `study`), never after a vowel (`ties` is a dict word).
+  if (endsWith(lower, "ies") && lower.size() > 3) {
+    const std::string stem = lower.substr(0, lower.size() - 3);
+    if (usableStem(stem) && !isVowel(stem.back())) return stem + "y";
+  }
+
+  // -es: only after sibilants, otherwise the word is a plain -s plural.
+  if (endsWith(lower, "es") && lower.size() > 3) {
+    const std::string stem = lower.substr(0, lower.size() - 2);
+    if (usableStem(stem)) {
+      const std::string tail = lower.substr(lower.size() - 4, 2);
+      const char before = lower[lower.size() - 3];
+      if (tail == "ch" || tail == "sh" || before == 's' || before == 'x' || before == 'z') {
+        return stem;
+      }
+      if (endsWith(lower, "oes")) return stem;  // `goes` -> `go`
+    }
+  }
+
+  if (endsWith(lower, "s") && lower.size() > 3 && !endsWith(lower, "ss") &&
+      !endsWith(lower, "us") && !endsWith(lower, "is")) {
+    const std::string stem = lower.substr(0, lower.size() - 1);
+    if (usableStem(stem)) return stem;
+  }
+
+  // -ied -> y (`studied` -> `study`); checked on the full word because stripping
+  // `-ed` first would leave `studi`.
+  if (endsWith(lower, "ied") && lower.size() > 3) {
+    const std::string stem = lower.substr(0, lower.size() - 3);
+    if (usableStem(stem) && !isVowel(stem.back())) return stem + "y";
+  }
+
+  if (endsWith(lower, "ed") && lower.size() > 3) {
+    std::string stem = lower.substr(0, lower.size() - 2);
+    dropDoubledTail(stem);
+    if (dictionary.lookup(stem + "e") != nullptr) return stem + "e";
+    if (usableStem(stem)) return stem;
+  }
+
+  if (endsWith(lower, "ing") && lower.size() > 4) {
+    std::string stem = lower.substr(0, lower.size() - 3);
+    if (endsWith(stem, "y") && stem.size() > 2) return stem;  // `studying` handled by dict
+    dropDoubledTail(stem);
+    if (dictionary.lookup(stem + "e") != nullptr) return stem + "e";
+    if (usableStem(stem)) return stem;
+  }
+
+  // Comparative / superlative: only a dictionary-confirmed base counts, so
+  // `bigger -> big` works while `runner -> runn` never reaches the caller.
+  const auto confirmedStem = [&](const std::string& raw) -> std::string {
+    std::string stem = raw;
+    dropDoubledTail(stem);
+    if (dictionary.lookup(stem) != nullptr) return stem;
+    if (dictionary.lookup(stem + "e") != nullptr) return stem + "e";
+    return std::string();
+  };
+
+  if (endsWith(lower, "est") && lower.size() > 4) {
+    const std::string stem = confirmedStem(lower.substr(0, lower.size() - 3));
+    if (!stem.empty()) return stem;
+  }
+
+  if (endsWith(lower, "er") && lower.size() > 4) {
+    const std::string stem = confirmedStem(lower.substr(0, lower.size() - 2));
+    if (!stem.empty()) return stem;
+  }
+
+  return {};
+}
+
+LemmaResult lemmatize(const LemmaDictionary& dictionary, std::string_view utf8) {
+  LemmaResult result;
+  if (validateUtf8(utf8) != OffsetMapStatus::Ok) {
+    result.status = LemmaStatus::InvalidUtf8;
+    return result;
+  }
+
+  const WordSplitResult split = splitWords(utf8);
+  if (split.status == WordSplitStatus::InvalidUtf8) {
+    result.status = LemmaStatus::InvalidUtf8;
+    return result;
+  }
+  if (split.status == WordSplitStatus::OffsetOverflow) {
+    result.status = LemmaStatus::OffsetOverflow;
+    return result;
+  }
+
+  result.tokens.reserve(split.tokens.size());
+  for (const WordToken& token : split.tokens) {
+    LemmaToken out;
+    out.text = token.text;
+    out.start = token.start;
+    out.end = token.end;
+
+    if (const std::string* entry = dictionary.lookup(token.text)) {
+      out.lemma = *entry;
+      out.source = LemmaSource::Dict;
+    } else if (const std::string rule = restoreByRule(token.text, dictionary); !rule.empty()) {
+      out.lemma = rule;
+      out.source = LemmaSource::Rule;
+    } else {
+      // Identity keeps the surface form: no silent casing change.
+      out.lemma = token.text;
+      out.source = LemmaSource::Identity;
+    }
+    result.tokens.push_back(std::move(out));
+  }
+  return result;
+}
+
+}  // namespace nitro::onnx::text

@@ -26,6 +26,8 @@ enum class TextErrorCode {
   PrefixBoundaryUnresolved,
   PrefixUnsupported,
   TokenizerOffsetUnavailable,
+  /** §3.5: the prebuilt tokenizer archive is not the ABI this header expects. */
+  TokenizerAbiMismatch,
   UnsupportedTask,
   FeatureUnavailable,
   InferenceFailed,
@@ -49,6 +51,7 @@ inline const char* textErrorCodeName(TextErrorCode code) {
     case TextErrorCode::PrefixBoundaryUnresolved: return "PREFIX_BOUNDARY_UNRESOLVED";
     case TextErrorCode::PrefixUnsupported: return "PREFIX_UNSUPPORTED";
     case TextErrorCode::TokenizerOffsetUnavailable: return "TOKENIZER_OFFSET_UNAVAILABLE";
+    case TextErrorCode::TokenizerAbiMismatch: return "TOKENIZER_ABI_MISMATCH";
     case TextErrorCode::UnsupportedTask: return "UNSUPPORTED_TASK";
     case TextErrorCode::FeatureUnavailable: return "FEATURE_UNAVAILABLE";
     case TextErrorCode::InferenceFailed: return "INFERENCE_FAILED";

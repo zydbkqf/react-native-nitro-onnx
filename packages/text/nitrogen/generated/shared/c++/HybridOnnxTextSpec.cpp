@@ -22,11 +22,17 @@ namespace margelo::nitro::onnx::text {
       prototype.registerHybridMethod("createPos", &HybridOnnxTextSpec::createPos);
       prototype.registerHybridMethod("createSummarizer", &HybridOnnxTextSpec::createSummarizer);
       prototype.registerHybridMethod("createCompleter", &HybridOnnxTextSpec::createCompleter);
+      prototype.registerHybridMethod("createGrammarChecker", &HybridOnnxTextSpec::createGrammarChecker);
       prototype.registerHybridMethod("createLanguageDetector", &HybridOnnxTextSpec::createLanguageDetector);
       prototype.registerHybridMethod("createSpellChecker", &HybridOnnxTextSpec::createSpellChecker);
       prototype.registerHybridMethod("createSentenceSegmenter", &HybridOnnxTextSpec::createSentenceSegmenter);
       prototype.registerHybridMethod("createReadabilityAnalyzer", &HybridOnnxTextSpec::createReadabilityAnalyzer);
       prototype.registerHybridMethod("createKeywordExtractor", &HybridOnnxTextSpec::createKeywordExtractor);
+      prototype.registerHybridMethod("createPunctuator", &HybridOnnxTextSpec::createPunctuator);
+      prototype.registerHybridMethod("createReranker", &HybridOnnxTextSpec::createReranker);
+      prototype.registerHybridMethod("createDependencyParser", &HybridOnnxTextSpec::createDependencyParser);
+      prototype.registerHybridMethod("createLemmatizer", &HybridOnnxTextSpec::createLemmatizer);
+      prototype.registerHybridMethod("createCjkSpellChecker", &HybridOnnxTextSpec::createCjkSpellChecker);
     });
   }
 

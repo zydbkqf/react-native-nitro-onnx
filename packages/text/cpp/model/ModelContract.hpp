@@ -14,7 +14,13 @@ namespace nitro::onnx::text {
 // Plain description of one loaded model task. The nitro-generated config type
 // lives in the object layer; the engines and the pure tests only see this, so
 // the contract checks can run without NitroModules or ONNX Runtime.
-enum class TaskKind { Embedding, Classification, Ner, Pos };
+enum class TaskKind { Embedding, Classification, Ner, Pos, Punctuation, Rerank };
+
+/** §3.1: `auto` passes the tokenizer's ids through, `zeros` synthesises all 0. */
+enum class TypeIdsMode { None, Zeros, Auto };
+
+/** §3.4 `scoreMode`; only `Logit` says the score is raw. */
+enum class ScoreMode { Logit, Sigmoid, Softmax1 };
 
 enum class Pooling { Cls, Mean, Max, None };
 
@@ -38,6 +44,11 @@ struct ModelConfig {
 
   Pooling pooling = Pooling::None;
   bool normalize = true;
+
+  TypeIdsMode typeIdsMode = TypeIdsMode::None;
+  /** `scoreMode` is optional in the config, so presence is tracked separately. */
+  bool hasScoreMode = false;
+  ScoreMode scoreMode = ScoreMode::Logit;
 
   std::string prefixDefault;
   std::string prefixQuery;
@@ -91,6 +102,9 @@ struct ModelContract {
 
   Pooling pooling = Pooling::None;
   bool normalize = true;
+
+  TypeIdsMode typeIdsMode = TypeIdsMode::None;
+  ScoreMode scoreMode = ScoreMode::Logit;
   Activation activation = Activation::Softmax;
   NerLabelScheme labelScheme = NerLabelScheme::Bio;
   PosScheme tagset = PosScheme::Ud;
@@ -104,11 +118,20 @@ struct ModelContract {
   // True when the model's text input carries a fixed sequence extent, so every
   // run must pad up to it.
   bool fixedSequence() const { return !dynamicSequence; }
+
+  /** §3.4: raw logits are the only non-probability scale. */
+  bool isProbability() const { return scoreMode != ScoreMode::Logit; }
 };
 
 // Applies design §6.4 / §6.5 to the pair (config, model metadata). Throws
 // TextException(CONFIG_INVALID) for a config that contradicts itself and
 // TextException(MODEL_CONTRACT_MISMATCH) for a config that contradicts the model.
 ModelContract resolveContract(const ModelConfig& config, const ::nitro_onnx::core::ModelMetadata& metadata);
+
+// Padding ids live in the tokenizer vocabulary, which `resolveContract` never
+// sees. An out-of-range id can only fail deep inside the runtime, so it is
+// rejected at load instead. Any in-vocabulary id is legal, EOS included: models
+// that pad with EOS just pass their EOS id here.
+void validatePaddingTokenId(const ModelConfig& config, size_t vocabSize);
 
 }  // namespace nitro::onnx::text

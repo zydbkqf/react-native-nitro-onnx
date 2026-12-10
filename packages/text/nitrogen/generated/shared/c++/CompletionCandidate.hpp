@@ -31,6 +31,7 @@
 
 
 #include <string>
+#include <optional>
 
 namespace margelo::nitro::onnx::text {
 
@@ -41,10 +42,11 @@ namespace margelo::nitro::onnx::text {
   public:
     std::string text     SWIFT_PRIVATE;
     double score     SWIFT_PRIVATE;
+    std::optional<double> lmScore     SWIFT_PRIVATE;
 
   public:
     CompletionCandidate() = default;
-    explicit CompletionCandidate(std::string text, double score): text(text), score(score) {}
+    explicit CompletionCandidate(std::string text, double score, std::optional<double> lmScore): text(text), score(score), lmScore(lmScore) {}
 
   public:
     friend bool operator==(const CompletionCandidate& lhs, const CompletionCandidate& rhs) = default;
@@ -61,13 +63,15 @@ namespace margelo::nitro {
       jsi::Object obj = arg.asObject(runtime);
       return margelo::nitro::onnx::text::CompletionCandidate(
         JSIConverter<std::string>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "text"))),
-        JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "score")))
+        JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "score"))),
+        JSIConverter<std::optional<double>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "lmScore")))
       );
     }
     static inline jsi::Value toJSI(jsi::Runtime& runtime, const margelo::nitro::onnx::text::CompletionCandidate& arg) {
       jsi::Object obj(runtime);
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "text"), JSIConverter<std::string>::toJSI(runtime, arg.text));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "score"), JSIConverter<double>::toJSI(runtime, arg.score));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "lmScore"), JSIConverter<std::optional<double>>::toJSI(runtime, arg.lmScore));
       return obj;
     }
     static inline bool canConvert(jsi::Runtime& runtime, const jsi::Value& value) {
@@ -80,6 +84,7 @@ namespace margelo::nitro {
       }
       if (!JSIConverter<std::string>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "text")))) return false;
       if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "score")))) return false;
+      if (!JSIConverter<std::optional<double>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "lmScore")))) return false;
       return true;
     }
   };

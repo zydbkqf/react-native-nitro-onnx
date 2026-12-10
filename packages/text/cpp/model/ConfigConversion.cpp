@@ -29,6 +29,7 @@ TaskKind taskFromSpec(spec::TextTask task) {
     case spec::TextTask::CLASSIFICATION: return TaskKind::Classification;
     case spec::TextTask::NER: return TaskKind::Ner;
     case spec::TextTask::POS: return TaskKind::Pos;
+    case spec::TextTask::RERANK: return TaskKind::Rerank;
   }
   invalid("unknown task");
 }
@@ -52,6 +53,25 @@ Activation activationFromSpec(const std::optional<spec::ActivationKind>& activat
     case spec::ActivationKind::SIGMOID: return Activation::Sigmoid;
   }
   invalid("unknown activation");
+}
+
+ScoreMode scoreModeFromSpec(spec::ScoreMode mode) {
+  switch (mode) {
+    case spec::ScoreMode::LOGIT: return ScoreMode::Logit;
+    case spec::ScoreMode::SIGMOID: return ScoreMode::Sigmoid;
+    case spec::ScoreMode::SOFTMAX1: return ScoreMode::Softmax1;
+  }
+  invalid("unknown scoreMode");
+}
+
+TypeIdsMode typeIdsModeFromSpec(const std::optional<spec::TypeIdsMode>& mode) {
+  if (!mode.has_value()) return TypeIdsMode::None;
+  switch (mode.value()) {
+    case spec::TypeIdsMode::NONE: return TypeIdsMode::None;
+    case spec::TypeIdsMode::ZEROS: return TypeIdsMode::Zeros;
+    case spec::TypeIdsMode::AUTO: return TypeIdsMode::Auto;
+  }
+  invalid("unknown typeIds mode");
 }
 
 ::nitro_onnx::core::DType dtypeFromSpec(spec::ModelDType dtype) {
@@ -86,6 +106,14 @@ ModelConfig modelConfigFromSpec(const spec::TextModelConfig& source) {
     config.prefixDefault = source.prefix->common.value_or("");
     config.prefixQuery = source.prefix->query.value_or("");
     config.prefixPassage = source.prefix->passage.value_or("");
+  }
+
+  if (source.scoreMode.has_value()) {
+    config.hasScoreMode = true;
+    config.scoreMode = scoreModeFromSpec(source.scoreMode.value());
+  }
+  if (source.tokenizer.has_value()) {
+    config.typeIdsMode = typeIdsModeFromSpec(source.tokenizer.value().typeIds);
   }
 
   config.id2label = source.id2label.value_or(std::vector<std::string>{});

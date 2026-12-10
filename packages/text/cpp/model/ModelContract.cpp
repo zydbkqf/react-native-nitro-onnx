@@ -130,6 +130,23 @@ ModelContract resolveContract(const ModelConfig& config, const core::ModelMetada
   out.labelScheme = config.labelScheme;
   out.tagset = config.tagset;
   out.id2label = config.id2label;
+  out.scoreMode = config.scoreMode;
+  out.typeIdsMode = config.typeIdsMode;
+
+  // §3.4: scoreMode is required for rerank and illegal anywhere else.
+  if (config.task == TaskKind::Rerank) {
+    if (!config.hasScoreMode) {
+      configInvalid("task 'rerank' needs scoreMode ('logit' / 'sigmoid' / 'softmax1')");
+    }
+    if (config.typeIdsMode == TypeIdsMode::Zeros) {
+      configInvalid("typeIds 'zeros' is not allowed for pair tasks; use 'auto' or 'none' (§3.1)");
+    }
+    if (config.pooling != Pooling::None) {
+      configInvalid("pooling does not apply to task 'rerank'");
+    }
+  } else if (config.hasScoreMode) {
+    configInvalid("scoreMode belongs to task 'rerank' only");
+  }
 
   if (config.maxBatchSize < 1) {
     configInvalid("maxBatchSize must be at least 1");
@@ -162,6 +179,17 @@ ModelContract resolveContract(const ModelConfig& config, const core::ModelMetada
     validateAttentionMask(*typeIds, *inputIds);
     out.typeIds = typeIds->name;
     out.typeIdsDtype = resolveIdDtype(*typeIds, config, "input");
+  }
+
+  // §3.1: the config and the graph must agree on whether token_type_ids exists.
+  // The check is exact and case-sensitive — no aliases, no near-name matching.
+  if (config.typeIdsMode == TypeIdsMode::None) {
+    if (typeIds != nullptr && typeIds->name == "token_type_ids") {
+      contractMismatch("the model declares 'token_type_ids' but typeIds is 'none'; use 'auto' or 'zeros'");
+    }
+  } else if (typeIds == nullptr) {
+    configInvalid("typeIds '" + std::string(config.typeIdsMode == TypeIdsMode::Auto ? "auto" : "zeros") +
+                  "' requires inputs.typeIds and a model that declares it");
   }
 
   validateSequenceAgreement(*inputIds, {attentionMask, typeIds});
@@ -270,12 +298,29 @@ ModelContract resolveContract(const ModelConfig& config, const core::ModelMetada
     }
     const core::TensorInfo* info = findTensor(metadata.outputs, config.logits, "output");
     requireFloat32(*info, "output");
-    if (config.task == TaskKind::Classification) {
+    if (config.task == TaskKind::Classification || config.task == TaskKind::Rerank) {
       if (info->shape.size() != 2) {
         contractMismatch("classification output '" + info->name + "' must be rank 2 [batch, classes]");
       }
       if (info->shape[1] <= 0) {
         contractMismatch("classification output '" + info->name + "' has a symbolic class dimension");
+      }
+      if (config.task == TaskKind::Rerank) {
+        // §3.4: C ∈ {1, 2}, and only one scoreMode fits each width. A symbolic
+        // class dimension is re-checked on the first run.
+        const std::int64_t classes = info->shape[1];
+        if (classes > 0) {
+          if (classes == 1 && config.scoreMode == ScoreMode::Softmax1) {
+            configInvalid("scoreMode 'softmax1' needs C == 2, the model has C == 1");
+          }
+          if (classes == 2 && config.scoreMode != ScoreMode::Softmax1) {
+            configInvalid("scoreMode '" + std::string(config.scoreMode == ScoreMode::Logit ? "logit" : "sigmoid") +
+                          "' needs C == 1, the model has C == 2");
+          }
+          if (classes != 1 && classes != 2) {
+            contractMismatch("task 'rerank' needs C ∈ {1, 2}, the model has C = " + std::to_string(classes));
+          }
+        }
       }
       if (!config.id2label.empty() && fixedExtent(info->shape[1]) != config.id2label.size()) {
         contractMismatch("output '" + info->name + "' has " + std::to_string(info->shape[1]) +
@@ -300,6 +345,17 @@ ModelContract resolveContract(const ModelConfig& config, const core::ModelMetada
   }
 
   return out;
+}
+
+void validatePaddingTokenId(const ModelConfig& config, size_t vocabSize) {
+  if (!config.hasPadToken) return;
+  if (vocabSize == 0) return;
+  if (config.padTokenId < 0 || static_cast<size_t>(config.padTokenId) >= vocabSize) {
+    throw TextException(TextErrorCode::ConfigInvalid,
+                        "padding.tokenId " + std::to_string(config.padTokenId) +
+                            " is outside the tokenizer vocabulary of " + std::to_string(vocabSize) +
+                            " entries");
+  }
 }
 
 }  // namespace nitro::onnx::text

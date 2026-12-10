@@ -11,6 +11,8 @@ import { TextError, toTextError } from "./internal/errors";
 import { assertIdBatch } from "./internal/idBatch";
 import { assertWellFormed, assertWellFormedList } from "./internal/unicode";
 export { TextError } from "./internal/errors";
+import { applyPunctuationEdits } from "./internal/punctuationEdits";
+export { applyPunctuationEdits };
 // ------------------------------------------------------------------------------
 // Wrapper around the native tokenizer
 // ------------------------------------------------------------------------------
@@ -152,6 +154,9 @@ class CompleterHandle {
                 dictionary: config.dictionary,
                 maxCandidates: config.maxCandidates,
                 contextWindow: config.contextWindow,
+                scorer: config.scorer,
+                ngram: config.ngram,
+                jieba: config.jieba,
             });
         }
         catch (error) {
@@ -164,11 +169,16 @@ class CompleterHandle {
     async complete(prefix, options) {
         // An empty prefix is legal (design §8.8), so only well-formedness is checked.
         assertWellFormed(prefix, "prefix");
-        if (options?.limit != null && (!Number.isInteger(options.limit) || options.limit <= 0)) {
-            throw new TextError("CONFIG_INVALID", "limit must be a positive integer");
+        if (options?.limit != null && (!Number.isSafeInteger(options.limit) || options.limit < 0)) {
+            throw new TextError("CONFIG_INVALID", "limit must be a non-negative integer");
         }
+        if (options?.context != null)
+            assertWellFormed(options.context, "context");
         try {
-            return await this.#native.complete(prefix, options?.limit == null ? undefined : { limit: options.limit });
+            return await this.#native.complete(prefix, options == null ? undefined : {
+                limit: options.limit,
+                context: options.context,
+            });
         }
         catch (error) {
             throw toTextError(error);
@@ -190,8 +200,20 @@ class CompleterHandle {
         if (config.maxCandidates != null && (!Number.isInteger(config.maxCandidates) || config.maxCandidates <= 0)) {
             throw new TextError("CONFIG_INVALID", "maxCandidates must be a positive integer");
         }
-        if (config.contextWindow != null && (!Number.isFinite(config.contextWindow) || config.contextWindow < 0)) {
-            throw new TextError("CONFIG_INVALID", "contextWindow must be a non-negative number");
+        if (config.contextWindow != null && (!Number.isSafeInteger(config.contextWindow) || config.contextWindow < 0)) {
+            throw new TextError("CONFIG_INVALID", "contextWindow must be a non-negative integer");
+        }
+        if (config.scorer != null && config.scorer !== "frequency" && config.scorer !== "ngram") {
+            throw new TextError("CONFIG_INVALID", "scorer must be 'frequency' or 'ngram'");
+        }
+        if (config.scorer === "ngram" && config.ngram == null) {
+            throw new TextError("CONFIG_INVALID", "scorer 'ngram' needs an ngram model");
+        }
+        if (config.scorer !== "ngram" && config.ngram != null) {
+            throw new TextError("CONFIG_INVALID", "ngram is only used by scorer 'ngram'");
+        }
+        if (config.jieba != null && config.ngram?.tokenization !== "jieba-word") {
+            throw new TextError("CONFIG_INVALID", "jieba is only used by tokenization 'jieba-word'");
         }
     }
 }
@@ -368,6 +390,22 @@ function assertModelConfig(config) {
             throw new TextError("CONFIG_INVALID", "task 'classification' needs outputs.logits");
         }
     }
+    else if (config.task === "rerank") {
+        if (config.outputs?.logits == null) {
+            throw new TextError("CONFIG_INVALID", "task 'rerank' needs outputs.logits");
+        }
+        if (config.scoreMode !== "logit" && config.scoreMode !== "sigmoid" && config.scoreMode !== "softmax1") {
+            throw new TextError("CONFIG_INVALID", "task 'rerank' needs scoreMode 'logit' | 'sigmoid' | 'softmax1'");
+        }
+        // `pooling` is not part of RerankModelConfig, but a JS caller can still pass it.
+        if (config.pooling != null) {
+            throw new TextError("CONFIG_INVALID", "pooling does not apply to task 'rerank'");
+        }
+        if (config.tokenizer.typeIds === "zeros") {
+            // §3.1: zeros wipes the B side's type id, so the model silently scores worse.
+            throw new TextError("CONFIG_INVALID", "typeIds 'zeros' is not allowed for pair tasks");
+        }
+    }
     else if (config.task === "ner" || config.task === "pos") {
         if (config.outputs?.logits == null) {
             throw new TextError("CONFIG_INVALID", `task '${config.task}' needs outputs.logits`);
@@ -397,6 +435,10 @@ function toSpecModelConfig(config) {
     // ner and pos are token classification too: same logits output and activation.
     const tokenTask = config.task === "ner" || config.task === "pos" ? config : undefined;
     const classification = config.task === "classification" ? config : undefined;
+    const rerank = config.task === "rerank" ? config : undefined;
+    if (config.task !== "rerank" && config.scoreMode != null) {
+        throw new TextError("CONFIG_INVALID", "scoreMode belongs to task 'rerank' only");
+    }
     return {
         task: config.task,
         // A build without the tokenizer takes ids instead, so the field is absent.
@@ -410,6 +452,7 @@ function toSpecModelConfig(config) {
                 jieba: config.tokenizer.jieba,
                 addSpecialTokens: config.tokenizer.addSpecialTokens ?? true,
                 typeIds: config.tokenizer.typeIds,
+                pairTruncation: config.tokenizer.pairTruncation,
             },
         model: config.model,
         inputs: {
@@ -420,11 +463,12 @@ function toSpecModelConfig(config) {
         outputs: {
             tokenEmbeddings: embedding?.outputs?.tokenEmbeddings,
             pooledEmbedding: embedding?.outputs?.pooledEmbedding,
-            logits: (classification ?? tokenTask)?.outputs?.logits,
+            logits: (classification ?? tokenTask ?? rerank)?.outputs?.logits,
         },
         pooling: embedding == null ? undefined : embedding.pooling,
         normalize: embedding?.normalize,
         prefix,
+        scoreMode: (rerank?.scoreMode ?? undefined),
         id2label: config.id2label,
         labelScheme: config.labelScheme,
         tagset: config.tagset,
@@ -703,6 +747,559 @@ class SummarizerHandle {
 // ------------------------------------------------------------------------------
 // Facade
 // ------------------------------------------------------------------------------
+// ------------------------------------------------------------------------------
+// Wrapper around the native sentence segmenter
+// ------------------------------------------------------------------------------
+class SentenceSegmenterHandle {
+    #native;
+    constructor(native) {
+        this.#native = native;
+    }
+    async load(config) {
+        if (config == null || typeof config !== "object") {
+            throw new TextError("CONFIG_INVALID", "config is required");
+        }
+        if (typeof config.language !== "string" || config.language.trim().length === 0) {
+            throw new TextError("CONFIG_INVALID", "language is required");
+        }
+        const abbreviations = config.abbreviations ?? "builtin";
+        let nativeConfig;
+        if (abbreviations === "builtin" || abbreviations === "off") {
+            nativeConfig = { language: config.language, mode: abbreviations };
+        }
+        else {
+            assertModelPath(abbreviations, "abbreviations");
+            nativeConfig = { language: config.language, mode: "custom", table: abbreviations };
+        }
+        try {
+            await this.#native.load(nativeConfig);
+        }
+        catch (error) {
+            throw toTextError(error);
+        }
+    }
+    isLoaded() {
+        return this.#native.isLoaded();
+    }
+    async segment(texts) {
+        assertWellFormedList(texts, "texts");
+        try {
+            return await this.#native.segment(texts);
+        }
+        catch (error) {
+            throw toTextError(error);
+        }
+    }
+    availableBuiltinLanguages() {
+        return this.#native.availableBuiltinLanguages();
+    }
+    async unload() {
+        try {
+            await this.#native.unload();
+        }
+        catch (error) {
+            throw toTextError(error);
+        }
+    }
+}
+// ------------------------------------------------------------------------------
+// Wrapper around the native readability analyzer
+// ------------------------------------------------------------------------------
+class ReadabilityAnalyzerHandle {
+    #native;
+    constructor(native) {
+        this.#native = native;
+    }
+    async load(config) {
+        if (config == null || typeof config !== "object") {
+            throw new TextError("CONFIG_INVALID", "config is required");
+        }
+        if (config.language !== "en" && config.language !== "zh" && config.language !== "auto") {
+            throw new TextError("CONFIG_INVALID", "language must be en, zh or auto");
+        }
+        const wordSegmentation = config.wordSegmentation ?? "none";
+        if (wordSegmentation !== "none" && wordSegmentation !== "jieba") {
+            throw new TextError("CONFIG_INVALID", "wordSegmentation must be none or jieba");
+        }
+        if (config.language === "en" && wordSegmentation === "jieba") {
+            throw new TextError("CONFIG_INVALID", "en only allows wordSegmentation none");
+        }
+        if (wordSegmentation === "jieba") {
+            if (config.jieba == null) {
+                throw new TextError("CONFIG_INVALID", "wordSegmentation jieba requires jieba");
+            }
+            if (config.jieba == null) {
+                throw new TextError("CONFIG_INVALID", "jieba is required");
+            }
+            assertModelPath(config.jieba.dict, "jieba.dict");
+            assertModelPath(config.jieba.hmm, "jieba.hmm");
+            if (config.jieba.userDict != null) {
+                assertModelPath(config.jieba.userDict, "jieba.userDict");
+            }
+        }
+        if (config.syllableDictionary != null) {
+            assertModelPath(config.syllableDictionary, "syllableDictionary");
+        }
+        if (config.lid != null) {
+            assertModelPath(config.lid, "lid");
+        }
+        const nativeConfig = {
+            language: config.language,
+            wordSegmentation,
+            jieba: config.jieba,
+            syllableDictionary: config.syllableDictionary,
+            lid: config.lid,
+        };
+        try {
+            await this.#native.load(nativeConfig);
+        }
+        catch (error) {
+            throw toTextError(error);
+        }
+    }
+    isLoaded() {
+        return this.#native.isLoaded();
+    }
+    async analyze(text) {
+        assertWellFormed(text, "text");
+        try {
+            return await this.#native.analyze(text);
+        }
+        catch (error) {
+            throw toTextError(error);
+        }
+    }
+    async unload() {
+        try {
+            await this.#native.unload();
+        }
+        catch (error) {
+            throw toTextError(error);
+        }
+    }
+}
+// ------------------------------------------------------------------------------
+// Wrapper around the native keyword extractor
+// ------------------------------------------------------------------------------
+class PunctuatorHandle {
+    #native;
+    constructor(native) {
+        this.#native = native;
+    }
+    async load(config) {
+        if (config == null || typeof config !== "object") {
+            throw new TextError("CONFIG_INVALID", "config is required");
+        }
+        assertModelPath(config.model, "model");
+        assertModelPath(config.vocab, "vocab");
+        if (config.inputs == null || typeof config.inputs.inputIds !== "string" || config.inputs.inputIds.length === 0) {
+            throw new TextError("CONFIG_INVALID", "inputs.inputIds is required");
+        }
+        if (config.outputs == null || typeof config.outputs.logits !== "string" || config.outputs.logits.length === 0) {
+            throw new TextError("CONFIG_INVALID", "outputs.logits is required");
+        }
+        if (config.jieba == null) {
+            throw new TextError("CONFIG_INVALID", "jieba is required");
+        }
+        assertModelPath(config.jieba.dict, "jieba.dict");
+        assertModelPath(config.jieba.hmm, "jieba.hmm");
+        if (config.jieba.userDict != null)
+            assertModelPath(config.jieba.userDict, "jieba.userDict");
+        if (config.maxChars != null && (!Number.isSafeInteger(config.maxChars) || config.maxChars <= 0)) {
+            throw new TextError("CONFIG_INVALID", "maxChars must be a positive integer");
+        }
+        const nativeConfig = {
+            model: config.model,
+            vocab: config.vocab,
+            inputs: config.inputs,
+            outputs: config.outputs,
+            jieba: config.jieba,
+            maxChars: config.maxChars,
+        };
+        try {
+            await this.#native.load(nativeConfig);
+        }
+        catch (error) {
+            throw toTextError(error);
+        }
+    }
+    isLoaded() {
+        return this.#native.isLoaded();
+    }
+    async restore(text) {
+        assertWellFormed(text, "text");
+        try {
+            const result = await this.#native.restore(text);
+            // The native side assembles `text` with the same frozen merge rule; a
+            // mismatch means the two implementations drifted, not a caller error.
+            if (applyPunctuationEdits(text, result.edits) !== result.text) {
+                throw new TextError("INFERENCE_FAILED", "restore() text does not match its edits");
+            }
+            return result;
+        }
+        catch (error) {
+            throw toTextError(error);
+        }
+    }
+    async unload() {
+        try {
+            await this.#native.unload();
+        }
+        catch (error) {
+            throw toTextError(error);
+        }
+    }
+}
+class KeywordExtractorHandle {
+    #native;
+    constructor(native) {
+        this.#native = native;
+    }
+    async load(config) {
+        if (config == null || typeof config !== "object") {
+            throw new TextError("CONFIG_INVALID", "config is required");
+        }
+        if (config.topK != null && (!Number.isSafeInteger(config.topK) || config.topK < 0)) {
+            throw new TextError("CONFIG_INVALID", "topK must be a non-negative integer");
+        }
+        if (config.stopwords != null) {
+            assertModelPath(config.stopwords, "stopwords");
+        }
+        const nativeConfig = {
+            language: config.language,
+            topK: config.topK,
+            stopwords: config.stopwords,
+        };
+        try {
+            await this.#native.load(nativeConfig);
+        }
+        catch (error) {
+            throw toTextError(error);
+        }
+    }
+    isLoaded() {
+        return this.#native.isLoaded();
+    }
+    async extract(text) {
+        assertWellFormed(text, "text");
+        try {
+            return await this.#native.extract(text);
+        }
+        catch (error) {
+            throw toTextError(error);
+        }
+    }
+    async extractMany(documents) {
+        assertWellFormedList(documents, "documents");
+        try {
+            return await this.#native.extractMany(documents);
+        }
+        catch (error) {
+            throw toTextError(error);
+        }
+    }
+    async unload() {
+        try {
+            await this.#native.unload();
+        }
+        catch (error) {
+            throw toTextError(error);
+        }
+    }
+}
+class LemmatizerHandle {
+    #native;
+    constructor(native) {
+        this.#native = native;
+    }
+    async load(config) {
+        if (config == null || typeof config !== "object") {
+            throw new TextError("CONFIG_INVALID", "config is required");
+        }
+        if (config.language !== "en") {
+            throw new TextError("CONFIG_INVALID", "v1 only supports language 'en'");
+        }
+        assertModelPath(config.dictionary, "dictionary");
+        const nativeConfig = {
+            language: config.language,
+            dictionary: config.dictionary,
+        };
+        try {
+            await this.#native.load(nativeConfig);
+        }
+        catch (error) {
+            throw toTextError(error);
+        }
+    }
+    isLoaded() {
+        return this.#native.isLoaded();
+    }
+    async lemmatize(text) {
+        assertWellFormed(text, "text");
+        let tokens;
+        try {
+            tokens = await this.#native.lemmatize(text);
+        }
+        catch (error) {
+            throw toTextError(error);
+        }
+        return tokens.map((token) => ({
+            text: token.text,
+            lemma: token.lemma,
+            start: token.start,
+            end: token.end,
+            source: token.source,
+        }));
+    }
+    async unload() {
+        try {
+            await this.#native.unload();
+        }
+        catch (error) {
+            throw toTextError(error);
+        }
+    }
+}
+class CjkSpellHandle {
+    #native;
+    constructor(native) {
+        this.#native = native;
+    }
+    async load(config) {
+        if (config == null || typeof config !== "object") {
+            throw new TextError("CONFIG_INVALID", "config is required");
+        }
+        if (config.language != null && config.language !== "zh-Hans") {
+            throw new TextError("CONFIG_INVALID", "v1 only supports language 'zh-Hans'");
+        }
+        if (config.ranking !== "lexicon" && config.ranking !== "lexicon+ngram") {
+            throw new TextError("CONFIG_INVALID", "ranking must be 'lexicon' or 'lexicon+ngram'");
+        }
+        if (config.maxCandidates != null && (!Number.isSafeInteger(config.maxCandidates) || config.maxCandidates < 0)) {
+            throw new TextError("CONFIG_INVALID", "maxCandidates must be a non-negative integer");
+        }
+        assertModelPath(config.lexicon, "lexicon");
+        assertModelPath(config.confusion, "confusion");
+        if (config.pinyin != null) {
+            assertModelPath(config.pinyin, "pinyin");
+        }
+        if (config.ngram != null) {
+            assertModelPath(config.ngram.model, "ngram.model");
+        }
+        // Native rejects `lexicon+ngram` with FEATURE_UNAVAILABLE: no fallback to
+        // lexicon-only scores is allowed (§5.7).
+        const nativeConfig = {
+            language: config.language,
+            lexicon: config.lexicon,
+            confusion: config.confusion,
+            pinyin: config.pinyin,
+            ranking: config.ranking,
+            ngram: config.ngram,
+            maxCandidates: config.maxCandidates,
+        };
+        try {
+            await this.#native.load(nativeConfig);
+        }
+        catch (error) {
+            throw toTextError(error);
+        }
+    }
+    isLoaded() {
+        return this.#native.isLoaded();
+    }
+    async check(text, options) {
+        if (options?.maxCandidates != null && (!Number.isSafeInteger(options.maxCandidates) || options.maxCandidates < 0)) {
+            throw new TextError("INVALID_INPUT", "maxCandidates must be a non-negative integer");
+        }
+        assertWellFormed(text, "text");
+        const nativeOptions = options?.maxCandidates == null ? undefined : { maxCandidates: options.maxCandidates };
+        let suggestions;
+        try {
+            suggestions = await this.#native.check(text, nativeOptions);
+        }
+        catch (error) {
+            throw toTextError(error);
+        }
+        return suggestions.map((suggestion) => ({
+            start: suggestion.start,
+            end: suggestion.end,
+            original: suggestion.original,
+            candidates: suggestion.candidates.map((candidate) => ({
+                text: candidate.text,
+                score: candidate.score,
+            })),
+            errorType: suggestion.errorType,
+            score: suggestion.score,
+        }));
+    }
+    async unload() {
+        try {
+            await this.#native.unload();
+        }
+        catch (error) {
+            throw toTextError(error);
+        }
+    }
+}
+class RerankerHandle {
+    #native;
+    constructor(native) {
+        this.#native = native;
+    }
+    async load(config) {
+        assertModelConfig(config);
+        try {
+            await this.#native.load(toSpecModelConfig(config));
+        }
+        catch (error) {
+            throw toTextError(error);
+        }
+    }
+    isLoaded() {
+        return this.#native.isLoaded();
+    }
+    async rerank(query, documents, options) {
+        // §5.11 order: options first, then the query, then each document. `topK: 0`
+        // must not mask an empty query (`rerank('', docs, {topK: 0})` -> EMPTY_TEXT).
+        const topK = options?.topK;
+        if (topK != null && (!Number.isSafeInteger(topK) || topK < 0)) {
+            throw new TextError("INVALID_INPUT", "topK must be a non-negative integer");
+        }
+        assertWellFormed(query, "query");
+        if (query.trim().length === 0) {
+            throw new TextError("EMPTY_TEXT", "query must not be empty");
+        }
+        assertWellFormedList(documents, "documents");
+        let result;
+        try {
+            result = await this.#native.rerank(query, documents, topK == null ? undefined : { topK });
+        }
+        catch (error) {
+            throw toTextError(error);
+        }
+        return result.map((entry) => ({
+            index: entry.index,
+            score: entry.score,
+            isProbability: entry.isProbability,
+        }));
+    }
+    async unload() {
+        try {
+            await this.#native.unload();
+        }
+        catch (error) {
+            throw toTextError(error);
+        }
+    }
+}
+class DependencyParserHandle {
+    #native;
+    constructor(native) {
+        this.#native = native;
+    }
+    async load(config) {
+        if (config.language != null && config.language !== "en") {
+            throw new TextError("CONFIG_INVALID", "v1 only supports language 'en'");
+        }
+        if (config.maxTokens != null && (!Number.isSafeInteger(config.maxTokens) || config.maxTokens < 1)) {
+            throw new TextError("CONFIG_INVALID", "maxTokens must be a positive integer");
+        }
+        if (config.maxBatchSize != null && (!Number.isSafeInteger(config.maxBatchSize) || config.maxBatchSize < 1)) {
+            throw new TextError("CONFIG_INVALID", "maxBatchSize must be a positive integer");
+        }
+        try {
+            await this.#native.load(config);
+        }
+        catch (error) {
+            throw toTextError(error);
+        }
+    }
+    isLoaded() {
+        return this.#native.isLoaded();
+    }
+    async parse(texts) {
+        assertWellFormedList(texts, "texts");
+        let result;
+        try {
+            result = await this.#native.parse(texts);
+        }
+        catch (error) {
+            throw toTextError(error);
+        }
+        return result.map((trees) => trees.map((tree) => ({
+            start: tree.start,
+            end: tree.end,
+            tokens: tree.tokens.map((token) => ({
+                index: token.index,
+                text: token.text,
+                start: token.start,
+                end: token.end,
+                head: token.head,
+                deprel: token.deprel,
+                upos: token.upos ?? null,
+            })),
+        })));
+    }
+    async unload() {
+        try {
+            await this.#native.unload();
+        }
+        catch (error) {
+            throw toTextError(error);
+        }
+    }
+}
+class GrammarCheckerHandle {
+    #native;
+    constructor(native) {
+        this.#native = native;
+    }
+    async load(config) {
+        try {
+            await this.#native.load(config);
+        }
+        catch (error) {
+            throw toTextError(error);
+        }
+    }
+    isLoaded() {
+        return this.#native.isLoaded();
+    }
+    async check(text) {
+        assertWellFormed(text, "text");
+        let report;
+        try {
+            report = await this.#native.check(text);
+        }
+        catch (error) {
+            throw toTextError(error);
+        }
+        return {
+            sentences: report.sentences.map((sentence) => ({
+                start: sentence.start,
+                end: sentence.end,
+                label: sentence.label,
+                score: sentence.score,
+                isProbability: sentence.isProbability,
+                suggestions: sentence.suggestions.map((suggestion) => ({
+                    source: suggestion.source,
+                    ruleId: suggestion.ruleId,
+                    start: suggestion.start,
+                    end: suggestion.end,
+                    message: suggestion.message,
+                })),
+            })),
+        };
+    }
+    async unload() {
+        try {
+            await this.#native.unload();
+        }
+        catch (error) {
+            throw toTextError(error);
+        }
+    }
+}
 class OnnxTextFacade {
     #native;
     constructor(native) {
@@ -737,6 +1334,33 @@ class OnnxTextFacade {
     }
     createSpellChecker() {
         return new SpellCheckerHandle(this.#native.createSpellChecker());
+    }
+    createSentenceSegmenter() {
+        return new SentenceSegmenterHandle(this.#native.createSentenceSegmenter());
+    }
+    createReadabilityAnalyzer() {
+        return new ReadabilityAnalyzerHandle(this.#native.createReadabilityAnalyzer());
+    }
+    createKeywordExtractor() {
+        return new KeywordExtractorHandle(this.#native.createKeywordExtractor());
+    }
+    createPunctuator() {
+        return new PunctuatorHandle(this.#native.createPunctuator());
+    }
+    createReranker() {
+        return new RerankerHandle(this.#native.createReranker());
+    }
+    createDependencyParser() {
+        return new DependencyParserHandle(this.#native.createDependencyParser());
+    }
+    createLemmatizer() {
+        return new LemmatizerHandle(this.#native.createLemmatizer());
+    }
+    createCjkSpellChecker() {
+        return new CjkSpellHandle(this.#native.createCjkSpellChecker());
+    }
+    createGrammarChecker() {
+        return new GrammarCheckerHandle(this.#native.createGrammarChecker());
     }
 }
 let cached;

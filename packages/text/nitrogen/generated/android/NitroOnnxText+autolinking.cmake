@@ -45,6 +45,12 @@ target_sources(
   ../nitrogen/generated/shared/c++/HybridTextPosSpec.cpp
   ../nitrogen/generated/shared/c++/HybridTextReadabilityAnalyzerSpec.cpp
   ../nitrogen/generated/shared/c++/HybridTextKeywordExtractorSpec.cpp
+  ../nitrogen/generated/shared/c++/HybridTextPunctuatorSpec.cpp
+  ../nitrogen/generated/shared/c++/HybridTextRerankerSpec.cpp
+  ../nitrogen/generated/shared/c++/HybridTextDependencyParserSpec.cpp
+  ../nitrogen/generated/shared/c++/HybridTextLemmatizerSpec.cpp
+  ../nitrogen/generated/shared/c++/HybridTextCjkSpellCheckerSpec.cpp
+  ../nitrogen/generated/shared/c++/HybridTextGrammarCheckerSpec.cpp
   ../nitrogen/generated/shared/c++/HybridOnnxTextSpec.cpp
   # Android-specific Nitrogen C++ sources
   

@@ -48,6 +48,8 @@ namespace margelo::nitro::onnx::text { enum class NerLabelScheme; }
 namespace margelo::nitro::onnx::text { enum class PosScheme; }
 // Forward declaration of `ActivationKind` to properly resolve imports.
 namespace margelo::nitro::onnx::text { enum class ActivationKind; }
+// Forward declaration of `ScoreMode` to properly resolve imports.
+namespace margelo::nitro::onnx::text { enum class ScoreMode; }
 // Forward declaration of `Truncation` to properly resolve imports.
 namespace margelo::nitro::onnx::text { enum class Truncation; }
 // Forward declaration of `DtypeOverrideEntry` to properly resolve imports.
@@ -66,6 +68,7 @@ namespace margelo::nitro::onnx::text { struct DtypeOverrideEntry; }
 #include "NerLabelScheme.hpp"
 #include "PosScheme.hpp"
 #include "ActivationKind.hpp"
+#include "ScoreMode.hpp"
 #include "Truncation.hpp"
 #include "DtypeOverrideEntry.hpp"
 
@@ -88,6 +91,7 @@ namespace margelo::nitro::onnx::text {
     std::optional<NerLabelScheme> labelScheme     SWIFT_PRIVATE;
     std::optional<PosScheme> tagset     SWIFT_PRIVATE;
     std::optional<ActivationKind> activation     SWIFT_PRIVATE;
+    std::optional<ScoreMode> scoreMode     SWIFT_PRIVATE;
     std::optional<double> maxSequenceLength     SWIFT_PRIVATE;
     double maxBatchSize     SWIFT_PRIVATE;
     std::optional<Truncation> truncation     SWIFT_PRIVATE;
@@ -97,7 +101,7 @@ namespace margelo::nitro::onnx::text {
 
   public:
     TextModelConfig() = default;
-    explicit TextModelConfig(TextTask task, std::optional<TextTokenizerConfig> tokenizer, ModelPath model, ModelInputs inputs, ModelOutputs outputs, std::optional<PoolingKind> pooling, std::optional<bool> normalize, std::optional<ModelPrefix> prefix, std::optional<std::vector<std::string>> id2label, std::optional<NerLabelScheme> labelScheme, std::optional<PosScheme> tagset, std::optional<ActivationKind> activation, std::optional<double> maxSequenceLength, double maxBatchSize, std::optional<Truncation> truncation, bool dynamicBatch, bool dynamicSequence, std::optional<std::vector<DtypeOverrideEntry>> dtypeOverride): task(task), tokenizer(tokenizer), model(model), inputs(inputs), outputs(outputs), pooling(pooling), normalize(normalize), prefix(prefix), id2label(id2label), labelScheme(labelScheme), tagset(tagset), activation(activation), maxSequenceLength(maxSequenceLength), maxBatchSize(maxBatchSize), truncation(truncation), dynamicBatch(dynamicBatch), dynamicSequence(dynamicSequence), dtypeOverride(dtypeOverride) {}
+    explicit TextModelConfig(TextTask task, std::optional<TextTokenizerConfig> tokenizer, ModelPath model, ModelInputs inputs, ModelOutputs outputs, std::optional<PoolingKind> pooling, std::optional<bool> normalize, std::optional<ModelPrefix> prefix, std::optional<std::vector<std::string>> id2label, std::optional<NerLabelScheme> labelScheme, std::optional<PosScheme> tagset, std::optional<ActivationKind> activation, std::optional<ScoreMode> scoreMode, std::optional<double> maxSequenceLength, double maxBatchSize, std::optional<Truncation> truncation, bool dynamicBatch, bool dynamicSequence, std::optional<std::vector<DtypeOverrideEntry>> dtypeOverride): task(task), tokenizer(tokenizer), model(model), inputs(inputs), outputs(outputs), pooling(pooling), normalize(normalize), prefix(prefix), id2label(id2label), labelScheme(labelScheme), tagset(tagset), activation(activation), scoreMode(scoreMode), maxSequenceLength(maxSequenceLength), maxBatchSize(maxBatchSize), truncation(truncation), dynamicBatch(dynamicBatch), dynamicSequence(dynamicSequence), dtypeOverride(dtypeOverride) {}
 
   public:
     friend bool operator==(const TextModelConfig& lhs, const TextModelConfig& rhs) = default;
@@ -125,6 +129,7 @@ namespace margelo::nitro {
         JSIConverter<std::optional<margelo::nitro::onnx::text::NerLabelScheme>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "labelScheme"))),
         JSIConverter<std::optional<margelo::nitro::onnx::text::PosScheme>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "tagset"))),
         JSIConverter<std::optional<margelo::nitro::onnx::text::ActivationKind>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "activation"))),
+        JSIConverter<std::optional<margelo::nitro::onnx::text::ScoreMode>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "scoreMode"))),
         JSIConverter<std::optional<double>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "maxSequenceLength"))),
         JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "maxBatchSize"))),
         JSIConverter<std::optional<margelo::nitro::onnx::text::Truncation>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "truncation"))),
@@ -147,6 +152,7 @@ namespace margelo::nitro {
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "labelScheme"), JSIConverter<std::optional<margelo::nitro::onnx::text::NerLabelScheme>>::toJSI(runtime, arg.labelScheme));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "tagset"), JSIConverter<std::optional<margelo::nitro::onnx::text::PosScheme>>::toJSI(runtime, arg.tagset));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "activation"), JSIConverter<std::optional<margelo::nitro::onnx::text::ActivationKind>>::toJSI(runtime, arg.activation));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "scoreMode"), JSIConverter<std::optional<margelo::nitro::onnx::text::ScoreMode>>::toJSI(runtime, arg.scoreMode));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "maxSequenceLength"), JSIConverter<std::optional<double>>::toJSI(runtime, arg.maxSequenceLength));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "maxBatchSize"), JSIConverter<double>::toJSI(runtime, arg.maxBatchSize));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "truncation"), JSIConverter<std::optional<margelo::nitro::onnx::text::Truncation>>::toJSI(runtime, arg.truncation));
@@ -175,6 +181,7 @@ namespace margelo::nitro {
       if (!JSIConverter<std::optional<margelo::nitro::onnx::text::NerLabelScheme>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "labelScheme")))) return false;
       if (!JSIConverter<std::optional<margelo::nitro::onnx::text::PosScheme>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "tagset")))) return false;
       if (!JSIConverter<std::optional<margelo::nitro::onnx::text::ActivationKind>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "activation")))) return false;
+      if (!JSIConverter<std::optional<margelo::nitro::onnx::text::ScoreMode>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "scoreMode")))) return false;
       if (!JSIConverter<std::optional<double>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "maxSequenceLength")))) return false;
       if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "maxBatchSize")))) return false;
       if (!JSIConverter<std::optional<margelo::nitro::onnx::text::Truncation>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "truncation")))) return false;

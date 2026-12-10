@@ -1,0 +1,7 @@
+# type<TAB>from<TAB>to<TAB>weight
+homophone	在	再	1.0
+homophone	在	载	1.0
+shape	在	再	0.2
+shape	地	的	0.1
+homophone	再	在	0.9
+word	那个	哪个	0.8

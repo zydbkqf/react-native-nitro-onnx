@@ -20,6 +20,11 @@
 #include "NitroTextSentenceSegmenter.hpp"
 #include "NitroTextReadabilityAnalyzer.hpp"
 #include "NitroTextKeywordExtractor.hpp"
+#include "NitroTextPunctuator.hpp"
+#include "NitroTextReranker.hpp"
+#include "NitroTextLemmatizer.hpp"
+#include "NitroTextCjkSpellChecker.hpp"
+#include "NitroTextDependencyParser.hpp"
 
 @interface NitroOnnxTextAutolinking : NSObject
 @end
@@ -118,6 +123,51 @@
                     "The HybridObject \"NitroTextKeywordExtractor\" is not default-constructible! "
                     "Create a public constructor that takes zero arguments to be able to autolink this HybridObject.");
       return std::make_shared<NitroTextKeywordExtractor>();
+    }
+  );
+  HybridObjectRegistry::registerHybridObjectConstructor(
+    "TextPunctuator",
+    []() -> std::shared_ptr<HybridObject> {
+      static_assert(std::is_default_constructible_v<NitroTextPunctuator>,
+                    "The HybridObject \"NitroTextPunctuator\" is not default-constructible! "
+                    "Create a public constructor that takes zero arguments to be able to autolink this HybridObject.");
+      return std::make_shared<NitroTextPunctuator>();
+    }
+  );
+  HybridObjectRegistry::registerHybridObjectConstructor(
+    "TextReranker",
+    []() -> std::shared_ptr<HybridObject> {
+      static_assert(std::is_default_constructible_v<NitroTextReranker>,
+                    "The HybridObject \"NitroTextReranker\" is not default-constructible! "
+                    "Create a public constructor that takes zero arguments to be able to autolink this HybridObject.");
+      return std::make_shared<NitroTextReranker>();
+    }
+  );
+  HybridObjectRegistry::registerHybridObjectConstructor(
+    "TextLemmatizer",
+    []() -> std::shared_ptr<HybridObject> {
+      static_assert(std::is_default_constructible_v<NitroTextLemmatizer>,
+                    "The HybridObject \"NitroTextLemmatizer\" is not default-constructible! "
+                    "Create a public constructor that takes zero arguments to be able to autolink this HybridObject.");
+      return std::make_shared<NitroTextLemmatizer>();
+    }
+  );
+  HybridObjectRegistry::registerHybridObjectConstructor(
+    "TextCjkSpellChecker",
+    []() -> std::shared_ptr<HybridObject> {
+      static_assert(std::is_default_constructible_v<NitroTextCjkSpellChecker>,
+                    "The HybridObject \"NitroTextCjkSpellChecker\" is not default-constructible! "
+                    "Create a public constructor that takes zero arguments to be able to autolink this HybridObject.");
+      return std::make_shared<NitroTextCjkSpellChecker>();
+    }
+  );
+  HybridObjectRegistry::registerHybridObjectConstructor(
+    "TextDependencyParser",
+    []() -> std::shared_ptr<HybridObject> {
+      static_assert(std::is_default_constructible_v<NitroTextDependencyParser>,
+                    "The HybridObject \"NitroTextDependencyParser\" is not default-constructible! "
+                    "Create a public constructor that takes zero arguments to be able to autolink this HybridObject.");
+      return std::make_shared<NitroTextDependencyParser>();
     }
   );
 }

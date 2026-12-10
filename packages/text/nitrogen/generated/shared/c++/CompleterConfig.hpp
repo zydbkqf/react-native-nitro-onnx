@@ -30,9 +30,18 @@
 
 // Forward declaration of `ModelPath` to properly resolve imports.
 namespace margelo::nitro::onnx::text { struct ModelPath; }
+// Forward declaration of `CompleterScorer` to properly resolve imports.
+namespace margelo::nitro::onnx::text { enum class CompleterScorer; }
+// Forward declaration of `NgramConfig` to properly resolve imports.
+namespace margelo::nitro::onnx::text { struct NgramConfig; }
+// Forward declaration of `NgramJiebaConfig` to properly resolve imports.
+namespace margelo::nitro::onnx::text { struct NgramJiebaConfig; }
 
 #include "ModelPath.hpp"
 #include <optional>
+#include "CompleterScorer.hpp"
+#include "NgramConfig.hpp"
+#include "NgramJiebaConfig.hpp"
 
 namespace margelo::nitro::onnx::text {
 
@@ -44,10 +53,13 @@ namespace margelo::nitro::onnx::text {
     ModelPath dictionary     SWIFT_PRIVATE;
     std::optional<double> maxCandidates     SWIFT_PRIVATE;
     std::optional<double> contextWindow     SWIFT_PRIVATE;
+    std::optional<CompleterScorer> scorer     SWIFT_PRIVATE;
+    std::optional<NgramConfig> ngram     SWIFT_PRIVATE;
+    std::optional<NgramJiebaConfig> jieba     SWIFT_PRIVATE;
 
   public:
     CompleterConfig() = default;
-    explicit CompleterConfig(ModelPath dictionary, std::optional<double> maxCandidates, std::optional<double> contextWindow): dictionary(dictionary), maxCandidates(maxCandidates), contextWindow(contextWindow) {}
+    explicit CompleterConfig(ModelPath dictionary, std::optional<double> maxCandidates, std::optional<double> contextWindow, std::optional<CompleterScorer> scorer, std::optional<NgramConfig> ngram, std::optional<NgramJiebaConfig> jieba): dictionary(dictionary), maxCandidates(maxCandidates), contextWindow(contextWindow), scorer(scorer), ngram(ngram), jieba(jieba) {}
 
   public:
     friend bool operator==(const CompleterConfig& lhs, const CompleterConfig& rhs) = default;
@@ -65,7 +77,10 @@ namespace margelo::nitro {
       return margelo::nitro::onnx::text::CompleterConfig(
         JSIConverter<margelo::nitro::onnx::text::ModelPath>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "dictionary"))),
         JSIConverter<std::optional<double>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "maxCandidates"))),
-        JSIConverter<std::optional<double>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "contextWindow")))
+        JSIConverter<std::optional<double>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "contextWindow"))),
+        JSIConverter<std::optional<margelo::nitro::onnx::text::CompleterScorer>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "scorer"))),
+        JSIConverter<std::optional<margelo::nitro::onnx::text::NgramConfig>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "ngram"))),
+        JSIConverter<std::optional<margelo::nitro::onnx::text::NgramJiebaConfig>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "jieba")))
       );
     }
     static inline jsi::Value toJSI(jsi::Runtime& runtime, const margelo::nitro::onnx::text::CompleterConfig& arg) {
@@ -73,6 +88,9 @@ namespace margelo::nitro {
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "dictionary"), JSIConverter<margelo::nitro::onnx::text::ModelPath>::toJSI(runtime, arg.dictionary));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "maxCandidates"), JSIConverter<std::optional<double>>::toJSI(runtime, arg.maxCandidates));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "contextWindow"), JSIConverter<std::optional<double>>::toJSI(runtime, arg.contextWindow));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "scorer"), JSIConverter<std::optional<margelo::nitro::onnx::text::CompleterScorer>>::toJSI(runtime, arg.scorer));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "ngram"), JSIConverter<std::optional<margelo::nitro::onnx::text::NgramConfig>>::toJSI(runtime, arg.ngram));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "jieba"), JSIConverter<std::optional<margelo::nitro::onnx::text::NgramJiebaConfig>>::toJSI(runtime, arg.jieba));
       return obj;
     }
     static inline bool canConvert(jsi::Runtime& runtime, const jsi::Value& value) {
@@ -86,6 +104,9 @@ namespace margelo::nitro {
       if (!JSIConverter<margelo::nitro::onnx::text::ModelPath>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "dictionary")))) return false;
       if (!JSIConverter<std::optional<double>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "maxCandidates")))) return false;
       if (!JSIConverter<std::optional<double>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "contextWindow")))) return false;
+      if (!JSIConverter<std::optional<margelo::nitro::onnx::text::CompleterScorer>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "scorer")))) return false;
+      if (!JSIConverter<std::optional<margelo::nitro::onnx::text::NgramConfig>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "ngram")))) return false;
+      if (!JSIConverter<std::optional<margelo::nitro::onnx::text::NgramJiebaConfig>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "jieba")))) return false;
       return true;
     }
   };

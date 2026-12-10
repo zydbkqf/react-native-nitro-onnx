@@ -79,6 +79,13 @@ std::string utf8SliceUtf16(std::string_view utf8, int32_t start, int32_t end);
 /** Strict UTF-8 validation used by the adapter before any offset work. */
 OffsetMapStatus validateUtf8(std::string_view utf8, size_t* errorByte = nullptr);
 
+/**
+ * True when the string holds only Unicode whitespace (Zs/Zl/Zp plus ASCII
+ * tab/newline, which are Cc). Shared by the lemma and CJK spell boundaries so
+ * U+3000 is EMPTY_TEXT rather than a token.
+ */
+bool isBlankText(std::string_view utf8);
+
 }  // namespace nitro::onnx::text
 
 #endif  // NITRO_ONNX_TEXT_UTF8_OFFSET_HPP

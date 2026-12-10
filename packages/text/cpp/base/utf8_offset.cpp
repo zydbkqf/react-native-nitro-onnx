@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <limits>
 
+#include <utf8proc.h>
+
 namespace nitro::onnx::text {
 namespace {
 
@@ -186,6 +188,26 @@ std::string utf8SliceUtf16(std::string_view utf8, int32_t start, int32_t end) {
   const size_t finish = std::min<size_t>(static_cast<size_t>(end), totalUnits);
   if (finish <= begin) return std::string();
   return std::string(utf8.substr(boundaries[begin], boundaries[finish] - boundaries[begin]));
+}
+
+bool isBlankText(std::string_view utf8) {
+  size_t byte = 0;
+  while (byte < utf8.size()) {
+    utf8proc_int32_t cp = 0;
+    const auto read = utf8proc_iterate(reinterpret_cast<const utf8proc_uint8_t*>(utf8.data() + byte),
+                                       static_cast<utf8proc_ssize_t>(utf8.size() - byte), &cp);
+    if (read <= 0) return false;
+    byte += static_cast<size_t>(read);
+    if (cp == ' ' || cp == '\t' || cp == '\n' || cp == '\r' || cp == '\f' || cp == '\v') {
+      continue;
+    }
+    const auto category = utf8proc_category(cp);
+    if (category != UTF8PROC_CATEGORY_ZS && category != UTF8PROC_CATEGORY_ZL &&
+        category != UTF8PROC_CATEGORY_ZP) {
+      return false;
+    }
+  }
+  return true;
 }
 
 }  // namespace nitro::onnx::text

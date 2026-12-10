@@ -55,6 +55,19 @@ Pod::Spec.new do |s|
     "cpp/keyword/*.{h,hpp,cpp}",
     # Readability: word splitter, syllable counter and the four metrics.
     "cpp/readability/*.{h,hpp,cpp}",
+    # Punctuation: chunking, vocabulary and the ONNX restore engine.
+    "cpp/punctuation/*.{h,hpp,cpp}",
+    # Lemmatisation: word-splitter tokenisation, dictionary and suffix rules.
+    "cpp/lemma/*.{h,hpp,cpp}",
+    # CJK spell: lexicon, confusion set, pinyin lookup and candidate ranking.
+    "cpp/spell/*.{h,hpp,cpp}",
+    # Dependency parsing: token alignment, biaffine decode, batching and the
+    # ORT engine (word-level model, no re-segmentation).
+    "cpp/dependency/*.{h,hpp,cpp}",
+    # NGM1 reader/writer, tokenizer fingerprints and the backoff scorer.
+    "cpp/ngram/*.{h,hpp,cpp}",
+    # Grammar rules plus the per-sentence classification engine.
+    "cpp/grammar/*.{h,hpp,cpp}",
     "thirdparty/fasttext/src/*.{h,hpp,cc}",
     "thirdparty/hunspell/src/hunspell/*.{h,hxx,cxx}",
     "thirdparty/utf8proc/utf8proc.c",
@@ -103,7 +116,7 @@ Pod::Spec.new do |s|
     "CLANG_CXX_LIBRARY" => "libc++",
     "SWIFT_OBJC_INTEROP_MODE" => "objcxx",
     "GCC_PREPROCESSOR_DEFINITIONS" =>
-      "$(inherited) NITRO_ONNX_TEXT_HAS_JIEBA=1" \
+      "$(inherited) NITRO_ONNX_TEXT_HAS_JIEBA=1 NITRO_ONNX_TEXT_HAS_NGRAM=1" \
       " NITRO_ONNX_TEXT_WITH_FASTTEXT=1 NITRO_ONNX_TEXT_HAS_FASTTEXT=1 NITRO_ONNX_TEXT_WITH_HUNSPELL=1 NITRO_ONNX_TEXT_HAS_HUNSPELL=1#{tokenizer_define}",
     "OTHER_CFLAGS" =>
       "$(inherited) -DNITRO_ONNX_TEXT_VERSION=\\\"#{package['version']}\\\"" \

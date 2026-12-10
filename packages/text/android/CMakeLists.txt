@@ -35,6 +35,7 @@ set(NITRO_TEXT_SOURCES
   ${NITRO_ONNX_TEXT_ROOT}/cpp/base/sentence_break.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/base/abbreviation_dictionary.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/base/word_splitter.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/base/grapheme.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/completion/trie_completer.cpp
   ${NITRO_ONNX_TEXT_ROOT}/thirdparty/utf8proc/utf8proc.c
   ${NITRO_ONNX_TEXT_ROOT}/cpp/jieba/jieba_adapter.cpp
@@ -76,18 +77,43 @@ set(NITRO_TEXT_SOURCES
   ${NITRO_ONNX_TEXT_ROOT}/cpp/NitroTextSentenceSegmenter.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/NitroTextReadabilityAnalyzer.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/NitroTextKeywordExtractor.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/NitroTextPunctuator.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/NitroTextReranker.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/NitroTextLemmatizer.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/NitroTextCjkSpellChecker.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/NitroTextDependencyParser.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/readability/syllables.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/readability/readability_metrics.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/graph/graph_rank.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/keyword/KeywordEngine.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/keyword/Stopwords.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/lemma/LemmaEngine.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/spell/CjkSpellEngine.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/dependency/DependencyAligner.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/dependency/DependencyBatcher.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/dependency/DependencyDecoder.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/dependency/DependencyLabels.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/dependency/DependencyParserEngine.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/ngram/NgramTypes.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/ngram/NgramReader.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/ngram/NgramWriter.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/ngram/NgramTokenizer.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/ngram/NgramScoringEngine.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/grammar/GrammarRules.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/grammar/GrammarEngine.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/NitroTextGrammarChecker.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/punctuation/PunctuationChunker.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/punctuation/PunctuationVocab.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/punctuation/PunctuationEngine.cpp
   # Model tasks: contract validation, pooling, batch building and the engines.
   # These consume core's session, which ships separately as a prefab module.
   ${NITRO_ONNX_TEXT_ROOT}/cpp/model/ModelContract.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/model/ConfigConversion.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/model/PoolingEngine.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/model/RerankScoring.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/model/TextBatchBuilder.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/model/TextModelEngines.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/model/TextRerankerEngine.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/model/TokenDecoding.cpp
   # TextRank is pure compute, no core session involved.
   ${NITRO_ONNX_TEXT_ROOT}/cpp/summarize/TextRankEngine.cpp
@@ -170,7 +196,7 @@ endif()
 target_compile_options(NitroOnnxText PRIVATE -fvisibility=hidden -fvisibility-inlines-hidden)
 # The JIEBA component is part of the default build (§8.0.1); dropping the source
 # above and this define is what produces a build without segmentation.
-target_compile_definitions(NitroOnnxText PRIVATE NITRO_ONNX_TEXT_HAS_JIEBA=1)
+target_compile_definitions(NitroOnnxText PRIVATE NITRO_ONNX_TEXT_HAS_JIEBA=1 NITRO_ONNX_TEXT_HAS_NGRAM=1)
 # fastText and Hunspell are vendored too; both load their model/dictionary from
 # a runtime ModelPath.
 target_compile_definitions(NitroOnnxText PRIVATE NITRO_ONNX_TEXT_HAS_FASTTEXT=1 NITRO_ONNX_TEXT_HAS_HUNSPELL=1)

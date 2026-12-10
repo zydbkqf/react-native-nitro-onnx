@@ -2,8 +2,14 @@
 
 #include "NitroTextClassifier.hpp"
 #include "NitroTextCompleter.hpp"
+#include "NitroTextDependencyParser.hpp"
+#include "NitroTextGrammarChecker.hpp"
+#include "NitroTextCjkSpellChecker.hpp"
 #include "NitroTextEncoder.hpp"
 #include "NitroTextKeywordExtractor.hpp"
+#include "NitroTextLemmatizer.hpp"
+#include "NitroTextPunctuator.hpp"
+#include "NitroTextReranker.hpp"
 #include "NitroTextLanguageDetector.hpp"
 #include "NitroTextNer.hpp"
 #include "NitroTextPos.hpp"
@@ -35,7 +41,10 @@ std::vector<TextComponent> NitroOnnxText::availableComponents() {
   // `runtime` means a linked ONNX Runtime; the two model tasks are compiled
   // whenever core is, and report themselves through `runtime`.
   std::vector<TextComponent> components{TextComponent::RUNTIME, TextComponent::COMPLETION,
-                                        TextComponent::TEXTRANK};
+                                        TextComponent::TEXTRANK, TextComponent::PUNCT};
+#ifdef NITRO_ONNX_TEXT_HAS_NGRAM
+  components.push_back(TextComponent::NGRAM);
+#endif
 #ifdef NITRO_ONNX_TEXT_HAS_TOKENIZERS
   components.push_back(TextComponent::TOKENIZERS);
 #endif
@@ -99,6 +108,30 @@ std::shared_ptr<HybridTextReadabilityAnalyzerSpec> NitroOnnxText::createReadabil
 
 std::shared_ptr<HybridTextKeywordExtractorSpec> NitroOnnxText::createKeywordExtractor() {
   return std::make_shared<NitroTextKeywordExtractor>();
+}
+
+std::shared_ptr<HybridTextPunctuatorSpec> NitroOnnxText::createPunctuator() {
+  return std::make_shared<NitroTextPunctuator>();
+}
+
+std::shared_ptr<HybridTextRerankerSpec> NitroOnnxText::createReranker() {
+  return std::make_shared<NitroTextReranker>();
+}
+
+std::shared_ptr<HybridTextDependencyParserSpec> NitroOnnxText::createDependencyParser() {
+  return std::make_shared<NitroTextDependencyParser>();
+}
+
+std::shared_ptr<HybridTextGrammarCheckerSpec> NitroOnnxText::createGrammarChecker() {
+  return std::make_shared<NitroTextGrammarChecker>();
+}
+
+std::shared_ptr<HybridTextLemmatizerSpec> NitroOnnxText::createLemmatizer() {
+  return std::make_shared<NitroTextLemmatizer>();
+}
+
+std::shared_ptr<HybridTextCjkSpellCheckerSpec> NitroOnnxText::createCjkSpellChecker() {
+  return std::make_shared<NitroTextCjkSpellChecker>();
 }
 
 }  // namespace margelo::nitro::onnx::text

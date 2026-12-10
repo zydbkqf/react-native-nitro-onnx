@@ -38,6 +38,8 @@ namespace margelo::nitro::onnx::text { struct NativePaddingConfig; }
 namespace margelo::nitro::onnx::text { struct JiebaDictionary; }
 // Forward declaration of `TypeIdsMode` to properly resolve imports.
 namespace margelo::nitro::onnx::text { enum class TypeIdsMode; }
+// Forward declaration of `PairTruncation` to properly resolve imports.
+namespace margelo::nitro::onnx::text { enum class PairTruncation; }
 
 #include "ModelPath.hpp"
 #include "Truncation.hpp"
@@ -45,6 +47,7 @@ namespace margelo::nitro::onnx::text { enum class TypeIdsMode; }
 #include "NativePaddingConfig.hpp"
 #include "JiebaDictionary.hpp"
 #include "TypeIdsMode.hpp"
+#include "PairTruncation.hpp"
 
 namespace margelo::nitro::onnx::text {
 
@@ -60,10 +63,11 @@ namespace margelo::nitro::onnx::text {
     std::optional<JiebaDictionary> jieba     SWIFT_PRIVATE;
     std::optional<bool> addSpecialTokens     SWIFT_PRIVATE;
     std::optional<TypeIdsMode> typeIds     SWIFT_PRIVATE;
+    std::optional<PairTruncation> pairTruncation     SWIFT_PRIVATE;
 
   public:
     TextTokenizerConfig() = default;
-    explicit TextTokenizerConfig(ModelPath tokenizer, std::optional<Truncation> truncation, std::optional<double> maxTokenLength, NativePaddingConfig padding, std::optional<JiebaDictionary> jieba, std::optional<bool> addSpecialTokens, std::optional<TypeIdsMode> typeIds): tokenizer(tokenizer), truncation(truncation), maxTokenLength(maxTokenLength), padding(padding), jieba(jieba), addSpecialTokens(addSpecialTokens), typeIds(typeIds) {}
+    explicit TextTokenizerConfig(ModelPath tokenizer, std::optional<Truncation> truncation, std::optional<double> maxTokenLength, NativePaddingConfig padding, std::optional<JiebaDictionary> jieba, std::optional<bool> addSpecialTokens, std::optional<TypeIdsMode> typeIds, std::optional<PairTruncation> pairTruncation): tokenizer(tokenizer), truncation(truncation), maxTokenLength(maxTokenLength), padding(padding), jieba(jieba), addSpecialTokens(addSpecialTokens), typeIds(typeIds), pairTruncation(pairTruncation) {}
 
   public:
     friend bool operator==(const TextTokenizerConfig& lhs, const TextTokenizerConfig& rhs) = default;
@@ -85,7 +89,8 @@ namespace margelo::nitro {
         JSIConverter<margelo::nitro::onnx::text::NativePaddingConfig>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "padding"))),
         JSIConverter<std::optional<margelo::nitro::onnx::text::JiebaDictionary>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "jieba"))),
         JSIConverter<std::optional<bool>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "addSpecialTokens"))),
-        JSIConverter<std::optional<margelo::nitro::onnx::text::TypeIdsMode>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "typeIds")))
+        JSIConverter<std::optional<margelo::nitro::onnx::text::TypeIdsMode>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "typeIds"))),
+        JSIConverter<std::optional<margelo::nitro::onnx::text::PairTruncation>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "pairTruncation")))
       );
     }
     static inline jsi::Value toJSI(jsi::Runtime& runtime, const margelo::nitro::onnx::text::TextTokenizerConfig& arg) {
@@ -97,6 +102,7 @@ namespace margelo::nitro {
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "jieba"), JSIConverter<std::optional<margelo::nitro::onnx::text::JiebaDictionary>>::toJSI(runtime, arg.jieba));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "addSpecialTokens"), JSIConverter<std::optional<bool>>::toJSI(runtime, arg.addSpecialTokens));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "typeIds"), JSIConverter<std::optional<margelo::nitro::onnx::text::TypeIdsMode>>::toJSI(runtime, arg.typeIds));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "pairTruncation"), JSIConverter<std::optional<margelo::nitro::onnx::text::PairTruncation>>::toJSI(runtime, arg.pairTruncation));
       return obj;
     }
     static inline bool canConvert(jsi::Runtime& runtime, const jsi::Value& value) {
@@ -114,6 +120,7 @@ namespace margelo::nitro {
       if (!JSIConverter<std::optional<margelo::nitro::onnx::text::JiebaDictionary>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "jieba")))) return false;
       if (!JSIConverter<std::optional<bool>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "addSpecialTokens")))) return false;
       if (!JSIConverter<std::optional<margelo::nitro::onnx::text::TypeIdsMode>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "typeIds")))) return false;
+      if (!JSIConverter<std::optional<margelo::nitro::onnx::text::PairTruncation>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "pairTruncation")))) return false;
       return true;
     }
   };

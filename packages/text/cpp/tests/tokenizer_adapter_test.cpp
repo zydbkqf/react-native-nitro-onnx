@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "tokenizer/nitro_tokenizers_abi.h"
 #include "tokenizer/tokenizer_adapter.hpp"
 
 #ifndef NITRO_ONNX_TEXT_FIXTURE_DIR
@@ -97,6 +98,185 @@ void checkCase(const TokenizerAdapter& adapter, const std::string& line) {
   }
 }
 
+// §8.2: pair fixtures × 3 must agree on sequence ids, type ids, word ids,
+// special mask and per-side offsets (§4.1). `expectTypeOneOnB` separates BERT's
+// `type_ids = 0/1` template from RoBERTa / DeBERTa's all-zero one.
+void checkPairFixture(const std::string& name, bool expectTypeOneOnB) {
+  const std::string dir = NITRO_ONNX_TEXT_FIXTURE_DIR "/pair/" + name;
+  auto adapter = TokenizerAdapter::fromJson(readFile(dir + "/tokenizer.json"));
+  if (!adapter) {
+    std::printf("  FAIL [%s] cannot load tokenizer.json\n", name.c_str());
+    ++g_failures;
+    return;
+  }
+  if (TokenizerAdapter::abiVersion() != NITRO_TOKENIZER_ABI_EXPECTED) {
+    std::printf("  FAIL [%s] abi version %u\n", name.c_str(), TokenizerAdapter::abiVersion());
+    ++g_failures;
+  }
+
+  const std::string a = "Dr. Smith arrived.";
+  const std::string b = "john@example.com is the contact.";
+  TokenizedPair pair;
+  const auto err = adapter->encodePair(a, b, true, pair);
+  if (err != TokenizerError::None) {
+    std::printf("  FAIL [%s] encodePair error %s\n", name.c_str(), toString(err));
+    ++g_failures;
+    return;
+  }
+
+  const size_t n = pair.ids.size();
+  const int64_t aLen = utf16Length(a);
+  const int64_t bLen = utf16Length(b);
+  if (pair.sequenceIds.front() != -1 || pair.sequenceIds.back() != -1) {
+    std::printf("  FAIL [%s] template must open and close with a special\n", name.c_str());
+    ++g_failures;
+  }
+
+  // Walk the layout once: A run, separator, B run, and special-only edges.
+  bool sawA = false;
+  bool sawB = false;
+  bool sepBetween = false;
+  bool leftA = false;
+  for (size_t i = 0; i < n; ++i) {
+    switch (pair.sequenceIds[i]) {
+      case 0:
+        if (sawB) {
+          std::printf("  FAIL [%s] A token after B at %zu\n", name.c_str(), i);
+          ++g_failures;
+        }
+        sawA = true;
+        leftA = false;
+        break;
+      case 1:
+        if (!sawB) sepBetween = sawA && leftA;
+        sawB = true;
+        break;
+      default:
+        if (sawA && !sawB) leftA = true;
+        break;
+    }
+  }
+  if (!sawA || !sawB) {
+    std::printf("  FAIL [%s] both sides must own tokens\n", name.c_str());
+    ++g_failures;
+  }
+  if (!sepBetween) {
+    std::printf("  FAIL [%s] missing separator special between A and B\n", name.c_str());
+    ++g_failures;
+  }
+
+  int32_t firstA = -1;
+  int32_t firstB = -1;
+  for (size_t i = 0; i < n; ++i) {
+    if (pair.sequenceIds[i] == 0) {
+      if (firstA < 0) firstA = pair.wordIds[i];
+      if (pair.offsets[i].start < 0 || pair.offsets[i].end > aLen ||
+          pair.offsets[i].end < pair.offsets[i].start) {
+        std::printf("  FAIL [%s] A offset out of range at %zu\n", name.c_str(), i);
+        ++g_failures;
+      }
+    } else if (pair.sequenceIds[i] == 1) {
+      if (firstB < 0) firstB = pair.wordIds[i];
+      if (pair.offsets[i].start < 0 || pair.offsets[i].end > bLen ||
+          pair.offsets[i].end < pair.offsets[i].start) {
+        std::printf("  FAIL [%s] B offset out of range at %zu\n", name.c_str(), i);
+        ++g_failures;
+      }
+      if (expectTypeOneOnB && pair.typeIds[i] != 1) {
+        std::printf("  FAIL [%s] B token #%zu type id %d\n", name.c_str(), i, pair.typeIds[i]);
+        ++g_failures;
+        break;
+      }
+      if (!expectTypeOneOnB && pair.typeIds[i] != 0) {
+        std::printf("  FAIL [%s] all-zero template got type %d at %zu\n", name.c_str(),
+                    pair.typeIds[i], i);
+        ++g_failures;
+        break;
+      }
+    } else if (pair.offsets[i].start != -1 || pair.offsets[i].end != -1) {
+      std::printf("  FAIL [%s] special #%zu must keep the sentinel\n", name.c_str(), i);
+      ++g_failures;
+    }
+  }
+  if (firstA != 0 || firstB != 0) {
+    std::printf("  FAIL [%s] word ids must restart at 0 per side (got %d / %d)\n", name.c_str(),
+                firstA, firstB);
+    ++g_failures;
+  } else {
+    std::printf("  pair [%s] word_ids mode: independent\n", name.c_str());
+  }
+
+  // §4.2 empty-side rules: the live side still restarts at 0 and both-empty
+  // leaves every token as a -1 special.
+  TokenizedPair onlyB;
+  if (adapter->encodePair("", b, true, onlyB) != TokenizerError::None) {
+    std::printf("  FAIL [%s] empty A rejected\n", name.c_str());
+    ++g_failures;
+  } else {
+    int32_t first = -1;
+    for (size_t i = 0; i < onlyB.ids.size(); ++i) {
+      if (onlyB.sequenceIds[i] == 1) {
+        first = onlyB.wordIds[i];
+        break;
+      }
+    }
+    if (first != 0) {
+      std::printf("  FAIL [%s] empty A: B first word id %d\n", name.c_str(), first);
+      ++g_failures;
+    }
+  }
+  TokenizedPair bothEmpty;
+  if (adapter->encodePair("", "", true, bothEmpty) != TokenizerError::None) {
+    std::printf("  FAIL [%s] both-empty rejected\n", name.c_str());
+    ++g_failures;
+  } else {
+    for (size_t i = 0; i < bothEmpty.wordIds.size(); ++i) {
+      if (bothEmpty.wordIds[i] != -1) {
+        std::printf("  FAIL [%s] both-empty word id %d at %zu\n", name.c_str(),
+                    bothEmpty.wordIds[i], i);
+        ++g_failures;
+        break;
+      }
+    }
+  }
+
+  // §3.2 only_second: the query half survives, the document half is the only
+  // side that can be cut, and the closing special is still the last token.
+  TokenizedSequence aOnly;
+  if (adapter->encode(a, false, aOnly) != TokenizerError::None) {
+    std::printf("  FAIL [%s] cannot count A tokens\n", name.c_str());
+    ++g_failures;
+    return;
+  }
+  const size_t budget = aOnly.ids.size() + 8;
+  if (adapter->setTruncation(budget, PairTruncationStrategy::OnlySecond) != TokenizerError::None) {
+    std::printf("  FAIL [%s] setTruncation(_v2)\n", name.c_str());
+    ++g_failures;
+  } else {
+    TokenizedPair cut;
+    const auto cerr = adapter->encodePair(a, b + " " + b + " " + b, true, cut);
+    if (cerr != TokenizerError::None) {
+      std::printf("  FAIL [%s] truncated encodePair error %s\n", name.c_str(), toString(cerr));
+      ++g_failures;
+    } else {
+      if (cut.ids.size() > budget) {
+        std::printf("  FAIL [%s] budget ignored: %zu tokens\n", name.c_str(), cut.ids.size());
+        ++g_failures;
+      }
+      bool keptA = false;
+      for (auto s : cut.sequenceIds) keptA = keptA || s == 0;
+      if (!keptA) {
+        std::printf("  FAIL [%s] only_second dropped the A side\n", name.c_str());
+        ++g_failures;
+      }
+      if (cut.sequenceIds.back() != -1) {
+        std::printf("  FAIL [%s] truncation cut the closing special\n", name.c_str());
+        ++g_failures;
+      }
+    }
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -144,6 +324,11 @@ int main() {
       ++g_failures;
     }
   }
+
+  // Pair surface (§3.2, §3.6, §4): three templates, BERT tags B with type 1.
+  checkPairFixture("bert", true);
+  checkPairFixture("roberta", false);
+  checkPairFixture("deberta", false);
 
   if (g_failures == 0) {
     std::printf("tokenizer_adapter: all checks passed (%zu cases)\n", cases);

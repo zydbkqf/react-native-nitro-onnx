@@ -31,6 +31,8 @@ import type {
   TextReadabilityAnalyzer as TextReadabilityAnalyzerSpec,
   KeywordConfig as KeywordConfigSpec,
   TextKeywordExtractor as TextKeywordExtractorSpec,
+  PunctuatorConfig as PunctuatorConfigSpec,
+  TextPunctuator as TextPunctuatorSpec,
   TextSentenceSegmenter as TextSentenceSegmenterSpec,
   TextSummarizer as TextSummarizerSpec,
   TokenIdBatch as TokenIdBatchSpec,
@@ -41,6 +43,24 @@ import type {
   TextNer as TextNerSpec,
   TextPos as TextPosSpec,
   TextModelConfig as TextModelConfigSpec,
+  TextReranker as TextRerankerSpec,
+  RankedDocument as RankedDocumentSpec,
+  DependencyParserConfig as DependencyParserConfigSpec,
+  DependencyTree as DependencyTreeSpec,
+  TextDependencyParser as TextDependencyParserSpec,
+  LemmatizerConfig as LemmatizerConfigSpec,
+  TextLemmatizer as TextLemmatizerSpec,
+  LemmaToken as LemmaTokenSpec,
+  CjkSpellConfig as CjkSpellConfigSpec,
+  TextCjkSpellChecker as TextCjkSpellCheckerSpec,
+  CjkSuggestion as CjkSuggestionSpec,
+  TextGrammarChecker as TextGrammarCheckerSpec,
+  GrammarReport as GrammarReportSpec,
+  GrammarSuggestion as GrammarSuggestionSpec,
+  CompleterScorer,
+  NgramJiebaConfig,
+  CjkCheckOptions as CjkCheckOptionsSpec,
+  ScoreMode as ScoreModeSpec,
   TextPrefixKind as TextPrefixKindSpec,
   ClassificationResult,
   EmbeddingResult,
@@ -75,6 +95,7 @@ import type {
   TextTokenizer as TextTokenizerSpec,
   Truncation,
 } from "./specs/OnnxText.nitro";
+import type { PunctuationResult, PunctuatorConfig } from "./specs/OnnxText.nitro";
 
 import { TextError, toTextError } from "./internal/errors";
 import { assertIdBatch } from "./internal/idBatch";
@@ -83,7 +104,7 @@ import { assertWellFormed, assertWellFormedList } from "./internal/unicode";
 export type { TextComponent } from "./specs/OnnxText.nitro";
 export type { JiebaDictionary, ModelPath, Truncation } from "./specs/OnnxText.nitro";
 export type { EncodedBatch, PosToken } from "./specs/OnnxText.nitro";
-export type { CompletionCandidate } from "./specs/OnnxText.nitro";
+export type { CompletionCandidate, CompleterScorer, NgramJiebaConfig } from "./specs/OnnxText.nitro";
 export type { LanguageDetectionResponse, LanguageDetectionResult, LanguageDetectorConfig } from "./specs/OnnxText.nitro";
 export type { HunspellDictionary, SpellCandidate, SpellCheckerConfig } from "./specs/OnnxText.nitro";
 export type { ClassificationLabel, ClassificationResult, EmbeddingResult } from "./specs/OnnxText.nitro";
@@ -93,10 +114,16 @@ export type { SummarizerConfig, SummaryOptions } from "./specs/OnnxText.nitro";
 export type { SentenceSegmenterConfig as SentenceSegmenterNativeConfig, SentenceSpan } from "./specs/OnnxText.nitro";
 export type { ReadabilityUnit, KeywordSource } from "./specs/OnnxText.nitro";
 export type { TokenIdBatch } from "./specs/OnnxText.nitro";
-export type { PunctuationEdit, PunctuationResult, PunctuatorConfig } from "./specs/OnnxText.nitro";
+export type {
+  PunctuationEdit,
+  PunctuationResult,
+  PunctuatorConfig,
+  PunctuatorOutputs,
+} from "./specs/OnnxText.nitro";
 export type { ModelDType, ActivationKind, PoolingKind, TextPrefixKind, TextTask } from "./specs/OnnxText.nitro";
 export { TextError } from "./internal/errors";
-export { applyPunctuationEdits } from "./internal/punctuationEdits";
+import { applyPunctuationEdits } from "./internal/punctuationEdits";
+export { applyPunctuationEdits };
 export type { TextErrorCode } from "./internal/errors";
 
 // ------------------------------------------------------------------------------
@@ -120,7 +147,10 @@ export interface TextTokenizerConfig {
   /** Required by `segment()`; without it that call rejects CONFIG_INVALID. */
   jieba?: JiebaDictionary;
   addSpecialTokens?: boolean;
-  typeIds?: "none" | "zeros";
+  /** `auto` passes the tokenizer's own token type ids through (§3.1). */
+  typeIds?: "none" | "zeros" | "auto";
+  /** Pair only; defaults to `only_second`, which protects the query (§3.2). */
+  pairTruncation?: "only_second" | "longest_first";
 }
 
 export interface EncodeOptions {
@@ -140,12 +170,21 @@ export interface CompleterConfig {
   dictionary: ModelPath;
   /** Default cap for `complete()` when it omits `limit`; defaults to 10. */
   maxCandidates?: number;
-  /** Accepted for forward compatibility; P0 scores on the prefix alone. */
+  /** How far the n-gram scorer may look back; ignored by `frequency`. */
   contextWindow?: number;
+  /** Defaults to `frequency`, which reproduces the P0 behaviour exactly. */
+  scorer?: CompleterScorer;
+  /** Required by `scorer: 'ngram'`; rejected by `frequency`. */
+  ngram?: NgramConfig;
+  /** Only `ngram.tokenization: 'jieba-word'` needs this. */
+  jieba?: NgramJiebaConfig;
 }
 
 export interface CompleteOptions {
+  /** 0 returns [] without consulting the trie; defaults to `maxCandidates`. */
   limit?: number;
+  /** Left context for the n-gram scorer; rejected under `scorer: 'frequency'`. */
+  context?: string;
 }
 
 // ------------------------------------------------------------------------------
@@ -236,7 +275,22 @@ export interface PosModelConfig extends ModelConfigBase {
   activation?: "none" | "softmax" | "sigmoid";
 }
 
-export type TextModelConfig = EmbeddingModelConfig | ClassificationModelConfig | NerModelConfig | PosModelConfig;
+/** Score transform for `task: "rerank"`; `logit` is the only raw scale (§3.4). */
+export type ScoreMode = "logit" | "sigmoid" | "softmax1";
+
+export interface RerankModelConfig extends ModelConfigBase {
+  task: "rerank";
+  outputs: Pick<ModelOutputsConfig, "logits">;
+  /** Required: `C == 1` takes logit/sigmoid, `C == 2` takes softmax1. */
+  scoreMode: ScoreMode;
+}
+
+export type TextModelConfig =
+  | EmbeddingModelConfig
+  | ClassificationModelConfig
+  | NerModelConfig
+  | PosModelConfig
+  | RerankModelConfig;
 
 export interface EmbeddingOptions {
   kind?: TextPrefixKind;
@@ -411,6 +465,80 @@ export interface TextKeywordExtractor {
   unload(): Promise<void>;
 }
 
+export interface DependencyParserConfig {
+  /** v1 accepts only `en`. */
+  language?: string;
+  model: ModelPath;
+  /** Word-level tokenizer the model was exported with. */
+  tokenizer: ModelPath;
+  /** `vocabs.json` with `rel_vocab` and `pos_vocab`. */
+  labels: ModelPath;
+  /** Word cap per sentence; default 512. */
+  maxTokens?: number;
+  /** Sentences per run; default 8. */
+  maxBatchSize?: number;
+}
+
+export interface DependencyToken {
+  /** 1-based inside the sentence. */
+  index: number;
+  text: string;
+  /** UTF-16 span in the original input; slicing yields `text`. */
+  start: number;
+  end: number;
+  /** 0 = ROOT, otherwise 1-based inside the same sentence. */
+  head: number;
+  deprel: string;
+  /** `null` when the model has no UPOS head. */
+  upos: string | null;
+}
+
+export interface DependencyTree {
+  start: number;
+  end: number;
+  tokens: DependencyToken[];
+}
+
+export interface TextDependencyParser {
+  load(config: DependencyParserConfig): Promise<void>;
+  isLoaded(): boolean;
+  /** Outer index = input, inner index = sentence. */
+  parse(texts: string[]): Promise<DependencyTree[][]>;
+  unload(): Promise<void>;
+}
+
+export interface GrammarSuggestion {
+  /** Fixed `rule` in v1: the model never produces spans. */
+  source: string;
+  ruleId: string;
+  /** UTF-16 absolute offset in the original input, end-exclusive. */
+  start: number;
+  end: number;
+  message: string;
+}
+
+export interface GrammarSentenceCheck {
+  start: number;
+  end: number;
+  /** Argmax label resolved through `id2label`. */
+  label: string;
+  score: number;
+  isProbability: boolean;
+  suggestions: GrammarSuggestion[];
+}
+
+export interface GrammarReport {
+  sentences: GrammarSentenceCheck[];
+}
+
+export interface TextGrammarChecker {
+  /** `task: 'classification'`, `outputs.logits` and `id2label` are mandatory. */
+  load(config: TextModelConfig): Promise<void>;
+  isLoaded(): boolean;
+  check(text: string): Promise<GrammarReport>;
+  unload(): Promise<void>;
+}
+
 export interface OnnxText {
   availableComponents(): TextComponent[];
   createTokenizer(): TextTokenizer;
@@ -425,6 +553,122 @@ export interface OnnxText {
   createSentenceSegmenter(): TextSentenceSegmenter;
   createReadabilityAnalyzer(): TextReadabilityAnalyzer;
   createKeywordExtractor(): TextKeywordExtractor;
+  createPunctuator(): TextPunctuator;
+  createReranker(): TextReranker;
+  createDependencyParser(): TextDependencyParser;
+  createLemmatizer(): TextLemmatizer;
+  createCjkSpellChecker(): TextCjkSpellChecker;
+  createGrammarChecker(): TextGrammarChecker;
+}
+
+export interface RankedDocument {
+  /** Original `documents` index; stable across internal chunking. */
+  index: number;
+  score: number;
+  /** `scoreMode !== "logit"`; a probability form, not a cross-model unit. */
+  isProbability: boolean;
+}
+
+export interface RerankOptions {
+  /** Absent returns every document; 0 returns [] before any inference. */
+  topK?: number;
+}
+
+export interface TextReranker {
+  load(config: RerankModelConfig): Promise<void>;
+  isLoaded(): boolean;
+  rerank(query: string, documents: string[], options?: RerankOptions): Promise<RankedDocument[]>;
+  unload(): Promise<void>;
+}
+
+export interface TextPunctuator {
+  load(config: PunctuatorConfig): Promise<void>;
+  isLoaded(): boolean;
+  restore(text: string): Promise<PunctuationResult>;
+  unload(): Promise<void>;
+}
+
+export type LemmaSource = "dict" | "rule" | "identity";
+
+export interface LemmaToken {
+  /** Word-splitter token; punctuation and whitespace never produce one. */
+  text: string;
+  lemma: string;
+  /** UTF-16 half-open span; `text.slice(start, end)` equals `text`. */
+  start: number;
+  end: number;
+  source: LemmaSource;
+}
+
+export interface LemmatizerConfig {
+  /** v1 only supports `"en"`; anything else is CONFIG_INVALID at load. */
+  language: string;
+  /** UTF-8 `word<TAB>lemma` list; irregular forms are ordinary entries. */
+  dictionary: ModelPath;
+}
+
+export interface TextLemmatizer {
+  load(config: LemmatizerConfig): Promise<void>;
+  isLoaded(): boolean;
+  lemmatize(text: string): Promise<LemmaToken[]>;
+  unload(): Promise<void>;
+}
+
+export type CjkErrorType = "homophone" | "shape" | "word";
+export type CjkSpellRanking = "lexicon" | "lexicon+ngram";
+export type NgramTokenization = "word:en" | "word:zh" | "char" | "jieba-word";
+
+/** Shared with the completer; `*.ngm` carries its own tokenization metadata. */
+export interface NgramConfig {
+  model: ModelPath;
+  tokenization: NgramTokenization;
+}
+
+export interface CjkSpellCandidate {
+  text: string;
+  /** Ranking score only; not a probability, not comparable across calls. */
+  score: number;
+}
+
+export interface CjkSuggestion {
+  /** UTF-16 half-open span of the replaced text. */
+  start: number;
+  end: number;
+  original: string;
+  /** Truncated to the effective `maxCandidates`; score desc then UTF-8 bytes. */
+  candidates: CjkSpellCandidate[];
+  /** Highest-priority source among the surviving candidates. */
+  errorType: CjkErrorType;
+  /** Best candidate score in this span. */
+  score: number;
+}
+
+export interface CjkSpellConfig {
+  /** v1 only supports `"zh-Hans"`; defaulted and validated at load. */
+  language?: string;
+  /** `word<TAB>freq` UTF-8 list; frequencies are positive integers. */
+  lexicon: ModelPath;
+  /** `type<TAB>from<TAB>to<TAB>weight`; type = homophone / shape / word. */
+  confusion: ModelPath;
+  /** Optional `char<TAB>syllable` table; without it only shape/word run. */
+  pinyin?: ModelPath;
+  /** `lexicon+ngram` needs the NGRAM component, which this build lacks. */
+  ranking: CjkSpellRanking;
+  ngram?: NgramConfig;
+  /** Defaults to 5; 0 returns [] after text validation. */
+  maxCandidates?: number;
+}
+
+export interface CjkCheckOptions {
+  /** Overrides the config value; never the smaller of the two. */
+  maxCandidates?: number;
+}
+
+export interface TextCjkSpellChecker {
+  load(config: CjkSpellConfig): Promise<void>;
+  isLoaded(): boolean;
+  check(text: string, options?: CjkCheckOptions): Promise<CjkSuggestion[]>;
+  unload(): Promise<void>;
 }
 
 // ------------------------------------------------------------------------------
@@ -580,6 +824,9 @@ class CompleterHandle implements TextCompleter {
         dictionary: config.dictionary,
         maxCandidates: config.maxCandidates,
         contextWindow: config.contextWindow,
+        scorer: config.scorer,
+        ngram: config.ngram,
+        jieba: config.jieba,
       } as CompleterConfigSpec);
     } catch (error) {
       throw toTextError(error);
@@ -593,11 +840,15 @@ class CompleterHandle implements TextCompleter {
   async complete(prefix: string, options?: CompleteOptions): Promise<CompletionCandidate[]> {
     // An empty prefix is legal (design §8.8), so only well-formedness is checked.
     assertWellFormed(prefix, "prefix");
-    if (options?.limit != null && (!Number.isInteger(options.limit) || options.limit <= 0)) {
-      throw new TextError("CONFIG_INVALID", "limit must be a positive integer");
+    if (options?.limit != null && (!Number.isSafeInteger(options.limit) || options.limit < 0)) {
+      throw new TextError("CONFIG_INVALID", "limit must be a non-negative integer");
     }
+    if (options?.context != null) assertWellFormed(options.context, "context");
     try {
-      return await this.#native.complete(prefix, options?.limit == null ? undefined : { limit: options.limit });
+      return await this.#native.complete(prefix, options == null ? undefined : {
+        limit: options.limit,
+        context: options.context,
+      });
     } catch (error) {
       throw toTextError(error);
     }
@@ -619,8 +870,20 @@ class CompleterHandle implements TextCompleter {
     if (config.maxCandidates != null && (!Number.isInteger(config.maxCandidates) || config.maxCandidates <= 0)) {
       throw new TextError("CONFIG_INVALID", "maxCandidates must be a positive integer");
     }
-    if (config.contextWindow != null && (!Number.isFinite(config.contextWindow) || config.contextWindow < 0)) {
-      throw new TextError("CONFIG_INVALID", "contextWindow must be a non-negative number");
+    if (config.contextWindow != null && (!Number.isSafeInteger(config.contextWindow) || config.contextWindow < 0)) {
+      throw new TextError("CONFIG_INVALID", "contextWindow must be a non-negative integer");
+    }
+    if (config.scorer != null && config.scorer !== "frequency" && config.scorer !== "ngram") {
+      throw new TextError("CONFIG_INVALID", "scorer must be 'frequency' or 'ngram'");
+    }
+    if (config.scorer === "ngram" && config.ngram == null) {
+      throw new TextError("CONFIG_INVALID", "scorer 'ngram' needs an ngram model");
+    }
+    if (config.scorer !== "ngram" && config.ngram != null) {
+      throw new TextError("CONFIG_INVALID", "ngram is only used by scorer 'ngram'");
+    }
+    if (config.jieba != null && config.ngram?.tokenization !== "jieba-word") {
+      throw new TextError("CONFIG_INVALID", "jieba is only used by tokenization 'jieba-word'");
     }
   }
 }
@@ -810,6 +1073,21 @@ function assertModelConfig(config: TextModelConfig): void {
     if (config.outputs?.logits == null) {
       throw new TextError("CONFIG_INVALID", "task 'classification' needs outputs.logits");
     }
+  } else if (config.task === "rerank") {
+    if (config.outputs?.logits == null) {
+      throw new TextError("CONFIG_INVALID", "task 'rerank' needs outputs.logits");
+    }
+    if (config.scoreMode !== "logit" && config.scoreMode !== "sigmoid" && config.scoreMode !== "softmax1") {
+      throw new TextError("CONFIG_INVALID", "task 'rerank' needs scoreMode 'logit' | 'sigmoid' | 'softmax1'");
+    }
+    // `pooling` is not part of RerankModelConfig, but a JS caller can still pass it.
+    if ((config as { pooling?: unknown }).pooling != null) {
+      throw new TextError("CONFIG_INVALID", "pooling does not apply to task 'rerank'");
+    }
+    if (config.tokenizer.typeIds === "zeros") {
+      // §3.1: zeros wipes the B side's type id, so the model silently scores worse.
+      throw new TextError("CONFIG_INVALID", "typeIds 'zeros' is not allowed for pair tasks");
+    }
   } else if (config.task === "ner" || config.task === "pos") {
     if (config.outputs?.logits == null) {
       throw new TextError("CONFIG_INVALID", `task '${config.task}' needs outputs.logits`);
@@ -843,6 +1121,10 @@ function toSpecModelConfig(config: TextModelConfig): TextModelConfigSpec {
   // ner and pos are token classification too: same logits output and activation.
   const tokenTask = config.task === "ner" || config.task === "pos" ? config : undefined;
   const classification = config.task === "classification" ? config : undefined;
+  const rerank = config.task === "rerank" ? config : undefined;
+  if (config.task !== "rerank" && (config as { scoreMode?: unknown }).scoreMode != null) {
+    throw new TextError("CONFIG_INVALID", "scoreMode belongs to task 'rerank' only");
+  }
 
   return {
     task: config.task as TextTaskSpec,
@@ -858,6 +1140,7 @@ function toSpecModelConfig(config: TextModelConfig): TextModelConfigSpec {
             jieba: config.tokenizer.jieba,
             addSpecialTokens: config.tokenizer.addSpecialTokens ?? true,
             typeIds: config.tokenizer.typeIds,
+            pairTruncation: config.tokenizer.pairTruncation,
           },
     model: config.model,
     inputs: {
@@ -868,11 +1151,12 @@ function toSpecModelConfig(config: TextModelConfig): TextModelConfigSpec {
     outputs: {
       tokenEmbeddings: embedding?.outputs?.tokenEmbeddings,
       pooledEmbedding: embedding?.outputs?.pooledEmbedding,
-      logits: (classification ?? tokenTask)?.outputs?.logits,
+      logits: (classification ?? tokenTask ?? rerank)?.outputs?.logits,
     },
     pooling: embedding == null ? undefined : (embedding.pooling as PoolingSpec),
     normalize: embedding?.normalize,
     prefix,
+    scoreMode: (rerank?.scoreMode ?? undefined) as ScoreModeSpec | undefined,
     id2label: config.id2label,
     labelScheme: config.labelScheme as spectypes_NerLabelScheme | undefined,
     tagset: config.tagset as spectypes_PosScheme | undefined,
@@ -1270,7 +1554,10 @@ class ReadabilityAnalyzerHandle implements TextReadabilityAnalyzer {
       if (config.jieba == null) {
         throw new TextError("CONFIG_INVALID", "wordSegmentation jieba requires jieba");
       }
-      assertModelPath(config.jieba.dict, "jieba.dict");
+      if (config.jieba == null) {
+      throw new TextError("CONFIG_INVALID", "jieba is required");
+    }
+    assertModelPath(config.jieba.dict, "jieba.dict");
       assertModelPath(config.jieba.hmm, "jieba.hmm");
       if (config.jieba.userDict != null) {
         assertModelPath(config.jieba.userDict, "jieba.userDict");
@@ -1322,6 +1609,77 @@ class ReadabilityAnalyzerHandle implements TextReadabilityAnalyzer {
 // Wrapper around the native keyword extractor
 // ------------------------------------------------------------------------------
 
+class PunctuatorHandle implements TextPunctuator {
+  readonly #native: TextPunctuatorSpec;
+
+  constructor(native: TextPunctuatorSpec) {
+    this.#native = native;
+  }
+
+  async load(config: PunctuatorConfig): Promise<void> {
+    if (config == null || typeof config !== "object") {
+      throw new TextError("CONFIG_INVALID", "config is required");
+    }
+    assertModelPath(config.model, "model");
+    assertModelPath(config.vocab, "vocab");
+    if (config.inputs == null || typeof config.inputs.inputIds !== "string" || config.inputs.inputIds.length === 0) {
+      throw new TextError("CONFIG_INVALID", "inputs.inputIds is required");
+    }
+    if (config.outputs == null || typeof config.outputs.logits !== "string" || config.outputs.logits.length === 0) {
+      throw new TextError("CONFIG_INVALID", "outputs.logits is required");
+    }
+    if (config.jieba == null) {
+      throw new TextError("CONFIG_INVALID", "jieba is required");
+    }
+    assertModelPath(config.jieba.dict, "jieba.dict");
+    assertModelPath(config.jieba.hmm, "jieba.hmm");
+    if (config.jieba.userDict != null) assertModelPath(config.jieba.userDict, "jieba.userDict");
+    if (config.maxChars != null && (!Number.isSafeInteger(config.maxChars) || config.maxChars <= 0)) {
+      throw new TextError("CONFIG_INVALID", "maxChars must be a positive integer");
+    }
+    const nativeConfig: PunctuatorConfigSpec = {
+      model: config.model,
+      vocab: config.vocab,
+      inputs: config.inputs,
+      outputs: config.outputs,
+      jieba: config.jieba,
+      maxChars: config.maxChars,
+    };
+    try {
+      await this.#native.load(nativeConfig);
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  isLoaded(): boolean {
+    return this.#native.isLoaded();
+  }
+
+  async restore(text: string): Promise<PunctuationResult> {
+    assertWellFormed(text, "text");
+    try {
+      const result: PunctuationResult = await this.#native.restore(text);
+      // The native side assembles `text` with the same frozen merge rule; a
+      // mismatch means the two implementations drifted, not a caller error.
+      if (applyPunctuationEdits(text, result.edits) !== result.text) {
+        throw new TextError("INFERENCE_FAILED", "restore() text does not match its edits");
+      }
+      return result;
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  async unload(): Promise<void> {
+    try {
+      await this.#native.unload();
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+}
+
 class KeywordExtractorHandle implements TextKeywordExtractor {
   readonly #native: TextKeywordExtractorSpec;
 
@@ -1371,6 +1729,317 @@ class KeywordExtractorHandle implements TextKeywordExtractor {
     } catch (error) {
       throw toTextError(error);
     }
+  }
+
+  async unload(): Promise<void> {
+    try {
+      await this.#native.unload();
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+}
+
+class LemmatizerHandle implements TextLemmatizer {
+  readonly #native: TextLemmatizerSpec;
+
+  constructor(native: TextLemmatizerSpec) {
+    this.#native = native;
+  }
+
+  async load(config: LemmatizerConfig): Promise<void> {
+    if (config == null || typeof config !== "object") {
+      throw new TextError("CONFIG_INVALID", "config is required");
+    }
+    if (config.language !== "en") {
+      throw new TextError("CONFIG_INVALID", "v1 only supports language 'en'");
+    }
+    assertModelPath(config.dictionary, "dictionary");
+    const nativeConfig: LemmatizerConfigSpec = {
+      language: config.language,
+      dictionary: config.dictionary,
+    };
+    try {
+      await this.#native.load(nativeConfig);
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  isLoaded(): boolean {
+    return this.#native.isLoaded();
+  }
+
+  async lemmatize(text: string): Promise<LemmaToken[]> {
+    assertWellFormed(text, "text");
+    let tokens: LemmaTokenSpec[];
+    try {
+      tokens = await this.#native.lemmatize(text);
+    } catch (error) {
+      throw toTextError(error);
+    }
+    return tokens.map((token) => ({
+      text: token.text,
+      lemma: token.lemma,
+      start: token.start,
+      end: token.end,
+      source: token.source,
+    }));
+  }
+
+  async unload(): Promise<void> {
+    try {
+      await this.#native.unload();
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+}
+
+class CjkSpellHandle implements TextCjkSpellChecker {
+  readonly #native: TextCjkSpellCheckerSpec;
+
+  constructor(native: TextCjkSpellCheckerSpec) {
+    this.#native = native;
+  }
+
+  async load(config: CjkSpellConfig): Promise<void> {
+    if (config == null || typeof config !== "object") {
+      throw new TextError("CONFIG_INVALID", "config is required");
+    }
+    if (config.language != null && config.language !== "zh-Hans") {
+      throw new TextError("CONFIG_INVALID", "v1 only supports language 'zh-Hans'");
+    }
+    if (config.ranking !== "lexicon" && config.ranking !== "lexicon+ngram") {
+      throw new TextError("CONFIG_INVALID", "ranking must be 'lexicon' or 'lexicon+ngram'");
+    }
+    if (config.maxCandidates != null && (!Number.isSafeInteger(config.maxCandidates) || config.maxCandidates < 0)) {
+      throw new TextError("CONFIG_INVALID", "maxCandidates must be a non-negative integer");
+    }
+    assertModelPath(config.lexicon, "lexicon");
+    assertModelPath(config.confusion, "confusion");
+    if (config.pinyin != null) {
+      assertModelPath(config.pinyin, "pinyin");
+    }
+    if (config.ngram != null) {
+      assertModelPath(config.ngram.model, "ngram.model");
+    }
+    // Native rejects `lexicon+ngram` with FEATURE_UNAVAILABLE: no fallback to
+    // lexicon-only scores is allowed (§5.7).
+    const nativeConfig: CjkSpellConfigSpec = {
+      language: config.language,
+      lexicon: config.lexicon,
+      confusion: config.confusion,
+      pinyin: config.pinyin,
+      ranking: config.ranking,
+      ngram: config.ngram,
+      maxCandidates: config.maxCandidates,
+    };
+    try {
+      await this.#native.load(nativeConfig);
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  isLoaded(): boolean {
+    return this.#native.isLoaded();
+  }
+
+  async check(text: string, options?: CjkCheckOptions): Promise<CjkSuggestion[]> {
+    if (options?.maxCandidates != null && (!Number.isSafeInteger(options.maxCandidates) || options.maxCandidates < 0)) {
+      throw new TextError("INVALID_INPUT", "maxCandidates must be a non-negative integer");
+    }
+    assertWellFormed(text, "text");
+    const nativeOptions: CjkCheckOptionsSpec | undefined =
+      options?.maxCandidates == null ? undefined : { maxCandidates: options.maxCandidates };
+    let suggestions: CjkSuggestionSpec[];
+    try {
+      suggestions = await this.#native.check(text, nativeOptions);
+    } catch (error) {
+      throw toTextError(error);
+    }
+    return suggestions.map((suggestion) => ({
+      start: suggestion.start,
+      end: suggestion.end,
+      original: suggestion.original,
+      candidates: suggestion.candidates.map((candidate) => ({
+        text: candidate.text,
+        score: candidate.score,
+      })),
+      errorType: suggestion.errorType,
+      score: suggestion.score,
+    }));
+  }
+
+  async unload(): Promise<void> {
+    try {
+      await this.#native.unload();
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+}
+
+class RerankerHandle implements TextReranker {
+  readonly #native: TextRerankerSpec;
+
+  constructor(native: TextRerankerSpec) {
+    this.#native = native;
+  }
+
+  async load(config: RerankModelConfig): Promise<void> {
+    assertModelConfig(config);
+    try {
+      await this.#native.load(toSpecModelConfig(config));
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  isLoaded(): boolean {
+    return this.#native.isLoaded();
+  }
+
+  async rerank(query: string, documents: string[], options?: RerankOptions): Promise<RankedDocument[]> {
+    // §5.11 order: options first, then the query, then each document. `topK: 0`
+    // must not mask an empty query (`rerank('', docs, {topK: 0})` -> EMPTY_TEXT).
+    const topK = options?.topK;
+    if (topK != null && (!Number.isSafeInteger(topK) || topK < 0)) {
+      throw new TextError("INVALID_INPUT", "topK must be a non-negative integer");
+    }
+    assertWellFormed(query, "query");
+    if (query.trim().length === 0) {
+      throw new TextError("EMPTY_TEXT", "query must not be empty");
+    }
+    assertWellFormedList(documents, "documents");
+    let result: RankedDocumentSpec[];
+    try {
+      result = await this.#native.rerank(query, documents, topK == null ? undefined : { topK });
+    } catch (error) {
+      throw toTextError(error);
+    }
+    return result.map((entry) => ({
+      index: entry.index,
+      score: entry.score,
+      isProbability: entry.isProbability,
+    }));
+  }
+
+  async unload(): Promise<void> {
+    try {
+      await this.#native.unload();
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+}
+
+class DependencyParserHandle implements TextDependencyParser {
+  readonly #native: TextDependencyParserSpec;
+
+  constructor(native: TextDependencyParserSpec) {
+    this.#native = native;
+  }
+
+  async load(config: DependencyParserConfig): Promise<void> {
+    if (config.language != null && config.language !== "en") {
+      throw new TextError("CONFIG_INVALID", "v1 only supports language 'en'");
+    }
+    if (config.maxTokens != null && (!Number.isSafeInteger(config.maxTokens) || config.maxTokens < 1)) {
+      throw new TextError("CONFIG_INVALID", "maxTokens must be a positive integer");
+    }
+    if (config.maxBatchSize != null && (!Number.isSafeInteger(config.maxBatchSize) || config.maxBatchSize < 1)) {
+      throw new TextError("CONFIG_INVALID", "maxBatchSize must be a positive integer");
+    }
+    try {
+      await this.#native.load(config as DependencyParserConfigSpec);
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  isLoaded(): boolean {
+    return this.#native.isLoaded();
+  }
+
+  async parse(texts: string[]): Promise<DependencyTree[][]> {
+    assertWellFormedList(texts, "texts");
+    let result: DependencyTreeSpec[][];
+    try {
+      result = await this.#native.parse(texts);
+    } catch (error) {
+      throw toTextError(error);
+    }
+    return result.map((trees) =>
+      trees.map((tree) => ({
+        start: tree.start,
+        end: tree.end,
+        tokens: tree.tokens.map((token) => ({
+          index: token.index,
+          text: token.text,
+          start: token.start,
+          end: token.end,
+          head: token.head,
+          deprel: token.deprel,
+          upos: token.upos ?? null,
+        })),
+      })),
+    );
+  }
+
+  async unload(): Promise<void> {
+    try {
+      await this.#native.unload();
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+}
+
+class GrammarCheckerHandle implements TextGrammarChecker {
+  readonly #native: TextGrammarCheckerSpec;
+
+  constructor(native: TextGrammarCheckerSpec) {
+    this.#native = native;
+  }
+
+  async load(config: TextModelConfig): Promise<void> {
+    try {
+      await this.#native.load(config as TextModelConfigSpec);
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  isLoaded(): boolean {
+    return this.#native.isLoaded();
+  }
+
+  async check(text: string): Promise<GrammarReport> {
+    assertWellFormed(text, "text");
+    let report: GrammarReportSpec;
+    try {
+      report = await this.#native.check(text);
+    } catch (error) {
+      throw toTextError(error);
+    }
+    return {
+      sentences: report.sentences.map((sentence) => ({
+        start: sentence.start,
+        end: sentence.end,
+        label: sentence.label,
+        score: sentence.score,
+        isProbability: sentence.isProbability,
+        suggestions: sentence.suggestions.map((suggestion: GrammarSuggestionSpec) => ({
+          source: suggestion.source,
+          ruleId: suggestion.ruleId,
+          start: suggestion.start,
+          end: suggestion.end,
+          message: suggestion.message,
+        })),
+      })),
+    };
   }
 
   async unload(): Promise<void> {
@@ -1439,6 +2108,30 @@ class OnnxTextFacade implements OnnxText {
 
   createKeywordExtractor(): TextKeywordExtractor {
     return new KeywordExtractorHandle(this.#native.createKeywordExtractor());
+  }
+
+  createPunctuator(): TextPunctuator {
+    return new PunctuatorHandle(this.#native.createPunctuator());
+  }
+
+  createReranker(): TextReranker {
+    return new RerankerHandle(this.#native.createReranker());
+  }
+
+  createDependencyParser(): TextDependencyParser {
+    return new DependencyParserHandle(this.#native.createDependencyParser());
+  }
+
+  createLemmatizer(): TextLemmatizer {
+    return new LemmatizerHandle(this.#native.createLemmatizer());
+  }
+
+  createCjkSpellChecker(): TextCjkSpellChecker {
+    return new CjkSpellHandle(this.#native.createCjkSpellChecker());
+  }
+
+  createGrammarChecker(): TextGrammarChecker {
+    return new GrammarCheckerHandle(this.#native.createGrammarChecker());
   }
 }
 

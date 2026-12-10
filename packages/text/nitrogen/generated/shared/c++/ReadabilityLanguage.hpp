@@ -29,9 +29,9 @@ namespace margelo::nitro::onnx::text {
    * An enum which can be represented as a JavaScript union (ReadabilityLanguage).
    */
   enum class ReadabilityLanguage {
-    EN      SWIFT_NAME(en) = 0,
-    ZH      SWIFT_NAME(zh) = 1,
-    AUTO      SWIFT_NAME(auto) = 2,
+    AUTO      SWIFT_NAME(auto) = 0,
+    EN      SWIFT_NAME(en) = 1,
+    ZH      SWIFT_NAME(zh) = 2,
   } CLOSED_ENUM;
 
 } // namespace margelo::nitro::onnx::text
@@ -44,18 +44,18 @@ namespace margelo::nitro {
     static inline margelo::nitro::onnx::text::ReadabilityLanguage fromJSI(jsi::Runtime& runtime, const jsi::Value& arg) {
       std::string unionValue = JSIConverter<std::string>::fromJSI(runtime, arg);
       switch (hashString(unionValue.c_str(), unionValue.size())) {
+        case hashString("auto"): return margelo::nitro::onnx::text::ReadabilityLanguage::AUTO;
         case hashString("en"): return margelo::nitro::onnx::text::ReadabilityLanguage::EN;
         case hashString("zh"): return margelo::nitro::onnx::text::ReadabilityLanguage::ZH;
-        case hashString("auto"): return margelo::nitro::onnx::text::ReadabilityLanguage::AUTO;
         default: [[unlikely]]
           throw std::invalid_argument("Cannot convert \"" + unionValue + "\" to enum ReadabilityLanguage - invalid value!");
       }
     }
     static inline jsi::Value toJSI(jsi::Runtime& runtime, margelo::nitro::onnx::text::ReadabilityLanguage arg) {
       switch (arg) {
+        case margelo::nitro::onnx::text::ReadabilityLanguage::AUTO: return JSIConverter<std::string>::toJSI(runtime, "auto");
         case margelo::nitro::onnx::text::ReadabilityLanguage::EN: return JSIConverter<std::string>::toJSI(runtime, "en");
         case margelo::nitro::onnx::text::ReadabilityLanguage::ZH: return JSIConverter<std::string>::toJSI(runtime, "zh");
-        case margelo::nitro::onnx::text::ReadabilityLanguage::AUTO: return JSIConverter<std::string>::toJSI(runtime, "auto");
         default: [[unlikely]]
           throw std::invalid_argument("Cannot convert ReadabilityLanguage to JS - invalid value: "
                                     + std::to_string(static_cast<int>(arg)) + "!");
@@ -67,9 +67,9 @@ namespace margelo::nitro {
       }
       std::string unionValue = JSIConverter<std::string>::fromJSI(runtime, value);
       switch (hashString(unionValue.c_str(), unionValue.size())) {
+        case hashString("auto"):
         case hashString("en"):
         case hashString("zh"):
-        case hashString("auto"):
           return true;
         default:
           return false;

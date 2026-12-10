@@ -31,6 +31,7 @@
 
 
 #include <optional>
+#include <string>
 
 namespace margelo::nitro::onnx::text {
 
@@ -40,10 +41,11 @@ namespace margelo::nitro::onnx::text {
   struct CompleteOptions final {
   public:
     std::optional<double> limit     SWIFT_PRIVATE;
+    std::optional<std::string> context     SWIFT_PRIVATE;
 
   public:
     CompleteOptions() = default;
-    explicit CompleteOptions(std::optional<double> limit): limit(limit) {}
+    explicit CompleteOptions(std::optional<double> limit, std::optional<std::string> context): limit(limit), context(context) {}
 
   public:
     friend bool operator==(const CompleteOptions& lhs, const CompleteOptions& rhs) = default;
@@ -59,12 +61,14 @@ namespace margelo::nitro {
     static inline margelo::nitro::onnx::text::CompleteOptions fromJSI(jsi::Runtime& runtime, const jsi::Value& arg) {
       jsi::Object obj = arg.asObject(runtime);
       return margelo::nitro::onnx::text::CompleteOptions(
-        JSIConverter<std::optional<double>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "limit")))
+        JSIConverter<std::optional<double>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "limit"))),
+        JSIConverter<std::optional<std::string>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "context")))
       );
     }
     static inline jsi::Value toJSI(jsi::Runtime& runtime, const margelo::nitro::onnx::text::CompleteOptions& arg) {
       jsi::Object obj(runtime);
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "limit"), JSIConverter<std::optional<double>>::toJSI(runtime, arg.limit));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "context"), JSIConverter<std::optional<std::string>>::toJSI(runtime, arg.context));
       return obj;
     }
     static inline bool canConvert(jsi::Runtime& runtime, const jsi::Value& value) {
@@ -76,6 +80,7 @@ namespace margelo::nitro {
         return false;
       }
       if (!JSIConverter<std::optional<double>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "limit")))) return false;
+      if (!JSIConverter<std::optional<std::string>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "context")))) return false;
       return true;
     }
   };

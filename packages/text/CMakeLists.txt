@@ -33,6 +33,7 @@ option(NITRO_ONNX_TEXT_BUILD_TESTS "Build standalone tests" OFF)
 option(NITRO_ONNX_TEXT_WITH_JIEBA "Build the cppjieba segmenter (vendored, dictionaries at runtime)" ON)
 option(NITRO_ONNX_TEXT_WITH_FASTTEXT "Build the vendored fastText language detector" ON)
 option(NITRO_ONNX_TEXT_WITH_HUNSPELL "Build the vendored Hunspell checker" ON)
+option(NITRO_ONNX_TEXT_WITH_NGRAM "Build the NGM1 n-gram scorer" ON)
 # Mobile builds consume the committed libraries (scripts/build-rust-libs.sh);
 # desktop builds rebuild through cargo so a source change is picked up.
 option(NITRO_ONNX_TEXT_PREBUILT_RUST "Link the precompiled Rust tokenizer library" OFF)
@@ -65,12 +66,58 @@ target_include_directories(nitro_onnx_text_base PUBLIC
 )
 target_link_libraries(nitro_onnx_text_base PUBLIC nitro_onnx_text_utf8proc)
 target_compile_features(nitro_onnx_text_base PUBLIC cxx_std_20)
+# Grammar: the deterministic rule set is pure; the per-sentence engine needs a
+# classifier session and is compiled by the pod / Android build only.
+add_library(nitro_onnx_text_grammar STATIC
+  cpp/grammar/GrammarRules.cpp)
+target_link_libraries(nitro_onnx_text_grammar PUBLIC nitro_onnx_text_base)
+set_target_properties(nitro_onnx_text_grammar PROPERTIES CXX_EXTENSIONS OFF)
+
 if(NITRO_ONNX_TEXT_TOKENIZERS_ENABLED)
   # Every target links the base layer, so one PUBLIC definition reaches all of
   # them: code that needs the adapter is guarded by #ifdef.
   target_compile_definitions(nitro_onnx_text_base PUBLIC NITRO_ONNX_TEXT_HAS_TOKENIZERS=1)
 endif()
 set_target_properties(nitro_onnx_text_base PROPERTIES CXX_EXTENSIONS OFF)
+
+# Lemma is word-level and pure: the splitter plus a dictionary, no tokenizer.
+add_library(nitro_onnx_text_lemma STATIC cpp/lemma/LemmaEngine.cpp)
+target_link_libraries(nitro_onnx_text_lemma PUBLIC nitro_onnx_text_base)
+set_target_properties(nitro_onnx_text_lemma PROPERTIES CXX_EXTENSIONS OFF)
+
+# CJK spell: pure resource logic too; n-gram scoring stays out of this library.
+add_library(nitro_onnx_text_spell STATIC cpp/spell/CjkSpellEngine.cpp)
+target_link_libraries(nitro_onnx_text_spell PUBLIC nitro_onnx_text_base)
+set_target_properties(nitro_onnx_text_spell PROPERTIES CXX_EXTENSIONS OFF)
+
+# Dependency: token alignment, tree decoding, sentence batching and the label
+# table. The ORT engine needs a session and is compiled by the pod / Android
+# build only, mirroring the punctuation engine.
+add_library(nitro_onnx_text_dependency STATIC
+  cpp/dependency/DependencyAligner.cpp
+  cpp/dependency/DependencyBatcher.cpp
+  cpp/dependency/DependencyDecoder.cpp
+  cpp/dependency/DependencyLabels.cpp)
+target_link_libraries(nitro_onnx_text_dependency PUBLIC nitro_onnx_text_base)
+set_target_properties(nitro_onnx_text_dependency PROPERTIES CXX_EXTENSIONS OFF)
+
+# n-gram: NGM1 reader/scorer is pure; jieba tokenisation links the vendored
+# segmenter when it is part of the build, otherwise the declaration rejects.
+if(NITRO_ONNX_TEXT_WITH_NGRAM)
+  add_library(nitro_onnx_text_ngram STATIC
+    cpp/ngram/NgramTypes.cpp
+    cpp/ngram/NgramReader.cpp
+    cpp/ngram/NgramWriter.cpp
+    cpp/ngram/NgramTokenizer.cpp
+    cpp/ngram/NgramScoringEngine.cpp)
+  target_link_libraries(nitro_onnx_text_ngram PUBLIC nitro_onnx_text_base)
+  target_compile_definitions(nitro_onnx_text_ngram PUBLIC NITRO_ONNX_TEXT_HAS_NGRAM=1)
+  if(NITRO_ONNX_TEXT_WITH_JIEBA)
+    target_link_libraries(nitro_onnx_text_ngram PUBLIC nitro_onnx_text_jieba)
+    target_compile_definitions(nitro_onnx_text_ngram PUBLIC NITRO_ONNX_TEXT_HAS_JIEBA=1)
+  endif()
+  set_target_properties(nitro_onnx_text_ngram PROPERTIES CXX_EXTENSIONS OFF)
+endif()
 
 if(NITRO_ONNX_TEXT_TOKENIZERS_ENABLED)
   if(NITRO_ONNX_TEXT_PREBUILT_RUST AND ANDROID)
@@ -202,9 +249,12 @@ add_library(nitro_onnx_text_readability STATIC
 target_link_libraries(nitro_onnx_text_readability PUBLIC nitro_onnx_text_base)
 set_target_properties(nitro_onnx_text_readability PROPERTIES CXX_EXTENSIONS OFF)
 
-# Punctuation frontend helpers: word-boundary chunking into model windows. The
-# ONNX half lands with the object; these stay pure so they can be tested alone.
-add_library(nitro_onnx_text_punctuation STATIC cpp/punctuation/PunctuationChunker.cpp)
+# Punctuation frontend: chunking and the character vocabulary. The engine itself
+# needs ONNX Runtime and is compiled by the pod / Android build only.
+add_library(nitro_onnx_text_punctuation STATIC
+  cpp/punctuation/PunctuationChunker.cpp
+  cpp/punctuation/PunctuationVocab.cpp
+)
 target_link_libraries(nitro_onnx_text_punctuation PUBLIC nitro_onnx_text_base)
 set_target_properties(nitro_onnx_text_punctuation PROPERTIES CXX_EXTENSIONS OFF)
 
@@ -224,6 +274,7 @@ if(NITRO_ONNX_TEXT_BUILD_TESTS)
   add_library(nitro_onnx_text_model_pure STATIC
     cpp/model/ModelContract.cpp
     cpp/model/PoolingEngine.cpp
+    cpp/model/RerankScoring.cpp
     cpp/model/TokenDecoding.cpp
     cpp/base/utf8_offset.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../core/cpp/common/DtypeNames.cpp
@@ -232,13 +283,23 @@ if(NITRO_ONNX_TEXT_BUILD_TESTS)
     ${CMAKE_CURRENT_SOURCE_DIR}/cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../core/include
   )
+  # utf8_offset.cpp lives here too; it needs the vendored utf8proc headers.
+  target_include_directories(nitro_onnx_text_model_pure SYSTEM PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/utf8proc/include
+  )
+  target_link_libraries(nitro_onnx_text_model_pure PUBLIC nitro_onnx_text_utf8proc)
   target_compile_features(nitro_onnx_text_model_pure PUBLIC cxx_std_20)
   set_target_properties(nitro_onnx_text_model_pure PROPERTIES CXX_EXTENSIONS OFF)
 
   set(NITRO_TEXT_TESTS utf8_offset_test sentence_break_test trie_completer_test
       pooling_engine_test model_contract_test token_decoding_test textrank_test
       readability_test keyword_test grapheme_test punctuation_chunk_test
-      run_admission_test)
+      punctuation_vocab_test
+      run_admission_test rerank_scoring_test lemma_engine_test cjk_spell_test
+      dependency_test grammar_rules_test)
+  if(NITRO_ONNX_TEXT_WITH_NGRAM)
+    list(APPEND NITRO_TEXT_TESTS ngram_test)
+  endif()
   if(NITRO_ONNX_TEXT_WITH_JIEBA)
     list(APPEND NITRO_TEXT_TESTS jieba_adapter_test)
   endif()
@@ -282,10 +343,26 @@ if(NITRO_ONNX_TEXT_BUILD_TESTS)
       target_link_libraries(${test_name} PRIVATE nitro_onnx_text_readability)
     elseif(test_name STREQUAL "keyword_test")
       target_link_libraries(${test_name} PRIVATE nitro_onnx_text_keyword)
-    elseif(test_name STREQUAL "punctuation_chunk_test")
+    elseif(test_name STREQUAL "lemma_engine_test")
+      target_link_libraries(${test_name} PRIVATE nitro_onnx_text_lemma)
+      target_compile_definitions(${test_name} PRIVATE
+        NITRO_ONNX_TEXT_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+      )
+    elseif(test_name STREQUAL "cjk_spell_test")
+      target_link_libraries(${test_name} PRIVATE nitro_onnx_text_spell)
+      target_compile_definitions(${test_name} PRIVATE
+        NITRO_ONNX_TEXT_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+      )
+    elseif(test_name STREQUAL "dependency_test")
+      target_link_libraries(${test_name} PRIVATE nitro_onnx_text_dependency)
+    elseif(test_name STREQUAL "grammar_rules_test")
+      target_link_libraries(${test_name} PRIVATE nitro_onnx_text_grammar)
+    elseif(test_name STREQUAL "ngram_test")
+      target_link_libraries(${test_name} PRIVATE nitro_onnx_text_ngram)
+    elseif(test_name STREQUAL "punctuation_chunk_test" OR test_name STREQUAL "punctuation_vocab_test")
       target_link_libraries(${test_name} PRIVATE nitro_onnx_text_punctuation)
     elseif(test_name STREQUAL "pooling_engine_test" OR test_name STREQUAL "model_contract_test" OR
-           test_name STREQUAL "token_decoding_test")
+           test_name STREQUAL "token_decoding_test" OR test_name STREQUAL "rerank_scoring_test")
       target_link_libraries(${test_name} PRIVATE nitro_onnx_text_model_pure)
     else()
       target_link_libraries(${test_name} PRIVATE nitro_onnx_text_base)

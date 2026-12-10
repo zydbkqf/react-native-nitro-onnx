@@ -1,0 +1,303 @@
+#include "NitroTextCjkSpellChecker.hpp"
+
+#include <cmath>
+#include <exception>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include <NitroModules/Promise.hpp>
+
+#include "NgramSupport.hpp"
+#include "RunAdmission.hpp"
+#include "TextErrors.hpp"
+#include "base/utf8_offset.hpp"
+#include "platform/ModelBytes.hpp"
+#include "ngram/NgramScoringEngine.hpp"
+#include "ngram/NgramTokenizer.hpp"
+#include "platform/ModelBytes.hpp"
+#include "spell/CjkSpellEngine.hpp"
+#if NITRO_ONNX_TEXT_HAS_JIEBA
+#include "jieba/jieba_adapter.hpp"
+#endif
+
+namespace margelo::nitro::onnx::text {
+
+namespace {
+
+using ::nitro::onnx::text::CjkSpellSuggestion;
+using ::nitro::onnx::text::OffsetMapStatus;
+using ::nitro::onnx::text::SpellConfusion;
+using ::nitro::onnx::text::SpellDatasetStatus;
+using ::nitro::onnx::text::SpellErrorType;
+using ::nitro::onnx::text::SpellLexicon;
+using ::nitro::onnx::text::SpellPinyin;
+using ::nitro::onnx::text::SpellStatus;
+using ::nitro::onnx::text::TextErrorCode;
+using ::nitro::onnx::text::TextException;
+using ::nitro::onnx::text::NgramStatus;
+using ::nitro::onnx::text::SpellNgramScorer;
+using ::nitro::onnx::text::platform::readModelBytes;
+using ::nitro::onnx::text::platform::resolveModelPath;
+
+// §5.7: maxCandidates is a count, 0 is the explicit short-circuit, and the
+// override never takes the smaller value.
+size_t resolveMaxCandidates(const std::optional<double>& value, TextErrorCode onInvalid) {
+  if (!value.has_value()) return 5;
+  const double raw = value.value();
+  if (!std::isfinite(raw) || raw < 0 || raw != std::floor(raw) || raw > 9007199254740991.0) {
+    throw TextException(onInvalid, "maxCandidates must be a non-negative integer");
+  }
+  return static_cast<size_t>(raw);
+}
+
+void throwDatasetFailure(SpellDatasetStatus status, const char* what) {
+  switch (status) {
+    case SpellDatasetStatus::Ok:
+      return;
+    case SpellDatasetStatus::InvalidUtf8:
+      throw TextException(TextErrorCode::ModelLoadFailed,
+                          std::string(what) + " is not valid UTF-8");
+    case SpellDatasetStatus::InvalidLine:
+      throw TextException(TextErrorCode::ModelLoadFailed,
+                          std::string(what) + " has a malformed line");
+    case SpellDatasetStatus::DuplicateEntry:
+      throw TextException(TextErrorCode::ModelLoadFailed,
+                          std::string(what) + " repeats an entry");
+  }
+}
+
+::margelo::nitro::onnx::text::CjkErrorType toSpecType(SpellErrorType type) {
+  switch (type) {
+    case SpellErrorType::Homophone:
+      return ::margelo::nitro::onnx::text::CjkErrorType::HOMOPHONE;
+    case SpellErrorType::Shape:
+      return ::margelo::nitro::onnx::text::CjkErrorType::SHAPE;
+    case SpellErrorType::Word:
+      return ::margelo::nitro::onnx::text::CjkErrorType::WORD;
+  }
+  return ::margelo::nitro::onnx::text::CjkErrorType::WORD;
+}
+
+}  // namespace
+
+NitroTextCjkSpellChecker::NitroTextCjkSpellChecker() : HybridObject(TAG) {}
+NitroTextCjkSpellChecker::~NitroTextCjkSpellChecker() = default;
+
+std::shared_ptr<Promise<void>> NitroTextCjkSpellChecker::load(const CjkSpellConfig& config) {
+  // §5.7: v1 is zh-Hans only; `zh-Hant` and other languages must not reuse the
+  // same confusion set.
+  if (config.language.has_value() && config.language.value() != "zh-Hans") {
+    throw TextException(TextErrorCode::ConfigInvalid,
+                        "v1 only supports language 'zh-Hans'");
+  }
+  const bool wantsNgram = config.ranking == CjkSpellRanking::LEXICON_NGRAM;
+  if (wantsNgram) {
+    if (!config.ngram.has_value()) {
+      throw TextException(TextErrorCode::ConfigInvalid,
+                          "ranking 'lexicon+ngram' requires an ngram config");
+    }
+    if (::nitro::onnx::text::isJiebaTokenization(config.ngram->tokenization)) {
+      throw TextException(TextErrorCode::ConfigInvalid,
+                          "CjkSpellConfig has no jieba dictionary; use tokenization 'word:zh' or 'char'");
+    }
+#ifndef NITRO_ONNX_TEXT_HAS_NGRAM
+    throw TextException(TextErrorCode::FeatureUnavailable,
+                        "ranking 'lexicon+ngram' needs the NGRAM component, which this build lacks");
+#endif
+  } else if (config.ngram.has_value()) {
+    throw TextException(TextErrorCode::ConfigInvalid, "ngram only applies to ranking 'lexicon+ngram'");
+  }
+  const size_t maxCandidates = resolveMaxCandidates(config.maxCandidates, TextErrorCode::ConfigInvalid);
+
+  // Resolve before the async hop, as Keyword does: a bad ModelPath is a
+  // load-time error the caller sees immediately.
+  std::string lexiconBytes = readModelBytes(config.lexicon);
+  std::string confusionBytes = readModelBytes(config.confusion);
+  std::string pinyinBytes;
+  if (config.pinyin.has_value()) {
+    pinyinBytes = readModelBytes(config.pinyin.value());
+  }
+  std::string ngramBytes;
+  if (wantsNgram) ngramBytes = readModelBytes(config.ngram->model);
+
+  {
+    std::unique_lock lock(mutex_);
+    if (state_ == State::Loading) {
+      throw TextException(TextErrorCode::LoadInProgress, "a load is still in progress");
+    }
+    if (state_ == State::Loaded) {
+      throw TextException(TextErrorCode::AlreadyLoaded, "already loaded");
+    }
+    if (state_ == State::Unloading) {
+      throw TextException(TextErrorCode::LoadInProgress, "an unload is still in progress");
+    }
+    state_ = State::Loading;
+  }
+
+  return Promise<void>::async(
+      [self = std::dynamic_pointer_cast<NitroTextCjkSpellChecker>(shared_from_this()),
+       lexiconBytes = std::move(lexiconBytes), confusionBytes = std::move(confusionBytes),
+       pinyinBytes = std::move(pinyinBytes), ngramBytes = std::move(ngramBytes), wantsNgram,
+       tokenization = config.ngram.has_value() ? config.ngram->tokenization
+                                                 : ::margelo::nitro::onnx::text::NgramTokenization::CHAR,
+       maxCandidates]() mutable {
+        auto lexicon = std::make_shared<SpellLexicon>();
+        auto confusion = std::make_shared<SpellConfusion>();
+        std::shared_ptr<SpellPinyin> pinyin;
+        std::shared_ptr<::nitro::onnx::text::NgramTokenizer> tokenizer;
+        std::shared_ptr<::nitro::onnx::text::NgramScoringEngine> engine;
+        try {
+          throwDatasetFailure(lexicon->load(lexiconBytes), "lexicon");
+          throwDatasetFailure(confusion->load(confusionBytes), "confusion set");
+          if (!pinyinBytes.empty()) {
+            pinyin = std::make_shared<SpellPinyin>();
+            throwDatasetFailure(pinyin->load(pinyinBytes), "pinyin table");
+          }
+          if (wantsNgram) {
+            std::unique_ptr<::nitro::onnx::text::NgramTokenizer> created;
+            std::string error;
+            NgramStatus status = ::nitro::onnx::text::NgramTokenizer::create(
+                ::nitro::onnx::text::toInternalTokenization(tokenization),
+                ::nitro::onnx::text::tokenizationLanguage(tokenization), nullptr,
+                ::nitro::onnx::text::NgramJiebaPaths{}, created, &error);
+            if (status != NgramStatus::Ok) {
+              throw TextException(::nitro::onnx::text::ngramErrorCode(status), error);
+            }
+            tokenizer = std::move(created);
+            std::unique_ptr<::nitro::onnx::text::NgramScoringEngine> scoring;
+            status = ::nitro::onnx::text::NgramScoringEngine::create(ngramBytes, *tokenizer, scoring, &error);
+            if (status != NgramStatus::Ok) {
+              throw TextException(::nitro::onnx::text::ngramErrorCode(status), error);
+            }
+            engine = std::move(scoring);
+          }
+        } catch (...) {
+          std::unique_lock lock(self->mutex_);
+          self->state_ = State::Idle;
+          throw;
+        }
+
+        std::unique_lock lock(self->mutex_);
+        self->lexicon_ = std::move(lexicon);
+        self->confusion_ = std::move(confusion);
+        self->pinyin_ = std::move(pinyin);
+        self->ngramTokenizer_ = std::move(tokenizer);
+        self->ngram_ = std::move(engine);
+        self->maxCandidates_ = maxCandidates;
+        self->state_ = State::Loaded;
+      });
+}
+
+bool NitroTextCjkSpellChecker::isLoaded() {
+  std::unique_lock lock(mutex_);
+  return state_ == State::Loaded;
+}
+
+std::shared_ptr<Promise<std::vector<CjkSuggestion>>> NitroTextCjkSpellChecker::check(
+    const std::string& text, const std::optional<CjkCheckOptions>& options) {
+  // §5.7 + §3.13 ordering: options first, then the text, then admission.
+  size_t overrideValue = 0;
+  bool hasOverride = false;
+  if (options.has_value() && options->maxCandidates.has_value()) {
+    hasOverride = true;
+    overrideValue = resolveMaxCandidates(options->maxCandidates, TextErrorCode::InvalidInput);
+  }
+  if (::nitro::onnx::text::validateUtf8(text) != OffsetMapStatus::Ok) {
+    throw TextException(TextErrorCode::InvalidUnicodeInput, "text is not well-formed UTF-8");
+  }
+  if (::nitro::onnx::text::isBlankText(text)) {
+    throw TextException(TextErrorCode::EmptyText, "check() needs some text");
+  }
+
+  ::nitro::onnx::text::admitRun(mutex_, state_, inFlight_);
+  ::nitro::onnx::text::SyncRunGuard sync{inFlight_};
+  return ::nitro::onnx::text::spawnAdmitted<Promise<std::vector<CjkSuggestion>>>(
+      sync, [self = std::dynamic_pointer_cast<NitroTextCjkSpellChecker>(shared_from_this()), text,
+             hasOverride, overrideValue]() {
+        ::nitro::onnx::text::SyncRunGuard guard{self->inFlight_};
+
+        std::shared_ptr<SpellLexicon> lexicon;
+        std::shared_ptr<SpellConfusion> confusion;
+        std::shared_ptr<SpellPinyin> pinyin;
+        std::shared_ptr<::nitro::onnx::text::NgramTokenizer> tokenizer;
+        std::shared_ptr<::nitro::onnx::text::NgramScoringEngine> ngram;
+        size_t maxCandidates = 0;
+        {
+          std::unique_lock lock(self->mutex_);
+          lexicon = self->lexicon_;
+          confusion = self->confusion_;
+          pinyin = self->pinyin_;
+          tokenizer = self->ngramTokenizer_;
+          ngram = self->ngram_;
+          maxCandidates = self->maxCandidates_;
+        }
+        if (lexicon == nullptr || confusion == nullptr) {
+          throw TextException(TextErrorCode::NotLoaded, "load() has not completed");
+        }
+        const size_t effective = hasOverride ? overrideValue : maxCandidates;
+
+        SpellNgramScorer scorer;
+        const SpellNgramScorer* scorerPtr = nullptr;
+        if (tokenizer != nullptr && ngram != nullptr) {
+          scorer.tokenize = [tokenizer](std::string_view input) {
+            std::vector<std::string> tokens;
+            std::string error;
+            if (tokenizer->tokenize(input, tokens, &error) != NgramStatus::Ok) return std::vector<std::string>{};
+            return tokens;
+          };
+          scorer.score = [ngram](const std::vector<std::string>& history,
+                                 const std::vector<std::string>& tokens) {
+            return ngram->scoreSequence(history, tokens);
+          };
+          scorer.window = static_cast<size_t>(ngram->order() - 1);
+          scorerPtr = &scorer;
+        }
+
+        const auto result = ::nitro::onnx::text::checkCjkSpell(
+            *lexicon, *confusion, pinyin.get(), text, effective, scorerPtr);
+        if (result.status == SpellStatus::InvalidUtf8) {
+          throw TextException(TextErrorCode::InvalidUnicodeInput, "text is not well-formed UTF-8");
+        }
+        if (result.status == SpellStatus::EmptyText) {
+          throw TextException(TextErrorCode::EmptyText, "check() needs some text");
+        }
+
+        std::vector<CjkSuggestion> suggestions;
+        suggestions.reserve(result.suggestions.size());
+        for (const CjkSpellSuggestion& suggestion : result.suggestions) {
+          CjkSuggestion out;
+          out.start = static_cast<double>(suggestion.start);
+          out.end = static_cast<double>(suggestion.end);
+          out.original = suggestion.original;
+          out.errorType = toSpecType(suggestion.errorType);
+          out.score = suggestion.score;
+          out.candidates.reserve(suggestion.candidates.size());
+          for (const auto& candidate : suggestion.candidates) {
+            out.candidates.push_back(CjkSpellCandidate{candidate.text, candidate.score});
+          }
+          suggestions.push_back(std::move(out));
+        }
+        return suggestions;
+      });
+}
+
+std::shared_ptr<Promise<void>> NitroTextCjkSpellChecker::unload() {
+  if (!::nitro::onnx::text::beginUnload(mutex_, state_, inFlight_)) {
+    return Promise<void>::async([]() {});
+  }
+  return Promise<void>::async(
+      [self = std::dynamic_pointer_cast<NitroTextCjkSpellChecker>(shared_from_this())]() {
+        {
+          std::unique_lock lock(self->mutex_);
+          self->lexicon_.reset();
+          self->confusion_.reset();
+          self->pinyin_.reset();
+          self->ngramTokenizer_.reset();
+          self->ngram_.reset();
+        }
+        ::nitro::onnx::text::finishUnload(self->mutex_, self->state_);
+      });
+}
+
+}  // namespace margelo::nitro::onnx::text

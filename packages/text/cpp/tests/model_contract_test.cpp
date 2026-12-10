@@ -169,6 +169,118 @@ void testBatch() {
   check(contract.fixedBatch == 2, "a fixed batch above 1 is usable for similarity");
 }
 
+void testRerankContract() {
+  auto rerankMetadata = dynamicMetadata({"logits"});
+  rerankMetadata.outputs[0].shape = {-1, 1};
+
+  ModelConfig config;
+  config.task = TaskKind::Rerank;
+  config.inputIds = "input_ids";
+  config.attentionMask = "attention_mask";
+  config.logits = "logits";
+  config.maxSequenceLength = 512;
+  config.maxBatchSize = 8;
+  config.hasPadToken = true;
+  config.padTokenId = 0;
+  config.hasScoreMode = true;
+  config.scoreMode = ScoreMode::Logit;
+
+  const auto accepted = resolveContract(config, rerankMetadata);
+  check(accepted.task == TaskKind::Rerank && !accepted.isProbability(), "logit is a raw score");
+  check(reject(config, rerankMetadata) == "", "rerank with scoreMode loads");
+
+  auto noMode = config;
+  noMode.hasScoreMode = false;
+  check(reject(noMode, rerankMetadata) == "CONFIG_INVALID", "rerank without scoreMode is refused");
+
+  auto modeElsewhere = encoderConfig();
+  modeElsewhere.hasScoreMode = true;
+  modeElsewhere.scoreMode = ScoreMode::Sigmoid;
+  check(reject(modeElsewhere, dynamicMetadata({"token_embeddings"})) == "CONFIG_INVALID",
+        "scoreMode on a non-rerank task is refused");
+
+  auto zerosPair = config;
+  zerosPair.typeIdsMode = TypeIdsMode::Zeros;
+  zerosPair.typeIds = "token_type_ids";
+  auto typedMetadata = rerankMetadata;
+  typedMetadata.inputs.push_back(tensor("token_type_ids", core::DType::Int64, {-1, -1}));
+  check(reject(zerosPair, typedMetadata) == "CONFIG_INVALID", "typeIds zeros is forbidden for pairs");
+
+  auto pooled = config;
+  pooled.pooling = Pooling::Mean;
+  check(reject(pooled, rerankMetadata) == "CONFIG_INVALID", "rerank takes no pooling");
+
+  // C == 1 takes logit/sigmoid, C == 2 takes softmax1; everything else mismatches.
+  auto softmaxOnOne = config;
+  softmaxOnOne.scoreMode = ScoreMode::Softmax1;
+  check(reject(softmaxOnOne, rerankMetadata) == "CONFIG_INVALID", "softmax1 needs C == 2");
+
+  auto twoClasses = rerankMetadata;
+  twoClasses.outputs[0].shape = {-1, 2};
+  check(reject(config, twoClasses) == "CONFIG_INVALID", "logit needs C == 1");
+  auto softmaxTwo = config;
+  softmaxTwo.scoreMode = ScoreMode::Softmax1;
+  auto softmaxContract = resolveContract(softmaxTwo, twoClasses);
+  check(softmaxContract.isProbability(), "softmax1 with C == 2 loads and is a probability");
+
+  auto threeClasses = rerankMetadata;
+  threeClasses.outputs[0].shape = {-1, 3};
+  check(reject(config, threeClasses) == "MODEL_CONTRACT_MISMATCH", "C == 3 is not a rerank head");
+}
+
+void testTypeIdsMode() {
+  auto config = encoderConfig();
+  auto typed = dynamicMetadata({"token_embeddings"});
+  typed.inputs.push_back(tensor("token_type_ids", core::DType::Int64, {-1, -1}));
+  check(reject(config, typed) == "MODEL_CONTRACT_MISMATCH",
+        "typeIds none + declared token_type_ids is a mismatch");
+
+  auto autoConfig = config;
+  autoConfig.typeIdsMode = TypeIdsMode::Auto;
+  autoConfig.typeIds = "token_type_ids";
+  check(reject(autoConfig, typed) == "", "typeIds auto passes the declared tensor");
+
+  auto missingTensor = autoConfig;
+  // A declared-but-absent tensor is caught by the input count/name check first.
+  check(reject(missingTensor, dynamicMetadata({"token_embeddings"})) == "MODEL_CONTRACT_MISMATCH",
+        "typeIds auto without the tensor in the graph is a mismatch");
+}
+
+// EOS-as-pad is legal: the check is range only, never "must be pad_token".
+bool validatePasses(ModelConfig config, size_t vocabSize) {
+  try {
+    validatePaddingTokenId(config, vocabSize);
+    return true;
+  } catch (const TextException& error) {
+    return error.code() != TextErrorCode::ConfigInvalid;
+  }
+}
+
+void testPaddingTokenId() {
+  auto config = encoderConfig();
+
+  check(validatePasses(config, 30522), "an in-vocabulary padding id passes");
+  config.padTokenId = 1;
+  check(validatePasses(config, 1) == false, "id == vocabSize is out of range");
+  config.padTokenId = 0;
+
+  config.padTokenId = 30521;
+  check(validatePasses(config, 30522), "the last vocabulary entry passes");
+
+  config.padTokenId = 2;  // e.g. Llama: EOS doubles as pad
+  check(validatePasses(config, 32000), "EOS id as padding passes");
+
+  config.padTokenId = -1;
+  check(validatePasses(config, 30522) == false, "a negative id is rejected");
+
+  config.hasPadToken = false;
+  config.padTokenId = 30522;
+  check(validatePasses(config, 30522), "no padding configured skips the check");
+
+  // A tokenizer that reports no vocabulary cannot be range-checked at all.
+  check(validatePasses(encoderConfig(), 0), "an unknown vocabulary size skips the check");
+}
+
 }  // namespace
 
 int main() {
@@ -176,6 +288,9 @@ int main() {
   testSelfContradictions();
   testMetadataMismatches();
   testBatch();
+  testRerankContract();
+  testTypeIdsMode();
+  testPaddingTokenId();
   if (g_failures != 0) {
     std::fprintf(stderr, "%d check(s) failed\n", g_failures);
     return 1;

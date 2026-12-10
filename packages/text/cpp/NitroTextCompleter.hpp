@@ -8,14 +8,17 @@
 
 namespace nitro::onnx::text {
 class TrieCompleter;
+class NgramScoringEngine;
+class NgramTokenizer;
+class JiebaSegmenter;
 }
 
 namespace margelo::nitro::onnx::text {
 
-// Owns the completion trie. Completion is an in-memory lookup with no model
-// session, so there is no in-flight run counter of its own: the trie is swapped
-// under the mutex and `complete()` copies its hits while holding the same lock
-// (a lookup is short, unlike a tokenize pass).
+// Owns the completion trie and, when `scorer: 'ngram'`, the scoring backend.
+// Completion is an in-memory lookup with no model session, so there is no
+// in-flight run counter of its own: state is swapped under the mutex and
+// `complete()` copies its hits while holding the same lock.
 class NitroTextCompleter final : public HybridTextCompleterSpec {
  public:
   NitroTextCompleter();
@@ -37,6 +40,12 @@ class NitroTextCompleter final : public HybridTextCompleterSpec {
   State state_ = State::Idle;
   std::unique_ptr<::nitro::onnx::text::TrieCompleter> completer_;
   size_t maxCandidates_ = 10;
+  size_t contextWindow_ = 0;
+  bool ngramScorer_ = false;
+  // `jieba_` must outlive `ngramTokenizer_`, which only borrows it.
+  std::unique_ptr<::nitro::onnx::text::JiebaSegmenter> jieba_;
+  std::unique_ptr<::nitro::onnx::text::NgramTokenizer> ngramTokenizer_;
+  std::unique_ptr<::nitro::onnx::text::NgramScoringEngine> ngram_;
 };
 
 }  // namespace margelo::nitro::onnx::text

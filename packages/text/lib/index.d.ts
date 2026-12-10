@@ -1,17 +1,23 @@
-import type { ClassificationResult, EmbeddingResult, EntityResult, SummaryResult, SummarizerConfig, SummaryOptions, TokenIdBatch, ModelDType, NerOptions, TextPrefixKind, CompletionCandidate, DecodeInput, LanguageDetectionResponse, LanguageDetectorConfig, EncodedBatch, JiebaDictionary, ModelPath, PosToken, SpellCandidate, SpellCheckerConfig, TextComponent, Truncation } from "./specs/OnnxText.nitro";
+import type { SentenceSpan as SentenceSpanSpec, CompleterScorer, NgramJiebaConfig, ClassificationResult, EmbeddingResult, EntityResult, SummaryResult, SummarizerConfig, SummaryOptions, TokenIdBatch, ModelDType, NerOptions, TextPrefixKind, CompletionCandidate, DecodeInput, LanguageDetectionResponse, LanguageDetectorConfig, EncodedBatch, JiebaDictionary, ModelPath, PosToken, SpellCandidate, SpellCheckerConfig, TextComponent, Truncation } from "./specs/OnnxText.nitro";
+import type { PunctuationResult, PunctuatorConfig } from "./specs/OnnxText.nitro";
 export type { TextComponent } from "./specs/OnnxText.nitro";
 export type { JiebaDictionary, ModelPath, Truncation } from "./specs/OnnxText.nitro";
 export type { EncodedBatch, PosToken } from "./specs/OnnxText.nitro";
-export type { CompletionCandidate } from "./specs/OnnxText.nitro";
+export type { CompletionCandidate, CompleterScorer, NgramJiebaConfig } from "./specs/OnnxText.nitro";
 export type { LanguageDetectionResponse, LanguageDetectionResult, LanguageDetectorConfig } from "./specs/OnnxText.nitro";
 export type { HunspellDictionary, SpellCandidate, SpellCheckerConfig } from "./specs/OnnxText.nitro";
 export type { ClassificationLabel, ClassificationResult, EmbeddingResult } from "./specs/OnnxText.nitro";
 export type { EntityResult, NerOptions, NerAggregation } from "./specs/OnnxText.nitro";
 export type { SummaryResult, SummarySentence } from "./specs/OnnxText.nitro";
 export type { SummarizerConfig, SummaryOptions } from "./specs/OnnxText.nitro";
+export type { SentenceSegmenterConfig as SentenceSegmenterNativeConfig, SentenceSpan } from "./specs/OnnxText.nitro";
+export type { ReadabilityUnit, KeywordSource } from "./specs/OnnxText.nitro";
 export type { TokenIdBatch } from "./specs/OnnxText.nitro";
+export type { PunctuationEdit, PunctuationResult, PunctuatorConfig, PunctuatorOutputs, } from "./specs/OnnxText.nitro";
 export type { ModelDType, ActivationKind, PoolingKind, TextPrefixKind, TextTask } from "./specs/OnnxText.nitro";
 export { TextError } from "./internal/errors";
+import { applyPunctuationEdits } from "./internal/punctuationEdits";
+export { applyPunctuationEdits };
 export type { TextErrorCode } from "./internal/errors";
 export interface PaddingConfig {
     /** P0 fixes right padding; `left` is not accepted and is a type error. */
@@ -27,7 +33,10 @@ export interface TextTokenizerConfig {
     /** Required by `segment()`; without it that call rejects CONFIG_INVALID. */
     jieba?: JiebaDictionary;
     addSpecialTokens?: boolean;
-    typeIds?: "none" | "zeros";
+    /** `auto` passes the tokenizer's own token type ids through (§3.1). */
+    typeIds?: "none" | "zeros" | "auto";
+    /** Pair only; defaults to `only_second`, which protects the query (§3.2). */
+    pairTruncation?: "only_second" | "longest_first";
 }
 export interface EncodeOptions {
     includeTokens?: boolean;
@@ -43,11 +52,20 @@ export interface CompleterConfig {
     dictionary: ModelPath;
     /** Default cap for `complete()` when it omits `limit`; defaults to 10. */
     maxCandidates?: number;
-    /** Accepted for forward compatibility; P0 scores on the prefix alone. */
+    /** How far the n-gram scorer may look back; ignored by `frequency`. */
     contextWindow?: number;
+    /** Defaults to `frequency`, which reproduces the P0 behaviour exactly. */
+    scorer?: CompleterScorer;
+    /** Required by `scorer: 'ngram'`; rejected by `frequency`. */
+    ngram?: NgramConfig;
+    /** Only `ngram.tokenization: 'jieba-word'` needs this. */
+    jieba?: NgramJiebaConfig;
 }
 export interface CompleteOptions {
+    /** 0 returns [] without consulting the trie; defaults to `maxCandidates`. */
     limit?: number;
+    /** Left context for the n-gram scorer; rejected under `scorer: 'frequency'`. */
+    context?: string;
 }
 export interface ModelInputsConfig {
     inputIds: string;
@@ -120,7 +138,15 @@ export interface PosModelConfig extends ModelConfigBase {
     /** Defaults to 'softmax'. */
     activation?: "none" | "softmax" | "sigmoid";
 }
-export type TextModelConfig = EmbeddingModelConfig | ClassificationModelConfig | NerModelConfig | PosModelConfig;
+/** Score transform for `task: "rerank"`; `logit` is the only raw scale (§3.4). */
+export type ScoreMode = "logit" | "sigmoid" | "softmax1";
+export interface RerankModelConfig extends ModelConfigBase {
+    task: "rerank";
+    outputs: Pick<ModelOutputsConfig, "logits">;
+    /** Required: `C == 1` takes logit/sigmoid, `C == 2` takes softmax1. */
+    scoreMode: ScoreMode;
+}
+export type TextModelConfig = EmbeddingModelConfig | ClassificationModelConfig | NerModelConfig | PosModelConfig | RerankModelConfig;
 export interface EmbeddingOptions {
     kind?: TextPrefixKind;
 }
@@ -202,6 +228,136 @@ export interface TextSummarizer {
     summarize(text: string, options?: SummaryOptions): Promise<SummaryResult>;
     unload(): Promise<void>;
 }
+/** `builtin` (default), `off`, or a table path that fully replaces the builtin table. */
+export type AbbreviationsSource = "builtin" | "off" | ModelPath;
+export interface SentenceSegmenterConfig {
+    /** Primary BCP-47 tag; the table lookup ignores region and script. */
+    language: string;
+    /** Defaults to `builtin`. */
+    abbreviations?: AbbreviationsSource;
+}
+export interface TextSentenceSegmenter {
+    load(config: SentenceSegmenterConfig): Promise<void>;
+    isLoaded(): boolean;
+    /** UTF-16 half-open spans per input; `text.slice(start, end)` is the sentence. */
+    segment(texts: string[]): Promise<SentenceSpanSpec[][]>;
+    availableBuiltinLanguages(): string[];
+    unload(): Promise<void>;
+}
+export interface ReadabilityMetric {
+    /** `null` means not applicable for this language / mode; 0 is a real value. */
+    value: number | null;
+    unit: import("./specs/OnnxText.nitro").ReadabilityUnit;
+}
+export interface ReadabilityReport {
+    metrics: Record<string, ReadabilityMetric>;
+}
+export interface ReadabilityConfig {
+    language: "en" | "zh" | "auto";
+    /** Defaults to `none`; `en` only allows `none`. */
+    wordSegmentation?: "none" | "jieba";
+    /** Required for `wordSegmentation: "jieba"`. */
+    jieba?: JiebaDictionary;
+    /** Optional syllable dictionary; absent uses the builtin rule counter. */
+    syllableDictionary?: ModelPath;
+    /** Required for `language: "auto"`; the FASTTEXT lid model. */
+    lid?: ModelPath;
+}
+export interface TextReadabilityAnalyzer {
+    load(config: ReadabilityConfig): Promise<void>;
+    isLoaded(): boolean;
+    analyze(text: string): Promise<ReadabilityReport>;
+    unload(): Promise<void>;
+}
+export interface Keyword {
+    keyword: string;
+    /** Normalised inside this call; not a probability. */
+    score: number;
+    start: number;
+    end: number;
+    frequency: number;
+    source: "textrank" | "tf-idf";
+}
+export interface KeywordConfig {
+    language?: string;
+    /** Defaults to 10; 0 returns [] before any graph work. */
+    topK?: number;
+    /** Replaces the builtin stopword table. */
+    stopwords?: ModelPath;
+}
+export interface TextKeywordExtractor {
+    load(config: KeywordConfig): Promise<void>;
+    isLoaded(): boolean;
+    extract(text: string): Promise<Keyword[]>;
+    extractMany(documents: string[]): Promise<Keyword[][]>;
+    unload(): Promise<void>;
+}
+export interface DependencyParserConfig {
+    /** v1 accepts only `en`. */
+    language?: string;
+    model: ModelPath;
+    /** Word-level tokenizer the model was exported with. */
+    tokenizer: ModelPath;
+    /** `vocabs.json` with `rel_vocab` and `pos_vocab`. */
+    labels: ModelPath;
+    /** Word cap per sentence; default 512. */
+    maxTokens?: number;
+    /** Sentences per run; default 8. */
+    maxBatchSize?: number;
+}
+export interface DependencyToken {
+    /** 1-based inside the sentence. */
+    index: number;
+    text: string;
+    /** UTF-16 span in the original input; slicing yields `text`. */
+    start: number;
+    end: number;
+    /** 0 = ROOT, otherwise 1-based inside the same sentence. */
+    head: number;
+    deprel: string;
+    /** `null` when the model has no UPOS head. */
+    upos: string | null;
+}
+export interface DependencyTree {
+    start: number;
+    end: number;
+    tokens: DependencyToken[];
+}
+export interface TextDependencyParser {
+    load(config: DependencyParserConfig): Promise<void>;
+    isLoaded(): boolean;
+    /** Outer index = input, inner index = sentence. */
+    parse(texts: string[]): Promise<DependencyTree[][]>;
+    unload(): Promise<void>;
+}
+export interface GrammarSuggestion {
+    /** Fixed `rule` in v1: the model never produces spans. */
+    source: string;
+    ruleId: string;
+    /** UTF-16 absolute offset in the original input, end-exclusive. */
+    start: number;
+    end: number;
+    message: string;
+}
+export interface GrammarSentenceCheck {
+    start: number;
+    end: number;
+    /** Argmax label resolved through `id2label`. */
+    label: string;
+    score: number;
+    isProbability: boolean;
+    suggestions: GrammarSuggestion[];
+}
+export interface GrammarReport {
+    sentences: GrammarSentenceCheck[];
+}
+export interface TextGrammarChecker {
+    /** `task: 'classification'`, `outputs.logits` and `id2label` are mandatory. */
+    load(config: TextModelConfig): Promise<void>;
+    isLoaded(): boolean;
+    check(text: string): Promise<GrammarReport>;
+    unload(): Promise<void>;
+}
 export interface OnnxText {
     availableComponents(): TextComponent[];
     createTokenizer(): TextTokenizer;
@@ -213,6 +369,110 @@ export interface OnnxText {
     createCompleter(): TextCompleter;
     createLanguageDetector(): TextLanguageDetector;
     createSpellChecker(): TextSpellChecker;
+    createSentenceSegmenter(): TextSentenceSegmenter;
+    createReadabilityAnalyzer(): TextReadabilityAnalyzer;
+    createKeywordExtractor(): TextKeywordExtractor;
+    createPunctuator(): TextPunctuator;
+    createReranker(): TextReranker;
+    createDependencyParser(): TextDependencyParser;
+    createLemmatizer(): TextLemmatizer;
+    createCjkSpellChecker(): TextCjkSpellChecker;
+    createGrammarChecker(): TextGrammarChecker;
+}
+export interface RankedDocument {
+    /** Original `documents` index; stable across internal chunking. */
+    index: number;
+    score: number;
+    /** `scoreMode !== "logit"`; a probability form, not a cross-model unit. */
+    isProbability: boolean;
+}
+export interface RerankOptions {
+    /** Absent returns every document; 0 returns [] before any inference. */
+    topK?: number;
+}
+export interface TextReranker {
+    load(config: RerankModelConfig): Promise<void>;
+    isLoaded(): boolean;
+    rerank(query: string, documents: string[], options?: RerankOptions): Promise<RankedDocument[]>;
+    unload(): Promise<void>;
+}
+export interface TextPunctuator {
+    load(config: PunctuatorConfig): Promise<void>;
+    isLoaded(): boolean;
+    restore(text: string): Promise<PunctuationResult>;
+    unload(): Promise<void>;
+}
+export type LemmaSource = "dict" | "rule" | "identity";
+export interface LemmaToken {
+    /** Word-splitter token; punctuation and whitespace never produce one. */
+    text: string;
+    lemma: string;
+    /** UTF-16 half-open span; `text.slice(start, end)` equals `text`. */
+    start: number;
+    end: number;
+    source: LemmaSource;
+}
+export interface LemmatizerConfig {
+    /** v1 only supports `"en"`; anything else is CONFIG_INVALID at load. */
+    language: string;
+    /** UTF-8 `word<TAB>lemma` list; irregular forms are ordinary entries. */
+    dictionary: ModelPath;
+}
+export interface TextLemmatizer {
+    load(config: LemmatizerConfig): Promise<void>;
+    isLoaded(): boolean;
+    lemmatize(text: string): Promise<LemmaToken[]>;
+    unload(): Promise<void>;
+}
+export type CjkErrorType = "homophone" | "shape" | "word";
+export type CjkSpellRanking = "lexicon" | "lexicon+ngram";
+export type NgramTokenization = "word:en" | "word:zh" | "char" | "jieba-word";
+/** Shared with the completer; `*.ngm` carries its own tokenization metadata. */
+export interface NgramConfig {
+    model: ModelPath;
+    tokenization: NgramTokenization;
+}
+export interface CjkSpellCandidate {
+    text: string;
+    /** Ranking score only; not a probability, not comparable across calls. */
+    score: number;
+}
+export interface CjkSuggestion {
+    /** UTF-16 half-open span of the replaced text. */
+    start: number;
+    end: number;
+    original: string;
+    /** Truncated to the effective `maxCandidates`; score desc then UTF-8 bytes. */
+    candidates: CjkSpellCandidate[];
+    /** Highest-priority source among the surviving candidates. */
+    errorType: CjkErrorType;
+    /** Best candidate score in this span. */
+    score: number;
+}
+export interface CjkSpellConfig {
+    /** v1 only supports `"zh-Hans"`; defaulted and validated at load. */
+    language?: string;
+    /** `word<TAB>freq` UTF-8 list; frequencies are positive integers. */
+    lexicon: ModelPath;
+    /** `type<TAB>from<TAB>to<TAB>weight`; type = homophone / shape / word. */
+    confusion: ModelPath;
+    /** Optional `char<TAB>syllable` table; without it only shape/word run. */
+    pinyin?: ModelPath;
+    /** `lexicon+ngram` needs the NGRAM component, which this build lacks. */
+    ranking: CjkSpellRanking;
+    ngram?: NgramConfig;
+    /** Defaults to 5; 0 returns [] after text validation. */
+    maxCandidates?: number;
+}
+export interface CjkCheckOptions {
+    /** Overrides the config value; never the smaller of the two. */
+    maxCandidates?: number;
+}
+export interface TextCjkSpellChecker {
+    load(config: CjkSpellConfig): Promise<void>;
+    isLoaded(): boolean;
+    check(text: string, options?: CjkCheckOptions): Promise<CjkSuggestion[]>;
+    unload(): Promise<void>;
 }
 /**
  * The single entry point. The native object is created once per runtime and

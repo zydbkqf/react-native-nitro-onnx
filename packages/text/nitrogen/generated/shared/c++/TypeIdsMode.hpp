@@ -31,6 +31,7 @@ namespace margelo::nitro::onnx::text {
   enum class TypeIdsMode {
     NONE      SWIFT_NAME(none) = 0,
     ZEROS      SWIFT_NAME(zeros) = 1,
+    AUTO      SWIFT_NAME(auto) = 2,
   } CLOSED_ENUM;
 
 } // namespace margelo::nitro::onnx::text
@@ -45,6 +46,7 @@ namespace margelo::nitro {
       switch (hashString(unionValue.c_str(), unionValue.size())) {
         case hashString("none"): return margelo::nitro::onnx::text::TypeIdsMode::NONE;
         case hashString("zeros"): return margelo::nitro::onnx::text::TypeIdsMode::ZEROS;
+        case hashString("auto"): return margelo::nitro::onnx::text::TypeIdsMode::AUTO;
         default: [[unlikely]]
           throw std::invalid_argument("Cannot convert \"" + unionValue + "\" to enum TypeIdsMode - invalid value!");
       }
@@ -53,6 +55,7 @@ namespace margelo::nitro {
       switch (arg) {
         case margelo::nitro::onnx::text::TypeIdsMode::NONE: return JSIConverter<std::string>::toJSI(runtime, "none");
         case margelo::nitro::onnx::text::TypeIdsMode::ZEROS: return JSIConverter<std::string>::toJSI(runtime, "zeros");
+        case margelo::nitro::onnx::text::TypeIdsMode::AUTO: return JSIConverter<std::string>::toJSI(runtime, "auto");
         default: [[unlikely]]
           throw std::invalid_argument("Cannot convert TypeIdsMode to JS - invalid value: "
                                     + std::to_string(static_cast<int>(arg)) + "!");
@@ -66,6 +69,7 @@ namespace margelo::nitro {
       switch (hashString(unionValue.c_str(), unionValue.size())) {
         case hashString("none"):
         case hashString("zeros"):
+        case hashString("auto"):
           return true;
         default:
           return false;

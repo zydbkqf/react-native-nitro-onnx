@@ -73,6 +73,36 @@
         "language": "c++",
         "implementationClassName": "NitroTextKeywordExtractor"
       }
+    },
+    "TextPunctuator": {
+      "all": {
+        "language": "c++",
+        "implementationClassName": "NitroTextPunctuator"
+      }
+    },
+    "TextReranker": {
+      "all": {
+        "language": "c++",
+        "implementationClassName": "NitroTextReranker"
+      }
+    },
+    "TextLemmatizer": {
+      "all": {
+        "language": "c++",
+        "implementationClassName": "NitroTextLemmatizer"
+      }
+    },
+    "TextCjkSpellChecker": {
+      "all": {
+        "language": "c++",
+        "implementationClassName": "NitroTextCjkSpellChecker"
+      }
+    },
+    "TextDependencyParser": {
+      "all": {
+        "language": "c++",
+        "implementationClassName": "NitroTextDependencyParser"
+      }
     }
   },
   "ignorePaths": [

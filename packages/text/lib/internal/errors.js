@@ -23,6 +23,7 @@ const CODES = new Set([
     "PREFIX_BOUNDARY_UNRESOLVED",
     "PREFIX_UNSUPPORTED",
     "TOKENIZER_OFFSET_UNAVAILABLE",
+    "TOKENIZER_ABI_MISMATCH",
     "UNSUPPORTED_TASK",
     "FEATURE_UNAVAILABLE",
     "INFERENCE_FAILED",
@@ -53,15 +54,18 @@ export function toTextError(error) {
     if (!(error instanceof Error)) {
         return error;
     }
-    const separator = error.message.indexOf(":");
-    if (separator <= 0) {
+    // Nitro prefixes a synchronous throw with `HybridObject.method(...): `, so the
+    // code is not necessarily at offset 0. The prefix is optional and anchored:
+    // an arbitrary "foo: NOT_LOADED" later in the text must not be reclassified.
+    const match = /^(?:[\w.$]+\([^)]*\):\s*)?([A-Z][A-Z0-9_]*):\s*([\s\S]*)$/.exec(error.message);
+    if (match == null) {
         return error;
     }
-    const code = error.message.slice(0, separator);
+    const code = match[1];
     if (!CODES.has(code)) {
         return error;
     }
-    const detail = error.message.slice(separator + 1).trim();
+    const detail = match[2].trim();
     // `INPUT_TOO_LONG` carries the offending row so callers can point at it.
     const indexMatch = /^sample (\d+)/.exec(detail);
     return new TextError(code, detail.length > 0 ? detail : code, indexMatch ? Number(indexMatch[1]) : undefined);

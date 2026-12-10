@@ -29,13 +29,15 @@ namespace margelo::nitro::onnx::text {
    * An enum which can be represented as a JavaScript union (TextComponent).
    */
   enum class TextComponent {
-    JIEBA      SWIFT_NAME(jieba) = 0,
-    TEXTRANK      SWIFT_NAME(textrank) = 1,
-    RUNTIME      SWIFT_NAME(runtime) = 2,
-    TOKENIZERS      SWIFT_NAME(tokenizers) = 3,
-    FASTTEXT      SWIFT_NAME(fasttext) = 4,
-    HUNSPELL      SWIFT_NAME(hunspell) = 5,
-    COMPLETION      SWIFT_NAME(completion) = 6,
+    NGRAM      SWIFT_NAME(ngram) = 0,
+    JIEBA      SWIFT_NAME(jieba) = 1,
+    TEXTRANK      SWIFT_NAME(textrank) = 2,
+    RUNTIME      SWIFT_NAME(runtime) = 3,
+    TOKENIZERS      SWIFT_NAME(tokenizers) = 4,
+    FASTTEXT      SWIFT_NAME(fasttext) = 5,
+    HUNSPELL      SWIFT_NAME(hunspell) = 6,
+    COMPLETION      SWIFT_NAME(completion) = 7,
+    PUNCT      SWIFT_NAME(punct) = 8,
   } CLOSED_ENUM;
 
 } // namespace margelo::nitro::onnx::text
@@ -48,6 +50,7 @@ namespace margelo::nitro {
     static inline margelo::nitro::onnx::text::TextComponent fromJSI(jsi::Runtime& runtime, const jsi::Value& arg) {
       std::string unionValue = JSIConverter<std::string>::fromJSI(runtime, arg);
       switch (hashString(unionValue.c_str(), unionValue.size())) {
+        case hashString("ngram"): return margelo::nitro::onnx::text::TextComponent::NGRAM;
         case hashString("jieba"): return margelo::nitro::onnx::text::TextComponent::JIEBA;
         case hashString("textrank"): return margelo::nitro::onnx::text::TextComponent::TEXTRANK;
         case hashString("runtime"): return margelo::nitro::onnx::text::TextComponent::RUNTIME;
@@ -55,12 +58,14 @@ namespace margelo::nitro {
         case hashString("fasttext"): return margelo::nitro::onnx::text::TextComponent::FASTTEXT;
         case hashString("hunspell"): return margelo::nitro::onnx::text::TextComponent::HUNSPELL;
         case hashString("completion"): return margelo::nitro::onnx::text::TextComponent::COMPLETION;
+        case hashString("punct"): return margelo::nitro::onnx::text::TextComponent::PUNCT;
         default: [[unlikely]]
           throw std::invalid_argument("Cannot convert \"" + unionValue + "\" to enum TextComponent - invalid value!");
       }
     }
     static inline jsi::Value toJSI(jsi::Runtime& runtime, margelo::nitro::onnx::text::TextComponent arg) {
       switch (arg) {
+        case margelo::nitro::onnx::text::TextComponent::NGRAM: return JSIConverter<std::string>::toJSI(runtime, "ngram");
         case margelo::nitro::onnx::text::TextComponent::JIEBA: return JSIConverter<std::string>::toJSI(runtime, "jieba");
         case margelo::nitro::onnx::text::TextComponent::TEXTRANK: return JSIConverter<std::string>::toJSI(runtime, "textrank");
         case margelo::nitro::onnx::text::TextComponent::RUNTIME: return JSIConverter<std::string>::toJSI(runtime, "runtime");
@@ -68,6 +73,7 @@ namespace margelo::nitro {
         case margelo::nitro::onnx::text::TextComponent::FASTTEXT: return JSIConverter<std::string>::toJSI(runtime, "fasttext");
         case margelo::nitro::onnx::text::TextComponent::HUNSPELL: return JSIConverter<std::string>::toJSI(runtime, "hunspell");
         case margelo::nitro::onnx::text::TextComponent::COMPLETION: return JSIConverter<std::string>::toJSI(runtime, "completion");
+        case margelo::nitro::onnx::text::TextComponent::PUNCT: return JSIConverter<std::string>::toJSI(runtime, "punct");
         default: [[unlikely]]
           throw std::invalid_argument("Cannot convert TextComponent to JS - invalid value: "
                                     + std::to_string(static_cast<int>(arg)) + "!");
@@ -79,6 +85,7 @@ namespace margelo::nitro {
       }
       std::string unionValue = JSIConverter<std::string>::fromJSI(runtime, value);
       switch (hashString(unionValue.c_str(), unionValue.size())) {
+        case hashString("ngram"):
         case hashString("jieba"):
         case hashString("textrank"):
         case hashString("runtime"):
@@ -86,6 +93,7 @@ namespace margelo::nitro {
         case hashString("fasttext"):
         case hashString("hunspell"):
         case hashString("completion"):
+        case hashString("punct"):
           return true;
         default:
           return false;
