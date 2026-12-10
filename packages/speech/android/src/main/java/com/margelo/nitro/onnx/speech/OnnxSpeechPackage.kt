@@ -1,7 +1,6 @@
 package com.margelo.nitro.onnx.speech
 
 import android.content.Context
-import android.content.res.AssetManager
 import android.util.Log
 import com.facebook.react.ReactPackage
 import com.facebook.react.bridge.NativeModule
@@ -26,14 +25,12 @@ class OnnxSpeechPackage : ReactPackage {
     private external fun setDocumentDir(dir: String)
 
     /**
-     * Extracts the bundled Hexagon Skel binaries (assets/qnn, filenames ending
-     * in "Skel.so") into <filesDir>/qnn and prepends that dir to
-     * ADSP_LIBRARY_PATH. Skel is a Hexagon DSP ELF: the ARM loader cannot dlopen
-     * it and fastrpc only reads real files, so it cannot live in jniLibs.
-     * Returns the number of Skel files found (0 when QNN was not compiled in).
+     * Prepends <filesDir>/qnn to ADSP_LIBRARY_PATH. The Skel binaries themselves
+     * are extracted there by QnnSkelInstaller, the ContentProvider shipped by
+     * @react-native-nitro-onnx/runtime-android-qnn, before the app starts.
      */
     @JvmStatic
-    private external fun extractQnnSkel(assetManager: AssetManager, filesDir: String): Int
+    private external fun setQnnSkelDir(dir: String)
 
     /**
      * Copies bundled model files from APK assets to internal storage so that
@@ -65,15 +62,17 @@ class OnnxSpeechPackage : ReactPackage {
       setResourceDir(filesDir.absolutePath)
       setDocumentDir(context.filesDir.absolutePath)
 
-      // Idempotent (size-checked); must run before any QNN session is created
-      // because ADSP_LIBRARY_PATH is read when the backend loads its Skel.
-      // The same filesDir that holds silero_vad.onnx, so a QNN build has one
-      // skeleton copy on disk and core's QNN discovery finds it in an app that
-      // also loads the ORT provider.
-      try {
-        extractQnnSkel(context.assets, filesDir.absolutePath)
-      } catch (e: Exception) {
-        Log.w(TAG, "Failed to extract QNN Skel binaries", e)
+      // Must run before any QNN session is created: ADSP_LIBRARY_PATH is read
+      // once, when libQnnHtp.so loads its Skel. runtime-android-qnn already
+      // unpacked the Skel into this directory at startup; when the app has no
+      // QNN build there is nothing to point at and the variable stays untouched.
+      val qnnDir = File(filesDir, "qnn")
+      if (qnnDir.isDirectory) {
+        try {
+          setQnnSkelDir(qnnDir.absolutePath)
+        } catch (e: Exception) {
+          Log.w(TAG, "Failed to expose QNN Skel directory", e)
+        }
       }
     }
 

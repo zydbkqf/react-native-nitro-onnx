@@ -1,17 +1,10 @@
 #include <jni.h>
 #include <fbjni/fbjni.h>
 
-#include <android/asset_manager.h>
-#include <android/asset_manager_jni.h>
 #include <android/log.h>
 
-#include <cstdio>
 #include <cstdlib>
-#include <cstring>
 #include <string>
-
-#include <errno.h>
-#include <sys/stat.h>
 
 #include "NitroOnnxSpeechOnLoad.hpp"
 #include "ResourceDir.hpp"
@@ -56,54 +49,6 @@ void prependAdspLibraryPath(const std::string& dir) {
   setenv("ADSP_LIBRARY_PATH", value.c_str(), 1);
 }
 
-/** Copies an asset to `dest`, skipping when an equal-sized copy already exists. */
-bool copyAssetIfNeeded(AAssetManager* mgr, const std::string& assetName, const std::string& dest) {
-  AAsset* asset = AAssetManager_open(mgr, assetName.c_str(), AASSET_MODE_UNKNOWN);
-  if (asset == nullptr) {
-    return false;
-  }
-
-  const int64_t size = AAsset_getLength64(asset);
-  struct stat existing {};
-  if (stat(dest.c_str(), &existing) == 0 && existing.st_size == size) {
-    AAsset_close(asset);
-    return true;
-  }
-
-  FILE* out = std::fopen(dest.c_str(), "wb");
-  if (out == nullptr) {
-    AAsset_close(asset);
-    __android_log_print(ANDROID_LOG_ERROR, kQnnTag, "cannot open %s: %s", dest.c_str(),
-                        strerror(errno));
-    return false;
-  }
-
-  char buffer[64 * 1024];
-  bool ok = true;
-  while (true) {
-    const int n = AAsset_read(asset, buffer, sizeof(buffer));
-    if (n < 0) {
-      ok = false;
-      break;
-    }
-    if (n == 0) {
-      break;
-    }
-    if (std::fwrite(buffer, 1, static_cast<size_t>(n), out) != static_cast<size_t>(n)) {
-      ok = false;
-      break;
-    }
-  }
-
-  std::fclose(out);
-  AAsset_close(asset);
-  if (!ok) {
-    std::remove(dest.c_str());
-    __android_log_print(ANDROID_LOG_ERROR, kQnnTag, "failed to extract %s", assetName.c_str());
-  }
-  return ok;
-}
-
 }  // namespace
 
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
@@ -127,62 +72,21 @@ Java_com_margelo_nitro_onnx_speech_OnnxSpeechPackage_setDocumentDir(JNIEnv* env,
 }
 
 /**
- * Extracts the bundled Hexagon Skel binaries (assets/qnn/*Skel.so) into
- * <filesDir>/qnn and prepends that directory to ADSP_LIBRARY_PATH.
- *
- * Skel is an ELF for the Hexagon DSP (e_machine QUALCOMM DSP6): the ARM loader
- * cannot dlopen it, and fastrpc can only read a real file path. Keeping it in
- * jniLibs therefore does not work when native libs are mmapped from the APK.
- *
- * Returns the number of Skel files present, or a negative value on error.
+ * Puts `<filesDir>/qnn` in front of ADSP_LIBRARY_PATH. The Skel binaries are
+ * extracted there by QnnSkelInstaller, the ContentProvider of
+ * @react-native-nitro-onnx/runtime-android-qnn, at process startup; speech only
+ * has to make the directory visible to fastrpc before the first QNN dlopen,
+ * because ADSP_LIBRARY_PATH is read once when the backend loads its Skel.
  */
-extern "C" JNIEXPORT jint JNICALL
-Java_com_margelo_nitro_onnx_speech_OnnxSpeechPackage_extractQnnSkel(
-    JNIEnv* env, jclass, jobject assetManager, jstring filesDir) {
-  AAssetManager* mgr = AAssetManager_fromJava(env, assetManager);
-  if (mgr == nullptr) {
-    return -1;
+extern "C" JNIEXPORT void JNICALL
+Java_com_margelo_nitro_onnx_speech_OnnxSpeechPackage_setQnnSkelDir(
+    JNIEnv* env, jclass, jstring dir) {
+  const char* utf = env->GetStringUTFChars(dir, nullptr);
+  if (utf != nullptr) {
+    prependAdspLibraryPath(utf);
+    env->ReleaseStringUTFChars(dir, utf);
   }
-
-  const char* filesDirUtf = env->GetStringUTFChars(filesDir, nullptr);
-  std::string targetDir = std::string(filesDirUtf) + "/qnn";
-  env->ReleaseStringUTFChars(filesDir, filesDirUtf);
-
-  struct stat st {};
-  if (stat(targetDir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) {
-    if (mkdir(targetDir.c_str(), 0700) != 0) {
-      __android_log_print(ANDROID_LOG_ERROR, kQnnTag, "cannot create %s: %s", targetDir.c_str(),
-                          strerror(errno));
-      return -2;
-    }
-  }
-
-  AAssetDir* assetsDir = AAssetManager_openDir(mgr, "qnn");
-  if (assetsDir == nullptr) {
-    // No QNN build: nothing to do, ADSP_LIBRARY_PATH stays untouched.
-    __android_log_print(ANDROID_LOG_INFO, kQnnTag, "no assets/qnn directory, QNN disabled");
-    return 0;
-  }
-
-  int present = 0;
-  const char* name = nullptr;
-  while ((name = AAssetDir_getNextFileName(assetsDir)) != nullptr) {
-    std::string fileName = name;
-    const std::string suffix = "Skel.so";
-    if (fileName.size() <= suffix.size() ||
-        fileName.compare(fileName.size() - suffix.size(), suffix.size(), suffix) != 0) {
-      continue;
-    }
-    if (copyAssetIfNeeded(mgr, "qnn/" + fileName, targetDir + "/" + fileName)) {
-      ++present;
-    }
-  }
-  AAssetDir_close(assetsDir);
-
-  if (present > 0) {
-    prependAdspLibraryPath(targetDir);
-    __android_log_print(ANDROID_LOG_INFO, kQnnTag, "ADSP_LIBRARY_PATH=%s (%d skel)",
-                        getenv("ADSP_LIBRARY_PATH"), present);
-  }
-  return present;
+  __android_log_print(ANDROID_LOG_INFO, kQnnTag, "ADSP_LIBRARY_PATH=%s",
+                      getenv("ADSP_LIBRARY_PATH") == nullptr ? "(unset)"
+                                                            : getenv("ADSP_LIBRARY_PATH"));
 }

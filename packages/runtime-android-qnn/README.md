@@ -64,8 +64,9 @@ by default), a Skel placed in `jniLibs` would have no path to hand to the DSP an
 the APK unused. It ships to `assets/qnn/` instead and is extracted at runtime:
 
 1. `QnnSkelInstaller` (a `ContentProvider` declared by this module) copies `assets/qnn/*Skel.so`
-   into `<filesDir>/qnn` before any application code runs. Speech has the same job in
-   `OnnxSpeechPackage.ensureResources()` and reuses that directory.
+   into `<filesDir>/qnn` before any application code runs. This is the only extractor:
+   `OnnxSpeechPackage.ensureResources()` just prepends that directory to `ADSP_LIBRARY_PATH`
+   through `setQnnSkelDir()`, and speech no longer packages QAIRT files itself.
 2. Core's QNN discovery then prefers that copy over the vendor image and overrides
    `ADSP_LIBRARY_PATH` with it, because a bundled `libQnnHtp.so` only pairs with a Skel from the
    same QAIRT build. The vendor image usually carries an older Skel (2.24 on a Snapdragon 8

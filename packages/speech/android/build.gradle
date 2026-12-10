@@ -167,18 +167,20 @@ afterEvaluate {
   }
 }
 
-// The QNN packaging logic lives in the runtime-android-qnn package
-// (android/qnn-libs.gradle) and is applied here: React Native autolinking only
-// exposes packages that declare a Java/Kotlin package class, so a binary-only
-// package cannot carry its own Gradle module in a consuming app. Applying the
-// script here lets its copy tasks run inside this module, which is the one that
-// always ships in the Android build.
-def qnnLibsScript = file("${runtimeAndroidQnnDir}/android/qnn-libs.gradle")
-if (qnnLibsScript.exists()) {
-  apply from: qnnLibsScript
-} else if (qnnRoot) {
-  project.logger.warn(
-    "[nitro-onnx] QNN_ROOT is set but @react-native-nitro-onnx/runtime-android-qnn is " +
-    "not installed, so no QAIRT runtime libraries are packaged. Add that package to " +
-    "ship the QNN provider.")
+// QAIRT packaging (libQnnHtp*.so, Stub, Skel assets) belongs to
+// @react-native-nitro-onnx/runtime-android-qnn: it owns the copy tasks, the
+// startup ContentProvider that extracts the Skel, and the QNN_HTP_VERSIONS /
+// QNN_MIN_API_MINOR knobs. Speech no longer applies qnn-libs.gradle itself,
+// which used to package a second copy of the same files whenever both modules
+// were present. A Gradle module only exists for packages the app depends on
+// directly, so a QNN build has to list runtime-android-qnn - fail here instead
+// of shipping an APK whose QNN path can never start.
+afterEvaluate {
+  if (qnnRoot && project.findProject(":react-native-nitro-onnx_runtime-android-qnn") == null) {
+    throw new GradleException(
+      "[nitro-onnx] QNN_ROOT is set but :react-native-nitro-onnx_runtime-android-qnn is not " +
+      "in the build. Add @react-native-nitro-onnx/runtime-android-qnn to the app's " +
+      "package.json dependencies: autolinking does not follow transitive dependencies, " +
+      "and that module packages every QAIRT runtime library and the HTP Skel.")
+  }
 }
