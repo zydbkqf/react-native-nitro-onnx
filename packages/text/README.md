@@ -1,26 +1,26 @@
 # @react-native-nitro-onnx/text
 
-端侧文本处理：tokenizer + 分词、embedding、分类、NER / POS、语言检测、拼写、补全、抽取式摘要。所有模型与词典都由宿主在运行时提供，包内**不含任何数据资产**。
+On-device text processing: tokenizer + word segmentation, embeddings, classification, NER / POS, language detection, spelling, autocomplete, and extractive summarization. Every model and dictionary is supplied by the host at runtime — the package ships **no data assets**.
 
-基于 Nitro Modules，推理走 `@react-native-nitro-onnx/runtime-ios` / `runtime-android` 提供的 ONNX Runtime（CPU EP）。
+Built on Nitro Modules; inference goes through the ONNX Runtime (CPU EP) provided by `@react-native-nitro-onnx/runtime-ios` / `runtime-android`.
 
-## 组件
+## Components
 
-| 对象 | 能力 | 依赖 |
+| Object | Capability | Requires |
 |---|---|---|
-| `TextTokenizer` | `encode` / `decode` / `segment`，UTF-16 偏移 + `wordIds` | `tokenizer.json`，jieba 词典（`segment`） |
-| `TextEncoder` | `encode` / `similarity` / `encodeIds` | ONNX embedding 模型 |
-| `TextClassifier` | `classify` / `classifyIds` | ONNX 分类模型 |
-| `TextNer` | `extractEntities` / `extractEntitiesIds` | ONNX 逐 token 分类模型 |
-| `TextPos` | `tag` / `tagIds` | ONNX 逐 token 分类模型 |
+| `TextTokenizer` | `encode` / `decode` / `segment`, UTF-16 offsets + `wordIds` | `tokenizer.json`, jieba dictionaries (`segment`) |
+| `TextEncoder` | `encode` / `similarity` / `encodeIds` | an ONNX embedding model |
+| `TextClassifier` | `classify` / `classifyIds` | an ONNX classification model |
+| `TextNer` | `extractEntities` / `extractEntitiesIds` | an ONNX token-classification model |
+| `TextPos` | `tag` / `tagIds` | an ONNX token-classification model |
 | `TextLanguageDetector` | `detect` | fastText `lid.176.ftz` |
 | `TextSpellChecker` | `check` | Hunspell `.aff` / `.dic` |
-| `TextCompleter` | `complete` | 纯文本词表 |
-| `TextSummarizer` | `summarize` | 无（TextRank，纯计算） |
+| `TextCompleter` | `complete` | a plain-text word list |
+| `TextSummarizer` | `summarize` | nothing (TextRank, pure computation) |
 
-`getOnnxText().availableComponents()` 同步返回这份清单的真实子集：编译开关会改变 `tokenizers` / 分词 / lid / spell 是否可用。
+`getOnnxText().availableComponents()` synchronously returns the real subset of this list: compile flags decide whether `tokenizers` / segmentation / lid / spell are available.
 
-## 安装
+## Installation
 
 ```sh
 yarn add @react-native-nitro-onnx/text @react-native-nitro-onnx/core \
@@ -28,18 +28,18 @@ yarn add @react-native-nitro-onnx/text @react-native-nitro-onnx/core \
 cd ios && bundle exec pod install
 ```
 
-要求 `react-native >= 0.78`、`react-native-nitro-modules >= 0.35.8`。
+Requires `react-native >= 0.78` and `react-native-nitro-modules >= 0.35.8`.
 
-`@react-native-nitro-onnx/core` 必须写进宿主 `package.json`：`text` 在 podspec 与 Gradle 里都直接依赖 core，而 RN autolinking 不会跟随传递依赖，漏装会在 Android 构建时被 `:react-native-nitro-onnx_core` 缺失直接拦下。`runtime-ios` / `runtime-android` 提供 ONNX Runtime，装哪个取决于目标平台。
+`@react-native-nitro-onnx/core` must be listed in the host `package.json`: `text` depends on core directly in both the podspec and Gradle, and RN autolinking does not follow transitive dependencies, so leaving it out fails the Android build immediately with a missing `:react-native-nitro-onnx_core`. `runtime-ios` / `runtime-android` provide ONNX Runtime; install the one matching your target platform.
 
-## 快速上手
+## Quick start
 
 ```ts
 import { getOnnxText } from "@react-native-nitro-onnx/text";
 
 const text = getOnnxText();
 
-// tokenizer：offset 与 wordIds 是后续任务的基础
+// tokenizer: offsets and wordIds are what downstream tasks build on
 const tokenizer = text.createTokenizer();
 await tokenizer.load({
   tokenizer: { path: "/data/tokenizer.json", base: "absolute" },
@@ -47,10 +47,10 @@ await tokenizer.load({
   truncation: "longest",
   maxTokenLength: 128,
 });
-const batch = await tokenizer.encode(["端侧推理需要把模型放进应用包"]);
-const words = await tokenizer.segment(["端侧推理"]);
+const batch = await tokenizer.encode(["on-device inference means bundling the model into the app"]);
+const words = await tokenizer.segment(["on-device"]);
 
-// embedding + 相似度
+// embeddings + similarity
 const encoder = text.createEncoder();
 await encoder.load({
   task: "embedding",
@@ -68,7 +68,7 @@ await encoder.load({
 const embedding = await encoder.encode(["hello world"]);
 const score = await encoder.similarity("hello world", "goodbye world");
 
-// 分类
+// classification
 const classifier = text.createClassifier();
 await classifier.load({
   task: "classification",
@@ -84,7 +84,7 @@ await classifier.load({
 });
 const labels = await classifier.classify(["I love this movie"], { topK: 2 });
 
-// NER：结果是原文的 UTF-16 切片
+// NER: results are UTF-16 slices of the input
 const ner = text.createNer();
 await ner.load({
   task: "ner",
@@ -101,7 +101,7 @@ await ner.load({
 });
 const entities = await ner.extractEntities(["Alice Smith founded Acme"]);
 
-// 语言检测 / 拼写 / 补全 / 摘要
+// language detection / spelling / autocomplete / summarization
 const lid = text.createLanguageDetector();
 await lid.load({ model: { path: "/data/lid.176.ftz", base: "absolute" }, minLength: 20 });
 const language = await lid.detect("今天天气不错");
@@ -115,37 +115,38 @@ const suggestions = await spell.check("speling");
 
 const completer = text.createCompleter();
 await completer.load({ dictionary: { path: "/data/words.txt", base: "absolute" }, maxCandidates: 10 });
-const candidates = await completer.complete("端侧", { limit: 5 });
+const candidates = await completer.complete("on-dev", { limit: 5 });
 
 const summarizer = text.createSummarizer();
 await summarizer.load({ maxSentences: 3 });
 const summary = await summarizer.summarize(article, { maxLength: 120 });
 ```
 
-每个对象都有 `load()` / `isLoaded()` / `unload()`；`unload()` 之后 `isLoaded()` 为 `false`，再调任务方法报 `NOT_LOADED`。
+Every object exposes `load()` / `isLoaded()` / `unload()`; after `unload()`, `isLoaded()` is `false` and task methods reject with `NOT_LOADED`.
 
-## Tokenizer 编译开关
+## Tokenizer compile flag
 
-`ONNX_TEXT_TOKENIZER` 决定是否把 tokenizer 组件编进包：
+`ONNX_TEXT_TOKENIZER` decides whether the tokenizer component is compiled into the package:
 
-| 值 | 行为 |
+| Value | Behavior |
 |---|---|
-| 未设 / `all` | 编译 tokenizer adapter（默认） |
-| 空串 / `off` / `none` / `0` | 不编译，`TextTokenizer` 的每个方法都 reject `UNSUPPORTED_TASK` |
+| unset / `all` | compile the tokenizer adapter (default) |
+| empty string / `off` / `none` / `0` | skip it; every `TextTokenizer` method rejects with `UNSUPPORTED_TASK` |
 
-- iOS 在 `pod install` 期读取该变量，改开关**必须重跑 `bundle exec pod install`**。
-- Android 在 gradle 配置期读取（`ONNX_TEXT_TOKENIZER=off ./gradlew assembleDebug`）。
-- 桌面 CMake：`-DNITRO_ONNX_TEXT_TOKENIZER=off`。
+- iOS reads this variable during `pod install`, so changing it **requires re-running `bundle exec pod install`**.
+- Android reads it during Gradle configuration (`ONNX_TEXT_TOKENIZER=off ./gradlew assembleDebug`).
+- Desktop CMake: `-DNITRO_ONNX_TEXT_TOKENIZER=off`.
 
-不编 tokenizer 时，宿主自行分词后走 ids 入口：
+With the tokenizer compiled out, the host tokenizes on its own and uses the ids entry points:
 
 ```ts
-// 各行必须等长；attentionMask 可省略（默认全 1）
+// every row must be the same length; attentionMask can be omitted (all ones by default)
 await encoder.encodeIds({ ids: [[5, 200, 3, 102]], attentionMask: [[1, 1, 1, 1]] });
 await classifier.classifyIds({ ids: [[5, 200, 3, 102]] }, { all: true });
 
-// NER / POS 的结果是原文切片，所以还要原文、词边界与 UTF-16 偏移
-const spans = new Int32Array([0, 5, 6, 11]); // [batch, seq, 2]，UTF-16 unit
+// NER / POS results are slices of the input text, so they also need the text,
+// word boundaries, and UTF-16 offsets
+const spans = new Int32Array([0, 5, 6, 11]); // [batch, seq, 2], UTF-16 units
 await ner.extractEntitiesIds(
   { ids: [[5, 200]], wordIds: [[1, 2]], texts: ["Alice Smith"], offsets: spans.buffer },
   { aggregation: "first" },
@@ -153,34 +154,34 @@ await ner.extractEntitiesIds(
 await pos.tagIds({ ids: [[5, 200]], wordIds: [[1, 2]], texts: ["Alice Smith"], offsets: spans.buffer });
 ```
 
-`wordIds` 里 `0` 表示特殊符或 padding 位置，会被整位跳过；同一个 `wordId` 的连续位置按 `aggregation` 聚成一个词。
+`0` in `wordIds` marks a special or padding position and is skipped wholesale; consecutive positions sharing a `wordId` are aggregated into one word according to `aggregation`.
 
-开着 tokenizer 时这些方法反向 reject，`availableComponents()` 也不会再报 `tokenizers`。`extractEntitiesIds` / `tagIds` 额外要求 `texts`、`wordIds` 与 `offsets`，否则报 `INVALID_INPUT`。
+When the tokenizer is compiled in, these methods reject instead, and `availableComponents()` no longer reports `tokenizers`. `extractEntitiesIds` / `tagIds` additionally require `texts`, `wordIds`, and `offsets`, otherwise they reject with `INVALID_INPUT`.
 
-## 运行时数据
+## Runtime data
 
-| 组件 | 必需输入 |
+| Component | Required input |
 |---|---|
 | tokenizer | `TextTokenizerConfig.tokenizer` → `tokenizer.json` |
-| 分词（`segment()`） | `config.jieba.dict`、`config.jieba.hmm`（必填），`userDict` 可选 |
+| segmentation (`segment()`) | `config.jieba.dict`, `config.jieba.hmm` (required), `userDict` optional |
 | encoder / classifier / ner / pos | `model` → `.onnx` |
-| 语言检测 | `model` → fastText `lid.176.ftz` |
-| 拼写 | `dictionary.aff` / `dictionary.dic` 成对 |
-| 补全 | `dictionary` → `word [freq [tag]]` 文本 |
+| language detection | `model` → fastText `lid.176.ftz` |
+| spelling | `dictionary.aff` / `dictionary.dic` as a pair |
+| autocomplete | `dictionary` → `word [freq [tag]]` text |
 
-`ModelPath` 的 `base` 支持 `absolute` / `resource` / `bundle` / `asset`。iOS 上 `resource` / `bundle` 会被解析成真实路径；Android 的 `asset` 会读出后拷进 app cache 一次。
+`ModelPath.base` accepts `absolute` / `resource` / `bundle` / `asset`. On iOS, `resource` / `bundle` resolve to real paths; on Android, `asset` is read out and copied into the app cache once.
 
-## 错误
+## Errors
 
-所有异步方法 reject 的是 `TextError`，带 `code` 与 `message`（native 侧以 `CODE: detail` 前缀回传，JS 侧拆回结构）。常见码：
+All async methods reject with `TextError`, carrying `code` and `message` (the native side returns a `CODE: detail` prefix and JS splits it back into fields). Common codes:
 
-`INVALID_INPUT`、`INVALID_UNICODE_INPUT`、`EMPTY_TEXT`、`NOT_LOADED`、`ALREADY_LOADED`、`LOAD_IN_PROGRESS`、`RUN_IN_PROGRESS`、`UNLOAD_IN_FLIGHT`、`CONFIG_INVALID`、`MODEL_LOAD_FAILED`、`MODEL_CONTRACT_MISMATCH`、`INPUT_TOO_LONG`、`BATCH_TOO_LARGE`、`UNSUPPORTED_TASK`、`FEATURE_UNAVAILABLE`、`INFERENCE_FAILED`。
+`INVALID_INPUT`, `INVALID_UNICODE_INPUT`, `EMPTY_TEXT`, `NOT_LOADED`, `ALREADY_LOADED`, `LOAD_IN_PROGRESS`, `RUN_IN_PROGRESS`, `UNLOAD_IN_FLIGHT`, `CONFIG_INVALID`, `MODEL_LOAD_FAILED`, `MODEL_CONTRACT_MISMATCH`, `INPUT_TOO_LONG`, `BATCH_TOO_LARGE`, `UNSUPPORTED_TASK`, `FEATURE_UNAVAILABLE`, `INFERENCE_FAILED`.
 
-同一对象同一时间只允许一次运行，重入报 `RUN_IN_PROGRESS`；`unload()` 期间的新任务报 `UNLOAD_IN_FLIGHT`。
+One object runs one task at a time; re-entry rejects with `RUN_IN_PROGRESS`, and new tasks issued while `unload()` is in progress reject with `UNLOAD_IN_FLIGHT`.
 
-## 说明
+## Notes
 
-- 实体与 tag 的 `text` 始终等于 `input.slice(start, end)`（UTF-16 unit，含代理对边界）。
-- 文本超窗时按 §4.3 两遍编码丢弃**整词**，不会出现半个词的实体；ids 入口不做截断，padding 由调用方负责。
-- 推理固定 CPU EP；tokenizer 的 Rust 归档是预编译产物，随包分发。
-- 第三方许可见 [NOTICE](./NOTICE)。
+- Entity and tag `text` always equals `input.slice(start, end)` (UTF-16 units, surrogate-pair boundaries included).
+- Text longer than the window is re-encoded with the §4.3 two-pass rule that drops **whole words**, so no entity can end up half a word; the ids entry points do not truncate — padding is the caller's job.
+- Inference is fixed to the CPU EP; the tokenizer's Rust archive is a prebuilt artifact distributed with the package.
+- Third-party licenses: see [NOTICE](./NOTICE).

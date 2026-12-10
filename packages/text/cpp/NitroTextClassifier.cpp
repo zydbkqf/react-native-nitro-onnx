@@ -130,12 +130,12 @@ std::shared_ptr<Promise<void>> NitroTextClassifier::load(const TextModelConfig& 
       }
     });
   }
-  
+
   bool NitroTextClassifier::isLoaded() {
     std::unique_lock lock(mutex_);
     return state_ == State::Loaded;
   }
-  
+
   std::shared_ptr<Promise<std::vector<ClassificationResult>>> NitroTextClassifier::classify(
       const std::vector<std::string>& texts, const std::optional<ClassifyOptions>& options) {
     assertLoaded();
@@ -145,7 +145,7 @@ std::shared_ptr<Promise<void>> NitroTextClassifier::load(const TextModelConfig& 
     throw TextException(TextErrorCode::UnsupportedTask,
                         "tokenizer component is not compiled in; use classifyIds()");
   #endif
-  
+
     // `all` wins over topK; a call that asks for neither keeps the single best
     // label, which is what a caller showing a category wants by default.
     // Parsed before the reservation: a bad topK must not occupy the object.
@@ -159,8 +159,9 @@ std::shared_ptr<Promise<void>> NitroTextClassifier::load(const TextModelConfig& 
       topK = static_cast<size_t>(value);
     }
     assertNoRunInFlight();
-  
-    return Promise<std::vector<ClassificationResult>>::async(
+    ::nitro::onnx::text::SyncRunGuard sync{inFlight_};
+
+    return ::nitro::onnx::text::spawnAdmitted<Promise<std::vector<ClassificationResult>>>(sync,
         [self = std::dynamic_pointer_cast<NitroTextClassifier>(shared_from_this()), texts, topK, all]() {
           RunGuard guard{self->inFlight_};
           std::shared_ptr<::nitro::onnx::text::TextClassifierEngine> engine;
@@ -175,7 +176,7 @@ std::shared_ptr<Promise<void>> NitroTextClassifier::load(const TextModelConfig& 
             throw TextException(TextErrorCode::NotLoaded, "the classifier has no engine");
           }
           const auto outcome = engine->classify(texts, topK, all);
-  
+
           std::vector<ClassificationResult> results;
           results.reserve(outcome.rows.size());
           for (const auto& row : outcome.rows) {
@@ -196,7 +197,7 @@ std::shared_ptr<Promise<void>> NitroTextClassifier::load(const TextModelConfig& 
           return results;
         });
   }
-  
+
   std::shared_ptr<Promise<std::vector<ClassificationResult>>> NitroTextClassifier::classifyIds(
       const TokenIdBatch& batch, const std::optional<ClassifyOptions>& options) {
   #ifdef NITRO_ONNX_TEXT_HAS_TOKENIZERS
@@ -204,7 +205,7 @@ std::shared_ptr<Promise<void>> NitroTextClassifier::load(const TextModelConfig& 
                         "tokenizer is compiled in; use classify(text) instead of classifyIds()");
   #else
     assertLoaded();
-  
+
     // Every synchronous failure has to happen before the reservation, otherwise
     // the object stays RUN_IN_PROGRESS forever with no Promise to release it.
     bool all = options.has_value() && options->all.value_or(false);
@@ -220,8 +221,9 @@ std::shared_ptr<Promise<void>> NitroTextClassifier::load(const TextModelConfig& 
     std::optional<std::vector<std::vector<std::uint8_t>>> mask;
     if (batch.attentionMask.has_value()) mask = ::nitro::onnx::text::maskRowsFromSpec(batch.attentionMask.value());
     assertNoRunInFlight();
-  
-    return Promise<std::vector<ClassificationResult>>::async(
+    ::nitro::onnx::text::SyncRunGuard sync{inFlight_};
+
+    return ::nitro::onnx::text::spawnAdmitted<Promise<std::vector<ClassificationResult>>>(sync,
         [self = std::dynamic_pointer_cast<NitroTextClassifier>(shared_from_this()), ids = std::move(ids),
          mask = std::move(mask), topK, all]() {
           RunGuard guard{self->inFlight_};
@@ -237,7 +239,7 @@ std::shared_ptr<Promise<void>> NitroTextClassifier::load(const TextModelConfig& 
             throw TextException(TextErrorCode::NotLoaded, "the classifier has no engine");
           }
           const auto outcome = engine->classifyIds(ids, mask.has_value() ? &mask.value() : nullptr, topK, all);
-  
+
           std::vector<ClassificationResult> results;
           results.reserve(outcome.rows.size());
           for (const auto& row : outcome.rows) {
@@ -259,7 +261,7 @@ std::shared_ptr<Promise<void>> NitroTextClassifier::load(const TextModelConfig& 
         });
   #endif
   }
-  
+
 std::shared_ptr<Promise<void>> NitroTextClassifier::unload() {
   if (!::nitro::onnx::text::beginUnload(mutex_, state_, inFlight_)) {
     return Promise<void>::async([]() {});

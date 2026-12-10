@@ -137,21 +137,22 @@ std::shared_ptr<Promise<void>> NitroTextNer::load(const TextModelConfig& config)
       }
     });
   }
-  
+
   bool NitroTextNer::isLoaded() {
     std::unique_lock lock(mutex_);
     return state_ == State::Loaded;
   }
-  
+
   std::shared_ptr<Promise<std::vector<std::vector<EntityResult>>>> NitroTextNer::extractEntities(
       const std::vector<std::string>& texts, const std::optional<NerOptions>& options) {
     assertLoaded();
-  
+
     // aggregationFromSpec can throw; keep it ahead of the reservation.
     const auto aggregation = aggregationFromSpec(options);
     assertNoRunInFlight();
-  
-    return Promise<std::vector<std::vector<EntityResult>>>::async(
+    ::nitro::onnx::text::SyncRunGuard sync{inFlight_};
+
+    return ::nitro::onnx::text::spawnAdmitted<Promise<std::vector<std::vector<EntityResult>>>>(sync,
         [self = std::dynamic_pointer_cast<NitroTextNer>(shared_from_this()), texts, aggregation]() {
           RunGuard guard{self->inFlight_};
           std::shared_ptr<::nitro::onnx::text::TextTokenEngine> engine;
@@ -167,7 +168,7 @@ std::shared_ptr<Promise<void>> NitroTextNer::load(const TextModelConfig& config)
           if (engine == nullptr) {
             throw TextException(TextErrorCode::NotLoaded, "the extractor has no engine");
           }
-  
+
           const auto predictions = engine->predict(texts, aggregation);
           std::vector<std::vector<EntityResult>> out;
           out.reserve(predictions.size());
@@ -196,8 +197,8 @@ std::shared_ptr<Promise<void>> NitroTextNer::load(const TextModelConfig& config)
           return out;
         });
   }
-  
-  
+
+
   std::shared_ptr<Promise<std::vector<std::vector<EntityResult>>>> NitroTextNer::extractEntitiesIds(
       const TokenIdBatch& batch, const std::optional<NerOptions>& options) {
   #ifdef NITRO_ONNX_TEXT_HAS_TOKENIZERS
@@ -205,7 +206,7 @@ std::shared_ptr<Promise<void>> NitroTextNer::load(const TextModelConfig& config)
                         "tokenizer is compiled in; use extractEntities(texts) instead of extractEntitiesIds()");
   #else
     assertLoaded();
-  
+
     const auto ids = ::nitro::onnx::text::idRowsFromSpec(batch.ids);
     if (ids.empty() || ids.front().empty()) {
       throw TextException(TextErrorCode::InvalidInput, "ids must hold at least one non-empty row");
@@ -242,11 +243,12 @@ std::shared_ptr<Promise<void>> NitroTextNer::load(const TextModelConfig& config)
     }
     const auto offsets = ::nitro::onnx::text::offsetRowsFromBuffer(batch.offsets.value()->data(),
                                                                    batch.offsets.value()->size(), ids.size(), columns);
-  
+
     const auto aggregation = aggregationFromSpec(options);
     assertNoRunInFlight();
-  
-    return Promise<std::vector<std::vector<EntityResult>>>::async(
+    ::nitro::onnx::text::SyncRunGuard sync{inFlight_};
+
+    return ::nitro::onnx::text::spawnAdmitted<Promise<std::vector<std::vector<EntityResult>>>>(sync,
         [self = std::dynamic_pointer_cast<NitroTextNer>(shared_from_this()), ids, mask, wordIds, offsets, texts,
          aggregation]() {
           RunGuard guard{self->inFlight_};
@@ -263,7 +265,7 @@ std::shared_ptr<Promise<void>> NitroTextNer::load(const TextModelConfig& config)
           if (engine == nullptr) {
             throw TextException(TextErrorCode::NotLoaded, "the extractor has no engine");
           }
-  
+
           const auto predictions = engine->predictFromIds(ids, mask.has_value() ? &mask.value() : nullptr, wordIds,
                                                           offsets, texts, aggregation);
           std::vector<std::vector<EntityResult>> out;
@@ -292,7 +294,7 @@ std::shared_ptr<Promise<void>> NitroTextNer::load(const TextModelConfig& config)
         });
   #endif
   }
-  
+
 std::shared_ptr<Promise<void>> NitroTextNer::unload() {
   if (!::nitro::onnx::text::beginUnload(mutex_, state_, inFlight_)) {
     return Promise<void>::async([]() {});

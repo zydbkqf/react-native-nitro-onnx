@@ -2,7 +2,9 @@
 
 #include <atomic>
 #include <cstddef>
+#include <memory>
 #include <mutex>
+#include <utility>
 
 #include "TextErrors.hpp"
 
@@ -56,6 +58,29 @@ inline bool beginUnload(std::mutex& mutex, State& state, std::atomic<int>& inFli
       state = State::Unloading;
       return true;
   }
+}
+
+// Owns the admission reservation for the synchronous phase of a call: every
+// throw between admission and handing the task to the worker releases it.
+struct SyncRunGuard {
+  std::atomic<int>& counter;
+  bool held = true;
+  ~SyncRunGuard() {
+    if (held) {
+      counter.fetch_sub(1);
+    }
+  }
+  void release() { held = false; }
+};
+
+// Creates the worker Promise and then hands the reservation to it. Capturing
+// the lambda, copying its arguments or constructing the Promise can throw, and
+// none of those paths may leave the object reserved.
+template <typename PromiseT, typename Fn>
+inline std::shared_ptr<PromiseT> spawnAdmitted(SyncRunGuard& sync, Fn&& fn) {
+  auto promise = PromiseT::async(std::forward<Fn>(fn));
+  sync.release();
+  return promise;
 }
 
 template <typename State>

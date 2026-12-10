@@ -150,18 +150,6 @@ struct RunGuard {
   ~RunGuard() { counter.fetch_sub(1); }
 };
 
-// Owns the admission reservation for the synchronous phase of a call. Every
-// throw releases it automatically; release() hands it to the worker's RunGuard
-// once the Promise owns the task, so no branch decrements by hand.
-struct SyncRunGuard {
-  std::atomic<int>& counter;
-  bool held = true;
-  ~SyncRunGuard() {
-    if (held) counter.fetch_sub(1);
-  }
-  void release() { held = false; }
-};
-
 }  // namespace
 
 NitroTextTokenizer::NitroTextTokenizer() : HybridObject(TAG) {}
@@ -259,10 +247,11 @@ std::shared_ptr<Promise<EncodedBatch>> NitroTextTokenizer::encode(const std::vec
                                                                    const std::optional<EncodeOptions>& options) {
   assertLoaded();
   assertNoRunInFlight();
+  ::nitro::onnx::text::SyncRunGuard sync{inFlight_};
 
   const bool includeTokens = options.has_value() && options->includeTokens.value_or(false);
 
-  return Promise<EncodedBatch>::async([self = std::dynamic_pointer_cast<NitroTextTokenizer>(shared_from_this()), texts,
+  return ::nitro::onnx::text::spawnAdmitted<Promise<EncodedBatch>>(sync, [self = std::dynamic_pointer_cast<NitroTextTokenizer>(shared_from_this()), texts,
                                        includeTokens]() {
     RunGuard guard{self->inFlight_};
 
@@ -307,7 +296,7 @@ std::shared_ptr<Promise<std::vector<std::string>>> NitroTextTokenizer::decode(co
                                                                               const std::optional<DecodeOptions>& options) {
   assertLoaded();
   assertNoRunInFlight();
-  SyncRunGuard sync{inFlight_};
+  ::nitro::onnx::text::SyncRunGuard sync{inFlight_};
 
   const double rawBatchSize = batch.batchSize;
   const double rawSequenceLength = batch.sequenceLength;
@@ -360,7 +349,7 @@ std::shared_ptr<Promise<std::vector<std::string>>> NitroTextTokenizer::decode(co
   auto inputIds = batch.inputIds;
   auto lengths = batch.lengths;
 
-  auto promise = Promise<std::vector<std::string>>::async(
+  return ::nitro::onnx::text::spawnAdmitted<Promise<std::vector<std::string>>>(sync,
       [self = std::dynamic_pointer_cast<NitroTextTokenizer>(shared_from_this()), inputIds, lengths, batchSize,
        sequenceLength, skipSpecialTokens]() {
         RunGuard guard{self->inFlight_};
@@ -395,8 +384,6 @@ std::shared_ptr<Promise<std::vector<std::string>>> NitroTextTokenizer::decode(co
         }
         return out;
       });
-  sync.release();
-  return promise;
 }
 
 std::shared_ptr<Promise<std::vector<std::vector<PosToken>>>> NitroTextTokenizer::segment(
@@ -410,14 +397,14 @@ std::shared_ptr<Promise<std::vector<std::vector<PosToken>>>> NitroTextTokenizer:
 #else
   assertLoaded();
   assertNoRunInFlight();
-  SyncRunGuard sync{inFlight_};
+  ::nitro::onnx::text::SyncRunGuard sync{inFlight_};
 
   if (texts.empty()) {
     throw TextException(TextErrorCode::InvalidInput, "texts must not be empty");
   }
   const bool hmm = !options.has_value() || options->hmm.value_or(true);
 
-  auto promise = Promise<std::vector<std::vector<PosToken>>>::async(
+  return ::nitro::onnx::text::spawnAdmitted<Promise<std::vector<std::vector<PosToken>>>>(sync,
       [self = std::dynamic_pointer_cast<NitroTextTokenizer>(shared_from_this()), texts, hmm]() {
         RunGuard guard{self->inFlight_};
 
@@ -480,8 +467,6 @@ std::shared_ptr<Promise<std::vector<std::vector<PosToken>>>> NitroTextTokenizer:
         }
         return out;
       });
-  sync.release();
-  return promise;
 #endif
 }
 

@@ -149,20 +149,21 @@ std::shared_ptr<Promise<void>> NitroTextEncoder::load(const TextModelConfig& con
       }
     });
   }
-  
+
   bool NitroTextEncoder::isLoaded() {
     std::unique_lock lock(mutex_);
     return state_ == State::Loaded;
   }
-  
+
   std::shared_ptr<Promise<EmbeddingResult>> NitroTextEncoder::encode(
       const std::vector<std::string>& texts, const std::optional<EncodeKindOptions>& options) {
     assertLoaded();
     assertNoRunInFlight();
-  
+    ::nitro::onnx::text::SyncRunGuard sync{inFlight_};
+
     const std::string prefix = prefixFor(options.has_value() ? options->kind : std::nullopt);
-  
-    return Promise<EmbeddingResult>::async(
+
+    return ::nitro::onnx::text::spawnAdmitted<Promise<EmbeddingResult>>(sync,
         [self = std::dynamic_pointer_cast<NitroTextEncoder>(shared_from_this()), texts, prefix]() {
           RunGuard guard{self->inFlight_};
           std::shared_ptr<::nitro::onnx::text::TextEncoderEngine> engine;
@@ -175,10 +176,10 @@ std::shared_ptr<Promise<void>> NitroTextEncoder::load(const TextModelConfig& con
             throw TextException(TextErrorCode::NotLoaded, "the encoder has no engine");
           }
           const auto output = engine->encode(texts, prefix);
-  
+
           auto buffer = ArrayBuffer::allocate(output.values.size() * sizeof(float));
           std::memcpy(buffer->data(), output.values.data(), output.values.size() * sizeof(float));
-  
+
           EmbeddingResult result;
           result.data = buffer;
           result.count = static_cast<double>(output.count);
@@ -186,7 +187,7 @@ std::shared_ptr<Promise<void>> NitroTextEncoder::load(const TextModelConfig& con
           return result;
         });
   }
-  
+
   std::shared_ptr<Promise<EmbeddingResult>> NitroTextEncoder::encodeIds(
       const TokenIdBatch& batch, const std::optional<EncodeKindOptions>&) {
   #ifdef NITRO_ONNX_TEXT_HAS_TOKENIZERS
@@ -194,15 +195,16 @@ std::shared_ptr<Promise<void>> NitroTextEncoder::load(const TextModelConfig& con
                         "tokenizer is compiled in; use encode(text) instead of encodeIds()");
   #else
     assertLoaded();
-  
+
     // Conversions throw synchronously; they must run before the reservation or
     // the object would stay RUN_IN_PROGRESS with no Promise to release it.
     auto ids = ::nitro::onnx::text::idRowsFromSpec(batch.ids);
     std::optional<std::vector<std::vector<std::uint8_t>>> mask;
     if (batch.attentionMask.has_value()) mask = ::nitro::onnx::text::maskRowsFromSpec(batch.attentionMask.value());
     assertNoRunInFlight();
-  
-    return Promise<EmbeddingResult>::async(
+    ::nitro::onnx::text::SyncRunGuard sync{inFlight_};
+
+    return ::nitro::onnx::text::spawnAdmitted<Promise<EmbeddingResult>>(sync,
         [self = std::dynamic_pointer_cast<NitroTextEncoder>(shared_from_this()), ids = std::move(ids),
          mask = std::move(mask)]() {
           RunGuard guard{self->inFlight_};
@@ -216,10 +218,10 @@ std::shared_ptr<Promise<void>> NitroTextEncoder::load(const TextModelConfig& con
             throw TextException(TextErrorCode::NotLoaded, "the encoder has no engine");
           }
           const auto output = engine->encodeIds(ids, mask.has_value() ? &mask.value() : nullptr);
-  
+
           auto buffer = ArrayBuffer::allocate(output.values.size() * sizeof(float));
           std::memcpy(buffer->data(), output.values.data(), output.values.size() * sizeof(float));
-  
+
           EmbeddingResult result;
           result.data = buffer;
           result.count = static_cast<double>(output.count);
@@ -228,7 +230,7 @@ std::shared_ptr<Promise<void>> NitroTextEncoder::load(const TextModelConfig& con
         });
   #endif
   }
-  
+
   std::shared_ptr<Promise<double>> NitroTextEncoder::similarity(const std::string& a, const std::string& b,
                                                                const std::optional<SimilarityOptions>& options) {
     assertLoaded();
@@ -239,11 +241,12 @@ std::shared_ptr<Promise<void>> NitroTextEncoder::load(const TextModelConfig& con
                         "tokenizer component is not compiled in; use encodeIds()");
   #endif
     assertNoRunInFlight();
-  
+    ::nitro::onnx::text::SyncRunGuard sync{inFlight_};
+
     const std::string prefixA = prefixFor(options.has_value() ? options->kindA : std::nullopt);
     const std::string prefixB = prefixFor(options.has_value() ? options->kindB : std::nullopt);
-  
-    return Promise<double>::async(
+
+    return ::nitro::onnx::text::spawnAdmitted<Promise<double>>(sync,
         [self = std::dynamic_pointer_cast<NitroTextEncoder>(shared_from_this()), a, b, prefixA, prefixB]() {
           // The bump happened above, so the guard has to exist before any throw.
           RunGuard guard{self->inFlight_};
@@ -259,7 +262,7 @@ std::shared_ptr<Promise<void>> NitroTextEncoder::load(const TextModelConfig& con
           return engine->similarity(a, b, prefixA, prefixB);
         });
   }
-  
+
 std::shared_ptr<Promise<void>> NitroTextEncoder::unload() {
   if (!::nitro::onnx::text::beginUnload(mutex_, state_, inFlight_)) {
     return Promise<void>::async([]() {});
