@@ -201,6 +201,45 @@ export interface TextLanguageDetector extends HybridObject<TextPlatforms> {
 }
 
 // ------------------------------------------------------------------------------
+// Sentence segmentation (P1-E7)
+// ------------------------------------------------------------------------------
+
+/**
+ * Native-side abbreviation source. The public facade takes
+ * `'builtin' | 'off' | ModelPath` and maps a ModelPath to
+ * `mode: 'custom'` + `table`, because nitrogen cannot express a union of
+ * literals and an object in one optional field.
+ */
+export type AbbreviationsMode = "builtin" | "off" | "custom";
+
+export interface SentenceSegmenterConfig {
+  /** Primary BCP-47 tag; region/script are ignored by the table lookup. */
+  language: string;
+  /** Defaults to `builtin`; `custom` requires `table`. */
+  mode?: AbbreviationsMode;
+  /** Required when `mode` is `custom`; fully replaces the builtin table. */
+  table?: ModelPath;
+}
+
+/** UTF-16 code-unit span, half-open; same contract as the tokenizer offsets. */
+export interface SentenceSpan {
+  start: number;
+  end: number;
+}
+
+export interface TextSentenceSegmenter extends HybridObject<TextPlatforms> {
+  load(config: SentenceSegmenterConfig): Promise<void>;
+  isLoaded(): boolean;
+  segment(texts: string[]): Promise<SentenceSpan[][]>;
+  /**
+   * Builtin table languages only (lowercase primary tags, v1: `["en"]`).
+   * Constant information, so it is synchronous like `availableComponents()`.
+   */
+  availableBuiltinLanguages(): string[];
+  unload(): Promise<void>;
+}
+
+// ------------------------------------------------------------------------------
 // Spell checking (design §8.7)
 // ------------------------------------------------------------------------------
 
@@ -522,6 +561,104 @@ export interface TextPos extends HybridObject<TextPlatforms> {
 }
 
 // ------------------------------------------------------------------------------
+// Readability (P1-E8)
+// ------------------------------------------------------------------------------
+
+export type ReadabilityLanguage = "en" | "zh" | "auto";
+export type ReadabilityWordSegmentation = "none" | "jieba";
+export type ReadabilityUnit = "characters" | "words" | "sentences" | "score" | "grade" | "syllables";
+
+/** `value === null` means not applicable for this language / mode; 0 is a value. */
+export interface ReadabilityMetric {
+  value: number | null;
+  unit: ReadabilityUnit;
+}
+
+export interface ReadabilityConfig {
+  language: ReadabilityLanguage;
+  /** Defaults to `none`. `en` only allows `none`. */
+  wordSegmentation?: ReadabilityWordSegmentation;
+  /** Required when wordSegmentation is `jieba`; the resource backing it. */
+  jieba?: JiebaDictionary;
+  /** Optional rule-backed dictionary; absent means the builtin rule counter. */
+  syllableDictionary?: ModelPath;
+  /** Required when language is `auto`; read through the FASTTEXT component. */
+  lid?: ModelPath;
+}
+
+export interface ReadabilityReport {
+  metrics: Record<string, ReadabilityMetric>;
+}
+
+export interface TextReadabilityAnalyzer extends HybridObject<TextPlatforms> {
+  load(config: ReadabilityConfig): Promise<void>;
+  isLoaded(): boolean;
+  analyze(text: string): Promise<ReadabilityReport>;
+  unload(): Promise<void>;
+}
+
+// ------------------------------------------------------------------------------
+// Keyword extraction (P1 §5.5)
+// ------------------------------------------------------------------------------
+
+export type KeywordSource = "textrank" | "tf-idf";
+
+export interface Keyword {
+  keyword: string;
+  /** Normalised within this call; not a probability, not comparable across calls. */
+  score: number;
+  /** UTF-16 half-open span of one v1 candidate. */
+  start: number;
+  end: number;
+  frequency: number;
+  source: KeywordSource;
+}
+
+export interface KeywordConfig {
+  /** Optional; reserved for language-aware stopword defaults. */
+  language?: string;
+  /** 10 by default; 0 short-circuits to [] before the TEXTRANK check. */
+  topK?: number;
+  /** Optional UTF-8 list, one term per line; replaces the builtin table. */
+  stopwords?: ModelPath;
+}
+
+export interface TextKeywordExtractor extends HybridObject<TextPlatforms> {
+  load(config: KeywordConfig): Promise<void>;
+  isLoaded(): boolean;
+  extract(text: string): Promise<Keyword[]>;
+  extractMany(documents: string[]): Promise<Keyword[][]>;
+  unload(): Promise<void>;
+}
+
+// ------------------------------------------------------------------------------
+// Punctuation restoration (P1 §5.2, §3.9)
+// ------------------------------------------------------------------------------
+
+/** Insertion only: the original characters never move or change. */
+export interface PunctuationEdit {
+  /** UTF-16 code unit index in the original text, on a grapheme cluster boundary. */
+  position: number;
+  text: string;
+}
+
+export interface PunctuationResult {
+  /** `restore(text, edits)` applied — assembled with the same frozen merge rule. */
+  text: string;
+  /** Ascending by position; same position in generation order. */
+  edits: PunctuationEdit[];
+}
+
+export interface PunctuatorConfig {
+  /** CT-Transformer (4 labels: none / comma / period / question). */
+  model: ModelPath;
+  /** Character vocabulary; must come from the same export as the model. */
+  vocab: ModelPath;
+  /** Model window in code points; 480 by default, must be positive. */
+  maxChars?: number;
+}
+
+// ------------------------------------------------------------------------------
 // Build-time capabilities (design §8.0.1)
 // ------------------------------------------------------------------------------
 
@@ -555,4 +692,7 @@ export interface OnnxText extends HybridObject<TextPlatforms> {
   createCompleter(): TextCompleter;
   createLanguageDetector(): TextLanguageDetector;
   createSpellChecker(): TextSpellChecker;
+  createSentenceSegmenter(): TextSentenceSegmenter;
+  createReadabilityAnalyzer(): TextReadabilityAnalyzer;
+  createKeywordExtractor(): TextKeywordExtractor;
 }

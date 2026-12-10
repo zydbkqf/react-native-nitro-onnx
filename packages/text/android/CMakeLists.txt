@@ -33,6 +33,8 @@ endif()
 set(NITRO_TEXT_SOURCES
   ${NITRO_ONNX_TEXT_ROOT}/cpp/base/utf8_offset.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/base/sentence_break.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/base/abbreviation_dictionary.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/base/word_splitter.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/completion/trie_completer.cpp
   ${NITRO_ONNX_TEXT_ROOT}/thirdparty/utf8proc/utf8proc.c
   ${NITRO_ONNX_TEXT_ROOT}/cpp/jieba/jieba_adapter.cpp
@@ -71,6 +73,14 @@ set(NITRO_TEXT_SOURCES
   ${NITRO_ONNX_TEXT_ROOT}/cpp/NitroTextNer.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/NitroTextPos.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/NitroTextSummarizer.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/NitroTextSentenceSegmenter.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/NitroTextReadabilityAnalyzer.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/NitroTextKeywordExtractor.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/readability/syllables.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/readability/readability_metrics.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/graph/graph_rank.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/keyword/KeywordEngine.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/keyword/Stopwords.cpp
   # Model tasks: contract validation, pooling, batch building and the engines.
   # These consume core's session, which ships separately as a prefab module.
   ${NITRO_ONNX_TEXT_ROOT}/cpp/model/ModelContract.cpp

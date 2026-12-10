@@ -24,6 +24,14 @@ import type {
   NerOptions as NerOptionsSpec,
   SummarizerConfig as SummarizerConfigSpec,
   SummaryOptions as SummaryOptionsSpec,
+  SentenceSegmenterConfig as SentenceSegmenterConfigSpec,
+  SentenceSpan as SentenceSpanSpec,
+  ReadabilityConfig as ReadabilityConfigSpec,
+  ReadabilityReport as ReadabilityReportSpec,
+  TextReadabilityAnalyzer as TextReadabilityAnalyzerSpec,
+  KeywordConfig as KeywordConfigSpec,
+  TextKeywordExtractor as TextKeywordExtractorSpec,
+  TextSentenceSegmenter as TextSentenceSegmenterSpec,
   TextSummarizer as TextSummarizerSpec,
   TokenIdBatch as TokenIdBatchSpec,
   PoolingKind as PoolingSpec,
@@ -82,9 +90,13 @@ export type { ClassificationLabel, ClassificationResult, EmbeddingResult } from 
 export type { EntityResult, NerOptions, NerAggregation } from "./specs/OnnxText.nitro";
 export type { SummaryResult, SummarySentence } from "./specs/OnnxText.nitro";
 export type { SummarizerConfig, SummaryOptions } from "./specs/OnnxText.nitro";
+export type { SentenceSegmenterConfig as SentenceSegmenterNativeConfig, SentenceSpan } from "./specs/OnnxText.nitro";
+export type { ReadabilityUnit, KeywordSource } from "./specs/OnnxText.nitro";
 export type { TokenIdBatch } from "./specs/OnnxText.nitro";
+export type { PunctuationEdit, PunctuationResult, PunctuatorConfig } from "./specs/OnnxText.nitro";
 export type { ModelDType, ActivationKind, PoolingKind, TextPrefixKind, TextTask } from "./specs/OnnxText.nitro";
 export { TextError } from "./internal/errors";
+export { applyPunctuationEdits } from "./internal/punctuationEdits";
 export type { TextErrorCode } from "./internal/errors";
 
 // ------------------------------------------------------------------------------
@@ -325,6 +337,80 @@ export interface TextSummarizer {
   unload(): Promise<void>;
 }
 
+/** `builtin` (default), `off`, or a table path that fully replaces the builtin table. */
+export type AbbreviationsSource = "builtin" | "off" | ModelPath;
+
+export interface SentenceSegmenterConfig {
+  /** Primary BCP-47 tag; the table lookup ignores region and script. */
+  language: string;
+  /** Defaults to `builtin`. */
+  abbreviations?: AbbreviationsSource;
+}
+
+export interface TextSentenceSegmenter {
+  load(config: SentenceSegmenterConfig): Promise<void>;
+  isLoaded(): boolean;
+  /** UTF-16 half-open spans per input; `text.slice(start, end)` is the sentence. */
+  segment(texts: string[]): Promise<SentenceSpanSpec[][]>;
+  availableBuiltinLanguages(): string[];
+  unload(): Promise<void>;
+}
+
+export interface ReadabilityMetric {
+  /** `null` means not applicable for this language / mode; 0 is a real value. */
+  value: number | null;
+  unit: import("./specs/OnnxText.nitro").ReadabilityUnit;
+}
+
+export interface ReadabilityReport {
+  metrics: Record<string, ReadabilityMetric>;
+}
+
+export interface ReadabilityConfig {
+  language: "en" | "zh" | "auto";
+  /** Defaults to `none`; `en` only allows `none`. */
+  wordSegmentation?: "none" | "jieba";
+  /** Required for `wordSegmentation: "jieba"`. */
+  jieba?: JiebaDictionary;
+  /** Optional syllable dictionary; absent uses the builtin rule counter. */
+  syllableDictionary?: ModelPath;
+  /** Required for `language: "auto"`; the FASTTEXT lid model. */
+  lid?: ModelPath;
+}
+
+export interface TextReadabilityAnalyzer {
+  load(config: ReadabilityConfig): Promise<void>;
+  isLoaded(): boolean;
+  analyze(text: string): Promise<ReadabilityReport>;
+  unload(): Promise<void>;
+}
+
+export interface Keyword {
+  keyword: string;
+  /** Normalised inside this call; not a probability. */
+  score: number;
+  start: number;
+  end: number;
+  frequency: number;
+  source: "textrank" | "tf-idf";
+}
+
+export interface KeywordConfig {
+  language?: string;
+  /** Defaults to 10; 0 returns [] before any graph work. */
+  topK?: number;
+  /** Replaces the builtin stopword table. */
+  stopwords?: ModelPath;
+}
+
+export interface TextKeywordExtractor {
+  load(config: KeywordConfig): Promise<void>;
+  isLoaded(): boolean;
+  extract(text: string): Promise<Keyword[]>;
+  extractMany(documents: string[]): Promise<Keyword[][]>;
+  unload(): Promise<void>;
+}
+
 export interface OnnxText {
   availableComponents(): TextComponent[];
   createTokenizer(): TextTokenizer;
@@ -336,6 +422,9 @@ export interface OnnxText {
   createCompleter(): TextCompleter;
   createLanguageDetector(): TextLanguageDetector;
   createSpellChecker(): TextSpellChecker;
+  createSentenceSegmenter(): TextSentenceSegmenter;
+  createReadabilityAnalyzer(): TextReadabilityAnalyzer;
+  createKeywordExtractor(): TextKeywordExtractor;
 }
 
 // ------------------------------------------------------------------------------
@@ -1093,6 +1182,206 @@ class SummarizerHandle implements TextSummarizer {
 // Facade
 // ------------------------------------------------------------------------------
 
+// ------------------------------------------------------------------------------
+// Wrapper around the native sentence segmenter
+// ------------------------------------------------------------------------------
+
+class SentenceSegmenterHandle implements TextSentenceSegmenter {
+  readonly #native: TextSentenceSegmenterSpec;
+
+  constructor(native: TextSentenceSegmenterSpec) {
+    this.#native = native;
+  }
+
+  async load(config: SentenceSegmenterConfig): Promise<void> {
+    if (config == null || typeof config !== "object") {
+      throw new TextError("CONFIG_INVALID", "config is required");
+    }
+    if (typeof config.language !== "string" || config.language.trim().length === 0) {
+      throw new TextError("CONFIG_INVALID", "language is required");
+    }
+    const abbreviations = config.abbreviations ?? "builtin";
+    let nativeConfig: SentenceSegmenterConfigSpec;
+    if (abbreviations === "builtin" || abbreviations === "off") {
+      nativeConfig = { language: config.language, mode: abbreviations };
+    } else {
+      assertModelPath(abbreviations, "abbreviations");
+      nativeConfig = { language: config.language, mode: "custom", table: abbreviations };
+    }
+    try {
+      await this.#native.load(nativeConfig);
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  isLoaded(): boolean {
+    return this.#native.isLoaded();
+  }
+
+  async segment(texts: string[]): Promise<SentenceSpanSpec[][]> {
+    assertWellFormedList(texts, "texts");
+    try {
+      return await this.#native.segment(texts);
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  availableBuiltinLanguages(): string[] {
+    return this.#native.availableBuiltinLanguages();
+  }
+
+  async unload(): Promise<void> {
+    try {
+      await this.#native.unload();
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+}
+
+// ------------------------------------------------------------------------------
+// Wrapper around the native readability analyzer
+// ------------------------------------------------------------------------------
+
+class ReadabilityAnalyzerHandle implements TextReadabilityAnalyzer {
+  readonly #native: TextReadabilityAnalyzerSpec;
+
+  constructor(native: TextReadabilityAnalyzerSpec) {
+    this.#native = native;
+  }
+
+  async load(config: ReadabilityConfig): Promise<void> {
+    if (config == null || typeof config !== "object") {
+      throw new TextError("CONFIG_INVALID", "config is required");
+    }
+    if (config.language !== "en" && config.language !== "zh" && config.language !== "auto") {
+      throw new TextError("CONFIG_INVALID", "language must be en, zh or auto");
+    }
+    const wordSegmentation = config.wordSegmentation ?? "none";
+    if (wordSegmentation !== "none" && wordSegmentation !== "jieba") {
+      throw new TextError("CONFIG_INVALID", "wordSegmentation must be none or jieba");
+    }
+    if (config.language === "en" && wordSegmentation === "jieba") {
+      throw new TextError("CONFIG_INVALID", "en only allows wordSegmentation none");
+    }
+    if (wordSegmentation === "jieba") {
+      if (config.jieba == null) {
+        throw new TextError("CONFIG_INVALID", "wordSegmentation jieba requires jieba");
+      }
+      assertModelPath(config.jieba.dict, "jieba.dict");
+      assertModelPath(config.jieba.hmm, "jieba.hmm");
+      if (config.jieba.userDict != null) {
+        assertModelPath(config.jieba.userDict, "jieba.userDict");
+      }
+    }
+    if (config.syllableDictionary != null) {
+      assertModelPath(config.syllableDictionary, "syllableDictionary");
+    }
+    if (config.lid != null) {
+      assertModelPath(config.lid, "lid");
+    }
+    const nativeConfig: ReadabilityConfigSpec = {
+      language: config.language,
+      wordSegmentation,
+      jieba: config.jieba,
+      syllableDictionary: config.syllableDictionary,
+      lid: config.lid,
+    };
+    try {
+      await this.#native.load(nativeConfig);
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  isLoaded(): boolean {
+    return this.#native.isLoaded();
+  }
+
+  async analyze(text: string): Promise<ReadabilityReport> {
+    assertWellFormed(text, "text");
+    try {
+      return await this.#native.analyze(text);
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  async unload(): Promise<void> {
+    try {
+      await this.#native.unload();
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+}
+
+// ------------------------------------------------------------------------------
+// Wrapper around the native keyword extractor
+// ------------------------------------------------------------------------------
+
+class KeywordExtractorHandle implements TextKeywordExtractor {
+  readonly #native: TextKeywordExtractorSpec;
+
+  constructor(native: TextKeywordExtractorSpec) {
+    this.#native = native;
+  }
+
+  async load(config: KeywordConfig): Promise<void> {
+    if (config == null || typeof config !== "object") {
+      throw new TextError("CONFIG_INVALID", "config is required");
+    }
+    if (config.topK != null && (!Number.isSafeInteger(config.topK) || config.topK < 0)) {
+      throw new TextError("CONFIG_INVALID", "topK must be a non-negative integer");
+    }
+    if (config.stopwords != null) {
+      assertModelPath(config.stopwords, "stopwords");
+    }
+    const nativeConfig: KeywordConfigSpec = {
+      language: config.language,
+      topK: config.topK,
+      stopwords: config.stopwords,
+    };
+    try {
+      await this.#native.load(nativeConfig);
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  isLoaded(): boolean {
+    return this.#native.isLoaded();
+  }
+
+  async extract(text: string): Promise<Keyword[]> {
+    assertWellFormed(text, "text");
+    try {
+      return await this.#native.extract(text);
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  async extractMany(documents: string[]): Promise<Keyword[][]> {
+    assertWellFormedList(documents, "documents");
+    try {
+      return await this.#native.extractMany(documents);
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  async unload(): Promise<void> {
+    try {
+      await this.#native.unload();
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+}
+
 class OnnxTextFacade implements OnnxText {
   readonly #native: OnnxTextSpec;
 
@@ -1138,6 +1427,18 @@ class OnnxTextFacade implements OnnxText {
 
   createSpellChecker(): TextSpellChecker {
     return new SpellCheckerHandle(this.#native.createSpellChecker());
+  }
+
+  createSentenceSegmenter(): TextSentenceSegmenter {
+    return new SentenceSegmenterHandle(this.#native.createSentenceSegmenter());
+  }
+
+  createReadabilityAnalyzer(): TextReadabilityAnalyzer {
+    return new ReadabilityAnalyzerHandle(this.#native.createReadabilityAnalyzer());
+  }
+
+  createKeywordExtractor(): TextKeywordExtractor {
+    return new KeywordExtractorHandle(this.#native.createKeywordExtractor());
   }
 }
 

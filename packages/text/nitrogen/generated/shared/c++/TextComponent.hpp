@@ -29,12 +29,12 @@ namespace margelo::nitro::onnx::text {
    * An enum which can be represented as a JavaScript union (TextComponent).
    */
   enum class TextComponent {
-    RUNTIME      SWIFT_NAME(runtime) = 0,
-    TOKENIZERS      SWIFT_NAME(tokenizers) = 1,
-    JIEBA      SWIFT_NAME(jieba) = 2,
-    FASTTEXT      SWIFT_NAME(fasttext) = 3,
-    HUNSPELL      SWIFT_NAME(hunspell) = 4,
-    TEXTRANK      SWIFT_NAME(textrank) = 5,
+    JIEBA      SWIFT_NAME(jieba) = 0,
+    TEXTRANK      SWIFT_NAME(textrank) = 1,
+    RUNTIME      SWIFT_NAME(runtime) = 2,
+    TOKENIZERS      SWIFT_NAME(tokenizers) = 3,
+    FASTTEXT      SWIFT_NAME(fasttext) = 4,
+    HUNSPELL      SWIFT_NAME(hunspell) = 5,
     COMPLETION      SWIFT_NAME(completion) = 6,
   } CLOSED_ENUM;
 
@@ -48,12 +48,12 @@ namespace margelo::nitro {
     static inline margelo::nitro::onnx::text::TextComponent fromJSI(jsi::Runtime& runtime, const jsi::Value& arg) {
       std::string unionValue = JSIConverter<std::string>::fromJSI(runtime, arg);
       switch (hashString(unionValue.c_str(), unionValue.size())) {
+        case hashString("jieba"): return margelo::nitro::onnx::text::TextComponent::JIEBA;
+        case hashString("textrank"): return margelo::nitro::onnx::text::TextComponent::TEXTRANK;
         case hashString("runtime"): return margelo::nitro::onnx::text::TextComponent::RUNTIME;
         case hashString("tokenizers"): return margelo::nitro::onnx::text::TextComponent::TOKENIZERS;
-        case hashString("jieba"): return margelo::nitro::onnx::text::TextComponent::JIEBA;
         case hashString("fasttext"): return margelo::nitro::onnx::text::TextComponent::FASTTEXT;
         case hashString("hunspell"): return margelo::nitro::onnx::text::TextComponent::HUNSPELL;
-        case hashString("textrank"): return margelo::nitro::onnx::text::TextComponent::TEXTRANK;
         case hashString("completion"): return margelo::nitro::onnx::text::TextComponent::COMPLETION;
         default: [[unlikely]]
           throw std::invalid_argument("Cannot convert \"" + unionValue + "\" to enum TextComponent - invalid value!");
@@ -61,12 +61,12 @@ namespace margelo::nitro {
     }
     static inline jsi::Value toJSI(jsi::Runtime& runtime, margelo::nitro::onnx::text::TextComponent arg) {
       switch (arg) {
+        case margelo::nitro::onnx::text::TextComponent::JIEBA: return JSIConverter<std::string>::toJSI(runtime, "jieba");
+        case margelo::nitro::onnx::text::TextComponent::TEXTRANK: return JSIConverter<std::string>::toJSI(runtime, "textrank");
         case margelo::nitro::onnx::text::TextComponent::RUNTIME: return JSIConverter<std::string>::toJSI(runtime, "runtime");
         case margelo::nitro::onnx::text::TextComponent::TOKENIZERS: return JSIConverter<std::string>::toJSI(runtime, "tokenizers");
-        case margelo::nitro::onnx::text::TextComponent::JIEBA: return JSIConverter<std::string>::toJSI(runtime, "jieba");
         case margelo::nitro::onnx::text::TextComponent::FASTTEXT: return JSIConverter<std::string>::toJSI(runtime, "fasttext");
         case margelo::nitro::onnx::text::TextComponent::HUNSPELL: return JSIConverter<std::string>::toJSI(runtime, "hunspell");
-        case margelo::nitro::onnx::text::TextComponent::TEXTRANK: return JSIConverter<std::string>::toJSI(runtime, "textrank");
         case margelo::nitro::onnx::text::TextComponent::COMPLETION: return JSIConverter<std::string>::toJSI(runtime, "completion");
         default: [[unlikely]]
           throw std::invalid_argument("Cannot convert TextComponent to JS - invalid value: "
@@ -79,12 +79,12 @@ namespace margelo::nitro {
       }
       std::string unionValue = JSIConverter<std::string>::fromJSI(runtime, value);
       switch (hashString(unionValue.c_str(), unionValue.size())) {
+        case hashString("jieba"):
+        case hashString("textrank"):
         case hashString("runtime"):
         case hashString("tokenizers"):
-        case hashString("jieba"):
         case hashString("fasttext"):
         case hashString("hunspell"):
-        case hashString("textrank"):
         case hashString("completion"):
           return true;
         default:

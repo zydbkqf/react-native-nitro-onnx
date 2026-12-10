@@ -23,6 +23,9 @@ class NitroOnnxText final : public HybridOnnxTextSpec {
   std::shared_ptr<HybridTextCompleterSpec> createCompleter() override;
   std::shared_ptr<HybridTextLanguageDetectorSpec> createLanguageDetector() override;
   std::shared_ptr<HybridTextSpellCheckerSpec> createSpellChecker() override;
+  std::shared_ptr<HybridTextSentenceSegmenterSpec> createSentenceSegmenter() override;
+  std::shared_ptr<HybridTextReadabilityAnalyzerSpec> createReadabilityAnalyzer() override;
+  std::shared_ptr<HybridTextKeywordExtractorSpec> createKeywordExtractor() override;
 };
 
 }  // namespace margelo::nitro::onnx::text

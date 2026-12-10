@@ -33,6 +33,12 @@ namespace margelo::nitro::onnx::text { class HybridTextCompleterSpec; }
 namespace margelo::nitro::onnx::text { class HybridTextLanguageDetectorSpec; }
 // Forward declaration of `HybridTextSpellCheckerSpec` to properly resolve imports.
 namespace margelo::nitro::onnx::text { class HybridTextSpellCheckerSpec; }
+// Forward declaration of `HybridTextSentenceSegmenterSpec` to properly resolve imports.
+namespace margelo::nitro::onnx::text { class HybridTextSentenceSegmenterSpec; }
+// Forward declaration of `HybridTextReadabilityAnalyzerSpec` to properly resolve imports.
+namespace margelo::nitro::onnx::text { class HybridTextReadabilityAnalyzerSpec; }
+// Forward declaration of `HybridTextKeywordExtractorSpec` to properly resolve imports.
+namespace margelo::nitro::onnx::text { class HybridTextKeywordExtractorSpec; }
 
 #include "TextComponent.hpp"
 #include <vector>
@@ -46,6 +52,9 @@ namespace margelo::nitro::onnx::text { class HybridTextSpellCheckerSpec; }
 #include "HybridTextCompleterSpec.hpp"
 #include "HybridTextLanguageDetectorSpec.hpp"
 #include "HybridTextSpellCheckerSpec.hpp"
+#include "HybridTextSentenceSegmenterSpec.hpp"
+#include "HybridTextReadabilityAnalyzerSpec.hpp"
+#include "HybridTextKeywordExtractorSpec.hpp"
 
 namespace margelo::nitro::onnx::text {
 
@@ -88,6 +97,9 @@ namespace margelo::nitro::onnx::text {
       virtual std::shared_ptr<HybridTextCompleterSpec> createCompleter() = 0;
       virtual std::shared_ptr<HybridTextLanguageDetectorSpec> createLanguageDetector() = 0;
       virtual std::shared_ptr<HybridTextSpellCheckerSpec> createSpellChecker() = 0;
+      virtual std::shared_ptr<HybridTextSentenceSegmenterSpec> createSentenceSegmenter() = 0;
+      virtual std::shared_ptr<HybridTextReadabilityAnalyzerSpec> createReadabilityAnalyzer() = 0;
+      virtual std::shared_ptr<HybridTextKeywordExtractorSpec> createKeywordExtractor() = 0;
 
     protected:
       // Hybrid Setup

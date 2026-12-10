@@ -49,6 +49,12 @@ Pod::Spec.new do |s|
     "cpp/hunspell/*.{h,hpp,cpp}",
     # TextRank summariser: pure compute over the sentence splitter.
     "cpp/summarize/*.{h,hpp,cpp}",
+    # PageRank core shared by the summariser and the keyword extractor.
+    "cpp/graph/*.{h,hpp,cpp}",
+    # Keyword extraction (TextRank single doc, TF-IDF batch) and its stopword list.
+    "cpp/keyword/*.{h,hpp,cpp}",
+    # Readability: word splitter, syllable counter and the four metrics.
+    "cpp/readability/*.{h,hpp,cpp}",
     "thirdparty/fasttext/src/*.{h,hpp,cc}",
     "thirdparty/hunspell/src/hunspell/*.{h,hxx,cxx}",
     "thirdparty/utf8proc/utf8proc.c",

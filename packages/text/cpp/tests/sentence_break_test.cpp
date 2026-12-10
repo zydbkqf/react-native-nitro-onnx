@@ -44,9 +44,9 @@ struct Expected {
 };
 
 // Locates each expected sentence in order and compares against the real spans.
-void expectSpans(const Expected& tc, int line) {
+void expectSpans(const Expected& tc, int line, const SentenceBreakOptions& options = {}) {
   const std::string input = tc.input;
-  auto r = splitSentences(input);
+  auto r = splitSentences(input, options);
 
   if (r.status != SentenceBreakStatus::Ok) {
     std::printf("  FAIL [%s] status %d\n", tc.input, static_cast<int>(r.status));
@@ -85,6 +85,94 @@ void expectSpans(const Expected& tc, int line) {
 }
 
 #define EXPECT_SPANS(...) expectSpans(Expected{__VA_ARGS__}, __LINE__)
+
+AbbreviationDictionary parseTableOrDie(const char* text) {
+  AbbreviationDictionary dict;
+  size_t errorLine = 0;
+  const auto status = AbbreviationDictionary::parse(text, dict, errorLine);
+  if (status != AbbreviationParseStatus::Ok) {
+    std::printf("  FAIL fixture parse: status %d line %zu\n", static_cast<int>(status), errorLine);
+    ++g_failures;
+  }
+  return dict;
+}
+
+void testBuiltinAbbreviations() {
+  const AbbreviationDictionary en = AbbreviationDictionary::builtinEnglish();
+  SentenceBreakOptions options;
+  options.abbreviations = &en;
+  options.language = "en";
+
+  // v7.3 split "Dr." into its own sentence; the builtin table suppresses it.
+  expectSpans(Expected{"Dr. Smith arrived. He left.", {"Dr. Smith arrived.", "He left."}},
+              __LINE__, options);
+  // "Inc." is suppressed, so the following sentence joins (documented behavior).
+  expectSpans(Expected{"Acme Inc. He left.", {"Acme Inc. He left."}}, __LINE__, options);
+  // "etc." before lowercase is already SB8; the table must not change that.
+  expectSpans(Expected{"He said etc. and left.", {"He said etc. and left."}}, __LINE__, options);
+
+  // Off must stay byte-for-byte identical to P0 v7.3.
+  SentenceBreakOptions off;
+  expectSpans(Expected{"Dr. Smith arrived. He left.",
+                       {"Dr.", "Smith arrived.", "He left."}},
+              __LINE__, off);
+}
+
+void testCustomTableReplacesBuiltin() {
+  AbbreviationDictionary table = parseTableOrDie("Inc\n");
+  SentenceBreakOptions options;
+  options.abbreviations = &table;
+  options.language = "en";
+
+  // Only "Inc" exists: "Dr." is no longer suppressed, proving full replacement.
+  expectSpans(Expected{"Dr. Smith arrived. He left.",
+                       {"Dr.", "Smith arrived.", "He left."}},
+              __LINE__, options);
+  expectSpans(Expected{"Acme Inc. He left.", {"Acme Inc. He left."}}, __LINE__, options);
+
+  AbbreviationDictionary allow = parseTableOrDie("Inc\t\tallow\n");
+  SentenceBreakOptions allowOptions;
+  allowOptions.abbreviations = &allow;
+  allowOptions.language = "en";
+  expectSpans(Expected{"Acme Inc. He left.", {"Acme Inc.", "He left."}}, __LINE__, allowOptions);
+}
+
+void testLanguageScopedEntries() {
+  AbbreviationDictionary frOnly = parseTableOrDie("Dr\tfr\n");
+  SentenceBreakOptions asEn;
+  asEn.abbreviations = &frOnly;
+  asEn.language = "en-US";
+  expectSpans(Expected{"Dr. Smith arrived. He left.",
+                       {"Dr.", "Smith arrived.", "He left."}},
+              __LINE__, asEn);
+
+  SentenceBreakOptions asFr;
+  asFr.abbreviations = &frOnly;
+  asFr.language = "fr";
+  expectSpans(Expected{"Dr. Smith arrived. He left.", {"Dr. Smith arrived.", "He left."}},
+              __LINE__, asFr);
+}
+
+void testTableParseErrors() {
+  auto expectError = [](const char* text, AbbreviationParseStatus want, int line) {
+    AbbreviationDictionary dict;
+    size_t errorLine = 0;
+    const auto status = AbbreviationDictionary::parse(text, dict, errorLine);
+    if (status != want) {
+      std::printf("  FAIL parse error case at line %d: got %d want %d\n", line,
+                  static_cast<int>(status), static_cast<int>(want));
+      ++g_failures;
+    }
+  };
+
+  expectError("Dr\nDr\n", AbbreviationParseStatus::DuplicateEntry, __LINE__);
+  expectError("Dr\t\tsuppress\nDr\t\tallow\n", AbbreviationParseStatus::ContradictoryEntry,
+              __LINE__);
+  expectError("Dr\ten\tsilence\n", AbbreviationParseStatus::InvalidAction, __LINE__);
+  expectError("# only comments\n\n", AbbreviationParseStatus::EmptyTable, __LINE__);
+  expectError("Dr\t\ten\textra\n", AbbreviationParseStatus::InvalidColumnCount, __LINE__);
+  expectError("Dr\xFF\n", AbbreviationParseStatus::InvalidUtf8, __LINE__);
+}
 
 void testAbbreviationWithSpace() {
   EXPECT_SPANS("Dr. Smith arrived. He left.", {"Dr.", "Smith arrived.", "He left."});
@@ -199,6 +287,10 @@ void testNoIndexCrash() {
 
 int main() {
   testAbbreviationWithSpace();
+  testBuiltinAbbreviations();
+  testCustomTableReplacesBuiltin();
+  testLanguageScopedEntries();
+  testTableParseErrors();
   testInitialsDoNotSplit();
   testLowerAfterDot();
   testDecimalNumber();

@@ -3,9 +3,12 @@
 #include "NitroTextClassifier.hpp"
 #include "NitroTextCompleter.hpp"
 #include "NitroTextEncoder.hpp"
+#include "NitroTextKeywordExtractor.hpp"
 #include "NitroTextLanguageDetector.hpp"
 #include "NitroTextNer.hpp"
 #include "NitroTextPos.hpp"
+#include "NitroTextReadabilityAnalyzer.hpp"
+#include "NitroTextSentenceSegmenter.hpp"
 #include "NitroTextSummarizer.hpp"
 #include "NitroTextSpellChecker.hpp"
 #include "NitroTextTokenizer.hpp"
@@ -84,6 +87,18 @@ std::shared_ptr<HybridTextLanguageDetectorSpec> NitroOnnxText::createLanguageDet
 
 std::shared_ptr<HybridTextSpellCheckerSpec> NitroOnnxText::createSpellChecker() {
   return std::make_shared<NitroTextSpellChecker>();
+}
+
+std::shared_ptr<HybridTextSentenceSegmenterSpec> NitroOnnxText::createSentenceSegmenter() {
+  return std::make_shared<NitroTextSentenceSegmenter>();
+}
+
+std::shared_ptr<HybridTextReadabilityAnalyzerSpec> NitroOnnxText::createReadabilityAnalyzer() {
+  return std::make_shared<NitroTextReadabilityAnalyzer>();
+}
+
+std::shared_ptr<HybridTextKeywordExtractorSpec> NitroOnnxText::createKeywordExtractor() {
+  return std::make_shared<NitroTextKeywordExtractor>();
 }
 
 }  // namespace margelo::nitro::onnx::text

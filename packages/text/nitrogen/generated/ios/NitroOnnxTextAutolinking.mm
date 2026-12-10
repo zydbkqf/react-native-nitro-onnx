@@ -17,6 +17,9 @@
 #include "NitroTextNer.hpp"
 #include "NitroTextPos.hpp"
 #include "NitroTextSummarizer.hpp"
+#include "NitroTextSentenceSegmenter.hpp"
+#include "NitroTextReadabilityAnalyzer.hpp"
+#include "NitroTextKeywordExtractor.hpp"
 
 @interface NitroOnnxTextAutolinking : NSObject
 @end
@@ -88,6 +91,33 @@
                     "The HybridObject \"NitroTextSummarizer\" is not default-constructible! "
                     "Create a public constructor that takes zero arguments to be able to autolink this HybridObject.");
       return std::make_shared<NitroTextSummarizer>();
+    }
+  );
+  HybridObjectRegistry::registerHybridObjectConstructor(
+    "TextSentenceSegmenter",
+    []() -> std::shared_ptr<HybridObject> {
+      static_assert(std::is_default_constructible_v<NitroTextSentenceSegmenter>,
+                    "The HybridObject \"NitroTextSentenceSegmenter\" is not default-constructible! "
+                    "Create a public constructor that takes zero arguments to be able to autolink this HybridObject.");
+      return std::make_shared<NitroTextSentenceSegmenter>();
+    }
+  );
+  HybridObjectRegistry::registerHybridObjectConstructor(
+    "TextReadabilityAnalyzer",
+    []() -> std::shared_ptr<HybridObject> {
+      static_assert(std::is_default_constructible_v<NitroTextReadabilityAnalyzer>,
+                    "The HybridObject \"NitroTextReadabilityAnalyzer\" is not default-constructible! "
+                    "Create a public constructor that takes zero arguments to be able to autolink this HybridObject.");
+      return std::make_shared<NitroTextReadabilityAnalyzer>();
+    }
+  );
+  HybridObjectRegistry::registerHybridObjectConstructor(
+    "TextKeywordExtractor",
+    []() -> std::shared_ptr<HybridObject> {
+      static_assert(std::is_default_constructible_v<NitroTextKeywordExtractor>,
+                    "The HybridObject \"NitroTextKeywordExtractor\" is not default-constructible! "
+                    "Create a public constructor that takes zero arguments to be able to autolink this HybridObject.");
+      return std::make_shared<NitroTextKeywordExtractor>();
     }
   );
 }

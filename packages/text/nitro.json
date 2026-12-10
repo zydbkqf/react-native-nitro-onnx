@@ -55,6 +55,24 @@
         "language": "c++",
         "implementationClassName": "NitroTextSummarizer"
       }
+    },
+    "TextSentenceSegmenter": {
+      "all": {
+        "language": "c++",
+        "implementationClassName": "NitroTextSentenceSegmenter"
+      }
+    },
+    "TextReadabilityAnalyzer": {
+      "all": {
+        "language": "c++",
+        "implementationClassName": "NitroTextReadabilityAnalyzer"
+      }
+    },
+    "TextKeywordExtractor": {
+      "all": {
+        "language": "c++",
+        "implementationClassName": "NitroTextKeywordExtractor"
+      }
     }
   },
   "ignorePaths": [

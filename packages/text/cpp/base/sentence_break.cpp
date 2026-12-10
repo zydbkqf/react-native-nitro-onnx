@@ -204,9 +204,63 @@ bool breakBetween(const std::vector<Char>& cps, const std::vector<size_t>& sig, 
   return false;
 }
 
+// P1-E7: a period that UAX #29 would break on is suppressed when the word right
+// before it is a listed abbreviation. Only '.' entries are supported in v1;
+// matching is case-insensitive and ignores trailing periods.
+bool abbreviationSuppresses(const std::vector<Char>& cps, const std::vector<size_t>& sig, size_t k,
+                            const AbbreviationDictionary& dict, std::string_view language) {
+  size_t j = k - 1;
+  while (j > 0) {
+    const Cls c = cps[sig[j]].cls;
+    if (c == Cls::Sp || c == Cls::Close) {
+      --j;
+      continue;
+    }
+    break;
+  }
+  if (cps[sig[j]].cls != Cls::ATerm) return false;
+
+  std::vector<int32_t> wordCps;
+  size_t t = j;
+  while (t > 0) {
+    const Char& ch = cps[sig[t - 1]];
+    const bool wordChar = ch.cls == Cls::Upper || ch.cls == Cls::Lower || ch.cls == Cls::Numeric;
+    if (!wordChar && ch.cp != '.' && ch.cp != '\'') break;
+    wordCps.push_back(ch.cp);
+    --t;
+  }
+  if (wordCps.empty()) return false;
+
+  std::string token;
+  token.reserve(wordCps.size() * 3);
+  for (auto it = wordCps.rbegin(); it != wordCps.rend(); ++it) {
+    const int32_t cp = *it;
+    if (cp < 0x80) {
+      token.push_back(static_cast<char>(cp));
+    } else if (cp < 0x800) {
+      token.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+      token.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else if (cp < 0x10000) {
+      token.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+      token.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+      token.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else {
+      token.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+      token.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+      token.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+      token.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    }
+  }
+  return dict.shouldSuppress(token, language);
+}
+
 }  // namespace
 
 SentenceBreakResult splitSentences(std::string_view utf8) {
+  return splitSentences(utf8, SentenceBreakOptions{});
+}
+
+SentenceBreakResult splitSentences(std::string_view utf8, const SentenceBreakOptions& options) {
   SentenceBreakResult result;
 
   std::vector<Char> cps;
@@ -233,6 +287,8 @@ SentenceBreakResult splitSentences(std::string_view utf8) {
   if (sig.empty()) return result;
 
   std::vector<size_t> breakCp;  // first code point index of each new sentence
+  const bool useAbbreviations =
+      options.abbreviations != nullptr && !options.abbreviations->empty();
   for (size_t k = 1; k < sig.size(); ++k) {
     const Char& prev = cps[sig[k - 1]];
     const Char& cur = cps[sig[k]];
@@ -243,6 +299,10 @@ SentenceBreakResult splitSentences(std::string_view utf8) {
       doBreak = true;  // SB4
     } else {
       doBreak = breakBetween(cps, sig, k);
+    }
+    if (doBreak && useAbbreviations && prev.cls != Cls::ParaSep &&
+        abbreviationSuppresses(cps, sig, k, *options.abbreviations, options.language)) {
+      doBreak = false;
     }
     if (doBreak) breakCp.push_back(sig[k]);
   }

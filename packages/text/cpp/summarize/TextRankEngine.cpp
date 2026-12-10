@@ -7,6 +7,7 @@
 #include <unordered_set>
 
 #include "base/sentence_break.hpp"
+#include "graph/graph_rank.hpp"
 #include "base/utf8_offset.hpp"
 
 namespace nitro::onnx::text {
@@ -109,27 +110,9 @@ std::vector<RankedSentence> rankSentences(const std::string& text, const TextRan
     }
   }
 
-  // PageRank with a uniform teleport, 30 iterations is far past convergence for
-  // the sentence counts this targets (tens, not thousands).
-  constexpr size_t kIterations = 30;
-  constexpr double kDamping = 0.85;
-  std::vector<double> rank(n, 1.0 / static_cast<double>(n));
-  std::vector<double> next(n, 0.0);
-  std::vector<double> outSum(n, 0.0);
-  for (size_t i = 0; i < n; ++i) {
-    for (const auto& [_, weight] : edges[i]) outSum[i] += weight;
-  }
-  for (size_t iteration = 0; iteration < kIterations; ++iteration) {
-    for (size_t i = 0; i < n; ++i) {
-      double incoming = 0.0;
-      for (const auto& [source, weight] : edges[i]) {
-        if (outSum[source] <= 0.0) continue;
-        incoming += weight / outSum[source] * rank[source];
-      }
-      next[i] = (1.0 - kDamping) / static_cast<double>(n) + kDamping * incoming;
-    }
-    rank.swap(next);
-  }
+  // The graph algorithm is shared with the keyword extractor; only the node
+  // meaning and edge weights differ (P1 §5.5).
+  std::vector<double> rank = rankGraph(n, edges);
 
   double best = 0.0;
   for (double value : rank) best = std::max(best, value);

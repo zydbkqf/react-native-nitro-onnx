@@ -53,6 +53,9 @@ set_target_properties(nitro_onnx_text_utf8proc PROPERTIES
 
 add_library(nitro_onnx_text_base STATIC
   cpp/base/utf8_offset.cpp
+  cpp/base/abbreviation_dictionary.cpp
+  cpp/base/word_splitter.cpp
+  cpp/base/grapheme.cpp
   cpp/base/sentence_break.cpp
   cpp/completion/trie_completer.cpp
 )
@@ -178,9 +181,36 @@ if(NITRO_ONNX_TEXT_WITH_HUNSPELL)
   set_target_properties(nitro_onnx_text_hunspell PROPERTIES CXX_EXTENSIONS OFF)
 endif()
 
+# Bidirectional weighted graph ranking, shared by sentence TextRank and keywords.
+add_library(nitro_onnx_text_graph STATIC cpp/graph/graph_rank.cpp)
+target_link_libraries(nitro_onnx_text_graph PUBLIC nitro_onnx_text_base)
+set_target_properties(nitro_onnx_text_graph PROPERTIES CXX_EXTENSIONS OFF)
+
+# Keyword extraction: word-splitter terms, sentence co-occurrence graph, batch IDF.
+add_library(nitro_onnx_text_keyword STATIC
+  cpp/keyword/KeywordEngine.cpp
+  cpp/keyword/Stopwords.cpp
+)
+target_link_libraries(nitro_onnx_text_keyword PUBLIC nitro_onnx_text_base nitro_onnx_text_graph)
+set_target_properties(nitro_onnx_text_keyword PROPERTIES CXX_EXTENSIONS OFF)
+
+# Readability is pure counting over the word splitter and sentence break; no ORT, no Nitro.
+add_library(nitro_onnx_text_readability STATIC
+  cpp/readability/syllables.cpp
+  cpp/readability/readability_metrics.cpp
+)
+target_link_libraries(nitro_onnx_text_readability PUBLIC nitro_onnx_text_base)
+set_target_properties(nitro_onnx_text_readability PROPERTIES CXX_EXTENSIONS OFF)
+
+# Punctuation frontend helpers: word-boundary chunking into model windows. The
+# ONNX half lands with the object; these stay pure so they can be tested alone.
+add_library(nitro_onnx_text_punctuation STATIC cpp/punctuation/PunctuationChunker.cpp)
+target_link_libraries(nitro_onnx_text_punctuation PUBLIC nitro_onnx_text_base)
+set_target_properties(nitro_onnx_text_punctuation PROPERTIES CXX_EXTENSIONS OFF)
+
 # TextRank is pure compute over the sentence splitter; no ORT, no Nitro.
 add_library(nitro_onnx_text_summarize STATIC cpp/summarize/TextRankEngine.cpp)
-target_link_libraries(nitro_onnx_text_summarize PUBLIC nitro_onnx_text_base)
+target_link_libraries(nitro_onnx_text_summarize PUBLIC nitro_onnx_text_base nitro_onnx_text_graph)
 set_target_properties(nitro_onnx_text_summarize PROPERTIES CXX_EXTENSIONS OFF)
 
 if(NITRO_ONNX_TEXT_BUILD_TESTS)
@@ -207,6 +237,7 @@ if(NITRO_ONNX_TEXT_BUILD_TESTS)
 
   set(NITRO_TEXT_TESTS utf8_offset_test sentence_break_test trie_completer_test
       pooling_engine_test model_contract_test token_decoding_test textrank_test
+      readability_test keyword_test grapheme_test punctuation_chunk_test
       run_admission_test)
   if(NITRO_ONNX_TEXT_WITH_JIEBA)
     list(APPEND NITRO_TEXT_TESTS jieba_adapter_test)
@@ -247,6 +278,12 @@ if(NITRO_ONNX_TEXT_BUILD_TESTS)
       )
     elseif(test_name STREQUAL "textrank_test")
       target_link_libraries(${test_name} PRIVATE nitro_onnx_text_summarize)
+    elseif(test_name STREQUAL "readability_test")
+      target_link_libraries(${test_name} PRIVATE nitro_onnx_text_readability)
+    elseif(test_name STREQUAL "keyword_test")
+      target_link_libraries(${test_name} PRIVATE nitro_onnx_text_keyword)
+    elseif(test_name STREQUAL "punctuation_chunk_test")
+      target_link_libraries(${test_name} PRIVATE nitro_onnx_text_punctuation)
     elseif(test_name STREQUAL "pooling_engine_test" OR test_name STREQUAL "model_contract_test" OR
            test_name STREQUAL "token_decoding_test")
       target_link_libraries(${test_name} PRIVATE nitro_onnx_text_model_pure)

@@ -24,6 +24,9 @@ namespace margelo::nitro::onnx::text {
       prototype.registerHybridMethod("createCompleter", &HybridOnnxTextSpec::createCompleter);
       prototype.registerHybridMethod("createLanguageDetector", &HybridOnnxTextSpec::createLanguageDetector);
       prototype.registerHybridMethod("createSpellChecker", &HybridOnnxTextSpec::createSpellChecker);
+      prototype.registerHybridMethod("createSentenceSegmenter", &HybridOnnxTextSpec::createSentenceSegmenter);
+      prototype.registerHybridMethod("createReadabilityAnalyzer", &HybridOnnxTextSpec::createReadabilityAnalyzer);
+      prototype.registerHybridMethod("createKeywordExtractor", &HybridOnnxTextSpec::createKeywordExtractor);
     });
   }
 
