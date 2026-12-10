@@ -1,4 +1,5 @@
 #include "NitroTextEncoder.hpp"
+#include "RunAdmission.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -55,15 +56,7 @@ void NitroTextEncoder::assertLoadedUnderLock() {
 }
 
 void NitroTextEncoder::assertNoRunInFlight() {
-  // Admission has to share the state mutex with unload(): checking Loaded and
-  // taking the reservation separately lets an unload slip in between, flip the
-  // state to Unloading and free the engine under a running task.
-  std::unique_lock lock(mutex_);
-  assertLoadedUnderLock();
-  if (inFlight_.load() != 0) {
-    throw TextException(TextErrorCode::RunInProgress, "another task is still running");
-  }
-  inFlight_.store(1);
+  ::nitro::onnx::text::admitRun(mutex_, state_, inFlight_);
 }
 
 std::string NitroTextEncoder::prefixFor(const std::optional<TextPrefixKind>& kind) const {
@@ -146,151 +139,141 @@ std::shared_ptr<Promise<void>> NitroTextEncoder::load(const TextModelConfig& con
 
     {
       std::unique_lock lock(self->mutex_);
-      self->engine_ = std::move(engine);
-      // Prefixes live next to the engine: they arrive in the same config but
-      // are chosen per call, which is a decision the object owns.
-      self->prefixDefault_ = std::move(prefixDefault);
-      self->prefixQuery_ = std::move(prefixQuery);
-      self->prefixPassage_ = std::move(prefixPassage);
-      self->state_ = State::Loaded;
-    }
-  });
-}
-
-bool NitroTextEncoder::isLoaded() {
-  std::unique_lock lock(mutex_);
-  return state_ == State::Loaded;
-}
-
-std::shared_ptr<Promise<EmbeddingResult>> NitroTextEncoder::encode(
-    const std::vector<std::string>& texts, const std::optional<EncodeKindOptions>& options) {
-  assertLoaded();
-  assertNoRunInFlight();
-
-  const std::string prefix = prefixFor(options.has_value() ? options->kind : std::nullopt);
-
-  return Promise<EmbeddingResult>::async(
-      [self = std::dynamic_pointer_cast<NitroTextEncoder>(shared_from_this()), texts, prefix]() {
-        RunGuard guard{self->inFlight_};
-        std::shared_ptr<::nitro::onnx::text::TextEncoderEngine> engine;
-        {
-          std::unique_lock lock(self->mutex_);
-          self->assertLoadedUnderLock();
-          engine = self->engine_;
-        }
-        if (engine == nullptr) {
-          throw TextException(TextErrorCode::NotLoaded, "the encoder has no engine");
-        }
-        const auto output = engine->encode(texts, prefix);
-
-        auto buffer = ArrayBuffer::allocate(output.values.size() * sizeof(float));
-        std::memcpy(buffer->data(), output.values.data(), output.values.size() * sizeof(float));
-
-        EmbeddingResult result;
-        result.data = buffer;
-        result.count = static_cast<double>(output.count);
-        result.dimension = static_cast<double>(output.dimension);
-        return result;
-      });
-}
-
-std::shared_ptr<Promise<EmbeddingResult>> NitroTextEncoder::encodeIds(
-    const TokenIdBatch& batch, const std::optional<EncodeKindOptions>&) {
-#ifdef NITRO_ONNX_TEXT_HAS_TOKENIZERS
-  throw TextException(TextErrorCode::UnsupportedTask,
-                      "tokenizer is compiled in; use encode(text) instead of encodeIds()");
-#else
-  assertLoaded();
-
-  // Conversions throw synchronously; they must run before the reservation or
-  // the object would stay RUN_IN_PROGRESS with no Promise to release it.
-  auto ids = ::nitro::onnx::text::idRowsFromSpec(batch.ids);
-  std::optional<std::vector<std::vector<std::uint8_t>>> mask;
-  if (batch.attentionMask.has_value()) mask = ::nitro::onnx::text::maskRowsFromSpec(batch.attentionMask.value());
-  assertNoRunInFlight();
-
-  return Promise<EmbeddingResult>::async(
-      [self = std::dynamic_pointer_cast<NitroTextEncoder>(shared_from_this()), ids = std::move(ids),
-       mask = std::move(mask)]() {
-        RunGuard guard{self->inFlight_};
-        std::shared_ptr<::nitro::onnx::text::TextEncoderEngine> engine;
-        {
-          std::unique_lock lock(self->mutex_);
-          self->assertLoadedUnderLock();
-          engine = self->engine_;
-        }
-        if (engine == nullptr) {
-          throw TextException(TextErrorCode::NotLoaded, "the encoder has no engine");
-        }
-        const auto output = engine->encodeIds(ids, mask.has_value() ? &mask.value() : nullptr);
-
-        auto buffer = ArrayBuffer::allocate(output.values.size() * sizeof(float));
-        std::memcpy(buffer->data(), output.values.data(), output.values.size() * sizeof(float));
-
-        EmbeddingResult result;
-        result.data = buffer;
-        result.count = static_cast<double>(output.count);
-        result.dimension = static_cast<double>(output.dimension);
-        return result;
-      });
-#endif
-}
-
-std::shared_ptr<Promise<double>> NitroTextEncoder::similarity(const std::string& a, const std::string& b,
-                                                             const std::optional<SimilarityOptions>& options) {
-  assertLoaded();
-#ifndef NITRO_ONNX_TEXT_HAS_TOKENIZERS
-  // Before the in-flight bump: a synchronous throw must not leave the counter
-  // behind, or later encodeIds() calls would report RUN_IN_PROGRESS.
-  throw TextException(TextErrorCode::UnsupportedTask,
-                      "tokenizer component is not compiled in; use encodeIds()");
-#endif
-  assertNoRunInFlight();
-
-  const std::string prefixA = prefixFor(options.has_value() ? options->kindA : std::nullopt);
-  const std::string prefixB = prefixFor(options.has_value() ? options->kindB : std::nullopt);
-
-  return Promise<double>::async(
-      [self = std::dynamic_pointer_cast<NitroTextEncoder>(shared_from_this()), a, b, prefixA, prefixB]() {
-        // The bump happened above, so the guard has to exist before any throw.
-        RunGuard guard{self->inFlight_};
-        std::shared_ptr<::nitro::onnx::text::TextEncoderEngine> engine;
-        {
-          std::unique_lock lock(self->mutex_);
-          self->assertLoadedUnderLock();
-          engine = self->engine_;
-        }
-        if (engine == nullptr) {
-          throw TextException(TextErrorCode::NotLoaded, "the encoder has no engine");
-        }
-        return engine->similarity(a, b, prefixA, prefixB);
-      });
-}
-
-std::shared_ptr<Promise<void>> NitroTextEncoder::unload() {
-  {
+        self->engine_ = std::move(engine);
+        // Prefixes live next to the engine: they arrive in the same config but
+        // are chosen per call, which is a decision the object owns.
+        self->prefixDefault_ = std::move(prefixDefault);
+        self->prefixQuery_ = std::move(prefixQuery);
+        self->prefixPassage_ = std::move(prefixPassage);
+        self->state_ = State::Loaded;
+      }
+    });
+  }
+  
+  bool NitroTextEncoder::isLoaded() {
     std::unique_lock lock(mutex_);
-    // Checked under the same lock as admission: a run admitted just before this
-    // point must make unload fail, not run against a freed engine.
-    if (inFlight_.load() != 0) {
-      throw TextException(TextErrorCode::UnloadInFlight, "a task is still running");
-    }
-    if (state_ == State::Idle) {
-      return Promise<void>::async([]() {});
-    }
-    if (state_ == State::Loading) {
-      throw TextException(TextErrorCode::UnloadInFlight, "a load is still in progress");
-    }
-    state_ = State::Unloading;
+    return state_ == State::Loaded;
+  }
+  
+  std::shared_ptr<Promise<EmbeddingResult>> NitroTextEncoder::encode(
+      const std::vector<std::string>& texts, const std::optional<EncodeKindOptions>& options) {
+    assertLoaded();
+    assertNoRunInFlight();
+  
+    const std::string prefix = prefixFor(options.has_value() ? options->kind : std::nullopt);
+  
+    return Promise<EmbeddingResult>::async(
+        [self = std::dynamic_pointer_cast<NitroTextEncoder>(shared_from_this()), texts, prefix]() {
+          RunGuard guard{self->inFlight_};
+          std::shared_ptr<::nitro::onnx::text::TextEncoderEngine> engine;
+          {
+            std::unique_lock lock(self->mutex_);
+            self->assertLoadedUnderLock();
+            engine = self->engine_;
+          }
+          if (engine == nullptr) {
+            throw TextException(TextErrorCode::NotLoaded, "the encoder has no engine");
+          }
+          const auto output = engine->encode(texts, prefix);
+  
+          auto buffer = ArrayBuffer::allocate(output.values.size() * sizeof(float));
+          std::memcpy(buffer->data(), output.values.data(), output.values.size() * sizeof(float));
+  
+          EmbeddingResult result;
+          result.data = buffer;
+          result.count = static_cast<double>(output.count);
+          result.dimension = static_cast<double>(output.dimension);
+          return result;
+        });
+  }
+  
+  std::shared_ptr<Promise<EmbeddingResult>> NitroTextEncoder::encodeIds(
+      const TokenIdBatch& batch, const std::optional<EncodeKindOptions>&) {
+  #ifdef NITRO_ONNX_TEXT_HAS_TOKENIZERS
+    throw TextException(TextErrorCode::UnsupportedTask,
+                        "tokenizer is compiled in; use encode(text) instead of encodeIds()");
+  #else
+    assertLoaded();
+  
+    // Conversions throw synchronously; they must run before the reservation or
+    // the object would stay RUN_IN_PROGRESS with no Promise to release it.
+    auto ids = ::nitro::onnx::text::idRowsFromSpec(batch.ids);
+    std::optional<std::vector<std::vector<std::uint8_t>>> mask;
+    if (batch.attentionMask.has_value()) mask = ::nitro::onnx::text::maskRowsFromSpec(batch.attentionMask.value());
+    assertNoRunInFlight();
+  
+    return Promise<EmbeddingResult>::async(
+        [self = std::dynamic_pointer_cast<NitroTextEncoder>(shared_from_this()), ids = std::move(ids),
+         mask = std::move(mask)]() {
+          RunGuard guard{self->inFlight_};
+          std::shared_ptr<::nitro::onnx::text::TextEncoderEngine> engine;
+          {
+            std::unique_lock lock(self->mutex_);
+            self->assertLoadedUnderLock();
+            engine = self->engine_;
+          }
+          if (engine == nullptr) {
+            throw TextException(TextErrorCode::NotLoaded, "the encoder has no engine");
+          }
+          const auto output = engine->encodeIds(ids, mask.has_value() ? &mask.value() : nullptr);
+  
+          auto buffer = ArrayBuffer::allocate(output.values.size() * sizeof(float));
+          std::memcpy(buffer->data(), output.values.data(), output.values.size() * sizeof(float));
+  
+          EmbeddingResult result;
+          result.data = buffer;
+          result.count = static_cast<double>(output.count);
+          result.dimension = static_cast<double>(output.dimension);
+          return result;
+        });
+  #endif
+  }
+  
+  std::shared_ptr<Promise<double>> NitroTextEncoder::similarity(const std::string& a, const std::string& b,
+                                                               const std::optional<SimilarityOptions>& options) {
+    assertLoaded();
+  #ifndef NITRO_ONNX_TEXT_HAS_TOKENIZERS
+    // Before the in-flight bump: a synchronous throw must not leave the counter
+    // behind, or later encodeIds() calls would report RUN_IN_PROGRESS.
+    throw TextException(TextErrorCode::UnsupportedTask,
+                        "tokenizer component is not compiled in; use encodeIds()");
+  #endif
+    assertNoRunInFlight();
+  
+    const std::string prefixA = prefixFor(options.has_value() ? options->kindA : std::nullopt);
+    const std::string prefixB = prefixFor(options.has_value() ? options->kindB : std::nullopt);
+  
+    return Promise<double>::async(
+        [self = std::dynamic_pointer_cast<NitroTextEncoder>(shared_from_this()), a, b, prefixA, prefixB]() {
+          // The bump happened above, so the guard has to exist before any throw.
+          RunGuard guard{self->inFlight_};
+          std::shared_ptr<::nitro::onnx::text::TextEncoderEngine> engine;
+          {
+            std::unique_lock lock(self->mutex_);
+            self->assertLoadedUnderLock();
+            engine = self->engine_;
+          }
+          if (engine == nullptr) {
+            throw TextException(TextErrorCode::NotLoaded, "the encoder has no engine");
+          }
+          return engine->similarity(a, b, prefixA, prefixB);
+        });
+  }
+  
+std::shared_ptr<Promise<void>> NitroTextEncoder::unload() {
+  if (!::nitro::onnx::text::beginUnload(mutex_, state_, inFlight_)) {
+    return Promise<void>::async([]() {});
   }
 
   return Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextEncoder>(shared_from_this())]() {
-    std::unique_lock lock(self->mutex_);
-    self->engine_.reset();
-    self->prefixDefault_.clear();
-    self->prefixQuery_.clear();
-    self->prefixPassage_.clear();
-    self->state_ = State::Idle;
+    {
+      std::unique_lock lock(self->mutex_);
+      self->engine_.reset();
+      self->prefixDefault_.clear();
+      self->prefixQuery_.clear();
+      self->prefixPassage_.clear();
+    }
+    ::nitro::onnx::text::finishUnload(self->mutex_, self->state_);
   });
 }
 

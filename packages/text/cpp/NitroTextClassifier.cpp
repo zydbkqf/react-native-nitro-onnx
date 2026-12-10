@@ -1,4 +1,5 @@
 #include "NitroTextClassifier.hpp"
+#include "RunAdmission.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -54,15 +55,7 @@ void NitroTextClassifier::assertLoadedUnderLock() {
 }
 
 void NitroTextClassifier::assertNoRunInFlight() {
-  // Admission has to share the state mutex with unload(): checking Loaded and
-  // taking the reservation separately lets an unload slip in between, flip the
-  // state to Unloading and free the engine under a running task.
-  std::unique_lock lock(mutex_);
-  assertLoadedUnderLock();
-  if (inFlight_.load() != 0) {
-    throw TextException(TextErrorCode::RunInProgress, "another task is still running");
-  }
-  inFlight_.store(1);
+  ::nitro::onnx::text::admitRun(mutex_, state_, inFlight_);
 }
 
 std::shared_ptr<Promise<void>> NitroTextClassifier::load(const TextModelConfig& config) {
@@ -131,163 +124,154 @@ std::shared_ptr<Promise<void>> NitroTextClassifier::load(const TextModelConfig& 
 
     {
       std::unique_lock lock(self->mutex_);
-      self->engine_ = std::move(engine);
-      self->id2label_ = std::move(id2label);
-      self->state_ = State::Loaded;
-    }
-  });
-}
-
-bool NitroTextClassifier::isLoaded() {
-  std::unique_lock lock(mutex_);
-  return state_ == State::Loaded;
-}
-
-std::shared_ptr<Promise<std::vector<ClassificationResult>>> NitroTextClassifier::classify(
-    const std::vector<std::string>& texts, const std::optional<ClassifyOptions>& options) {
-  assertLoaded();
-#ifndef NITRO_ONNX_TEXT_HAS_TOKENIZERS
-  // Checked before the in-flight bump: a synchronous throw must not leave the
-  // counter behind, or every later ids call would report RUN_IN_PROGRESS.
-  throw TextException(TextErrorCode::UnsupportedTask,
-                      "tokenizer component is not compiled in; use classifyIds()");
-#endif
-
-  // `all` wins over topK; a call that asks for neither keeps the single best
-  // label, which is what a caller showing a category wants by default.
-  // Parsed before the reservation: a bad topK must not occupy the object.
-  bool all = options.has_value() && options->all.value_or(false);
-  size_t topK = 1;
-  if (options.has_value() && options->topK.has_value()) {
-    const double value = options->topK.value();
-    if (!std::isfinite(value) || value < 1.0 || value != std::trunc(value)) {
-      throw TextException(TextErrorCode::ConfigInvalid, "topK must be a positive integer");
-    }
-    topK = static_cast<size_t>(value);
+        self->engine_ = std::move(engine);
+        self->id2label_ = std::move(id2label);
+        self->state_ = State::Loaded;
+      }
+    });
   }
-  assertNoRunInFlight();
-
-  return Promise<std::vector<ClassificationResult>>::async(
-      [self = std::dynamic_pointer_cast<NitroTextClassifier>(shared_from_this()), texts, topK, all]() {
-        RunGuard guard{self->inFlight_};
-        std::shared_ptr<::nitro::onnx::text::TextClassifierEngine> engine;
-        std::vector<std::string> labels;
-        {
-          std::unique_lock lock(self->mutex_);
-          self->assertLoadedUnderLock();
-          engine = self->engine_;
-          labels = self->id2label_;
-        }
-        if (engine == nullptr) {
-          throw TextException(TextErrorCode::NotLoaded, "the classifier has no engine");
-        }
-        const auto outcome = engine->classify(texts, topK, all);
-
-        std::vector<ClassificationResult> results;
-        results.reserve(outcome.rows.size());
-        for (const auto& row : outcome.rows) {
-          ClassificationResult result;
-          result.isProbability = outcome.isProbability;
-          result.labels.reserve(row.size());
-          for (const auto& scored : row) {
-            ClassificationLabel label;
-            label.id = static_cast<double>(scored.id);
-            label.label = scored.id >= 0 && static_cast<size_t>(scored.id) < labels.size()
-                              ? labels[static_cast<size_t>(scored.id)]
-                              : std::string();
-            label.score = scored.score;
-            result.labels.push_back(std::move(label));
-          }
-          results.push_back(std::move(result));
-        }
-        return results;
-      });
-}
-
-std::shared_ptr<Promise<std::vector<ClassificationResult>>> NitroTextClassifier::classifyIds(
-    const TokenIdBatch& batch, const std::optional<ClassifyOptions>& options) {
-#ifdef NITRO_ONNX_TEXT_HAS_TOKENIZERS
-  throw TextException(TextErrorCode::UnsupportedTask,
-                      "tokenizer is compiled in; use classify(text) instead of classifyIds()");
-#else
-  assertLoaded();
-
-  // Every synchronous failure has to happen before the reservation, otherwise
-  // the object stays RUN_IN_PROGRESS forever with no Promise to release it.
-  bool all = options.has_value() && options->all.value_or(false);
-  size_t topK = 1;
-  if (options.has_value() && options->topK.has_value()) {
-    const double value = options->topK.value();
-    if (!std::isfinite(value) || value < 1.0 || value != std::trunc(value)) {
-      throw TextException(TextErrorCode::ConfigInvalid, "topK must be a positive integer");
-    }
-    topK = static_cast<size_t>(value);
-  }
-  auto ids = ::nitro::onnx::text::idRowsFromSpec(batch.ids);
-  std::optional<std::vector<std::vector<std::uint8_t>>> mask;
-  if (batch.attentionMask.has_value()) mask = ::nitro::onnx::text::maskRowsFromSpec(batch.attentionMask.value());
-  assertNoRunInFlight();
-
-  return Promise<std::vector<ClassificationResult>>::async(
-      [self = std::dynamic_pointer_cast<NitroTextClassifier>(shared_from_this()), ids = std::move(ids),
-       mask = std::move(mask), topK, all]() {
-        RunGuard guard{self->inFlight_};
-        std::shared_ptr<::nitro::onnx::text::TextClassifierEngine> engine;
-        std::vector<std::string> labels;
-        {
-          std::unique_lock lock(self->mutex_);
-          self->assertLoadedUnderLock();
-          engine = self->engine_;
-          labels = self->id2label_;
-        }
-        if (engine == nullptr) {
-          throw TextException(TextErrorCode::NotLoaded, "the classifier has no engine");
-        }
-        const auto outcome = engine->classifyIds(ids, mask.has_value() ? &mask.value() : nullptr, topK, all);
-
-        std::vector<ClassificationResult> results;
-        results.reserve(outcome.rows.size());
-        for (const auto& row : outcome.rows) {
-          ClassificationResult result;
-          result.isProbability = outcome.isProbability;
-          result.labels.reserve(row.size());
-          for (const auto& scored : row) {
-            ClassificationLabel label;
-            label.id = static_cast<double>(scored.id);
-            label.label = scored.id >= 0 && static_cast<size_t>(scored.id) < labels.size()
-                              ? labels[static_cast<size_t>(scored.id)]
-                              : std::string();
-            label.score = scored.score;
-            result.labels.push_back(std::move(label));
-          }
-          results.push_back(std::move(result));
-        }
-        return results;
-      });
-#endif
-}
-
-std::shared_ptr<Promise<void>> NitroTextClassifier::unload() {
-  {
+  
+  bool NitroTextClassifier::isLoaded() {
     std::unique_lock lock(mutex_);
-    // Same lock as admission, and the check Encoder/Ner/Pos already had.
-    if (inFlight_.load() != 0) {
-      throw TextException(TextErrorCode::UnloadInFlight, "a task is still running");
+    return state_ == State::Loaded;
+  }
+  
+  std::shared_ptr<Promise<std::vector<ClassificationResult>>> NitroTextClassifier::classify(
+      const std::vector<std::string>& texts, const std::optional<ClassifyOptions>& options) {
+    assertLoaded();
+  #ifndef NITRO_ONNX_TEXT_HAS_TOKENIZERS
+    // Checked before the in-flight bump: a synchronous throw must not leave the
+    // counter behind, or every later ids call would report RUN_IN_PROGRESS.
+    throw TextException(TextErrorCode::UnsupportedTask,
+                        "tokenizer component is not compiled in; use classifyIds()");
+  #endif
+  
+    // `all` wins over topK; a call that asks for neither keeps the single best
+    // label, which is what a caller showing a category wants by default.
+    // Parsed before the reservation: a bad topK must not occupy the object.
+    bool all = options.has_value() && options->all.value_or(false);
+    size_t topK = 1;
+    if (options.has_value() && options->topK.has_value()) {
+      const double value = options->topK.value();
+      if (!std::isfinite(value) || value < 1.0 || value != std::trunc(value)) {
+        throw TextException(TextErrorCode::ConfigInvalid, "topK must be a positive integer");
+      }
+      topK = static_cast<size_t>(value);
     }
-    if (state_ == State::Idle) {
-      return Promise<void>::async([]() {});
+    assertNoRunInFlight();
+  
+    return Promise<std::vector<ClassificationResult>>::async(
+        [self = std::dynamic_pointer_cast<NitroTextClassifier>(shared_from_this()), texts, topK, all]() {
+          RunGuard guard{self->inFlight_};
+          std::shared_ptr<::nitro::onnx::text::TextClassifierEngine> engine;
+          std::vector<std::string> labels;
+          {
+            std::unique_lock lock(self->mutex_);
+            self->assertLoadedUnderLock();
+            engine = self->engine_;
+            labels = self->id2label_;
+          }
+          if (engine == nullptr) {
+            throw TextException(TextErrorCode::NotLoaded, "the classifier has no engine");
+          }
+          const auto outcome = engine->classify(texts, topK, all);
+  
+          std::vector<ClassificationResult> results;
+          results.reserve(outcome.rows.size());
+          for (const auto& row : outcome.rows) {
+            ClassificationResult result;
+            result.isProbability = outcome.isProbability;
+            result.labels.reserve(row.size());
+            for (const auto& scored : row) {
+              ClassificationLabel label;
+              label.id = static_cast<double>(scored.id);
+              label.label = scored.id >= 0 && static_cast<size_t>(scored.id) < labels.size()
+                                ? labels[static_cast<size_t>(scored.id)]
+                                : std::string();
+              label.score = scored.score;
+              result.labels.push_back(std::move(label));
+            }
+            results.push_back(std::move(result));
+          }
+          return results;
+        });
+  }
+  
+  std::shared_ptr<Promise<std::vector<ClassificationResult>>> NitroTextClassifier::classifyIds(
+      const TokenIdBatch& batch, const std::optional<ClassifyOptions>& options) {
+  #ifdef NITRO_ONNX_TEXT_HAS_TOKENIZERS
+    throw TextException(TextErrorCode::UnsupportedTask,
+                        "tokenizer is compiled in; use classify(text) instead of classifyIds()");
+  #else
+    assertLoaded();
+  
+    // Every synchronous failure has to happen before the reservation, otherwise
+    // the object stays RUN_IN_PROGRESS forever with no Promise to release it.
+    bool all = options.has_value() && options->all.value_or(false);
+    size_t topK = 1;
+    if (options.has_value() && options->topK.has_value()) {
+      const double value = options->topK.value();
+      if (!std::isfinite(value) || value < 1.0 || value != std::trunc(value)) {
+        throw TextException(TextErrorCode::ConfigInvalid, "topK must be a positive integer");
+      }
+      topK = static_cast<size_t>(value);
     }
-    if (state_ == State::Loading) {
-      throw TextException(TextErrorCode::UnloadInFlight, "a load is still in progress");
-    }
-    state_ = State::Unloading;
+    auto ids = ::nitro::onnx::text::idRowsFromSpec(batch.ids);
+    std::optional<std::vector<std::vector<std::uint8_t>>> mask;
+    if (batch.attentionMask.has_value()) mask = ::nitro::onnx::text::maskRowsFromSpec(batch.attentionMask.value());
+    assertNoRunInFlight();
+  
+    return Promise<std::vector<ClassificationResult>>::async(
+        [self = std::dynamic_pointer_cast<NitroTextClassifier>(shared_from_this()), ids = std::move(ids),
+         mask = std::move(mask), topK, all]() {
+          RunGuard guard{self->inFlight_};
+          std::shared_ptr<::nitro::onnx::text::TextClassifierEngine> engine;
+          std::vector<std::string> labels;
+          {
+            std::unique_lock lock(self->mutex_);
+            self->assertLoadedUnderLock();
+            engine = self->engine_;
+            labels = self->id2label_;
+          }
+          if (engine == nullptr) {
+            throw TextException(TextErrorCode::NotLoaded, "the classifier has no engine");
+          }
+          const auto outcome = engine->classifyIds(ids, mask.has_value() ? &mask.value() : nullptr, topK, all);
+  
+          std::vector<ClassificationResult> results;
+          results.reserve(outcome.rows.size());
+          for (const auto& row : outcome.rows) {
+            ClassificationResult result;
+            result.isProbability = outcome.isProbability;
+            result.labels.reserve(row.size());
+            for (const auto& scored : row) {
+              ClassificationLabel label;
+              label.id = static_cast<double>(scored.id);
+              label.label = scored.id >= 0 && static_cast<size_t>(scored.id) < labels.size()
+                                ? labels[static_cast<size_t>(scored.id)]
+                                : std::string();
+              label.score = scored.score;
+              result.labels.push_back(std::move(label));
+            }
+            results.push_back(std::move(result));
+          }
+          return results;
+        });
+  #endif
+  }
+  
+std::shared_ptr<Promise<void>> NitroTextClassifier::unload() {
+  if (!::nitro::onnx::text::beginUnload(mutex_, state_, inFlight_)) {
+    return Promise<void>::async([]() {});
   }
 
   return Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextClassifier>(shared_from_this())]() {
-    std::unique_lock lock(self->mutex_);
-    self->engine_.reset();
-    self->id2label_.clear();
-    self->state_ = State::Idle;
+    {
+      std::unique_lock lock(self->mutex_);
+      self->engine_.reset();
+      self->id2label_.clear();
+    }
+    ::nitro::onnx::text::finishUnload(self->mutex_, self->state_);
   });
 }
 

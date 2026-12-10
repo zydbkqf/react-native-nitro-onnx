@@ -1,4 +1,5 @@
 #include "NitroTextTokenizer.hpp"
+#include "RunAdmission.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -149,6 +150,18 @@ struct RunGuard {
   ~RunGuard() { counter.fetch_sub(1); }
 };
 
+// Owns the admission reservation for the synchronous phase of a call. Every
+// throw releases it automatically; release() hands it to the worker's RunGuard
+// once the Promise owns the task, so no branch decrements by hand.
+struct SyncRunGuard {
+  std::atomic<int>& counter;
+  bool held = true;
+  ~SyncRunGuard() {
+    if (held) counter.fetch_sub(1);
+  }
+  void release() { held = false; }
+};
+
 }  // namespace
 
 NitroTextTokenizer::NitroTextTokenizer() : HybridObject(TAG) {}
@@ -169,23 +182,7 @@ void NitroTextTokenizer::assertLoaded() {
 }
 
 void NitroTextTokenizer::assertNoRunInFlight() {
-  // Admission has to share the state mutex with unload(): checking Loaded and
-  // taking the reservation separately lets an unload slip in between, flip the
-  // state to Unloading and free the adapter under a running task.
-  std::unique_lock lock(mutex_);
-  switch (state_) {
-    case State::Loaded:
-      break;
-    case State::Loading:
-      throw TextException(TextErrorCode::LoadInProgress, "a load is still in progress");
-    case State::Unloading:
-    case State::Idle:
-      throw TextException(TextErrorCode::NotLoaded, "load() has not completed");
-  }
-  if (inFlight_.load() != 0) {
-    throw TextException(TextErrorCode::RunInProgress, "another task is still running");
-  }
-  inFlight_.store(1);
+  ::nitro::onnx::text::admitRun(mutex_, state_, inFlight_);
 }
 
 std::shared_ptr<Promise<void>> NitroTextTokenizer::load(const TextTokenizerConfig& config) {
@@ -310,6 +307,7 @@ std::shared_ptr<Promise<std::vector<std::string>>> NitroTextTokenizer::decode(co
                                                                               const std::optional<DecodeOptions>& options) {
   assertLoaded();
   assertNoRunInFlight();
+  SyncRunGuard sync{inFlight_};
 
   const double rawBatchSize = batch.batchSize;
   const double rawSequenceLength = batch.sequenceLength;
@@ -320,14 +318,12 @@ std::shared_ptr<Promise<std::vector<std::string>>> NitroTextTokenizer::decode(co
       rawSequenceLength < 0 || std::floor(rawBatchSize) != rawBatchSize ||
       std::floor(rawSequenceLength) != rawSequenceLength || rawBatchSize > static_cast<double>(maxCount) ||
       rawSequenceLength > static_cast<double>(maxCount)) {
-    inFlight_.fetch_sub(1);
     throw TextException(TextErrorCode::InvalidInput,
                         "batchSize and sequenceLength must be integers in [0, 2147483647]");
   }
   const size_t batchSize = static_cast<size_t>(rawBatchSize);
   const size_t sequenceLength = static_cast<size_t>(rawSequenceLength);
   if (batchSize == 0 || sequenceLength == 0) {
-    inFlight_.fetch_sub(1);
     throw TextException(TextErrorCode::InvalidInput, "batchSize and sequenceLength must be at least 1");
   }
 
@@ -335,22 +331,18 @@ std::shared_ptr<Promise<std::vector<std::string>>> NitroTextTokenizer::decode(co
   // bug, and the message should name the buffer (design §8.10.1). The product
   // is validated to fit size_t before it is multiplied.
   if (sequenceLength != 0 && batchSize > std::numeric_limits<size_t>::max() / sequenceLength) {
-    inFlight_.fetch_sub(1);
     throw TextException(TextErrorCode::InvalidInput, "batchSize * sequenceLength overflows");
   }
   const size_t pairs = batchSize * sequenceLength;
   if (pairs > std::numeric_limits<size_t>::max() / sizeof(int32_t)) {
-    inFlight_.fetch_sub(1);
     throw TextException(TextErrorCode::InvalidInput, "batchSize * sequenceLength overflows");
   }
   const size_t expectedIdsBytes = pairs * sizeof(int32_t);
   const size_t expectedLengthsBytes = batchSize * sizeof(int32_t);
   if (batch.inputIds == nullptr || batch.inputIds->size() != expectedIdsBytes) {
-    inFlight_.fetch_sub(1);
     throw TextException(TextErrorCode::InvalidInput, "inputIds length does not match batchSize * sequenceLength");
   }
   if (batch.lengths == nullptr || batch.lengths->size() != expectedLengthsBytes) {
-    inFlight_.fetch_sub(1);
     throw TextException(TextErrorCode::InvalidInput, "lengths length does not match batchSize");
   }
   // Every row length indexes into the ids rectangle; a value past the width
@@ -358,7 +350,6 @@ std::shared_ptr<Promise<std::vector<std::string>>> NitroTextTokenizer::decode(co
   const std::int32_t* rowLengths = reinterpret_cast<const std::int32_t*>(batch.lengths->data());
   for (size_t row = 0; row < batchSize; ++row) {
     if (rowLengths[row] < 0 || static_cast<size_t>(rowLengths[row]) > sequenceLength) {
-      inFlight_.fetch_sub(1);
       throw TextException(TextErrorCode::InvalidInput,
                           "lengths[" + std::to_string(row) + "] is outside [0, sequenceLength]");
     }
@@ -369,7 +360,7 @@ std::shared_ptr<Promise<std::vector<std::string>>> NitroTextTokenizer::decode(co
   auto inputIds = batch.inputIds;
   auto lengths = batch.lengths;
 
-  return Promise<std::vector<std::string>>::async(
+  auto promise = Promise<std::vector<std::string>>::async(
       [self = std::dynamic_pointer_cast<NitroTextTokenizer>(shared_from_this()), inputIds, lengths, batchSize,
        sequenceLength, skipSpecialTokens]() {
         RunGuard guard{self->inFlight_};
@@ -404,6 +395,8 @@ std::shared_ptr<Promise<std::vector<std::string>>> NitroTextTokenizer::decode(co
         }
         return out;
       });
+  sync.release();
+  return promise;
 }
 
 std::shared_ptr<Promise<std::vector<std::vector<PosToken>>>> NitroTextTokenizer::segment(
@@ -417,14 +410,14 @@ std::shared_ptr<Promise<std::vector<std::vector<PosToken>>>> NitroTextTokenizer:
 #else
   assertLoaded();
   assertNoRunInFlight();
+  SyncRunGuard sync{inFlight_};
 
   if (texts.empty()) {
-    inFlight_.fetch_sub(1);
     throw TextException(TextErrorCode::InvalidInput, "texts must not be empty");
   }
   const bool hmm = !options.has_value() || options->hmm.value_or(true);
 
-  return Promise<std::vector<std::vector<PosToken>>>::async(
+  auto promise = Promise<std::vector<std::vector<PosToken>>>::async(
       [self = std::dynamic_pointer_cast<NitroTextTokenizer>(shared_from_this()), texts, hmm]() {
         RunGuard guard{self->inFlight_};
 
@@ -487,33 +480,25 @@ std::shared_ptr<Promise<std::vector<std::vector<PosToken>>>> NitroTextTokenizer:
         }
         return out;
       });
+  sync.release();
+  return promise;
 #endif
 }
 
 std::shared_ptr<Promise<void>> NitroTextTokenizer::unload() {
-  {
-    std::unique_lock lock(mutex_);
-    // Checked under the same lock as admission: a run admitted just before this
-    // point must make unload fail, or the worker would keep using adapter_.
-    if (inFlight_.load() != 0) {
-      throw TextException(TextErrorCode::UnloadInFlight, "a task is still running");
-    }
-    if (state_ == State::Loading || state_ == State::Unloading) {
-      throw TextException(TextErrorCode::LoadInProgress, "a load or unload is still in progress");
-    }
-    if (state_ == State::Idle) {
-      // Nothing to tear down; resolving matches the "no-op" contract.
-      return Promise<void>::resolved();
-    }
-    state_ = State::Unloading;
+  if (!::nitro::onnx::text::beginUnload(mutex_, state_, inFlight_)) {
+    // Nothing to tear down; resolving matches the "no-op" contract.
+    return Promise<void>::resolved();
   }
 
   return Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextTokenizer>(shared_from_this())]() {
-    std::unique_lock lock(self->mutex_);
-    self->adapter_.reset();
-    self->jieba_.reset();
-    self->jiebaConfig_.reset();
-    self->state_ = State::Idle;
+    {
+      std::unique_lock lock(self->mutex_);
+      self->adapter_.reset();
+      self->jieba_.reset();
+      self->jiebaConfig_.reset();
+    }
+    ::nitro::onnx::text::finishUnload(self->mutex_, self->state_);
   });
 }
 

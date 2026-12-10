@@ -206,7 +206,8 @@ if(NITRO_ONNX_TEXT_BUILD_TESTS)
   set_target_properties(nitro_onnx_text_model_pure PROPERTIES CXX_EXTENSIONS OFF)
 
   set(NITRO_TEXT_TESTS utf8_offset_test sentence_break_test trie_completer_test
-      pooling_engine_test model_contract_test token_decoding_test textrank_test)
+      pooling_engine_test model_contract_test token_decoding_test textrank_test
+      run_admission_test)
   if(NITRO_ONNX_TEXT_WITH_JIEBA)
     list(APPEND NITRO_TEXT_TESTS jieba_adapter_test)
   endif()

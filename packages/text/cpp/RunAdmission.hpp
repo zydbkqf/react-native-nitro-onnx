@@ -1,0 +1,67 @@
+#pragma once
+
+#include <atomic>
+#include <cstddef>
+#include <mutex>
+
+#include "TextErrors.hpp"
+
+// Admission and the unload transition must share one mutex. Checking "is it
+// loaded?" and taking the in-flight reservation separately leaves a window in
+// which unload() can flip the state to Unloading and free the engine (or the
+// tokenizer adapter) under a task that just reserved itself.
+//
+// The helpers are templates over the owning class's State enum so every text
+// object runs the exact same protocol without duplicating the lock dance.
+
+namespace nitro::onnx::text {
+
+template <typename State>
+inline void admitRun(std::mutex& mutex, State& state, std::atomic<int>& inFlight) {
+  std::unique_lock lock(mutex);
+  switch (state) {
+    case State::Loading:
+      throw TextException(TextErrorCode::LoadInProgress, "a load is still in progress");
+    case State::Loaded:
+      break;
+    default:
+      throw TextException(TextErrorCode::NotLoaded, "load() has not completed");
+  }
+  if (inFlight.load() != 0) {
+    throw TextException(TextErrorCode::RunInProgress, "another task is still running");
+  }
+  inFlight.store(1);
+}
+
+inline void releaseRun(std::atomic<int>& inFlight) {
+  inFlight.fetch_sub(1);
+}
+
+// Returns false for an idle object (nothing to tear down), throws for a run in
+// flight or a transition already under way, and otherwise moves the object to
+// Unloading so no run can be admitted from here on.
+template <typename State>
+inline bool beginUnload(std::mutex& mutex, State& state, std::atomic<int>& inFlight) {
+  std::unique_lock lock(mutex);
+  if (inFlight.load() != 0) {
+    throw TextException(TextErrorCode::UnloadInFlight, "a task is still running");
+  }
+  switch (state) {
+    case State::Idle:
+      return false;
+    case State::Loading:
+    case State::Unloading:
+      throw TextException(TextErrorCode::LoadInProgress, "a load or unload is still in progress");
+    default:
+      state = State::Unloading;
+      return true;
+  }
+}
+
+template <typename State>
+inline void finishUnload(std::mutex& mutex, State& state) {
+  std::unique_lock lock(mutex);
+  state = State::Idle;
+}
+
+}  // namespace nitro::onnx::text

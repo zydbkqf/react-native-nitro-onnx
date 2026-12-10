@@ -1,4 +1,5 @@
 #include "NitroTextNer.hpp"
+#include "RunAdmission.hpp"
 
 #include <algorithm>
 #include <exception>
@@ -63,15 +64,7 @@ void NitroTextNer::assertLoadedUnderLock() {
 }
 
 void NitroTextNer::assertNoRunInFlight() {
-  // Admission has to share the state mutex with unload(): checking Loaded and
-  // taking the reservation separately lets an unload slip in between, flip the
-  // state to Unloading and free the engine under a running task.
-  std::unique_lock lock(mutex_);
-  assertLoadedUnderLock();
-  if (inFlight_.load() != 0) {
-    throw TextException(TextErrorCode::RunInProgress, "another task is still running");
-  }
-  inFlight_.store(1);
+  ::nitro::onnx::text::admitRun(mutex_, state_, inFlight_);
 }
 
 std::shared_ptr<Promise<void>> NitroTextNer::load(const TextModelConfig& config) {
@@ -137,191 +130,181 @@ std::shared_ptr<Promise<void>> NitroTextNer::load(const TextModelConfig& config)
 
     {
       std::unique_lock lock(self->mutex_);
-      self->engine_ = std::move(engine);
-      self->labels_ = std::move(labels);
-      self->scheme_ = scheme;
-      self->state_ = State::Loaded;
-    }
-  });
-}
-
-bool NitroTextNer::isLoaded() {
-  std::unique_lock lock(mutex_);
-  return state_ == State::Loaded;
-}
-
-std::shared_ptr<Promise<std::vector<std::vector<EntityResult>>>> NitroTextNer::extractEntities(
-    const std::vector<std::string>& texts, const std::optional<NerOptions>& options) {
-  assertLoaded();
-
-  // aggregationFromSpec can throw; keep it ahead of the reservation.
-  const auto aggregation = aggregationFromSpec(options);
-  assertNoRunInFlight();
-
-  return Promise<std::vector<std::vector<EntityResult>>>::async(
-      [self = std::dynamic_pointer_cast<NitroTextNer>(shared_from_this()), texts, aggregation]() {
-        RunGuard guard{self->inFlight_};
-        std::shared_ptr<::nitro::onnx::text::TextTokenEngine> engine;
-        std::vector<std::string> labels;
-        ::nitro::onnx::text::NerLabelScheme scheme;
-        {
-          std::unique_lock lock(self->mutex_);
-          self->assertLoadedUnderLock();
-          engine = self->engine_;
-          labels = self->labels_;
-          scheme = self->scheme_;
-        }
-        if (engine == nullptr) {
-          throw TextException(TextErrorCode::NotLoaded, "the extractor has no engine");
-        }
-
-        const auto predictions = engine->predict(texts, aggregation);
-        std::vector<std::vector<EntityResult>> out;
-        out.reserve(predictions.size());
-        for (size_t row = 0; row < predictions.size(); ++row) {
-          // The engine only knows class ids; resolving them is the object's job
-          // because the label table lives with the config.
-          std::vector<::nitro::onnx::text::WordPrediction> labelled = predictions[row];
-          for (auto& word : labelled) {
-            const size_t id = static_cast<size_t>(std::max<std::int32_t>(word.labelId, 0));
-            word.label = id < labels.size() ? labels[id] : std::string();
+        self->engine_ = std::move(engine);
+        self->labels_ = std::move(labels);
+        self->scheme_ = scheme;
+        self->state_ = State::Loaded;
+      }
+    });
+  }
+  
+  bool NitroTextNer::isLoaded() {
+    std::unique_lock lock(mutex_);
+    return state_ == State::Loaded;
+  }
+  
+  std::shared_ptr<Promise<std::vector<std::vector<EntityResult>>>> NitroTextNer::extractEntities(
+      const std::vector<std::string>& texts, const std::optional<NerOptions>& options) {
+    assertLoaded();
+  
+    // aggregationFromSpec can throw; keep it ahead of the reservation.
+    const auto aggregation = aggregationFromSpec(options);
+    assertNoRunInFlight();
+  
+    return Promise<std::vector<std::vector<EntityResult>>>::async(
+        [self = std::dynamic_pointer_cast<NitroTextNer>(shared_from_this()), texts, aggregation]() {
+          RunGuard guard{self->inFlight_};
+          std::shared_ptr<::nitro::onnx::text::TextTokenEngine> engine;
+          std::vector<std::string> labels;
+          ::nitro::onnx::text::NerLabelScheme scheme;
+          {
+            std::unique_lock lock(self->mutex_);
+            self->assertLoadedUnderLock();
+            engine = self->engine_;
+            labels = self->labels_;
+            scheme = self->scheme_;
           }
-          const auto entities = ::nitro::onnx::text::decodeEntities(labelled, texts[row], scheme);
-          std::vector<EntityResult> rowOut;
-          rowOut.reserve(entities.size());
-          for (const auto& entity : entities) {
-            EntityResult result;
-            result.label = entity.label;
-            result.text = entity.text;
-            result.start = static_cast<double>(entity.start);
-            result.end = static_cast<double>(entity.end);
-            result.score = static_cast<double>(entity.score);
-            rowOut.push_back(std::move(result));
+          if (engine == nullptr) {
+            throw TextException(TextErrorCode::NotLoaded, "the extractor has no engine");
           }
-          out.push_back(std::move(rowOut));
-        }
-        return out;
-      });
-}
-
-
-std::shared_ptr<Promise<std::vector<std::vector<EntityResult>>>> NitroTextNer::extractEntitiesIds(
-    const TokenIdBatch& batch, const std::optional<NerOptions>& options) {
-#ifdef NITRO_ONNX_TEXT_HAS_TOKENIZERS
-  throw TextException(TextErrorCode::UnsupportedTask,
-                      "tokenizer is compiled in; use extractEntities(texts) instead of extractEntitiesIds()");
-#else
-  assertLoaded();
-
-  const auto ids = ::nitro::onnx::text::idRowsFromSpec(batch.ids);
-  if (ids.empty() || ids.front().empty()) {
-    throw TextException(TextErrorCode::InvalidInput, "ids must hold at least one non-empty row");
+  
+          const auto predictions = engine->predict(texts, aggregation);
+          std::vector<std::vector<EntityResult>> out;
+          out.reserve(predictions.size());
+          for (size_t row = 0; row < predictions.size(); ++row) {
+            // The engine only knows class ids; resolving them is the object's job
+            // because the label table lives with the config.
+            std::vector<::nitro::onnx::text::WordPrediction> labelled = predictions[row];
+            for (auto& word : labelled) {
+              const size_t id = static_cast<size_t>(std::max<std::int32_t>(word.labelId, 0));
+              word.label = id < labels.size() ? labels[id] : std::string();
+            }
+            const auto entities = ::nitro::onnx::text::decodeEntities(labelled, texts[row], scheme);
+            std::vector<EntityResult> rowOut;
+            rowOut.reserve(entities.size());
+            for (const auto& entity : entities) {
+              EntityResult result;
+              result.label = entity.label;
+              result.text = entity.text;
+              result.start = static_cast<double>(entity.start);
+              result.end = static_cast<double>(entity.end);
+              result.score = static_cast<double>(entity.score);
+              rowOut.push_back(std::move(result));
+            }
+            out.push_back(std::move(rowOut));
+          }
+          return out;
+        });
   }
-  if (!batch.texts.has_value() || !batch.wordIds.has_value() || !batch.offsets.has_value()) {
-    throw TextException(TextErrorCode::InvalidInput,
-                        "extractEntitiesIds() needs texts, wordIds and offsets: entities are UTF-16 slices");
-  }
-  const size_t columns = ids.front().size();
-  const auto texts = batch.texts.value();
-  if (texts.size() != ids.size()) {
-    throw TextException(TextErrorCode::InvalidInput, "texts and ids must have the same number of rows");
-  }
-  const auto wordIds = ::nitro::onnx::text::wordIdRowsFromSpec(batch.wordIds.value());
-  if (wordIds.size() != ids.size()) {
-    throw TextException(TextErrorCode::InvalidInput, "wordIds and ids must have the same number of rows");
-  }
-  for (size_t row = 0; row < ids.size(); ++row) {
-    if (ids[row].size() != columns || wordIds[row].size() != columns) {
-      throw TextException(TextErrorCode::InvalidInput, "ids and wordIds must be equally sized rectangles");
+  
+  
+  std::shared_ptr<Promise<std::vector<std::vector<EntityResult>>>> NitroTextNer::extractEntitiesIds(
+      const TokenIdBatch& batch, const std::optional<NerOptions>& options) {
+  #ifdef NITRO_ONNX_TEXT_HAS_TOKENIZERS
+    throw TextException(TextErrorCode::UnsupportedTask,
+                        "tokenizer is compiled in; use extractEntities(texts) instead of extractEntitiesIds()");
+  #else
+    assertLoaded();
+  
+    const auto ids = ::nitro::onnx::text::idRowsFromSpec(batch.ids);
+    if (ids.empty() || ids.front().empty()) {
+      throw TextException(TextErrorCode::InvalidInput, "ids must hold at least one non-empty row");
     }
-  }
-  std::optional<std::vector<std::vector<std::uint8_t>>> mask;
-  if (batch.attentionMask.has_value()) {
-    mask = ::nitro::onnx::text::maskRowsFromSpec(batch.attentionMask.value());
-    if (mask->size() != ids.size()) {
-      throw TextException(TextErrorCode::InvalidInput, "attentionMask and ids must have the same number of rows");
+    if (!batch.texts.has_value() || !batch.wordIds.has_value() || !batch.offsets.has_value()) {
+      throw TextException(TextErrorCode::InvalidInput,
+                          "extractEntitiesIds() needs texts, wordIds and offsets: entities are UTF-16 slices");
+    }
+    const size_t columns = ids.front().size();
+    const auto texts = batch.texts.value();
+    if (texts.size() != ids.size()) {
+      throw TextException(TextErrorCode::InvalidInput, "texts and ids must have the same number of rows");
+    }
+    const auto wordIds = ::nitro::onnx::text::wordIdRowsFromSpec(batch.wordIds.value());
+    if (wordIds.size() != ids.size()) {
+      throw TextException(TextErrorCode::InvalidInput, "wordIds and ids must have the same number of rows");
     }
     for (size_t row = 0; row < ids.size(); ++row) {
-      if ((*mask)[row].size() != columns) {
-        throw TextException(TextErrorCode::InvalidInput, "attentionMask and ids must be equally sized rectangles");
+      if (ids[row].size() != columns || wordIds[row].size() != columns) {
+        throw TextException(TextErrorCode::InvalidInput, "ids and wordIds must be equally sized rectangles");
       }
     }
+    std::optional<std::vector<std::vector<std::uint8_t>>> mask;
+    if (batch.attentionMask.has_value()) {
+      mask = ::nitro::onnx::text::maskRowsFromSpec(batch.attentionMask.value());
+      if (mask->size() != ids.size()) {
+        throw TextException(TextErrorCode::InvalidInput, "attentionMask and ids must have the same number of rows");
+      }
+      for (size_t row = 0; row < ids.size(); ++row) {
+        if ((*mask)[row].size() != columns) {
+          throw TextException(TextErrorCode::InvalidInput, "attentionMask and ids must be equally sized rectangles");
+        }
+      }
+    }
+    const auto offsets = ::nitro::onnx::text::offsetRowsFromBuffer(batch.offsets.value()->data(),
+                                                                   batch.offsets.value()->size(), ids.size(), columns);
+  
+    const auto aggregation = aggregationFromSpec(options);
+    assertNoRunInFlight();
+  
+    return Promise<std::vector<std::vector<EntityResult>>>::async(
+        [self = std::dynamic_pointer_cast<NitroTextNer>(shared_from_this()), ids, mask, wordIds, offsets, texts,
+         aggregation]() {
+          RunGuard guard{self->inFlight_};
+          std::shared_ptr<::nitro::onnx::text::TextTokenEngine> engine;
+          std::vector<std::string> labels;
+          ::nitro::onnx::text::NerLabelScheme scheme;
+          {
+            std::unique_lock lock(self->mutex_);
+            self->assertLoadedUnderLock();
+            engine = self->engine_;
+            labels = self->labels_;
+            scheme = self->scheme_;
+          }
+          if (engine == nullptr) {
+            throw TextException(TextErrorCode::NotLoaded, "the extractor has no engine");
+          }
+  
+          const auto predictions = engine->predictFromIds(ids, mask.has_value() ? &mask.value() : nullptr, wordIds,
+                                                          offsets, texts, aggregation);
+          std::vector<std::vector<EntityResult>> out;
+          out.reserve(predictions.size());
+          for (size_t row = 0; row < predictions.size(); ++row) {
+            std::vector<::nitro::onnx::text::WordPrediction> labelled = predictions[row];
+            for (auto& word : labelled) {
+              const size_t id = static_cast<size_t>(std::max<std::int32_t>(word.labelId, 0));
+              word.label = id < labels.size() ? labels[id] : std::string();
+            }
+            const auto entities = ::nitro::onnx::text::decodeEntities(labelled, texts[row], scheme);
+            std::vector<EntityResult> rowOut;
+            rowOut.reserve(entities.size());
+            for (const auto& entity : entities) {
+              EntityResult result;
+              result.label = entity.label;
+              result.text = entity.text;
+              result.start = static_cast<double>(entity.start);
+              result.end = static_cast<double>(entity.end);
+              result.score = static_cast<double>(entity.score);
+              rowOut.push_back(std::move(result));
+            }
+            out.push_back(std::move(rowOut));
+          }
+          return out;
+        });
+  #endif
   }
-  const auto offsets = ::nitro::onnx::text::offsetRowsFromBuffer(batch.offsets.value()->data(),
-                                                                 batch.offsets.value()->size(), ids.size(), columns);
-
-  const auto aggregation = aggregationFromSpec(options);
-  assertNoRunInFlight();
-
-  return Promise<std::vector<std::vector<EntityResult>>>::async(
-      [self = std::dynamic_pointer_cast<NitroTextNer>(shared_from_this()), ids, mask, wordIds, offsets, texts,
-       aggregation]() {
-        RunGuard guard{self->inFlight_};
-        std::shared_ptr<::nitro::onnx::text::TextTokenEngine> engine;
-        std::vector<std::string> labels;
-        ::nitro::onnx::text::NerLabelScheme scheme;
-        {
-          std::unique_lock lock(self->mutex_);
-          self->assertLoadedUnderLock();
-          engine = self->engine_;
-          labels = self->labels_;
-          scheme = self->scheme_;
-        }
-        if (engine == nullptr) {
-          throw TextException(TextErrorCode::NotLoaded, "the extractor has no engine");
-        }
-
-        const auto predictions = engine->predictFromIds(ids, mask.has_value() ? &mask.value() : nullptr, wordIds,
-                                                        offsets, texts, aggregation);
-        std::vector<std::vector<EntityResult>> out;
-        out.reserve(predictions.size());
-        for (size_t row = 0; row < predictions.size(); ++row) {
-          std::vector<::nitro::onnx::text::WordPrediction> labelled = predictions[row];
-          for (auto& word : labelled) {
-            const size_t id = static_cast<size_t>(std::max<std::int32_t>(word.labelId, 0));
-            word.label = id < labels.size() ? labels[id] : std::string();
-          }
-          const auto entities = ::nitro::onnx::text::decodeEntities(labelled, texts[row], scheme);
-          std::vector<EntityResult> rowOut;
-          rowOut.reserve(entities.size());
-          for (const auto& entity : entities) {
-            EntityResult result;
-            result.label = entity.label;
-            result.text = entity.text;
-            result.start = static_cast<double>(entity.start);
-            result.end = static_cast<double>(entity.end);
-            result.score = static_cast<double>(entity.score);
-            rowOut.push_back(std::move(result));
-          }
-          out.push_back(std::move(rowOut));
-        }
-        return out;
-      });
-#endif
-}
-
+  
 std::shared_ptr<Promise<void>> NitroTextNer::unload() {
-  {
-    std::unique_lock lock(mutex_);
-    // Checked under the same lock as admission: a run admitted just before this
-    // point must make unload fail, not run against a freed engine.
-    if (inFlight_.load() != 0) {
-      throw TextException(TextErrorCode::UnloadInFlight, "a task is still running");
-    }
-    if (state_ == State::Idle) {
-      return Promise<void>::async([]() {});
-    }
-    if (state_ == State::Loading) {
-      throw TextException(TextErrorCode::UnloadInFlight, "a load is still in progress");
-    }
-    state_ = State::Unloading;
+  if (!::nitro::onnx::text::beginUnload(mutex_, state_, inFlight_)) {
+    return Promise<void>::async([]() {});
   }
 
   return Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextNer>(shared_from_this())]() {
-    std::unique_lock lock(self->mutex_);
-    self->engine_.reset();
-    self->labels_.clear();
-    self->state_ = State::Idle;
+    {
+      std::unique_lock lock(self->mutex_);
+      self->engine_.reset();
+      self->labels_.clear();
+    }
+    ::nitro::onnx::text::finishUnload(self->mutex_, self->state_);
   });
 }
 
