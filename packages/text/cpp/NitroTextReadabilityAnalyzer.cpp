@@ -80,7 +80,10 @@ ReadabilityUnit unitFor(const std::string& unit) {
 using MetricValue = std::optional<std::variant<nitro::NullType, double>>;
 
 MetricValue toMetricValue(const std::optional<double>& value) {
-  if (!value.has_value()) return std::nullopt;
+  // The generated optional maps to JS `undefined`; `null` is the variant arm.
+  if (!value.has_value()) {
+    return MetricValue(std::variant<nitro::NullType, double>(nitro::null));
+  }
   return MetricValue(std::variant<nitro::NullType, double>(value.value()));
 }
 

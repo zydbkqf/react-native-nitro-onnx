@@ -1554,10 +1554,7 @@ class ReadabilityAnalyzerHandle implements TextReadabilityAnalyzer {
       if (config.jieba == null) {
         throw new TextError("CONFIG_INVALID", "wordSegmentation jieba requires jieba");
       }
-      if (config.jieba == null) {
-      throw new TextError("CONFIG_INVALID", "jieba is required");
-    }
-    assertModelPath(config.jieba.dict, "jieba.dict");
+      assertModelPath(config.jieba.dict, "jieba.dict");
       assertModelPath(config.jieba.hmm, "jieba.hmm");
       if (config.jieba.userDict != null) {
         assertModelPath(config.jieba.userDict, "jieba.userDict");
