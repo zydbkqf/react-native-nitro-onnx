@@ -1,5 +1,5 @@
 {
-  "version": "0.3.18",
+  "version": "0.3.19",
   "license": "MIT",
   "author": {
     "name": "Denis Cheung",
@@ -58,7 +58,7 @@
     "react-native-nitro-modules": ">=0.35.8"
   },
   "dependencies": {
-    "@react-native-nitro-onnx/speech-android": "0.3.18",
+    "@react-native-nitro-onnx/speech-android": "0.3.19",
     "@react-native-nitro-onnx/runtime-ios": "0.3.18"
   }
 }

@@ -1,9 +1,9 @@
 // Shared QNN packaging logic, owned by @react-native-nitro-onnx/runtime-android-qnn.
 //
-// This file is applied by runtime-android-qnn's own build.gradle and, because
-// React Native autolinking only accepts packages that expose a Java/Kotlin
-// package class, also by @react-native-nitro-onnx/speech's build.gradle. Tasks
-// and destination folders therefore belong to whichever Gradle module applies it.
+// Applied exactly once, by runtime-android-qnn's own build.gradle. Packages that
+// ship their own Java/Kotlin class (speech) must not apply it again: the same
+// libQnn*.so would then land in two modules and AGP fails on the duplicate lib
+// path. Tasks and destination folders belong to that one module.
 //
 // QNN_ROOT          QAIRT SDK root. When set, libQnnHtp*.so / libQnnSystem.so,
 //                   the HTP Stub and the Hexagon Skel are packaged into the app.
@@ -142,7 +142,27 @@ tasks.register("validateQnnSdk") {
   group = "qnn"
   description = "Validates QNN_ROOT's API version and the requested Stub/Skel files."
 
+  // Copy tasks do not fail on a missing source file, so an incomplete SDK would
+  // otherwise turn into an APK without the backend it was built for.
+  def requiredBaseLibs = ["libQnnHtp.so", "libQnnHtpPrepare.so", "libQnnSystem.so", "libQnnCpu.so"]
+
+  def htpVersionOf = { String name, String suffix ->
+    def matcher = (name =~ /libQnnHtpV(\d+)${suffix}\.so/)
+    return matcher.find() ? matcher.group(1) : null
+  }
+
   doLast {
+    def missingBase = requiredBaseLibs.findAll {
+      !project.file("${qnnRoot}/lib/aarch64-android/${it}").isFile()
+    }
+    if (missingBase) {
+      throw new GradleException(
+        "validateQnnSdk: QNN_ROOT is missing required runtime libraries under " +
+        "${qnnRoot}/lib/aarch64-android:\n  " + missingBase.join("\n  ") +
+        "\n  A bundled libQnnHtp.so only pairs with the rest of the same QAIRT build; " +
+        "point QNN_ROOT at a complete SDK.")
+    }
+
     def apiMinor = qnnApiMinorVersion(qnnRoot)
     if (apiMinor == null) {
       project.logger.warn(
@@ -177,6 +197,19 @@ tasks.register("validateQnnSdk") {
         throw new GradleException(
           "validateQnnSdk: no libQnnHtpV*Skel.so under ${qnnRoot}/lib/hexagon-v*/unsigned. " +
           "Set QNN_ROOT to a valid QNN SDK or pin QNN_HTP_VERSIONS.")
+      }
+      // Auto-discovery packages both sets as they are: a version with a Stub but
+      // no Skel (or the other way round) ships a backend that cannot run.
+      def stubVersions = stubs.collect { htpVersionOf(it.name, "Stub") }.findAll { it != null } as Set
+      def skelVersions = skels.collect { htpVersionOf(it.name, "Skel") }.findAll { it != null } as Set
+      def unmatched = (stubVersions + skelVersions) - (stubVersions.intersect(skelVersions))
+      if (unmatched) {
+        throw new GradleException(
+          "validateQnnSdk: Stub and Skel versions do not match in ${qnnRoot} " +
+          "(Stub: ${stubVersions ? stubVersions.sort().join(',') : 'none'}; " +
+          "Skel: ${skelVersions ? skelVersions.sort().join(',') : 'none'}).\n" +
+          "  Unmatched versions: ${unmatched.sort().join(', ')}. Pin QNN_HTP_VERSIONS to a " +
+          "version present on both sides.")
       }
     } else {
       qnnHtpVersions.each { v ->

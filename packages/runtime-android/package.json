@@ -1,6 +1,6 @@
 {
   "name": "@react-native-nitro-onnx/runtime-android",
-  "version": "0.3.18",
+  "version": "0.3.19",
   "description": "ONNX Runtime 1.28.2 prebuilt libraries (cpu; nnapi+xnnpack on arm64-v8a) for react-native-nitro-onnx, 4 ABIs",
   "license": "MIT",
   "author": {

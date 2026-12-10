@@ -21,12 +21,11 @@ of your own QAIRT SDK at build time by this package's `android/build.gradle` and
 app by AGP.
 
 This package owns the copy logic in `android/qnn-libs.gradle`, so no app-level wiring or manual
-`jniLibs` copying is needed. **Apply it exactly once.** Applying it in the app module *as well as*
-in `speech` registers the copy tasks twice; the same `libQnn*.so` then lands in two modules'
-`jniLibs` and AGP fails with `2 files found with path lib/arm64-v8a/libQnnHtp.so`. React Native autolinking only registers packages that expose a
-Java/Kotlin package class, so `@react-native-nitro-onnx/speech` (the module that always ships in
-the Android build) applies that script and the task destinations belong to it. Three Gradle knobs
-control the copy:
+`jniLibs` copying is needed. It is the only module that applies the script: `speech` no longer
+packages QAIRT files, it just prepends `ADSP_LIBRARY_PATH` to the directory this package extracts
+into. The single owner of `lib/arm64-v8a/libonnxruntime.so` is decided in the build graph, not on
+disk — see [Installing alongside the CPU package](#installing-alongside-the-cpu-package) below.
+Three Gradle knobs control the copy:
 
 | Property | Meaning |
 | --- | --- |
@@ -264,7 +263,11 @@ Both would otherwise contribute `lib/arm64-v8a/libonnxruntime.so`, and Gradle re
 two files at the same lib path. The packages settle it the same way at build time: `runtime-android`
 keeps its `arm64-v8a` directory only when `QNN_ROOT` is unset (or
 `-PnitroOnnxForcePlainArm64=true` is passed), and this package ships `arm64-v8a` only when
-`QNN_ROOT` is set. Exactly one of them contributes per build, and no app-level exclusion is needed.
+`QNN_ROOT` is set, plain is not forced, and `:react-native-nitro-onnx_speech` is **not** part of
+the build — speech links this prebuilt itself and AGP packages what a module links, so the
+directory existing on disk is not enough. `runtime-android` fails the build when `QNN_ROOT` is
+set but this module never got autolinked, instead of silently shipping an APK with no arm64
+runtime. Exactly one module contributes per build, and no app-level exclusion is needed.
 `speech-android` / `speech-android-qnn` follow the identical rule for their own sherpa `.so` files.
 
 There is no NNAPI in this variant: the QNN and NNAPI providers both compile

@@ -43,8 +43,15 @@ def resolveSibling = { String pkg, String monorepoPath, File from ->
   return file(monorepoPath)
 }
 
+// The owner is decided by the Gradle build graph, not by the file system: speech
+// links this prebuilt through a CMake IMPORTED target and AGP packages whatever a
+// module links, but only when :react-native-nitro-onnx_speech is really part of
+// the build. React Native autolinking does not follow transitive dependencies, so
+// the sibling directory existing (packages/speech in the monorepo, or a transitive
+// install that was never autolinked) says nothing about whether speech ships it.
 def speechSiblingDir = resolveSibling("@react-native-nitro-onnx/speech", "../../speech", projectDir)
-def prebuiltShippedBySpeech = speechSiblingDir.exists() &&
+def speechProjectLinked = project.findProject(":react-native-nitro-onnx_speech") != null
+def prebuiltShippedBySpeech = speechProjectLinked &&
   speechSiblingDir.toPath().resolve("android/CMakeLists.txt").toFile().exists()
 if (prebuiltShippedBySpeech) {
   println "[nitro-onnx] runtime-android-qnn: libonnxruntime.so is packaged by @react-native-nitro-onnx/speech, skipping the local copy"
@@ -55,7 +62,13 @@ if (prebuiltShippedBySpeech) {
 // same lib path. The module now autolinks, so the decision has to be made here
 // rather than by whether the package happened to be linked.
 def qnnRoot = findProperty("QNN_ROOT") ?: System.getenv("QNN_ROOT")
-def shipQnnOrt = qnnRoot && !prebuiltShippedBySpeech
+// force-plain keeps arm64-v8a in runtime-android, so this module has to stay out
+// of the way or both would write lib/arm64-v8a/libonnxruntime.so.
+def forcePlainArm64 = project.hasProperty("nitroOnnxForcePlainArm64")
+def shipQnnOrt = qnnRoot && !forcePlainArm64 && !prebuiltShippedBySpeech
+if (qnnRoot && forcePlainArm64) {
+  println "[nitro-onnx] runtime-android-qnn: nitroOnnxForcePlainArm64 set, skipping the QNN libonnxruntime.so"
+}
 
 android {
   namespace "com.margelo.nitro.onnx.runtime.android.qnn"
