@@ -44,6 +44,15 @@ def resolveSibling = { String pkg, String monorepoPath ->
 def runtimeAndroidDir = resolveSibling("@react-native-nitro-onnx/runtime-android", "../../runtime-android")
 def ortSharedDir = new File(runtimeAndroidDir, "android/src/main/jniLibs")
 
+// Only the link path is taken from runtime-android; the .so itself is packaged
+// by that module. Autolinking only walks the app's direct dependencies, so a
+// missing runtime module has to fail here instead of in a CMake link error.
+if (findProject(':react-native-nitro-onnx_runtime-android') == null) {
+  throw new GradleException(
+    "@react-native-nitro-onnx/core needs @react-native-nitro-onnx/runtime-android for libonnxruntime.so. " +
+    "Add it to the app's package.json dependencies: autolinking does not follow transitive dependencies.")
+}
+
 android {
   namespace "com.margelo.nitro.onnx.core"
   compileSdk safeExtGet("compileSdkVersion", 34)

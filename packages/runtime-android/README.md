@@ -7,7 +7,10 @@ ONNX Runtime 1.28.2 prebuilt libraries for `react-native-nitro-onnx`.
 - Ships `libonnxruntime.so` only. `libsherpa-onnx-*.so` live in the audio packages.
 
 The Gradle module in `android/build.gradle` exposes the prebuilt libraries through
-`sourceSets.main.jniLibs`, so a host module can import the `.so` files without rebuilding them.
+`sourceSets.main.jniLibs`. It also contains an empty `NitroOnnxRuntimeAndroidPackage`: the
+RN CLI only autolinks an Android package whose source exposes a `ReactPackage`, and the
+class exists for that alone — it registers no module. Listing this package in the app's
+`package.json` is therefore enough for its AAR (and `libonnxruntime.so`) to reach the APK.
 
 ## Using this together with the QNN package
 
@@ -37,7 +40,7 @@ NNAPI and XNNPACK exist only in this package's `arm64-v8a` build. `armeabi-v7a` 
 `x86_64` are CPU-only at API 21, so asking for provider `nnapi` or `xnnpack` on those ABIs
 falls back to `cpu`.
 
-## Consuming from a host module
+## How the prebuilts reach the APK
 
 Every package declares its own namespace, so no two AARs can ever generate the same `R`
 or `BuildConfig` class: `com.margelo.nitro.onnx.runtime.android` here,
@@ -45,16 +48,19 @@ or `BuildConfig` class: `com.margelo.nitro.onnx.runtime.android` here,
 `com.margelo.nitro.onnx.speech.android` and `...speech.android.qnn` for the sherpa
 binaries, and `com.margelo.nitro.onnx.speech` for the module that carries the code.
 
-Including the package as a Gradle module is enough — `include ":nitro-runtime"` plus a
-`projectDir` pointing at `.../runtime-android/android` builds a normal AAR in a host build
-(no `AndroidManifest.xml` is needed: AGP only requires one for an application module).
+Autolinking adds this module to the app build; do not `include` it by hand as well. Pick a
+project name that differs from the autolinked one (`react-native-nitro-onnx_runtime-android`)
+or Gradle fails with a duplicate project name, and do not point the app's
+`sourceSets.main.jniLibs` at this folder either: the AAR already carries the `.so` files and
+a second copy makes `mergeDebugJniLibFolders` fail with `Duplicate resources`.
 
-Two things to avoid in that setup:
+`core`, `text` and `vision` no longer copy these libraries into their own AARs. They take
+the link path from this package at build time and rely on its AAR to package the `.so`, so
+`@react-native-nitro-onnx/runtime-android` has to be a direct dependency of the app:
+autolinking does not follow transitive dependencies. Their Gradle scripts stop with an
+explicit message when the module is missing.
 
-- **Do not re-declare the `.so` files in the app's `sourceSets.main.jniLibs`.** The AAR already
-  carries them; adding the same folder on top makes `mergeDebugJniLibFolders` fail with
-  `Duplicate resources`.
-- **Do not apply `runtime-android-qnn/android/qnn-libs.gradle` in the app module as well.** The
-  root package's `speech` module already applies it, and the two copy tasks would each drop a
-  set of QAIRT libraries into `jniLibs`, which AGP rejects. Apply it exactly once, in the
-  module that owns it, or rely on `QNN_ROOT` being visible to the root package.
+`runtime-android-qnn` applies its own `qnn-libs.gradle`; do not apply it a second time in the
+app module, or the two copy tasks each drop a set of QAIRT libraries into `jniLibs` and AGP
+rejects them. With no `QNN_ROOT` the QNN module packages no `libonnxruntime.so` at all, so
+the plain `arm64-v8a` copy from this package is the one in the APK.

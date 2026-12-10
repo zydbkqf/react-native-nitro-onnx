@@ -71,14 +71,15 @@ def resolveSibling = { String pkg, String monorepoPath ->
 def runtimeAndroidDir = resolveSibling("@react-native-nitro-onnx/runtime-android", "../../runtime-android")
 def ortSharedDir = new File(runtimeAndroidDir, "android/src/main/jniLibs")
 
-// Same arm64 rule as runtime-android and speech: with QNN_ROOT set, arm64-v8a
-// ships the QNN-enabled ONNX Runtime from runtime-android-qnn instead of the
-// plain copy here. Shipping both puts two different files at the same lib
-// path, which the app's native merge rejects.
-def qnnRoot = findProperty("QNN_ROOT") ?: System.getenv("QNN_ROOT")
-def runtimeAndroidQnnDir = resolveSibling("@react-native-nitro-onnx/runtime-android-qnn", "../../runtime-android-qnn")
-def qnnArm64Ort = new File(runtimeAndroidQnnDir, "android/src/main/jniLibs/arm64-v8a/libonnxruntime.so")
-def arm64ShippedByQnn = qnnRoot && qnnArm64Ort.exists() && !project.hasProperty("nitroOnnxForcePlainArm64")
+// libonnxruntime.so comes from runtime-android's AAR now that it is an
+// autolinkable Gradle module; this AAR no longer carries a copy. Autolinking
+// only walks the app's direct dependencies, so a missing runtime module has to
+// fail here with a readable message instead of at first dlopen.
+if (findProject(':react-native-nitro-onnx_runtime-android') == null) {
+  throw new GradleException(
+    "@react-native-nitro-onnx/vision needs @react-native-nitro-onnx/runtime-android for libonnxruntime.so. " +
+    "Add it to the app's package.json dependencies: autolinking does not follow transitive dependencies.")
+}
 
 // AGP only publishes headers for a Gradle project dependency: the generated
 // coreConfig.cmake holds an INTERFACE target with no IMPORTED_LOCATION, so nothing
@@ -172,13 +173,7 @@ android {
     // pickFirst, silently pin whichever copy won.
     jniLibs {
       excludes += ["**/libNitroOnnxCore.so", "**/libNitroModules.so"]
-      if (arm64ShippedByQnn) {
-        excludes += "lib/arm64-v8a/libonnxruntime.so"
-      }
     }
-    // ONNX Runtime arrives as a prebuilt; stripping it would erase the frames
-    // crash reports need.
-    doNotStrip "**/libonnxruntime*.so"
     excludes = [
             "META-INF",
             "META-INF/**",
@@ -225,11 +220,6 @@ android {
 
   sourceSets {
     main {
-      // Ship the runtime's shared libraries in this AAR: autolinking only walks
-      // the app's direct dependencies, so a nested runtime-android package would
-      // otherwise never reach the APK. runtime-android remains the standalone
-      // package for apps that want the runtime without vision.
-      jniLibs.srcDirs += ortSharedDir
       if (isNewArchitectureEnabled()) {
         java.srcDirs += [
           "${project.buildDir}/generated/source/codegen/java"

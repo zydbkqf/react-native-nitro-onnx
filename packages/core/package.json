@@ -1,6 +1,6 @@
 {
   "name": "@react-native-nitro-onnx/core",
-  "version": "0.3.17",
+  "version": "0.3.18",
   "description": "C++ ONNX Runtime core layer for react-native-nitro-onnx vision and text tasks",
   "license": "MIT",
   "author": {
@@ -35,6 +35,7 @@
     "access": "public"
   },
   "dependencies": {
-    "@react-native-nitro-onnx/runtime-ios": "0.3.16"
+    "@react-native-nitro-onnx/runtime-ios": "0.3.18",
+    "@react-native-nitro-onnx/runtime-android": "0.3.18"
   }
 }

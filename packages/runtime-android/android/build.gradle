@@ -72,6 +72,11 @@ android {
     }
   }
 
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_17
+    targetCompatibility JavaVersion.VERSION_17
+  }
+
   packagingOptions {
     // Keep the prebuilt ONNX Runtime symbols intact for crash symbolication.
     doNotStrip "**/libonnxruntime*.so"
@@ -87,4 +92,7 @@ repositories {
 }
 
 dependencies {
+  // The empty ReactPackage below only touches React Native: it exists so
+  // autolinking picks this module up and its prebuilts reach the APK.
+  implementation "com.facebook.react:react-android"
 }

@@ -50,6 +50,13 @@ if (prebuiltShippedBySpeech) {
   println "[nitro-onnx] runtime-android-qnn: libonnxruntime.so is packaged by @react-native-nitro-onnx/speech, skipping the local copy"
 }
 
+// Without QNN_ROOT the QNN prebuilt is inert: runtime-android ships the plain
+// arm64-v8a copy and shipping this one too would put two different files at the
+// same lib path. The module now autolinks, so the decision has to be made here
+// rather than by whether the package happened to be linked.
+def qnnRoot = findProperty("QNN_ROOT") ?: System.getenv("QNN_ROOT")
+def shipQnnOrt = qnnRoot && !prebuiltShippedBySpeech
+
 android {
   namespace "com.margelo.nitro.onnx.runtime.android.qnn"
   compileSdkVersion safeExtGet('compileSdkVersion', 35)
@@ -60,8 +67,13 @@ android {
 
   sourceSets {
     main {
-      jniLibs.srcDirs = prebuiltShippedBySpeech ? [] : ['src/main/jniLibs']
+      jniLibs.srcDirs = shipQnnOrt ? ['src/main/jniLibs'] : []
     }
+  }
+
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_17
+    targetCompatibility JavaVersion.VERSION_17
   }
 
   packagingOptions {
@@ -78,6 +90,9 @@ repositories {
 }
 
 dependencies {
+  // The empty ReactPackage below only touches React Native: it exists so
+  // autolinking picks this module up and its prebuilts reach the APK.
+  implementation "com.facebook.react:react-android"
 }
 
 apply from: "qnn-libs.gradle"

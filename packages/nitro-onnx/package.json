@@ -1,6 +1,6 @@
 {
   "name": "react-native-nitro-onnx",
-  "version": "0.3.16",
+  "version": "0.3.18",
   "description": "Nitro bindings for ONNX Runtime and sherpa-onnx: speech engines today, vision and text next",
   "license": "MIT",
   "homepage": "https://github.com/zydbkqf/react-native-nitro-onnx",
@@ -23,7 +23,7 @@
     "react-native-nitro-modules": ">=0.35.8"
   },
   "dependencies": {
-    "@react-native-nitro-onnx/speech": ">=0.3.16"
+    "@react-native-nitro-onnx/speech": ">=0.3.18"
   },
   "files": [
     "src",

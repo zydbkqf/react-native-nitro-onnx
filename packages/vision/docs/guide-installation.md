@@ -41,9 +41,10 @@ package is **not** a supported install path; use CocoaPods for iOS distribution.
 
 ### Android
 
-The Gradle module exposes the prebuilt `.so` files through `sourceSets.main.jniLibs`;
-do not point your app module at individual ABI folders or apply the QNN plugin a
-second time.
+`@react-native-nitro-onnx/runtime-android` owns `libonnxruntime.so`: the module
+autolinks (it carries an empty `ReactPackage` for that purpose), so listing the package
+is enough and neither `vision` nor `core` copies the library any more. Do not point your
+app module at individual ABI folders and do not apply the QNN plugin a second time.
 
 `@react-native-nitro-onnx/core` ships its own Gradle module since 0.3.16: it builds
 `libNitroOnnxCore.so` and publishes it as the prefab package
@@ -57,8 +58,9 @@ so name `core` explicitly:
 ```json
 {
   "dependencies": {
-    "@react-native-nitro-onnx/core": "0.3.16",
-    "@react-native-nitro-onnx/vision": "0.3.16"
+    "@react-native-nitro-onnx/core": "0.3.18",
+    "@react-native-nitro-onnx/runtime-android": "0.3.18",
+    "@react-native-nitro-onnx/vision": "0.3.18"
   }
 }
 ```

@@ -70,32 +70,14 @@ def resolveSibling = { String pkg, String monorepoPath ->
 def coreDir = resolveSibling("@react-native-nitro-onnx/core", "../../core")
 def corePrefabDir = new File(coreDir, "android/build/intermediates/prefab_package")
 
-// ONNX Runtime comes from the binary runtime-android package, the same way
-// runtime-ios supplies it on iOS. Autolinking only walks the app's direct
-// dependencies and runtime-android has no ReactPackage class, so its .so never
-// reaches the APK on its own: this AAR ships the shared libraries itself, like
-// vision does. Apps that also link runtime-android as a Gradle module would end
-// up with the same path twice, so the package README says not to.
-def runtimeAndroidDir = resolveSibling("@react-native-nitro-onnx/runtime-android", "../../runtime-android")
-def ortSharedDir = new File(runtimeAndroidDir, "android/src/main/jniLibs")
-
-// Same arm64 rule as runtime-android and speech: with QNN_ROOT set, the
-// arm64-v8a ONNX Runtime is the QNN-enabled build from runtime-android-qnn, not
-// the plain one in this directory. Packing the plain copy as well puts two
-// different files at lib/arm64-v8a/libonnxruntime.so, which the app's native
-// merge rejects. The QNN copy itself is packaged by whichever module applies
-// runtime-android-qnn's qnn-libs.gradle (speech today).
-def qnnRoot = findProperty("QNN_ROOT") ?: System.getenv("QNN_ROOT")
-def runtimeAndroidQnnDir = resolveSibling("@react-native-nitro-onnx/runtime-android-qnn", "../../runtime-android-qnn")
-def qnnArm64Ort = new File(runtimeAndroidQnnDir, "android/src/main/jniLibs/arm64-v8a/libonnxruntime.so")
-def arm64ShippedByQnn = qnnRoot && qnnArm64Ort.exists() && !project.hasProperty("nitroOnnxForcePlainArm64")
-def missingOrt = reactNativeArchitectures().findAll { abi ->
-  !new File(ortSharedDir, "${abi}/libonnxruntime.so").exists()
-}
-if (!missingOrt.isEmpty()) {
+// libonnxruntime.so is no longer copied into this AAR: runtime-android is an
+// autolinkable Gradle module now, so AGP takes the .so from its AAR exactly once.
+// Autolinking only walks the app's direct dependencies, so a missing runtime
+// module has to fail here with a readable message instead of at first dlopen.
+if (findProject(':react-native-nitro-onnx_runtime-android') == null) {
   throw new GradleException(
-    "@react-native-nitro-onnx/text needs libonnxruntime.so for ABI(s) ${missingOrt.join(', ')}. " +
-    "Install @react-native-nitro-onnx/runtime-android next to this package.")
+    "@react-native-nitro-onnx/text needs @react-native-nitro-onnx/runtime-android for libonnxruntime.so. " +
+    "Add it to the app's package.json dependencies: autolinking does not follow transitive dependencies.")
 }
 
 if (findProject(':react-native-nitro-onnx_core') == null) {
@@ -183,13 +165,7 @@ android {
       // Linked through prefab by this module; core and nitro-modules ship their
       // own copies in their own AARs.
       excludes += ["**/libNitroOnnxCore.so", "**/libNitroModules.so"]
-      if (arm64ShippedByQnn) {
-        excludes += "lib/arm64-v8a/libonnxruntime.so"
-      }
     }
-    // ONNX Runtime is a prebuilt; stripping it would leave crash reports with
-    // unresolved frames.
-    doNotStrip "**/libonnxruntime*.so"
     excludes = [
       "META-INF",
       "META-INF/**",
@@ -233,10 +209,6 @@ android {
 
   sourceSets {
     main {
-      // Ship the runtime's shared libraries in this AAR for the same reason as
-      // vision: a nested runtime-android package never becomes a Gradle project
-      // in the app, so nothing else would package libonnxruntime.so.
-      jniLibs.srcDirs += ortSharedDir
       // No dictionaries ship with the module: jieba's dict/hmm, spell
       // dictionaries and the LID model are runtime ModelPaths the app provides.
       if (isNewArchitectureEnabled()) {

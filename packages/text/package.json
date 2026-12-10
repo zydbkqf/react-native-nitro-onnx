@@ -1,6 +1,6 @@
 {
   "name": "@react-native-nitro-onnx/text",
-  "version": "0.1.0",
+  "version": "0.3.18",
   "description": "On-device text primitives for react-native-nitro-onnx: tokenization with UTF-16 offsets, word segmentation, sentence bounds and the task layer built on them",
   "license": "MIT",
   "author": {
@@ -14,9 +14,9 @@
     "directory": "packages/text"
   },
   "dependencies": {
-    "@react-native-nitro-onnx/core": "0.3.17",
-    "@react-native-nitro-onnx/runtime-android": "0.3.16",
-    "@react-native-nitro-onnx/runtime-ios": "0.3.16"
+    "@react-native-nitro-onnx/core": "0.3.18",
+    "@react-native-nitro-onnx/runtime-android": "0.3.18",
+    "@react-native-nitro-onnx/runtime-ios": "0.3.18"
   },
   "publishConfig": {
     "access": "public"

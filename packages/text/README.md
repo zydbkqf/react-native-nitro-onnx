@@ -30,7 +30,7 @@ cd ios && bundle exec pod install
 
 Requires `react-native >= 0.78` and `react-native-nitro-modules >= 0.35.8`.
 
-`@react-native-nitro-onnx/core` must be listed in the host `package.json`: `text` depends on core directly in both the podspec and Gradle, and RN autolinking does not follow transitive dependencies, so leaving it out fails the Android build immediately with a missing `:react-native-nitro-onnx_core`. `runtime-ios` / `runtime-android` provide ONNX Runtime; install the one matching your target platform.
+`@react-native-nitro-onnx/core` must be listed in the host `package.json`: `text` depends on core directly in both the podspec and Gradle, and RN autolinking does not follow transitive dependencies, so leaving it out fails the Android build immediately with a missing `:react-native-nitro-onnx_core`. `runtime-ios` / `runtime-android` provide ONNX Runtime; install the one matching your target platform. On Android `runtime-android` also has to be a direct dependency: its AAR owns `libonnxruntime.so`, and autolinking does not follow transitive dependencies (the Gradle script stops with an explicit message when the module is missing).
 
 ## Quick start
 
