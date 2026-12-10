@@ -44,6 +44,7 @@ exceptions worth naming:
 | spm_precompiled | 0.1.4 | Apache-2.0 | `thirdparty/rust-licenses/spm_precompiled-0.1.4-LICENSE` |
 | aho-corasick | 1.1.5 | Unlicense OR MIT | `thirdparty/rust-licenses/aho-corasick-1.1.5-LICENSE-MIT` |
 | memchr | 2.8.4 | Unlicense OR MIT | `thirdparty/rust-licenses/memchr-2.8.4-LICENSE-MIT` |
+| unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | `thirdparty/rust-licenses/unicode-ident-1.0.27-LICENSE-UNICODE` |
 
 The regex engine is Oniguruma, not the `fancy-regex` alternative: `tokenizers`
 is built with `default-features = false, features = ["onig"]`, so Oniguruma's C
@@ -54,7 +55,16 @@ Apache-2.0 requires the license text and any upstream NOTICE to be redistributed
 with the binary. The license texts are in `thirdparty/rust-licenses/`; no
 upstream crate in the tree carries a separate NOTICE file.
 
-## 2a. Vendored fastText and Hunspell
+`unicode-ident` is the one crate that adds a third licence on top of MIT /
+Apache-2.0: its tables derive from the Unicode Character Database and carry the
+Unicode License v3, so that text ships alongside the archive as well.
+
+The remaining crates are MIT, MIT/Apache-2.0 dual, or Unlicense/MIT. Two
+entries in `Cargo.lock` never reach a mobile archive and are listed only because
+the lockfile records them: `js-sys` / `wasm-bindgen` (WebAssembly targets) and
+`r-efi` (UEFI targets, whose optional LGPL arm therefore does not apply).
+
+## 2.1 Vendored fastText and Hunspell adapters
 
 fastText 0.9.2 (MIT) and Hunspell 1.7.2 (MPL 1.1 / GPL 2.0 / LGPL 2.1) are
 compiled from source into the LID and spell components. One local patch marks
@@ -67,20 +77,35 @@ not code: `lid.176.ftz` and `.aff`/`.dic` pairs are passed as runtime
 
 `tests/fixtures/tiny_bpe/` is produced locally by `tools/make_golden.py`: the
 tokenizer is trained from a synthetic corpus in that script, so the fixture
-carries no third-party vocabulary or model weights.
+carries no third-party vocabulary or model weights. Like the other fixtures it
+stays in the repository and is excluded from the npm tarball.
 
 ## 4. Test-only tooling
 
 `tools/make_golden.py` imports Hugging Face `tokenizers` (Apache-2.0) from a
-local virtualenv. It is not a runtime dependency and is not shipped.
+local virtualenv. Neither the script nor `tools/` is a runtime dependency or
+part of the published package (`package.json` `files` lists only `scripts/`).
 
-## 5. JIEBA dictionaries
+## 5. Dictionaries (not shipped)
 
-`dict/jieba/jieba.dict.utf8` and `dict/jieba/hmm_model.utf8` come from cppjieba
-v5.4.1 (MIT, same upstream as the headers) and are distributed as bundle
-resources, not compiled into the binary. `idf.utf8`, `stop_words.utf8`, the
-`pos_dict` files and the demo `user.dict.utf8` are not shipped: P0 only runs the
-MixSegment path, which reads the two dictionaries above.
+No dictionary ships in the package or in the built artifacts. The JIEBA
+component takes `config.jieba.dict` and `config.jieba.hmm` as runtime
+`ModelPath`s, spell takes an `.aff` / `.dic` pair, completion takes a plain-text
+word list and LID takes `lid.176.ftz`; all of them are data supplied by the host
+application, never bundled here.
+
+`tests/fixtures/jieba/{jieba.dict.utf8,hmm_model.utf8}` exist only inside the
+repository for `jieba_adapter_test` and are cut from cppjieba v5.4.1 (MIT, same
+upstream as the headers). They are excluded from the npm tarball via
+`package.json` `files` and from pod / Gradle resources, so no third-party
+dictionary reaches a consumer.
+
+## 6. ONNX Runtime
+
+This package does not compile or vendor ONNX Runtime. It links against the
+runtime provided by `@react-native-nitro-onnx/runtime-ios` and
+`@react-native-nitro-onnx/runtime-android` (MIT, see that package's NOTICE), and
+the `onnxruntime` dependency comes from those packages, not from here.
 
 ## Regenerating this file
 
