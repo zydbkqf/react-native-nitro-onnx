@@ -1,0 +1,108 @@
+// Single source of truth for the arm64-v8a ONNX Runtime variant of this build.
+//
+// Applied read-only by runtime-android, runtime-android-qnn and speech. It only
+// computes `ext.nitroOnnxQnnVariant` and fails on combinations that would leave
+// the APK without any arm64 libonnxruntime.so, so unlike qnn-libs.gradle (the
+// packaging script, applied exactly once) applying this in several modules is
+// safe: no tasks, no sourceSets.
+//
+// Every input is read from the Gradle build or from the prebuilt packages
+// themselves, never from "a sibling directory exists":
+//   QNN_ROOT set, plain not forced     -> arm64 should be the QNN build
+//   :react-native-nitro-onnx_runtime-android-qnn -> somebody can package it
+//   :react-native-nitro-onnx_speech    -> its CMake IMPORTED link packages one
+//                                         of the prebuilts as well
+//   speech-android-qnn prebuilt        -> speech can build the QNN variant
+//
+// Resulting variant:
+//   enabled == false        -> runtime-android ships plain arm64 (owner null)
+//   owner "speech"          -> speech links and AGP packages the QNN prebuilt
+//   owner "runtime-android-qnn" -> this package ships the QNN prebuilt
+
+// Computed once per build: the first module that applies this script resolves it
+// and the rest reuse rootProject.ext, so every consumer reads the same values and
+// only one node lookup runs.
+def cachedVariant = project.rootProject.ext.has("nitroOnnxQnnVariant") ?
+  project.rootProject.ext.nitroOnnxQnnVariant : null
+if (cachedVariant != null) {
+  project.ext.nitroOnnxQnnVariant = cachedVariant
+  return
+}
+
+def resolvePackageDir = { String pkg, String fallbackName ->
+  try {
+    def out = providers.exec {
+      workingDir project.projectDir
+      commandLine "node", "-e",
+        "const p=require('path'),f=require('fs');" +
+        "const dirs=['${project.projectDir}', '${project.rootProject.projectDir}', process.cwd()]" +
+        ".map(d=>{try{return f.realpathSync(d)}catch(e){return d}});" +
+        "process.stdout.write(p.dirname(require.resolve('${pkg}/package.json',{paths:dirs})))"
+      ignoreExitValue = true
+    }
+    def text = out.standardOutput.asText.get().trim()
+    if (out.result.get().exitValue == 0 && text) {
+      return new File(text)
+    }
+  } catch (Exception ignored) {
+  }
+  // Monorepo / node_modules layout: every package is a sibling directory.
+  return new File(project.projectDir.parentFile.parentFile, fallbackName)
+}
+
+def qnnRoot = project.findProperty("QNN_ROOT") ?: System.getenv("QNN_ROOT")
+def forcePlainArm64 = project.hasProperty("nitroOnnxForcePlainArm64")
+def requested = qnnRoot != null && !forcePlainArm64
+
+def qnnProjectLinked =
+  project.findProject(":react-native-nitro-onnx_runtime-android-qnn") != null
+def speechProjectLinked =
+  project.findProject(":react-native-nitro-onnx_speech") != null
+
+def qnnPrebuilt = new File(
+  resolvePackageDir("@react-native-nitro-onnx/runtime-android-qnn", "runtime-android-qnn"),
+  "android/src/main/jniLibs/arm64-v8a/libonnxruntime.so").isFile()
+def speechQnnPrebuilt = new File(
+  resolvePackageDir("@react-native-nitro-onnx/speech-android-qnn", "speech-android-qnn"),
+  "android/src/main/jniLibs/arm64-v8a/libsherpa-onnx-c-api.so").isFile()
+
+def variant = [requested: requested as boolean, enabled: false, owner: null, qnnRoot: qnnRoot]
+
+if (requested) {
+  if (!qnnPrebuilt) {
+    throw new GradleException(
+      "[nitro-onnx] QNN_ROOT is set but the QNN prebuilt libonnxruntime.so is missing " +
+      "(android/src/main/jniLibs/arm64-v8a of @react-native-nitro-onnx/runtime-android-qnn).\n" +
+      "  Reinstall that package, unset QNN_ROOT, or pass -PnitroOnnxForcePlainArm64=true.")
+  }
+  if (!qnnProjectLinked) {
+    throw new GradleException(
+      "[nitro-onnx] QNN_ROOT is set and @react-native-nitro-onnx/runtime-android-qnn is installed, " +
+      "but :react-native-nitro-onnx_runtime-android-qnn is not part of this Gradle build, so no " +
+      "module would package lib/arm64-v8a/libonnxruntime.so.\n" +
+      "  Add @react-native-nitro-onnx/runtime-android-qnn as a direct dependency of the app " +
+      "(autolinking does not follow transitive dependencies), unset QNN_ROOT, or pass " +
+      "-PnitroOnnxForcePlainArm64=true.")
+  }
+  // speech decides its own variant from the same inputs, so a missing sherpa QNN
+  // prebuilt would send it down the plain CMake path while this package withdraws
+  // the plain arm64 copy: the APK would end up with the QNN runtime packaged and
+  // a plain build linked, or with nothing at all.
+  if (speechProjectLinked && !speechQnnPrebuilt) {
+    throw new GradleException(
+      "[nitro-onnx] QNN_ROOT is set and :react-native-nitro-onnx_speech is part of this build, but " +
+      "the QNN sherpa prebuilts are missing " +
+      "(android/src/main/jniLibs/arm64-v8a/libsherpa-onnx-c-api.so of " +
+      "@react-native-nitro-onnx/speech-android-qnn).\n" +
+      "  speech would fall back to the plain ONNX Runtime while the QNN runtime is packaged, " +
+      "which cannot work: install @react-native-nitro-onnx/speech-android-qnn, unset QNN_ROOT, " +
+      "or pass -PnitroOnnxForcePlainArm64=true.")
+  }
+  variant.enabled = true
+  variant.owner = speechProjectLinked ? "speech" : "runtime-android-qnn"
+}
+
+// Stash on the applying project: each module that applies this script keeps its
+// own copy, and every consumer reads the same rule instead of re-deriving it.
+project.ext.nitroOnnxQnnVariant = variant
+project.rootProject.ext.nitroOnnxQnnVariant = variant

@@ -55,9 +55,17 @@ def runtimeAndroidDir = resolveSibling("@react-native-nitro-onnx/runtime-android
 def runtimeAndroidQnnDir = resolveSibling("@react-native-nitro-onnx/runtime-android-qnn", "../../runtime-android-qnn", projectDir)
 
 def qnnPrebuiltsDir = file("${speechAndroidQnnDir}/android/src/main/jniLibs/arm64-v8a")
-def useQnnPrebuilts = qnnRoot &&
-  qnnPrebuiltsDir.toPath().resolve("libsherpa-onnx-c-api.so").toFile().exists() &&
-  !project.hasProperty("nitroOnnxForcePlainArm64")
+// One decision for the whole build: qnn-variant.gradle (owned by
+// runtime-android-qnn) resolves the arm64-v8a variant from QNN_ROOT, the
+// autolinked projects and the prebuilt packages, and fails when speech would
+// otherwise fall back to the plain ONNX Runtime while the QNN runtime ships.
+// This module only mirrors the result into its CMake flags.
+def variantScript = new File(runtimeAndroidQnnDir, "android/qnn-variant.gradle")
+if (variantScript.isFile()) {
+  apply from: variantScript
+}
+def useQnnPrebuilts = project.ext.has("nitroOnnxQnnVariant") ?
+  project.ext.nitroOnnxQnnVariant.enabled : false
 
 apply plugin: 'com.android.library'
 apply plugin: 'kotlin-android'

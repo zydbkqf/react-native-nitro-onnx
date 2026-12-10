@@ -43,29 +43,27 @@ def resolveSibling = { String pkg, String monorepoPath, File from ->
 }
 
 def qnnSiblingDir = resolveSibling("@react-native-nitro-onnx/runtime-android-qnn", "../../runtime-android-qnn", projectDir)
-def qnnSiblingShipped = qnnSiblingDir.exists() &&
-  qnnSiblingDir.toPath().resolve("android/src/main/jniLibs/arm64-v8a/libonnxruntime.so").toFile().exists()
-def forcePlainArm64 = project.hasProperty("nitroOnnxForcePlainArm64")
-// Dropping the plain copy only works if the QNN module is really in this build:
-// the prebuilt sitting in node_modules proves nothing, because autolinking does
-// not follow transitive dependencies. vision + core + runtime-android with QNN_ROOT
-// set would otherwise link the QNN library from disk while nothing packages it.
-def qnnProjectPath = ":react-native-nitro-onnx_runtime-android-qnn"
-def qnnProjectLinked = project.findProject(qnnProjectPath) != null
-if (nitroQnnRoot && qnnSiblingShipped && !forcePlainArm64 && !qnnProjectLinked) {
+// The arm64-v8a owner is computed once for this package, runtime-android-qnn and
+// speech (see qnn-variant.gradle). Keeping the rule in one place is what stops
+// this module from excluding the plain copy while speech falls back to the plain
+// prebuilts and the QNN module withdraws its own.
+def variantScript = new File(qnnSiblingDir, "android/qnn-variant.gradle")
+if (variantScript.isFile()) {
+  apply from: variantScript
+} else if (nitroQnnRoot) {
   throw new GradleException(
-    "[nitro-onnx] runtime-android: QNN_ROOT is set and ${qnnProjectPath} is installed, but that " +
-    "module is not part of this Gradle build, so no module would package " +
-    "lib/arm64-v8a/libonnxruntime.so.\n" +
-    "  Add @react-native-nitro-onnx/runtime-android-qnn as a direct dependency of the app " +
-    "(autolinking does not follow transitive dependencies), unset QNN_ROOT, or pass " +
-    "-PnitroOnnxForcePlainArm64=true.")
+    "[nitro-onnx] runtime-android: QNN_ROOT is set but @react-native-nitro-onnx/runtime-android-qnn " +
+    "is not installed, so nothing would package lib/arm64-v8a/libonnxruntime.so.\n" +
+    "  Install that package, unset QNN_ROOT, or pass -PnitroOnnxForcePlainArm64=true.")
 }
-def arm64ShippedByQnn = qnnSiblingShipped && nitroQnnRoot && !forcePlainArm64 && qnnProjectLinked
+def variant = project.ext.has("nitroOnnxQnnVariant") ?
+  project.ext.nitroOnnxQnnVariant : [enabled: false, owner: null, requested: false]
+def arm64ShippedByQnn = variant.enabled
 if (arm64ShippedByQnn) {
-  println "[nitro-onnx] runtime-android: arm64-v8a comes from runtime-android-qnn (QNN_ROOT set)"
-} else if (qnnSiblingShipped) {
-  println "[nitro-onnx] runtime-android: arm64-v8a stays here (no QNN_ROOT or force-plain)"
+  def owner = variant.owner == "speech" ? "speech" : "runtime-android-qnn"
+  println "[nitro-onnx] runtime-android: arm64-v8a comes from the QNN prebuilt packaged by ${owner}"
+} else if (variant.requested) {
+  println "[nitro-onnx] runtime-android: nitroOnnxForcePlainArm64 set, arm64-v8a stays here"
 }
 
 def safeExtGet(prop, fallback) {

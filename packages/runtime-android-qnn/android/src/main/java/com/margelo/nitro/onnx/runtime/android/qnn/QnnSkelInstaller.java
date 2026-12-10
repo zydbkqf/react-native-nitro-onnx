@@ -167,14 +167,17 @@ public class QnnSkelInstaller extends ContentProvider {
     if (files != null) {
       for (File file : files) {
         String name = file.getName();
-        if (name.equals(MARKER) || name.endsWith(SKEL_SUFFIX) || name.endsWith(".tmp")) {
-          file.delete();
+        if (!name.equals(MARKER) && !name.endsWith(SKEL_SUFFIX) && !name.endsWith(".tmp")) {
+          continue;
+        }
+        if (!file.delete()) {
+          Log.w(TAG, "cannot delete stale " + file);
         }
       }
     }
     String[] remaining = targetDir.list();
-    if (remaining != null && remaining.length == 0) {
-      targetDir.delete();
+    if (remaining != null && remaining.length == 0 && !targetDir.delete()) {
+      Log.w(TAG, "cannot delete empty " + targetDir);
     }
   }
 

@@ -12,61 +12,18 @@ def safeExtGet(prop, fallback) {
   rootProject.ext.has(prop) ? rootProject.ext.get(prop) : fallback
 }
 
-// libsherpa-onnx-c-api.so links its own copy of libonnxruntime.so through CMake
-// IMPORTED linking inside the speech package, so declaring the same file here
-// would make AGP fail with "2 files found with path lib/arm64-v8a/libonnxruntime.so".
-// Withdraw the local copy whenever the speech sibling is installed; a
-// runtime-only install keeps it.
-// Sibling packages are resolved through Node instead of a hard-coded "../.." path:
-// that keeps the build working under pnpm (real dir is .pnpm/<pkg>@<ver>/node_modules/…)
-// and with nested node_modules, where the flat sibling layout does not exist. "from"
-// is the directory the lookup starts at - pass the package whose dependency the
-// sibling is (speech -> speech-android) so pnpm's virtual store is searched too.
-// The fallback covers the monorepo, where nothing is installed and packages/ is flat.
-def resolveSibling = { String pkg, String monorepoPath, File from ->
-  try {
-    def start = from != null ? from : projectDir
-    def out = providers.exec {
-      workingDir projectDir
-      commandLine "node", "-e",
-        "const p=require('path'),f=require('fs');" +
-        "const dirs=['${start}',process.cwd()].map(d=>{try{return f.realpathSync(d)}catch(e){return d}});" +
-        "process.stdout.write(p.dirname(require.resolve('${pkg}/package.json',{paths:dirs})))"
-      ignoreExitValue = true
-    }
-    def text = out.standardOutput.asText.get().trim()
-    if (out.result.get().exitValue == 0 && text) {
-      return new File(text)
-    }
-  } catch (Exception ignored) {
-  }
-  return file(monorepoPath)
-}
-
-// The owner is decided by the Gradle build graph, not by the file system: speech
-// links this prebuilt through a CMake IMPORTED target and AGP packages whatever a
-// module links, but only when :react-native-nitro-onnx_speech is really part of
-// the build. React Native autolinking does not follow transitive dependencies, so
-// the sibling directory existing (packages/speech in the monorepo, or a transitive
-// install that was never autolinked) says nothing about whether speech ships it.
-def speechSiblingDir = resolveSibling("@react-native-nitro-onnx/speech", "../../speech", projectDir)
-def speechProjectLinked = project.findProject(":react-native-nitro-onnx_speech") != null
-def prebuiltShippedBySpeech = speechProjectLinked &&
-  speechSiblingDir.toPath().resolve("android/CMakeLists.txt").toFile().exists()
-if (prebuiltShippedBySpeech) {
+// Who ships lib/arm64-v8a/libonnxruntime.so is not decided here: qnn-variant.gradle
+// computes it once for runtime-android, runtime-android-qnn and speech from
+// QNN_ROOT, the autolinked projects and the prebuilt packages, and fails the build
+// when the combination would leave the APK without an arm64 runtime.
+apply from: "qnn-variant.gradle"
+def variant = project.ext.nitroOnnxQnnVariant
+def shipQnnOrt = variant.enabled && variant.owner == "runtime-android-qnn"
+if (variant.enabled && variant.owner == "speech") {
   println "[nitro-onnx] runtime-android-qnn: libonnxruntime.so is packaged by @react-native-nitro-onnx/speech, skipping the local copy"
-}
-
-// Without QNN_ROOT the QNN prebuilt is inert: runtime-android ships the plain
-// arm64-v8a copy and shipping this one too would put two different files at the
-// same lib path. The module now autolinks, so the decision has to be made here
-// rather than by whether the package happened to be linked.
-def qnnRoot = findProperty("QNN_ROOT") ?: System.getenv("QNN_ROOT")
-// force-plain keeps arm64-v8a in runtime-android, so this module has to stay out
-// of the way or both would write lib/arm64-v8a/libonnxruntime.so.
-def forcePlainArm64 = project.hasProperty("nitroOnnxForcePlainArm64")
-def shipQnnOrt = qnnRoot && !forcePlainArm64 && !prebuiltShippedBySpeech
-if (qnnRoot && forcePlainArm64) {
+} else if (variant.enabled) {
+  println "[nitro-onnx] runtime-android-qnn: shipping the QNN libonnxruntime.so"
+} else if (variant.requested) {
   println "[nitro-onnx] runtime-android-qnn: nitroOnnxForcePlainArm64 set, skipping the QNN libonnxruntime.so"
 }
 
