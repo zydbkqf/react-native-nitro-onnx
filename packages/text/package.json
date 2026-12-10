@@ -62,7 +62,8 @@
   "scripts": {
     "build": "tsc",
     "specs": "nitrogen",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:punctuation": "npm run build && node --test tests/punctuation_edits_test.mjs"
   },
   "peerDependencies": {
     "react": "*",

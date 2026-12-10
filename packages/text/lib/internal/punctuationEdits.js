@@ -115,6 +115,107 @@ function isKeycap(codePoint) {
 function isTag(codePoint) {
     return codePoint >= 0xe0020 && codePoint <= 0xe007f;
 }
+function isZwnjOrZwj(codePoint) {
+    return codePoint === 0x200c || codePoint === 0x200d;
+}
+function isGraphemeExtend(codePoint) {
+    return ((isMark(codePoint) && !isSpacingMark(codePoint)) ||
+        isVariationSelector(codePoint) ||
+        isEmojiModifier(codePoint) ||
+        isZwnjOrZwj(codePoint) ||
+        isTag(codePoint) ||
+        codePoint === 0xff9e ||
+        codePoint === 0xff9f);
+}
+const CONTROL_RANGES = [
+    [0x0000, 0x0009],
+    [0x000b, 0x000c],
+    [0x000e, 0x001f],
+    [0x007f, 0x009f],
+    [0x00ad, 0x00ad],
+    [0x061c, 0x061c],
+    [0x180e, 0x180e],
+    [0x200b, 0x200b],
+    [0x200e, 0x200f],
+    [0x2028, 0x2029],
+    [0x202a, 0x202e],
+    [0x2060, 0x206f],
+    [0xfeff, 0xfeff],
+    [0xfff0, 0xfffb],
+    [0x13430, 0x1343f],
+    [0x1bca0, 0x1bca3],
+    [0x1d173, 0x1d17a],
+    [0xe0000, 0xe001f],
+    [0xe0080, 0xe00ff],
+    [0xe01f0, 0xe0fff]
+];
+function inRanges(codePoint, ranges) {
+    for (const [start, end] of ranges) {
+        if (codePoint < start)
+            return false;
+        if (codePoint <= end)
+            return true;
+    }
+    return false;
+}
+/** UAX #29 Control, including CR/LF separately handled by the caller. */
+function isControl(codePoint) {
+    return inRanges(codePoint, CONTROL_RANGES);
+}
+const INCB_CONSONANT_RANGES = [
+    [0x0915, 0x0939],
+    [0x0958, 0x095f],
+    [0x0978, 0x097f],
+    [0x0995, 0x09a8],
+    [0x09aa, 0x09b0],
+    [0x09b2, 0x09b2],
+    [0x09b6, 0x09b9],
+    [0x09dc, 0x09dd],
+    [0x09df, 0x09df],
+    [0x09f0, 0x09f1],
+    [0x0a95, 0x0aa8],
+    [0x0aaa, 0x0ab0],
+    [0x0ab2, 0x0ab3],
+    [0x0ab5, 0x0ab9],
+    [0x0af9, 0x0af9],
+    [0x0b15, 0x0b28],
+    [0x0b2a, 0x0b30],
+    [0x0b32, 0x0b33],
+    [0x0b35, 0x0b39],
+    [0x0b5c, 0x0b5d],
+    [0x0b5f, 0x0b5f],
+    [0x0b71, 0x0b71],
+    [0x0c15, 0x0c28],
+    [0x0c2a, 0x0c39],
+    [0x0c58, 0x0c5a],
+    [0x0d15, 0x0d3a]
+];
+function isInCBConsonant(codePoint) {
+    return inRanges(codePoint, INCB_CONSONANT_RANGES);
+}
+function isInCBLinker(codePoint) {
+    return (codePoint === 0x094d ||
+        codePoint === 0x09cd ||
+        codePoint === 0x0acd ||
+        codePoint === 0x0b4d ||
+        codePoint === 0x0c4d ||
+        codePoint === 0x0d4d);
+}
+function hasIndicConjunctBefore(text, position) {
+    let cursor = position;
+    let sawLinker = false;
+    while (cursor > 0) {
+        const codePoint = codePointBefore(text, cursor);
+        if (isInCBLinker(codePoint)) {
+            sawLinker = true;
+        }
+        else if (!isGraphemeExtend(codePoint)) {
+            return sawLinker && isInCBConsonant(codePoint);
+        }
+        cursor -= codePoint > 0xffff ? 2 : 1;
+    }
+    return false;
+}
 function isPrepend(codePoint) {
     return ((codePoint >= 0x0600 && codePoint <= 0x0605) ||
         codePoint === 0x06dd ||
@@ -151,8 +252,7 @@ function hasExtendedPictographicBefore(text, position) {
     let cursor = position - 1;
     while (cursor > 0) {
         const codePoint = codePointBefore(text, cursor);
-        if (isMark(codePoint) || isVariationSelector(codePoint) || isEmojiModifier(codePoint) ||
-            codePoint === 0x200d) {
+        if (codePoint !== 0x200d && isGraphemeExtend(codePoint)) {
             cursor -= codePoint > 0xffff ? 2 : 1;
             continue;
         }
@@ -172,18 +272,24 @@ function isFallbackBoundary(text, position) {
     }
     const next = codePointAt(text, position);
     const previous = codePointBefore(text, position);
-    if (next === 0x200d)
+    // GB3/GB4/GB5: CRLF is one cluster; controls always break on both sides.
+    if (previous === 0x000d && next === 0x000a)
+        return false;
+    if (isControl(previous) || previous === 0x000d || previous === 0x000a)
+        return true;
+    if (isControl(next) || next === 0x000d || next === 0x000a)
+        return true;
+    if (isGraphemeExtend(next) || isSpacingMark(next) || isKeycap(next)) {
+        return false;
+    }
+    if (isPrepend(previous))
+        return false;
+    if (isInCBConsonant(next) && hasIndicConjunctBefore(text, position))
         return false;
     if (previous === 0x200d &&
         hasExtendedPictographicBefore(text, position) && isExtendedPictographic(next)) {
         return false;
     }
-    if (isMark(next) || isSpacingMark(next) || isVariationSelector(next) ||
-        isEmojiModifier(next) || isKeycap(next) || isTag(next)) {
-        return false;
-    }
-    if (isPrepend(previous))
-        return false;
     if (isRegionalIndicator(previous) && isRegionalIndicator(next)) {
         let count = 0;
         let cursor = position;
