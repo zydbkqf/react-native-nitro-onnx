@@ -70,6 +70,23 @@ def resolveSibling = { String pkg, String monorepoPath ->
 def coreDir = resolveSibling("@react-native-nitro-onnx/core", "../../core")
 def corePrefabDir = new File(coreDir, "android/build/intermediates/prefab_package")
 
+// ONNX Runtime comes from the binary runtime-android package, the same way
+// runtime-ios supplies it on iOS. Autolinking only walks the app's direct
+// dependencies and runtime-android has no ReactPackage class, so its .so never
+// reaches the APK on its own: this AAR ships the shared libraries itself, like
+// vision does. Apps that also link runtime-android as a Gradle module would end
+// up with the same path twice, so the package README says not to.
+def runtimeAndroidDir = resolveSibling("@react-native-nitro-onnx/runtime-android", "../../runtime-android")
+def ortSharedDir = new File(runtimeAndroidDir, "android/src/main/jniLibs")
+def missingOrt = reactNativeArchitectures().findAll { abi ->
+  !new File(ortSharedDir, "${abi}/libonnxruntime.so").exists()
+}
+if (!missingOrt.isEmpty()) {
+  throw new GradleException(
+    "@react-native-nitro-onnx/text needs libonnxruntime.so for ABI(s) ${missingOrt.join(', ')}. " +
+    "Install @react-native-nitro-onnx/runtime-android next to this package.")
+}
+
 if (findProject(':react-native-nitro-onnx_core') == null) {
   throw new GradleException(
     "@react-native-nitro-onnx/text links against @react-native-nitro-onnx/core. " +
@@ -116,9 +133,12 @@ android {
     externalNativeBuild {
       cmake {
         cppFlags "-frtti -fexceptions -Wall -fstack-protector-all"
+        // Vendored jieba/fastText/hunspell headers stand in for -isystem here, so
+        // -Wextra turns their sign-compare noise into ~90 lines per build.
         // Gradle resolved the switch already, so pass the answer explicitly: an
         // env var that is merely unset cannot override a cached "off" in .cxx.
-        arguments "-DANDROID_STL=c++_shared", "-DNITRO_ONNX_CORE_PREFAB_DIR=" + corePrefabDir.absolutePath,
+        arguments "-DANDROID_STL=c++_shared", "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON",
+          "-DNITRO_ONNX_CORE_PREFAB_DIR=" + corePrefabDir.absolutePath,
           "-DNITRO_ONNX_TEXT_TOKENIZER=" + (tokenizersEnabled ? "all" : "off")
         abiFilters(*reactNativeArchitectures())
 
@@ -196,6 +216,10 @@ android {
 
   sourceSets {
     main {
+      // Ship the runtime's shared libraries in this AAR for the same reason as
+      // vision: a nested runtime-android package never becomes a Gradle project
+      // in the app, so nothing else would package libonnxruntime.so.
+      jniLibs.srcDirs += ortSharedDir
       // No dictionaries ship with the module: jieba's dict/hmm, spell
       // dictionaries and the LID model are runtime ModelPaths the app provides.
       if (isNewArchitectureEnabled()) {
