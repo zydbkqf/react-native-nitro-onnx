@@ -10,10 +10,17 @@
 #include <cstdio>
 #include <mutex>
 #include <thread>
+#include <type_traits>
 
 using namespace nitro::onnx::text;
 
 namespace {
+
+// The guard owns exactly one decrement of the reservation; copying or moving it
+// would hand that responsibility to a second owner and underflow the counter.
+static_assert(!std::is_copy_constructible_v<SyncRunGuard>);
+static_assert(!std::is_move_constructible_v<SyncRunGuard>);
+static_assert(std::is_default_constructible_v<SyncRunGuard> == false);
 
 int g_failures = 0;
 

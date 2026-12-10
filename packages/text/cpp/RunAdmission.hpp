@@ -65,6 +65,14 @@ inline bool beginUnload(std::mutex& mutex, State& state, std::atomic<int>& inFli
 struct SyncRunGuard {
   std::atomic<int>& counter;
   bool held = true;
+
+  explicit SyncRunGuard(std::atomic<int>& counter) : counter(counter) {}
+
+  SyncRunGuard(const SyncRunGuard&) = delete;
+  SyncRunGuard& operator=(const SyncRunGuard&) = delete;
+  SyncRunGuard(SyncRunGuard&&) = delete;
+  SyncRunGuard& operator=(SyncRunGuard&&) = delete;
+
   ~SyncRunGuard() {
     if (held) {
       counter.fetch_sub(1);
@@ -76,6 +84,12 @@ struct SyncRunGuard {
 // Creates the worker Promise and then hands the reservation to it. Capturing
 // the lambda, copying its arguments or constructing the Promise can throw, and
 // none of those paths may leave the object reserved.
+//
+// This relies on Promise::async returning only once the task is actually queued:
+// ThreadPool::run pushes the task last and nothing after the push throws, so a
+// throw out of async means no worker will ever construct its RunGuard and the
+// two guards can never both decrement. Re-check this if Nitro changes
+// Promise::async or ThreadPool::run.
 template <typename PromiseT, typename Fn>
 inline std::shared_ptr<PromiseT> spawnAdmitted(SyncRunGuard& sync, Fn&& fn) {
   auto promise = PromiseT::async(std::forward<Fn>(fn));
