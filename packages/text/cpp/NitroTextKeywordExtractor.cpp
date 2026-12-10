@@ -10,10 +10,6 @@
 #include "keyword/Stopwords.hpp"
 #include "platform/ModelBytes.hpp"
 
-#ifndef NITRO_ONNX_TEXT_HAS_TEXTRANK
-#define NITRO_ONNX_TEXT_HAS_TEXTRANK 1
-#endif
-
 namespace margelo::nitro::onnx::text {
 
 namespace {
@@ -147,15 +143,10 @@ std::shared_ptr<Promise<std::vector<Keyword>>> NitroTextKeywordExtractor::extrac
         std::unique_lock lock(self->mutex_);
         self->assertLoaded();
         if (self->topK_ == 0) return std::vector<Keyword>{};
-#if !NITRO_ONNX_TEXT_HAS_TEXTRANK
-        throw TextException(TextErrorCode::FeatureUnavailable,
-                            "TEXTRANK is not compiled in");
-#else
         KeywordOptions options;
         options.topK = self->topK_;
         options.stopwords = &self->stopwords_;
         return toKeywords(::nitro::onnx::text::extractKeywords(text, options));
-#endif
       });
 }
 
