@@ -78,6 +78,17 @@ def corePrefabDir = new File(coreDir, "android/build/intermediates/prefab_packag
 // up with the same path twice, so the package README says not to.
 def runtimeAndroidDir = resolveSibling("@react-native-nitro-onnx/runtime-android", "../../runtime-android")
 def ortSharedDir = new File(runtimeAndroidDir, "android/src/main/jniLibs")
+
+// Same arm64 rule as runtime-android and speech: with QNN_ROOT set, the
+// arm64-v8a ONNX Runtime is the QNN-enabled build from runtime-android-qnn, not
+// the plain one in this directory. Packing the plain copy as well puts two
+// different files at lib/arm64-v8a/libonnxruntime.so, which the app's native
+// merge rejects. The QNN copy itself is packaged by whichever module applies
+// runtime-android-qnn's qnn-libs.gradle (speech today).
+def qnnRoot = findProperty("QNN_ROOT") ?: System.getenv("QNN_ROOT")
+def runtimeAndroidQnnDir = resolveSibling("@react-native-nitro-onnx/runtime-android-qnn", "../../runtime-android-qnn")
+def qnnArm64Ort = new File(runtimeAndroidQnnDir, "android/src/main/jniLibs/arm64-v8a/libonnxruntime.so")
+def arm64ShippedByQnn = qnnRoot && qnnArm64Ort.exists() && !project.hasProperty("nitroOnnxForcePlainArm64")
 def missingOrt = reactNativeArchitectures().findAll { abi ->
   !new File(ortSharedDir, "${abi}/libonnxruntime.so").exists()
 }
@@ -172,7 +183,13 @@ android {
       // Linked through prefab by this module; core and nitro-modules ship their
       // own copies in their own AARs.
       excludes += ["**/libNitroOnnxCore.so", "**/libNitroModules.so"]
+      if (arm64ShippedByQnn) {
+        excludes += "lib/arm64-v8a/libonnxruntime.so"
+      }
     }
+    // ONNX Runtime is a prebuilt; stripping it would leave crash reports with
+    // unresolved frames.
+    doNotStrip "**/libonnxruntime*.so"
     excludes = [
       "META-INF",
       "META-INF/**",
