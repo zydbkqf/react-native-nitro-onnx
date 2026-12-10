@@ -13,9 +13,14 @@ import java.util.List;
 /**
  * Autolinking only links a Gradle module whose Android sources expose a ReactPackage.
  * Text's JS surface is registered from C++ (NitroOnnxTextOnLoad.cpp), so this class
- * exists purely to make the module discoverable; it registers nothing.
+ * registers no React modules; the static block loads the JNI library, which is what
+ * actually runs JNI_OnLoad and registers the Nitro HybridObjects.
  */
 public class NitroOnnxTextPackage implements ReactPackage {
+  static {
+    NitroOnnxTextOnLoad.initializeNative();
+  }
+
   @Override
   public List<NativeModule> createNativeModules(ReactApplicationContext reactContext) {
     return Collections.emptyList();

@@ -346,12 +346,16 @@ std::shared_ptr<Promise<std::vector<std::string>>> NitroTextTokenizer::decode(co
 
   const bool skipSpecialTokens = !options.has_value() || options->skipSpecialTokens.value_or(true);
 
-  auto inputIds = batch.inputIds;
-  auto lengths = batch.lengths;
+  // Object/ArrayBuffer data() is only legal synchronously on the JS thread
+  // (Nitro's JS-owned buffers), so the worker gets copies instead of the
+  // caller's buffers. Sizes were bounded above, and both reads happen here.
+  const std::int32_t* idsBase = reinterpret_cast<const std::int32_t*>(batch.inputIds->data());
+  std::vector<std::int32_t> idsCopy(idsBase, idsBase + pairs);
+  std::vector<std::int32_t> lengthsCopy(rowLengths, rowLengths + batchSize);
 
   return ::nitro::onnx::text::spawnAdmitted<Promise<std::vector<std::string>>>(sync,
-      [self = std::dynamic_pointer_cast<NitroTextTokenizer>(shared_from_this()), inputIds, lengths, batchSize,
-       sequenceLength, skipSpecialTokens]() {
+      [self = std::dynamic_pointer_cast<NitroTextTokenizer>(shared_from_this()), ids = std::move(idsCopy),
+       lengths = std::move(lengthsCopy), batchSize, sequenceLength, skipSpecialTokens]() {
         RunGuard guard{self->inFlight_};
 
         ::nitro::onnx::text::AdapterPtr* adapterPtr;
@@ -363,8 +367,8 @@ std::shared_ptr<Promise<std::vector<std::string>>> NitroTextTokenizer::decode(co
           adapterPtr = &self->adapter_;
         }
 
-        const int32_t* idsBase = reinterpret_cast<const int32_t*>(inputIds->data());
-        const int32_t* lengthsBase = reinterpret_cast<const int32_t*>(lengths->data());
+        const int32_t* idsBase = ids.data();
+        const int32_t* lengthsBase = lengths.data();
 
         std::vector<std::string> out;
         out.reserve(batchSize);
