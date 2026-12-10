@@ -1,0 +1,65 @@
+{
+  "cxxNamespace": [
+    "onnx",
+    "text"
+  ],
+  "ios": {
+    "iosModuleName": "NitroOnnxText"
+  },
+  "android": {
+    "androidNamespace": [
+      "onnx",
+      "text"
+    ],
+    "androidCxxLibName": "NitroOnnxText"
+  },
+  "autolinking": {
+    "OnnxText": {
+      "all": {
+        "language": "c++",
+        "implementationClassName": "NitroOnnxText"
+      }
+    },
+    "TextTokenizer": {
+      "all": {
+        "language": "c++",
+        "implementationClassName": "NitroTextTokenizer"
+      }
+    },
+    "TextEncoder": {
+      "all": {
+        "language": "c++",
+        "implementationClassName": "NitroTextEncoder"
+      }
+    },
+    "TextClassifier": {
+      "all": {
+        "language": "c++",
+        "implementationClassName": "NitroTextClassifier"
+      }
+    },
+    "TextNer": {
+      "all": {
+        "language": "c++",
+        "implementationClassName": "NitroTextNer"
+      }
+    },
+    "TextPos": {
+      "all": {
+        "language": "c++",
+        "implementationClassName": "NitroTextPos"
+      }
+    },
+    "TextSummarizer": {
+      "all": {
+        "language": "c++",
+        "implementationClassName": "NitroTextSummarizer"
+      }
+    }
+  },
+  "ignorePaths": [
+    "node_modules",
+    "lib",
+    "rust/target"
+  ]
+}

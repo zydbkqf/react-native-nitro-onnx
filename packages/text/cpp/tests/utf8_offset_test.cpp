@@ -1,0 +1,175 @@
+// Standalone checks for the UTF-8 → UTF-16 offset mapper (§4.2 / §4.3).
+// Build:  cmake -S packages/text -B /tmp/text-build -DNITRO_ONNX_TEXT_BUILD_TESTS=ON
+// Run:    /tmp/text-build/utf8_offset_test
+
+#include <cstdio>
+#include <string>
+#include <vector>
+
+#include "base/utf8_offset.hpp"
+
+using namespace nitro::onnx::text;
+
+namespace {
+
+int g_failures = 0;
+
+void expectEq(int32_t actual, int32_t expected, const char* what, int line) {
+  if (actual != expected) {
+    std::printf("  FAIL %s (line %d): got %d, want %d\n", what, line, actual, expected);
+    ++g_failures;
+  }
+}
+
+void expectStatus(OffsetMapStatus actual, OffsetMapStatus expected, const char* what, int line) {
+  if (actual != expected) {
+    std::printf("  FAIL %s (line %d): got %d, want %d\n", what, line,
+                static_cast<int>(actual), static_cast<int>(expected));
+    ++g_failures;
+  }
+}
+
+#define EXPECT_EQ(a, b) expectEq((a), (b), #a, __LINE__)
+#define EXPECT_STATUS(a, b) expectStatus((a), (b), #a, __LINE__)
+
+void testAscii() {
+  const std::string s = "hello world";
+  auto r = mapUtf8SpansToUtf16(s, {{0, 5}, {6, 11}});
+  EXPECT_STATUS(r.status, OffsetMapStatus::Ok);
+  EXPECT_EQ(r.spans[0].start, 0);
+  EXPECT_EQ(r.spans[0].end, 5);
+  EXPECT_EQ(r.spans[1].start, 6);
+  EXPECT_EQ(r.spans[1].end, 11);
+}
+
+void testCjk() {
+  // 3-byte sequences map to 1 code unit each.
+  const std::string s = "中文测试";  // 12 bytes, 4 units
+  auto r = mapUtf8SpansToUtf16(s, {{0, 3}, {3, 6}, {6, 12}});
+  EXPECT_STATUS(r.status, OffsetMapStatus::Ok);
+  EXPECT_EQ(r.spans[0].end, 1);
+  EXPECT_EQ(r.spans[1].start, 1);
+  EXPECT_EQ(r.spans[1].end, 2);
+  EXPECT_EQ(r.spans[2].start, 2);
+  EXPECT_EQ(r.spans[2].end, 4);
+  EXPECT_EQ(utf16Length(s), 4);
+}
+
+void testEmojiSurrogatePair() {
+  const std::string emoji = "\xF0\x9F\x98\x80";  // U+1F600 → 2 units
+  const std::string s = "a" + emoji + "b";      // 1 + 4 + 1 bytes, 1 + 2 + 1 units
+  auto r = mapUtf8SpansToUtf16(s, {{0, 1}, {1, 5}, {5, 6}});
+  EXPECT_STATUS(r.status, OffsetMapStatus::Ok);
+  EXPECT_EQ(r.spans[0].end, 1);
+  EXPECT_EQ(r.spans[1].start, 1);
+  EXPECT_EQ(r.spans[1].end, 3);
+  EXPECT_EQ(r.spans[2].start, 3);
+  EXPECT_EQ(r.spans[2].end, 4);
+  EXPECT_EQ(utf16Length(s), 4);
+}
+
+void testSentinelForEmptySpan() {
+  const std::string s = "abc";
+  auto r = mapUtf8SpansToUtf16(s, {{0, 0}, {0, 3}});
+  EXPECT_STATUS(r.status, OffsetMapStatus::Ok);
+  EXPECT_EQ(r.spans[0].start, -1);
+  EXPECT_EQ(r.spans[0].end, -1);
+  EXPECT_EQ(r.spans[1].start, 0);
+  EXPECT_EQ(r.spans[1].end, 3);
+}
+
+void testBoundaryInsideCodePoint() {
+  const std::string s = "中";  // bytes [0,3)
+  auto r = mapUtf8SpansToUtf16(s, {{0, 1}});
+  EXPECT_STATUS(r.status, OffsetMapStatus::BoundaryInsideCodePoint);
+  // The offending position is the requested boundary, not the lead byte.
+  EXPECT_EQ(static_cast<int32_t>(r.errorByte), 1);
+}
+
+void testInvalidSpanOrder() {
+  const std::string s = "abcdef";
+  auto r = mapUtf8SpansToUtf16(s, {{3, 4}, {1, 2}});
+  EXPECT_STATUS(r.status, OffsetMapStatus::InvalidSpan);
+}
+
+void testRepeatedStart() {
+  // Byte-level BPE can emit two tokens starting at the same position.
+  const std::string s = "abcdef";
+  auto r = mapUtf8SpansToUtf16(s, {{2, 4}, {2, 6}});
+  EXPECT_STATUS(r.status, OffsetMapStatus::Ok);
+  EXPECT_EQ(r.spans[0].start, 2);
+  EXPECT_EQ(r.spans[1].start, 2);
+  EXPECT_EQ(r.spans[1].end, 6);
+}
+
+void testInvalidUtf8() {
+  // UTF-8 encoded surrogate D800 — must be rejected, not silently replaced (§4.4).
+  const std::string surrogate = "\xED\xA0\x80";
+  auto r = mapUtf8SpansToUtf16(surrogate, {{0, 3}});
+  EXPECT_STATUS(r.status, OffsetMapStatus::InvalidUtf8);
+  EXPECT_EQ(utf16Length(surrogate), -1);
+
+  // Overlong two-byte encoding of 'A' (0xC1 0x81).
+  const std::string overlong = "\xC1\x81";
+  EXPECT_STATUS(validateUtf8(overlong), OffsetMapStatus::InvalidUtf8);
+
+  // Beyond U+10FFFF (0xF4 0x90 0x80 0x80).
+  const std::string tooHigh = "\xF4\x90\x80\x80";
+  EXPECT_STATUS(validateUtf8(tooHigh), OffsetMapStatus::InvalidUtf8);
+}
+
+void testNestedSpansFromByteLevelBpe() {
+  // Byte-level BPE merges produce spans that start inside the previous span:
+  // (0,3) (0,6) (3,6) for "表情". The mapper must accept nesting.
+  const std::string s = "表情";
+  auto r = mapUtf8SpansToUtf16(s, {{0, 3}, {0, 6}, {3, 6}, {3, 6}, {6, 6}});
+  EXPECT_STATUS(r.status, OffsetMapStatus::Ok);
+  EXPECT_EQ(r.spans[0].start, 0);
+  EXPECT_EQ(r.spans[0].end, 1);
+  EXPECT_EQ(r.spans[1].start, 0);
+  EXPECT_EQ(r.spans[1].end, 2);
+  EXPECT_EQ(r.spans[2].start, 1);
+  EXPECT_EQ(r.spans[2].end, 2);
+  EXPECT_EQ(r.spans[3].start, 1);
+  EXPECT_EQ(r.spans[3].end, 2);
+  EXPECT_EQ(r.spans[4].start, -1);
+  EXPECT_EQ(r.spans[4].end, -1);
+}
+
+void testEmptyInput() {
+  auto r = mapUtf8SpansToUtf16("", {});
+  EXPECT_STATUS(r.status, OffsetMapStatus::Ok);
+  EXPECT_EQ(static_cast<int32_t>(r.spans.size()), 0);
+  EXPECT_EQ(utf16Length(""), 0);
+}
+
+void testSpanAtEnd() {
+  const std::string s = "ab";
+  auto r = mapUtf8SpansToUtf16(s, {{0, 2}, {2, 2}});
+  EXPECT_STATUS(r.status, OffsetMapStatus::Ok);
+  EXPECT_EQ(r.spans[0].end, 2);
+  EXPECT_EQ(r.spans[1].start, -1);
+}
+
+}  // namespace
+
+int main() {
+  testAscii();
+  testCjk();
+  testEmojiSurrogatePair();
+  testSentinelForEmptySpan();
+  testBoundaryInsideCodePoint();
+  testInvalidSpanOrder();
+  testRepeatedStart();
+  testInvalidUtf8();
+  testNestedSpansFromByteLevelBpe();
+  testEmptyInput();
+  testSpanAtEnd();
+
+  if (g_failures == 0) {
+    std::printf("utf8_offset: all checks passed\n");
+    return 0;
+  }
+  std::printf("utf8_offset: %d failure(s)\n", g_failures);
+  return 1;
+}

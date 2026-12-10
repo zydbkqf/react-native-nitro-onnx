@@ -1,0 +1,134 @@
+#include "ConfigConversion.hpp"
+
+#include <cmath>
+#include <limits>
+
+#include "TextErrors.hpp"
+
+namespace nitro::onnx::text {
+
+namespace spec = ::margelo::nitro::onnx::text;
+
+namespace {
+
+[[noreturn]] void invalid(const std::string& detail) {
+  throw TextException(TextErrorCode::ConfigInvalid, detail);
+}
+
+size_t positiveInteger(double value, const char* name) {
+  if (!std::isfinite(value) || value < 1.0 || value > static_cast<double>(std::numeric_limits<int32_t>::max()) ||
+      value != std::trunc(value)) {
+    invalid(std::string(name) + " must be a positive integer");
+  }
+  return static_cast<size_t>(value);
+}
+
+TaskKind taskFromSpec(spec::TextTask task) {
+  switch (task) {
+    case spec::TextTask::EMBEDDING: return TaskKind::Embedding;
+    case spec::TextTask::CLASSIFICATION: return TaskKind::Classification;
+    case spec::TextTask::NER: return TaskKind::Ner;
+    case spec::TextTask::POS: return TaskKind::Pos;
+  }
+  invalid("unknown task");
+}
+
+Pooling poolingFromSpec(const std::optional<spec::PoolingKind>& pooling) {
+  if (!pooling.has_value()) return Pooling::None;
+  switch (pooling.value()) {
+    case spec::PoolingKind::NONE: return Pooling::None;
+    case spec::PoolingKind::CLS: return Pooling::Cls;
+    case spec::PoolingKind::MEAN: return Pooling::Mean;
+    case spec::PoolingKind::MAX: return Pooling::Max;
+  }
+  invalid("unknown pooling");
+}
+
+Activation activationFromSpec(const std::optional<spec::ActivationKind>& activation) {
+  if (!activation.has_value()) return Activation::Softmax;
+  switch (activation.value()) {
+    case spec::ActivationKind::NONE: return Activation::None;
+    case spec::ActivationKind::SOFTMAX: return Activation::Softmax;
+    case spec::ActivationKind::SIGMOID: return Activation::Sigmoid;
+  }
+  invalid("unknown activation");
+}
+
+::nitro_onnx::core::DType dtypeFromSpec(spec::ModelDType dtype) {
+  switch (dtype) {
+    case spec::ModelDType::FLOAT32: return ::nitro_onnx::core::DType::Float32;
+    case spec::ModelDType::FLOAT16: return ::nitro_onnx::core::DType::Float16;
+    case spec::ModelDType::INT8: return ::nitro_onnx::core::DType::Int8;
+    case spec::ModelDType::INT32: return ::nitro_onnx::core::DType::Int32;
+    case spec::ModelDType::INT64: return ::nitro_onnx::core::DType::Int64;
+  }
+  invalid("unknown dtype");
+}
+
+}  // namespace
+
+ModelConfig modelConfigFromSpec(const spec::TextModelConfig& source) {
+  ModelConfig config;
+  config.task = taskFromSpec(source.task);
+
+  config.inputIds = source.inputs.inputIds;
+  config.attentionMask = source.inputs.attentionMask.value_or("");
+  config.typeIds = source.inputs.typeIds.value_or("");
+  config.tokenEmbeddings = source.outputs.tokenEmbeddings.value_or("");
+  config.pooledEmbedding = source.outputs.pooledEmbedding.value_or("");
+  config.logits = source.outputs.logits.value_or("");
+
+  config.pooling = poolingFromSpec(source.pooling);
+  config.normalize = source.normalize.value_or(true);
+  config.activation = activationFromSpec(source.activation);
+
+  if (source.prefix.has_value()) {
+    config.prefixDefault = source.prefix->common.value_or("");
+    config.prefixQuery = source.prefix->query.value_or("");
+    config.prefixPassage = source.prefix->passage.value_or("");
+  }
+
+  config.id2label = source.id2label.value_or(std::vector<std::string>{});
+  if (source.labelScheme.has_value()) {
+    config.labelScheme = source.labelScheme.value() == spec::NerLabelScheme::BIOES ? NerLabelScheme::Bioes
+                                                                                   : NerLabelScheme::Bio;
+  }
+  if (source.tagset.has_value()) {
+    config.tagset = source.tagset.value() == spec::PosScheme::PENN ? PosScheme::Penn : PosScheme::Ud;
+  }
+  if (source.truncation.has_value()) {
+    config.truncate = source.truncation.value() == spec::Truncation::LONGEST;
+  }
+
+  config.maxBatchSize = positiveInteger(source.maxBatchSize, "maxBatchSize");
+  if (source.maxSequenceLength.has_value()) {
+    config.maxSequenceLength = positiveInteger(source.maxSequenceLength.value(), "maxSequenceLength");
+  } else {
+    config.maxSequenceLength = 0;
+  }
+  config.dynamicBatch = source.dynamicBatch;
+  config.dynamicSequence = source.dynamicSequence;
+
+  if (source.dtypeOverride.has_value()) {
+    for (const spec::DtypeOverrideEntry& entry : source.dtypeOverride.value()) {
+      if (entry.name.empty()) invalid("dtypeOverride entry has an empty tensor name");
+      config.dtypeOverride[entry.name] = dtypeFromSpec(entry.dtype);
+    }
+  }
+
+  // Padding id comes from the tokenizer half of the config: the model task
+  // pads, but the id is a tokenizer fact.
+  if (source.tokenizer.has_value() && source.tokenizer.value().padding.tokenId.has_value()) {
+    const double value = source.tokenizer.value().padding.tokenId.value();
+    if (!std::isfinite(value) || value < 0.0 || value > static_cast<double>(std::numeric_limits<int32_t>::max()) ||
+        value != std::trunc(value)) {
+      invalid("padding.tokenId must be a non-negative integer");
+    }
+    config.hasPadToken = true;
+    config.padTokenId = static_cast<std::int32_t>(value);
+  }
+
+  return config;
+}
+
+}  // namespace nitro::onnx::text

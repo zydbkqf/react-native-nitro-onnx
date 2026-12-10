@@ -1,0 +1,558 @@
+// ------------------------------------------------------------------------------
+// Nitro TypeScript specifications for @react-native-nitro-onnx/text.
+//
+// Contract (dev/P0-design.md §8): every data-returning method is async, the
+// factory creates objects synchronously, and all numeric arrays cross the
+// boundary as ArrayBuffer with a fixed dtype and shape. Stage 1 covers the
+// tokenizer path only; the model tasks (encoder / classifier / ner / pos) and
+// the dictionary-backed objects are added to this file as their stages land.
+//
+// Strings arrive already validated by the JS wrapper: the native side only
+// re-checks UTF-8 legality, because a lone surrogate cannot survive the JSI
+// string conversion (design §4.4, §19.3).
+// ------------------------------------------------------------------------------
+
+import type { HybridObject } from "react-native-nitro-modules";
+
+/** Both platforms implement text objects in C++. */
+export type TextPlatforms = { ios: "c++"; android: "c++" };
+
+// ------------------------------------------------------------------------------
+// Resource paths (design §7.1)
+// ------------------------------------------------------------------------------
+
+/**
+ * Where a resource lives. `resource` resolves inside the app bundle without a
+ * path, `bundle` is iOS-only, `asset` is Android-only, `absolute` is a real
+ * filesystem path (needed when an EP wants a path rather than a buffer).
+ */
+export type ModelPathBase = "resource" | "bundle" | "asset" | "absolute";
+
+export interface ModelPath {
+  path: string;
+  base: ModelPathBase;
+  /**
+   * Copy into a temporary file before use. Only for EPs that take a path, and
+   * only when the base cannot be turned into one directly (design §7.2).
+   */
+  materialize?: boolean;
+}
+
+/** Single-sequence truncation; there is no pair input in P0 (design §6.1). */
+export type Truncation = "none" | "longest";
+
+// ------------------------------------------------------------------------------
+// Tokenizer
+// ------------------------------------------------------------------------------
+
+/**
+ * Padding is fixed to the right side in P0, so the side never crosses the
+ * boundary: nitrogen cannot express a single-literal struct field (it reads
+ * `"right"` as either a string or a one-case enum), and a two-case union would
+ * let an unsupported value reach C++. The public config keeps `side: "right"`
+ * and the JS wrapper drops it after validating it.
+ */
+export interface NativePaddingConfig {
+  /** Defaults to the tokenizer's own pad token; required only when padding happens. */
+  tokenId?: number;
+}
+
+/** Nitrogen rejects an inline union on an optional field, so it gets a name. */
+export type TypeIdsMode = "none" | "zeros";
+
+/**
+ * cppjieba reads dictionaries through `std::ifstream`, so these must resolve to
+ * real files: `absolute` is used as-is, iOS `resource`/`bundle` resolve to the
+ * bundle path, and an Android `asset` is copied into the app cache once and
+ * reused (design §6.1, errata 32).
+ */
+export interface JiebaDictionary {
+  dict: ModelPath;
+  hmm: ModelPath;
+  /** Optional user dictionary (word, freq, tag per line). */
+  userDict?: ModelPath;
+}
+
+export interface TextTokenizerConfig {
+  tokenizer: ModelPath;
+
+  /** `none` rejects an over-long batch with INPUT_TOO_LONG (design §6.1). */
+  truncation?: Truncation;
+  /** Caps this tokenizer's own encode(); it knows nothing about model limits. */
+  maxTokenLength?: number;
+
+  padding: NativePaddingConfig;
+
+  /** Required by `segment()`; without it that call rejects CONFIG_INVALID. */
+  jieba?: JiebaDictionary;
+
+  /** Defaults to true (applied by the JS wrapper, design §8.0). */
+  addSpecialTokens?: boolean;
+  /** `zeros` when the model's graph declares a token_type_ids input. */
+  typeIds?: TypeIdsMode;
+}
+
+export interface EncodeOptions {
+  /** Also return the token strings; for debugging and golden tests only. */
+  includeTokens?: boolean;
+}
+
+/**
+ * All-padded layout (design §5). Every numeric buffer is sized
+ * `batchSize * sequenceLength`, except `offsets` which is doubled for
+ * start/end pairs and `lengths` which is one per row.
+ */
+export interface EncodedBatch {
+  /** int32, [batchSize, sequenceLength] */
+  inputIds: ArrayBuffer;
+  /** uint8, [batchSize, sequenceLength] */
+  attentionMask: ArrayBuffer;
+  /** int32, [batchSize, sequenceLength]; present only when the config asked for it */
+  typeIds?: ArrayBuffer;
+  /** batchSize * sequenceLength entries; padding positions are "" */
+  tokens?: string[];
+
+  /** int32, [batchSize, sequenceLength, 2]; specials and padding are [-1, -1] */
+  offsets: ArrayBuffer;
+  /** int32, [batchSize, sequenceLength]; -1 for specials, padding and prefixes */
+  wordIds: ArrayBuffer;
+  /** uint8, [batchSize, sequenceLength] */
+  specialTokensMask: ArrayBuffer;
+  /** int32, [batchSize]; real length including specials, excluding padding */
+  lengths: ArrayBuffer;
+
+  batchSize: number;
+  sequenceLength: number;
+}
+
+/** The subset `decode` needs; a full EncodedBatch is also accepted. */
+export interface DecodeInput {
+  inputIds: ArrayBuffer;
+  lengths: ArrayBuffer;
+  batchSize: number;
+  sequenceLength: number;
+}
+
+export interface DecodeOptions {
+  /** Defaults to true; specials are recognized by the tokenizer's own ids. */
+  skipSpecialTokens?: boolean;
+}
+
+export interface SegmentOptions {
+  /** Jieba's HMM out-of-vocabulary discovery; defaults to true. */
+  hmm?: boolean;
+}
+
+/** `tagset` is fixed to ictclas for `segment()` (design §8.1, §8.6). */
+export type PosTagset = "ictclas" | "ud" | "penn";
+
+export interface PosToken {
+  /** Always equals `input.slice(start, end)` in UTF-16 units. */
+  text: string;
+  start: number;
+  end: number;
+  tag: string;
+  tagset: PosTagset;
+  score?: number;
+}
+
+export interface TextTokenizer extends HybridObject<TextPlatforms> {
+  load(config: TextTokenizerConfig): Promise<void>;
+  isLoaded(): boolean;
+  encode(texts: string[], options?: EncodeOptions): Promise<EncodedBatch>;
+  decode(batch: DecodeInput, options?: DecodeOptions): Promise<string[]>;
+  /** Rejects FEATURE_UNAVAILABLE when the build has no JIEBA (design §8.0.1). */
+  segment(texts: string[], options?: SegmentOptions): Promise<PosToken[][]>;
+  unload(): Promise<void>;
+}
+
+// ------------------------------------------------------------------------------
+// Language detection (design §8.9)
+// ------------------------------------------------------------------------------
+
+export interface LanguageDetectorConfig {
+  /** A supervised fastText model such as `lid.176.ftz`. */
+  model: ModelPath;
+  /** Below this many code points the result is marked lowConfidence. */
+  minLength?: number;
+}
+
+export interface LanguageDetectionResult {
+  /** BCP-47 primary subtag; `und` when the label is outside the map. */
+  code: string;
+  /** The model probability, untouched. */
+  score: number;
+  lowConfidence: boolean;
+}
+
+export interface LanguageDetectionResponse {
+  results: LanguageDetectionResult[];
+}
+
+export interface DetectOptions {
+  topK?: number;
+}
+
+export interface TextLanguageDetector extends HybridObject<TextPlatforms> {
+  load(config: LanguageDetectorConfig): Promise<void>;
+  isLoaded(): boolean;
+  detect(text: string, options?: DetectOptions): Promise<LanguageDetectionResponse>;
+  unload(): Promise<void>;
+}
+
+// ------------------------------------------------------------------------------
+// Spell checking (design §8.7)
+// ------------------------------------------------------------------------------
+
+export interface HunspellDictionary {
+  /** Explicit pair: no filename inference, no automatic matching. */
+  dic: ModelPath;
+  aff: ModelPath;
+}
+
+export interface SpellCheckerConfig {
+  dictionaries: HunspellDictionary[];
+  /** BCP-47 primary tag used only to label results. */
+  language: string;
+  maxCandidates?: number;
+}
+
+export interface SpellCandidate {
+  word: string;
+  /** Damerau-Levenshtein distance over code points. */
+  distance: number;
+  score: number;
+}
+
+export interface CheckOptions {
+  maxCandidates?: number;
+}
+
+export interface TextSpellChecker extends HybridObject<TextPlatforms> {
+  load(config: SpellCheckerConfig): Promise<void>;
+  isLoaded(): boolean;
+  /** Word-level only: whitespace in the input is INVALID_INPUT. */
+  check(text: string, options?: CheckOptions): Promise<SpellCandidate[]>;
+  unload(): Promise<void>;
+}
+
+// ------------------------------------------------------------------------------
+// Completion (design §8.8)
+// ------------------------------------------------------------------------------
+
+export interface CompleterConfig {
+  /** Dictionary file: `word [freq [tag]]` per line, blank lines and `#` ignored. */
+  dictionary: ModelPath;
+  /** Default candidate cap when `complete()` omits `limit`. */
+  maxCandidates?: number;
+  /** Context window the scorer may look back; P0 scores on the prefix alone. */
+  contextWindow?: number;
+}
+
+export interface CompletionCandidate {
+  /** The full entry, prefix included — never just the completion suffix. */
+  text: string;
+  /** Frequency normalised to [0, 1]; ties fall back to dictionary order. */
+  score: number;
+}
+
+export interface CompleteOptions {
+  limit?: number;
+}
+
+export interface TextCompleter extends HybridObject<TextPlatforms> {
+  load(config: CompleterConfig): Promise<void>;
+  isLoaded(): boolean;
+  /** Empty prefix is legal and yields the most frequent entries. */
+  complete(prefix: string, options?: CompleteOptions): Promise<CompletionCandidate[]>;
+  unload(): Promise<void>;
+}
+
+// ------------------------------------------------------------------------------
+// Model tasks (design §6.2, §8.2, §8.3)
+//
+// The discriminated union that §6.2.2 shows for callers is enforced in the TS
+// facade, not here: nitrogen cannot express "this field is required only for
+// this task", so the boundary struct is flat and every task-specific field is
+// optional. Native re-validates the whole contract against the model metadata
+// (design §6.4) and rejects a mismatching combination instead of guessing.
+// ------------------------------------------------------------------------------
+
+export type TextTask = "embedding" | "classification" | "ner" | "pos";
+
+export type PoolingKind = "cls" | "mean" | "max" | "none";
+
+export type ActivationKind = "none" | "softmax" | "sigmoid";
+
+export type ModelDType = "float32" | "float16" | "int8" | "int32" | "int64";
+
+export type NerLabelScheme = "bio" | "bioes";
+
+/** `ictclas` belongs to tokenizer `segment()`; a POS model speaks one of these. */
+export type PosScheme = "ud" | "penn";
+
+/** Tensor names the graph expects, in the model's own spelling. */
+export interface ModelInputs {
+  inputIds: string;
+  attentionMask?: string;
+  /** Present only for graphs that declare a token_type_ids input. */
+  typeIds?: string;
+}
+
+/**
+ * Output names per task (design §6.5). Which field is legal depends on `task`
+ * and, for `embedding`, on `pooling`; the native load-time check is the source
+ * of truth.
+ */
+export interface ModelOutputs {
+  /** `[B, S, H]`, the token-level hidden state. */
+  tokenEmbeddings?: string;
+  /** `[B, H]`, a sentence vector the model already produced. */
+  pooledEmbedding?: string;
+  /** `[B, C]` for classification, `[B, S, C]` for ner / pos. */
+  logits?: string;
+}
+
+/**
+ * Optional asymmetric prefixes for retrieval models (e5, bge, ...).
+ *
+ * `common` is `default` in the design: `default` is a C++ keyword, so it cannot
+ * be a field name in the generated header. The facade keeps the public spelling.
+ */
+export interface ModelPrefix {
+  common?: string;
+  query?: string;
+  passage?: string;
+}
+
+/**
+ * `Record<string, dtype>` is not expressible in nitrogen, so the override
+ * travels as parallel arrays and the facade flattens the object into them.
+ */
+export interface DtypeOverrideEntry {
+  name: string;
+  dtype: ModelDType;
+}
+
+export interface TextModelConfig {
+  task: TextTask;
+
+  /**
+   * The model task owns its tokenizer; there is no shared tokenizer object.
+   * Absent when the build has no tokenizer component: the callers then drive
+   * the task through `*Ids()` with their own ids.
+   */
+  tokenizer?: TextTokenizerConfig;
+  model: ModelPath;
+  inputs: ModelInputs;
+  outputs: ModelOutputs;
+
+  /** Required for `embedding`, ignored by the other tasks (design §6.5). */
+  pooling?: PoolingKind;
+  /** Embedding only; defaults to true. */
+  normalize?: boolean;
+  /** Embedding only. */
+  prefix?: ModelPrefix;
+
+  /** Classification optional (empty label = numeric id only); ner / pos required. */
+  id2label?: string[];
+  labelScheme?: NerLabelScheme;
+  tagset?: PosScheme;
+
+  /** Classification only; defaults to `softmax` (design §6.2). */
+  activation?: ActivationKind;
+
+  /** Required when `dynamicSequence` is true (design §6.2.1). */
+  maxSequenceLength?: number;
+  maxBatchSize: number;
+  /** Model-level cap; may be stricter than the tokenizer's own truncation. */
+  truncation?: Truncation;
+
+  dynamicBatch: boolean;
+  dynamicSequence: boolean;
+
+  dtypeOverride?: DtypeOverrideEntry[];
+}
+
+/** Query / passage marker for prefix selection (design §8.2). Nitrogen cannot
+ * take an inline union in a struct field, so the marker has its own type. */
+export type TextPrefixKind = "query" | "passage";
+
+export interface EncodeKindOptions {
+  kind?: TextPrefixKind;
+}
+
+export interface SimilarityOptions {
+  kindA?: TextPrefixKind;
+  kindB?: TextPrefixKind;
+}
+
+/** float32, `[count, dimension]`, already normalized when `normalize` is true. */
+export interface EmbeddingResult {
+  data: ArrayBuffer;
+  count: number;
+  dimension: number;
+}
+
+/**
+ * Pre-tokenised input for a build without the tokenizer component (`*Ids()`),
+ * or for a host that wants to keep tokenisation outside the module.
+ * `ids` rows must all be the same length: the caller pads, not the module.
+ * `wordIds` is required for ner / pos: subwords of one word share its index,
+ * `0` means "no word" (specials, padding).
+ */
+export interface TokenIdBatch {
+  /** int32 [batch, sequence] */
+  ids: number[][];
+  /** 0/1 [batch, sequence]; absent means all ones */
+  attentionMask?: number[][];
+  /** [batch, sequence]; ner / pos only, `0` marks a special or padding position */
+  wordIds?: number[][];
+  /** int32 [batch, sequence, 2] UTF-16 offsets; ner / pos only */
+  offsets?: ArrayBuffer;
+  /** Original text per row; ner / pos only, results are slices of it */
+  texts?: string[];
+}
+
+export interface TextEncoder extends HybridObject<TextPlatforms> {
+  load(config: TextModelConfig): Promise<void>;
+  isLoaded(): boolean;
+  encode(texts: string[], options?: EncodeKindOptions): Promise<EmbeddingResult>;
+  /** Ids entry point; rejects UNSUPPORTED_TASK when the tokenizer is compiled in. */
+  encodeIds(batch: TokenIdBatch, options?: EncodeKindOptions): Promise<EmbeddingResult>;
+  /** One session run for both texts, never two (design §8.2). */
+  similarity(a: string, b: string, options?: SimilarityOptions): Promise<number>;
+  unload(): Promise<void>;
+}
+
+export interface ClassificationLabel {
+  id: number;
+  /** Empty when the model was loaded without `id2label`. */
+  label: string;
+  /** Probability when `isProbability`, otherwise the raw logit. */
+  score: number;
+}
+
+export interface ClassificationResult {
+  labels: ClassificationLabel[];
+  isProbability: boolean;
+}
+
+export interface ClassifyOptions {
+  topK?: number;
+  /** Return every one of the C labels instead of the top K. */
+  all?: boolean;
+}
+
+export interface TextClassifier extends HybridObject<TextPlatforms> {
+  load(config: TextModelConfig): Promise<void>;
+  isLoaded(): boolean;
+  classify(texts: string[], options?: ClassifyOptions): Promise<ClassificationResult[]>;
+  /** Ids entry point; rejects UNSUPPORTED_TASK when the tokenizer is compiled in. */
+  classifyIds(batch: TokenIdBatch, options?: ClassifyOptions): Promise<ClassificationResult[]>;
+  unload(): Promise<void>;
+}
+
+export type NerAggregation = "simple" | "first" | "max";
+
+export interface NerOptions {
+  /** How one word's subword logits are merged before argmax (design §8.4). */
+  aggregation?: NerAggregation;
+}
+
+/** One entity; `text === input.slice(start, end)` in UTF-16 units. */
+export interface EntityResult {
+  label: string;
+  text: string;
+  start: number;
+  end: number;
+  score: number;
+}
+
+export interface TextNer extends HybridObject<TextPlatforms> {
+  load(config: TextModelConfig): Promise<void>;
+  isLoaded(): boolean;
+  extractEntities(texts: string[], options?: NerOptions): Promise<EntityResult[][]>;
+  /** Ids entry point; rejects UNSUPPORTED_TASK when the tokenizer is compiled in. */
+  extractEntitiesIds(batch: TokenIdBatch, options?: NerOptions): Promise<EntityResult[][]>;
+  unload(): Promise<void>;
+}
+
+export interface SummarizerConfig {
+  /** Defaults to 3. */
+  maxSentences?: number;
+  /** UTF-16 code unit budget; 0 or absent means unlimited. */
+  maxLength?: number;
+}
+
+export interface SummaryOptions {
+  /** Overrides the value from load(). */
+  maxSentences?: number;
+  maxLength?: number;
+}
+
+/** One extracted sentence; `text === input.slice(start, end)` in UTF-16 units. */
+export interface SummarySentence {
+  text: string;
+  /** Normalised TextRank score, the best sentence is 1.0. */
+  score: number;
+  start: number;
+  end: number;
+}
+
+export interface SummaryResult {
+  sentences: SummarySentence[];
+}
+
+export interface TextSummarizer extends HybridObject<TextPlatforms> {
+  load(config: SummarizerConfig): Promise<void>;
+  isLoaded(): boolean;
+  summarize(text: string, options?: SummaryOptions): Promise<SummaryResult>;
+  unload(): Promise<void>;
+}
+
+export interface TextPos extends HybridObject<TextPlatforms> {
+  load(config: TextModelConfig): Promise<void>;
+  isLoaded(): boolean;
+  /** Word-level only: subword results are never returned (design §8.6). */
+  tag(texts: string[]): Promise<PosToken[][]>;
+  /** Ids entry point; rejects UNSUPPORTED_TASK when the tokenizer is compiled in. */
+  tagIds(batch: TokenIdBatch): Promise<PosToken[][]>;
+  unload(): Promise<void>;
+}
+
+// ------------------------------------------------------------------------------
+// Build-time capabilities (design §8.0.1)
+// ------------------------------------------------------------------------------
+
+export type TextComponent =
+  | "runtime"
+  | "tokenizers"
+  | "jieba"
+  | "fasttext"
+  | "hunspell"
+  | "textrank"
+  | "completion";
+
+// ------------------------------------------------------------------------------
+// Entry object
+// ------------------------------------------------------------------------------
+
+/**
+ * Synchronous factory. Creating an object never throws: a missing native
+ * component surfaces as FEATURE_UNAVAILABLE from `load()` / `segment()`, so
+ * callers do not have to null-check every object.
+ */
+export interface OnnxText extends HybridObject<TextPlatforms> {
+  /** Static build info; the only synchronous data method in this package. */
+  availableComponents(): TextComponent[];
+  createTokenizer(): TextTokenizer;
+  createEncoder(): TextEncoder;
+  createClassifier(): TextClassifier;
+  createNer(): TextNer;
+  createPos(): TextPos;
+  createSummarizer(): TextSummarizer;
+  createCompleter(): TextCompleter;
+  createLanguageDetector(): TextLanguageDetector;
+  createSpellChecker(): TextSpellChecker;
+}

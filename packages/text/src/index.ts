@@ -1,0 +1,1155 @@
+// ------------------------------------------------------------------------------
+// Public entry point (design §8.0).
+//
+// The facade owns everything the native layer cannot do by itself: default
+// argument filling, UTF-16 well-formedness, and turning the "CODE: detail"
+// message prefix back into a typed error. It hands nothing through untouched
+// that a caller could observe breaking a contract.
+// ------------------------------------------------------------------------------
+
+import { NitroModules } from "react-native-nitro-modules";
+
+import type {
+  ActivationKind as ActivationSpec,
+  ClassificationLabel as ClassificationLabelSpec,
+  ClassificationResult as ClassificationResultSpec,
+  ClassifyOptions as ClassifyOptionsSpec,
+  CompleterConfig as CompleterConfigSpec,
+  DtypeOverrideEntry as DtypeOverrideEntrySpec,
+  EncodeKindOptions as EncodeKindOptionsSpec,
+  EmbeddingResult as EmbeddingResultSpec,
+  EntityResult as EntityResultSpec,
+  ModelDType as ModelDTypeSpec,
+  ModelPrefix as ModelPrefixSpec,
+  NerOptions as NerOptionsSpec,
+  SummarizerConfig as SummarizerConfigSpec,
+  SummaryOptions as SummaryOptionsSpec,
+  TextSummarizer as TextSummarizerSpec,
+  TokenIdBatch as TokenIdBatchSpec,
+  PoolingKind as PoolingSpec,
+  SimilarityOptions as SimilarityOptionsSpec,
+  TextClassifier as TextClassifierSpec,
+  TextEncoder as TextEncoderSpec,
+  TextNer as TextNerSpec,
+  TextPos as TextPosSpec,
+  TextModelConfig as TextModelConfigSpec,
+  TextPrefixKind as TextPrefixKindSpec,
+  ClassificationResult,
+  EmbeddingResult,
+  EntityResult,
+  SummaryResult,
+  SummarizerConfig,
+  SummaryOptions,
+  TokenIdBatch,
+  ModelDType,
+  NerAggregation as NerAggregationSpec,
+  NerOptions,
+  NerLabelScheme as spectypes_NerLabelScheme,
+  PosScheme as spectypes_PosScheme,
+  TextPrefixKind,
+  TextTask as TextTaskSpec,
+  CompletionCandidate,
+  DecodeInput,
+  HunspellDictionary,
+  LanguageDetectionResponse,
+  LanguageDetectorConfig,
+  EncodedBatch,
+  JiebaDictionary,
+  ModelPath,
+  OnnxText as OnnxTextSpec,
+  PosToken,
+  SpellCandidate,
+  SpellCheckerConfig,
+  TextComponent,
+  TextCompleter as TextCompleterSpec,
+  TextLanguageDetector as TextLanguageDetectorSpec,
+  TextSpellChecker as TextSpellCheckerSpec,
+  TextTokenizer as TextTokenizerSpec,
+  Truncation,
+} from "./specs/OnnxText.nitro";
+
+import { TextError, toTextError } from "./internal/errors";
+import { assertIdBatch } from "./internal/idBatch";
+import { assertWellFormed, assertWellFormedList } from "./internal/unicode";
+
+export type { TextComponent } from "./specs/OnnxText.nitro";
+export type { JiebaDictionary, ModelPath, Truncation } from "./specs/OnnxText.nitro";
+export type { EncodedBatch, PosToken } from "./specs/OnnxText.nitro";
+export type { CompletionCandidate } from "./specs/OnnxText.nitro";
+export type { LanguageDetectionResponse, LanguageDetectionResult, LanguageDetectorConfig } from "./specs/OnnxText.nitro";
+export type { HunspellDictionary, SpellCandidate, SpellCheckerConfig } from "./specs/OnnxText.nitro";
+export type { ClassificationLabel, ClassificationResult, EmbeddingResult } from "./specs/OnnxText.nitro";
+export type { EntityResult, NerOptions, NerAggregation } from "./specs/OnnxText.nitro";
+export type { SummaryResult, SummarySentence } from "./specs/OnnxText.nitro";
+export type { SummarizerConfig, SummaryOptions } from "./specs/OnnxText.nitro";
+export type { TokenIdBatch } from "./specs/OnnxText.nitro";
+export type { ModelDType, ActivationKind, PoolingKind, TextPrefixKind, TextTask } from "./specs/OnnxText.nitro";
+export { TextError } from "./internal/errors";
+export type { TextErrorCode } from "./internal/errors";
+
+// ------------------------------------------------------------------------------
+// Public config: the same shape as the design, with the parts the native
+// boundary cannot express restored (`padding.side`, and `addSpecialTokens`
+// defaulting to true).
+// ------------------------------------------------------------------------------
+
+export interface PaddingConfig {
+  /** P0 fixes right padding; `left` is not accepted and is a type error. */
+  side: "right";
+  /** Defaults to the tokenizer's own pad token. */
+  tokenId?: number;
+}
+
+export interface TextTokenizerConfig {
+  tokenizer: ModelPath;
+  truncation?: Truncation;
+  maxTokenLength?: number;
+  padding: PaddingConfig;
+  /** Required by `segment()`; without it that call rejects CONFIG_INVALID. */
+  jieba?: JiebaDictionary;
+  addSpecialTokens?: boolean;
+  typeIds?: "none" | "zeros";
+}
+
+export interface EncodeOptions {
+  includeTokens?: boolean;
+}
+
+export interface DecodeOptions {
+  skipSpecialTokens?: boolean;
+}
+
+export interface SegmentOptions {
+  hmm?: boolean;
+}
+
+export interface CompleterConfig {
+  /** Dictionary lines are `word [freq [tag]]`; blank lines and `#` start-of-line comments are skipped. */
+  dictionary: ModelPath;
+  /** Default cap for `complete()` when it omits `limit`; defaults to 10. */
+  maxCandidates?: number;
+  /** Accepted for forward compatibility; P0 scores on the prefix alone. */
+  contextWindow?: number;
+}
+
+export interface CompleteOptions {
+  limit?: number;
+}
+
+// ------------------------------------------------------------------------------
+// Model tasks (design §6.2, §8.2, §8.3)
+//
+// The design's discriminated union is restored here: `task` decides which
+// fields are required, so a caller cannot pass `pooling` to a classifier and
+// cannot forget it for an embedding model.
+// ------------------------------------------------------------------------------
+
+export interface ModelInputsConfig {
+  inputIds: string;
+  attentionMask?: string;
+  /** Only for graphs that declare a token_type_ids input. */
+  typeIds?: string;
+}
+
+export interface ModelOutputsConfig {
+  tokenEmbeddings?: string;
+  /** A sentence vector the model already pooled itself. */
+  pooledEmbedding?: string;
+  logits?: string;
+}
+
+export interface ModelPrefixConfig {
+  /** Applied when the call does not pick query/passage. Named `default`. */
+  default?: string;
+  query?: string;
+  passage?: string;
+}
+
+export type DtypeOverride = Partial<Record<string, ModelDType>>;
+
+interface ModelConfigBase {
+  tokenizer: TextTokenizerConfig;
+  model: ModelPath;
+  inputs: ModelInputsConfig;
+  /** Required for `ner` / `pos`; optional for `classification`. */
+  id2label?: string[];
+  labelScheme?: "bio" | "bioes";
+  tagset?: "ud" | "penn";
+  /** Required when `dynamicSequence` is true (design §6.2.1). */
+  maxSequenceLength?: number;
+  maxBatchSize: number;
+  /** Model-level cap; may be stricter than the tokenizer's own. */
+  truncation?: Truncation;
+  dynamicBatch: boolean;
+  dynamicSequence: boolean;
+  dtypeOverride?: DtypeOverride;
+}
+
+export interface EmbeddingModelConfig extends ModelConfigBase {
+  task: "embedding";
+  outputs: Pick<ModelOutputsConfig, "tokenEmbeddings" | "pooledEmbedding">;
+  /** Required unless the model returns a pooled vector and `pooling` is 'none'. */
+  pooling: "cls" | "mean" | "max" | "none";
+  /** Defaults to true. */
+  normalize?: boolean;
+  prefix?: ModelPrefixConfig;
+}
+
+export interface ClassificationModelConfig extends ModelConfigBase {
+  task: "classification";
+  outputs: Pick<ModelOutputsConfig, "logits">;
+  /** Defaults to 'softmax'; 'none' returns raw logits. */
+  activation?: "none" | "softmax" | "sigmoid";
+}
+
+export interface NerModelConfig extends ModelConfigBase {
+  task: "ner";
+  outputs: Pick<ModelOutputsConfig, "logits">;
+  /** Required for `ner`: without a table the BIO decode has nothing to say. */
+  id2label: string[];
+  /** Defaults to 'bio'; 'bioes' also accepts B/I/E/S. */
+  labelScheme?: "bio" | "bioes";
+  /** Defaults to 'softmax'. */
+  activation?: "none" | "softmax" | "sigmoid";
+}
+
+export interface PosModelConfig extends ModelConfigBase {
+  task: "pos";
+  outputs: Pick<ModelOutputsConfig, "logits">;
+  /** Required: one tag per class, in the model's class order. */
+  id2label: string[];
+  /** Defaults to 'ud'. */
+  tagset?: "ud" | "penn";
+  /** Defaults to 'softmax'. */
+  activation?: "none" | "softmax" | "sigmoid";
+}
+
+export type TextModelConfig = EmbeddingModelConfig | ClassificationModelConfig | NerModelConfig | PosModelConfig;
+
+export interface EmbeddingOptions {
+  kind?: TextPrefixKind;
+}
+
+export interface SimilarityConfig {
+  kindA?: TextPrefixKind;
+  kindB?: TextPrefixKind;
+}
+
+export interface ClassifyOptions {
+  topK?: number;
+  /** Every label instead of the top K. */
+  all?: boolean;
+}
+
+// ------------------------------------------------------------------------------
+// Objects
+// ------------------------------------------------------------------------------
+
+export interface TextTokenizer {
+  load(config: TextTokenizerConfig): Promise<void>;
+  isLoaded(): boolean;
+  encode(texts: string[], options?: EncodeOptions): Promise<EncodedBatch>;
+  decode(batch: DecodeInput, options?: DecodeOptions): Promise<string[]>;
+  segment(texts: string[], options?: SegmentOptions): Promise<PosToken[][]>;
+  unload(): Promise<void>;
+}
+
+export interface DetectOptions {
+  topK?: number;
+}
+
+export interface CheckOptions {
+  maxCandidates?: number;
+}
+
+export interface TextLanguageDetector {
+  load(config: LanguageDetectorConfig): Promise<void>;
+  isLoaded(): boolean;
+  detect(text: string, options?: DetectOptions): Promise<LanguageDetectionResponse>;
+  unload(): Promise<void>;
+}
+
+export interface TextSpellChecker {
+  load(config: SpellCheckerConfig): Promise<void>;
+  isLoaded(): boolean;
+  check(text: string, options?: CheckOptions): Promise<SpellCandidate[]>;
+  unload(): Promise<void>;
+}
+
+export interface TextCompleter {
+  load(config: CompleterConfig): Promise<void>;
+  isLoaded(): boolean;
+  complete(prefix: string, options?: CompleteOptions): Promise<CompletionCandidate[]>;
+  unload(): Promise<void>;
+}
+
+export interface TextEncoder {
+  load(config: EmbeddingModelConfig): Promise<void>;
+  isLoaded(): boolean;
+  encode(texts: string[], options?: EmbeddingOptions): Promise<EmbeddingResult>;
+  /** Ids entry point for builds without the tokenizer component. */
+  encodeIds(batch: TokenIdBatch, options?: EmbeddingOptions): Promise<EmbeddingResult>;
+  similarity(a: string, b: string, options?: SimilarityConfig): Promise<number>;
+  unload(): Promise<void>;
+}
+
+export interface TextClassifier {
+  load(config: ClassificationModelConfig): Promise<void>;
+  isLoaded(): boolean;
+  classify(texts: string[], options?: ClassifyOptions): Promise<ClassificationResult[]>;
+  /** Ids entry point for builds without the tokenizer component. */
+  classifyIds(batch: TokenIdBatch, options?: ClassifyOptions): Promise<ClassificationResult[]>;
+  unload(): Promise<void>;
+}
+
+export interface TextNer {
+  load(config: NerModelConfig): Promise<void>;
+  isLoaded(): boolean;
+  extractEntities(texts: string[], options?: NerOptions): Promise<EntityResult[][]>;
+  extractEntitiesIds(batch: TokenIdBatch, options?: NerOptions): Promise<EntityResult[][]>;
+  unload(): Promise<void>;
+}
+
+export interface TextPos {
+  load(config: PosModelConfig): Promise<void>;
+  isLoaded(): boolean;
+  tag(texts: string[]): Promise<PosToken[][]>;
+  tagIds(batch: TokenIdBatch): Promise<PosToken[][]>;
+  unload(): Promise<void>;
+}
+
+export interface TextSummarizer {
+  load(config: SummarizerConfig): Promise<void>;
+  isLoaded(): boolean;
+  summarize(text: string, options?: SummaryOptions): Promise<SummaryResult>;
+  unload(): Promise<void>;
+}
+
+export interface OnnxText {
+  availableComponents(): TextComponent[];
+  createTokenizer(): TextTokenizer;
+  createEncoder(): TextEncoder;
+  createClassifier(): TextClassifier;
+  createNer(): TextNer;
+  createPos(): TextPos;
+  createSummarizer(): TextSummarizer;
+  createCompleter(): TextCompleter;
+  createLanguageDetector(): TextLanguageDetector;
+  createSpellChecker(): TextSpellChecker;
+}
+
+// ------------------------------------------------------------------------------
+// Wrapper around the native tokenizer
+// ------------------------------------------------------------------------------
+
+const MODEL_PATH_BASES = ["resource", "bundle", "asset", "absolute"] as const;
+
+function assertModelPath(path: ModelPath, name: string): void {
+  if (path == null || typeof path.path !== "string" || path.path.length === 0) {
+    throw new TextError("CONFIG_INVALID", `${name}.path is required`);
+  }
+  if (!MODEL_PATH_BASES.includes(path.base)) {
+    throw new TextError("CONFIG_INVALID", `${name}.base is not a known source: ${String(path.base)}`);
+  }
+}
+
+class TokenizerHandle implements TextTokenizer {
+  readonly #native: TextTokenizerSpec;
+
+  constructor(native: TextTokenizerSpec) {
+    this.#native = native;
+  }
+
+  async load(config: TextTokenizerConfig): Promise<void> {
+    this.#validateConfig(config);
+    // `side` never crosses the boundary: P0 has exactly one legal value, so
+    // checking it here is the whole contract and C++ only needs the pad id.
+    const { tokenizer, truncation, maxTokenLength, padding, typeIds, jieba } = config;
+    const addSpecialTokens = config.addSpecialTokens ?? true;
+    try {
+      await this.#native.load({
+        tokenizer,
+        truncation,
+        maxTokenLength,
+        padding: { tokenId: padding.tokenId },
+        jieba,
+        addSpecialTokens,
+        typeIds,
+      });
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  isLoaded(): boolean {
+    return this.#native.isLoaded();
+  }
+
+  async encode(texts: string[], options?: EncodeOptions): Promise<EncodedBatch> {
+    assertWellFormedList(texts, "texts");
+    try {
+      return await this.#native.encode(texts, this.#normalizeEncode(options));
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  async decode(batch: DecodeInput, options?: DecodeOptions): Promise<string[]> {
+    try {
+      return await this.#native.decode(batch, {
+        skipSpecialTokens: options?.skipSpecialTokens ?? true,
+      });
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  async segment(texts: string[], options?: SegmentOptions): Promise<PosToken[][]> {
+    assertWellFormedList(texts, "texts");
+    try {
+      return await this.#native.segment(texts, { hmm: options?.hmm ?? true });
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  async unload(): Promise<void> {
+    try {
+      await this.#native.unload();
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  #normalizeEncode(options?: EncodeOptions): EncodeOptions {
+    return { includeTokens: options?.includeTokens ?? false };
+  }
+
+  #validateConfig(config: TextTokenizerConfig): void {
+    if (config == null || typeof config !== "object") {
+      throw new TextError("CONFIG_INVALID", "config is required");
+    }
+    const path = config.tokenizer;
+    if (path == null || typeof path.path !== "string" || path.path.length === 0) {
+      throw new TextError("CONFIG_INVALID", "tokenizer.path is required");
+    }
+
+    const padding = config.padding;
+    if (padding != null && padding.side !== "right") {
+      // Unreachable through the type system; kept because JSON configs and
+      // `as any` both bypass it, and the value would otherwise silently mean
+      // something C++ cannot honour.
+      throw new TextError("CONFIG_INVALID", "padding.side must be 'right'");
+    }
+    if (padding?.tokenId != null) {
+      if (!Number.isInteger(padding.tokenId) || padding.tokenId < 0) {
+        throw new TextError("CONFIG_INVALID", "padding.tokenId must be a non-negative integer");
+      }
+    }
+    if (config.maxTokenLength != null) {
+      if (!Number.isInteger(config.maxTokenLength) || config.maxTokenLength <= 0) {
+        throw new TextError("CONFIG_INVALID", "maxTokenLength must be a positive integer");
+      }
+    }
+    if (config.truncation != null && config.truncation !== "none" && config.truncation !== "longest") {
+      throw new TextError("CONFIG_INVALID", `unknown truncation: ${String(config.truncation)}`);
+    }
+    if (config.typeIds != null && config.typeIds !== "none" && config.typeIds !== "zeros") {
+      throw new TextError("CONFIG_INVALID", `unknown typeIds mode: ${String(config.typeIds)}`);
+    }
+    if (config.jieba != null) {
+      // cppjieba opens dictionaries through ifstream, so a base that cannot
+      // produce a path is a config error, not a missing file (errata 32).
+      for (const key of ["dict", "hmm", "userDict"] as const) {
+        const entry = config.jieba[key];
+        if (entry == null) {
+          if (key === "userDict") continue;
+          throw new TextError("CONFIG_INVALID", `jieba.${key} is required`);
+        }
+        assertModelPath(entry, `jieba.${key}`);
+      }
+    }
+  }
+}
+
+
+// ------------------------------------------------------------------------------
+// Wrapper around the native completer
+// ------------------------------------------------------------------------------
+
+class CompleterHandle implements TextCompleter {
+  readonly #native: TextCompleterSpec;
+
+  constructor(native: TextCompleterSpec) {
+    this.#native = native;
+  }
+
+  async load(config: CompleterConfig): Promise<void> {
+    this.#validateConfig(config);
+    try {
+      await this.#native.load({
+        dictionary: config.dictionary,
+        maxCandidates: config.maxCandidates,
+        contextWindow: config.contextWindow,
+      } as CompleterConfigSpec);
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  isLoaded(): boolean {
+    return this.#native.isLoaded();
+  }
+
+  async complete(prefix: string, options?: CompleteOptions): Promise<CompletionCandidate[]> {
+    // An empty prefix is legal (design §8.8), so only well-formedness is checked.
+    assertWellFormed(prefix, "prefix");
+    if (options?.limit != null && (!Number.isInteger(options.limit) || options.limit <= 0)) {
+      throw new TextError("CONFIG_INVALID", "limit must be a positive integer");
+    }
+    try {
+      return await this.#native.complete(prefix, options?.limit == null ? undefined : { limit: options.limit });
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  async unload(): Promise<void> {
+    try {
+      await this.#native.unload();
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  #validateConfig(config: CompleterConfig): void {
+    if (config == null || typeof config !== "object") {
+      throw new TextError("CONFIG_INVALID", "config is required");
+    }
+    assertModelPath(config.dictionary, "dictionary");
+    if (config.maxCandidates != null && (!Number.isInteger(config.maxCandidates) || config.maxCandidates <= 0)) {
+      throw new TextError("CONFIG_INVALID", "maxCandidates must be a positive integer");
+    }
+    if (config.contextWindow != null && (!Number.isFinite(config.contextWindow) || config.contextWindow < 0)) {
+      throw new TextError("CONFIG_INVALID", "contextWindow must be a non-negative number");
+    }
+  }
+}
+
+
+// ------------------------------------------------------------------------------
+// Wrapper around the native language detector
+// ------------------------------------------------------------------------------
+
+class LanguageDetectorHandle implements TextLanguageDetector {
+  readonly #native: TextLanguageDetectorSpec;
+
+  constructor(native: TextLanguageDetectorSpec) {
+    this.#native = native;
+  }
+
+  async load(config: LanguageDetectorConfig): Promise<void> {
+    if (config == null || typeof config !== "object") {
+      throw new TextError("CONFIG_INVALID", "config is required");
+    }
+    assertModelPath(config.model, "model");
+    if (config.minLength != null && (!Number.isInteger(config.minLength) || config.minLength < 0)) {
+      throw new TextError("CONFIG_INVALID", "minLength must be a non-negative integer");
+    }
+    try {
+      await this.#native.load({ model: config.model, minLength: config.minLength });
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  isLoaded(): boolean {
+    return this.#native.isLoaded();
+  }
+
+  async detect(text: string, options?: DetectOptions): Promise<LanguageDetectionResponse> {
+    assertWellFormed(text, "text");
+    if (options?.topK != null && (!Number.isInteger(options.topK) || options.topK <= 0)) {
+      throw new TextError("CONFIG_INVALID", "topK must be a positive integer");
+    }
+    try {
+      return await this.#native.detect(text, options?.topK == null ? undefined : { topK: options.topK });
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  async unload(): Promise<void> {
+    try {
+      await this.#native.unload();
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+}
+
+// ------------------------------------------------------------------------------
+// Wrapper around the native spell checker
+// ------------------------------------------------------------------------------
+
+class SpellCheckerHandle implements TextSpellChecker {
+  readonly #native: TextSpellCheckerSpec;
+
+  constructor(native: TextSpellCheckerSpec) {
+    this.#native = native;
+  }
+
+  async load(config: SpellCheckerConfig): Promise<void> {
+    if (config == null || typeof config !== "object") {
+      throw new TextError("CONFIG_INVALID", "config is required");
+    }
+    if (!Array.isArray(config.dictionaries) || config.dictionaries.length === 0) {
+      throw new TextError("CONFIG_INVALID", "dictionaries must hold at least one pair");
+    }
+    // dic and aff are an explicit pair; a missing half is a config error rather
+    // than a guess about the filename (design §6.3).
+    config.dictionaries.forEach((dictionary, index) => {
+      if (dictionary == null || typeof dictionary !== "object") {
+        throw new TextError("CONFIG_INVALID", `dictionaries[${index}] is required`);
+      }
+      assertModelPath(dictionary.dic, `dictionaries[${index}].dic`);
+      assertModelPath(dictionary.aff, `dictionaries[${index}].aff`);
+    });
+    if (typeof config.language !== "string" || config.language.length === 0) {
+      throw new TextError("CONFIG_INVALID", "language is required");
+    }
+    if (config.maxCandidates != null && (!Number.isInteger(config.maxCandidates) || config.maxCandidates <= 0)) {
+      throw new TextError("CONFIG_INVALID", "maxCandidates must be a positive integer");
+    }
+    try {
+      await this.#native.load({
+        dictionaries: config.dictionaries,
+        language: config.language,
+        maxCandidates: config.maxCandidates,
+      });
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  isLoaded(): boolean {
+    return this.#native.isLoaded();
+  }
+
+  async check(text: string, options?: CheckOptions): Promise<SpellCandidate[]> {
+    assertWellFormed(text, "text");
+    if (options?.maxCandidates != null && (!Number.isInteger(options.maxCandidates) || options.maxCandidates <= 0)) {
+      throw new TextError("CONFIG_INVALID", "maxCandidates must be a positive integer");
+    }
+    try {
+      return await this.#native.check(
+        text,
+        options?.maxCandidates == null ? undefined : { maxCandidates: options.maxCandidates },
+      );
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  async unload(): Promise<void> {
+    try {
+      await this.#native.unload();
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+}
+
+// ------------------------------------------------------------------------------
+// Model config translation
+//
+// The public types are the design's union; the boundary struct is flat. All the
+// filling in between happens here so the native side only ever re-validates.
+// ------------------------------------------------------------------------------
+
+function isPositiveInteger(value: number): boolean {
+  return Number.isInteger(value) && value > 0;
+}
+
+function isNonNegativeInteger(value: number): boolean {
+  return Number.isInteger(value) && value >= 0;
+}
+
+function assertPositiveInteger(value: number | undefined, name: string): void {
+  if (value == null) return;
+  if (!Number.isInteger(value) || value <= 0) {
+    throw new TextError("CONFIG_INVALID", `${name} must be a positive integer`);
+  }
+}
+
+function assertModelConfig(config: TextModelConfig): void {
+  if (config == null || typeof config !== "object") {
+    throw new TextError("CONFIG_INVALID", "config is required");
+  }
+  assertModelPath(config.model, "model");
+  if (config.inputs == null || typeof config.inputs.inputIds !== "string" || config.inputs.inputIds.length === 0) {
+    throw new TextError("CONFIG_INVALID", "inputs.inputIds is required");
+  }
+  assertPositiveInteger(config.maxBatchSize, "maxBatchSize");
+  assertPositiveInteger(config.maxSequenceLength, "maxSequenceLength");
+  if (config.dynamicSequence && config.maxSequenceLength == null) {
+    throw new TextError("CONFIG_INVALID", "maxSequenceLength is required when dynamicSequence is true");
+  }
+  if (!config.dynamicBatch && config.maxBatchSize < 2 && config.task === "embedding") {
+    // similarity() needs two rows in one run; a fixed batch of 1 can never
+    // satisfy it and the native contract check says the same thing.
+    throw new TextError("CONFIG_INVALID", "embedding needs maxBatchSize >= 2");
+  }
+  if (config.task === "embedding") {
+    if (config.pooling == null) {
+      throw new TextError("CONFIG_INVALID", "pooling is required for task 'embedding'");
+    }
+    const outputs = config.outputs ?? {};
+    if (outputs.tokenEmbeddings == null && outputs.pooledEmbedding == null) {
+      throw new TextError("CONFIG_INVALID", "task 'embedding' needs tokenEmbeddings or pooledEmbedding");
+    }
+    if (outputs.tokenEmbeddings == null && config.pooling !== "none") {
+      throw new TextError("CONFIG_INVALID", `pooling '${config.pooling}' needs tokenEmbeddings`);
+    }
+    if (config.prefix != null) {
+      for (const key of ["default", "query", "passage"] as const) {
+        const prefix = config.prefix[key];
+        if (prefix != null) assertWellFormed(prefix, `prefix.${key}`);
+      }
+    }
+  } else if (config.task === "classification") {
+    if (config.outputs?.logits == null) {
+      throw new TextError("CONFIG_INVALID", "task 'classification' needs outputs.logits");
+    }
+  } else if (config.task === "ner" || config.task === "pos") {
+    if (config.outputs?.logits == null) {
+      throw new TextError("CONFIG_INVALID", `task '${config.task}' needs outputs.logits`);
+    }
+    if (config.id2label == null || config.id2label.length === 0) {
+      throw new TextError("CONFIG_INVALID", `task '${config.task}' needs id2label`);
+    }
+    if (config.id2label.some((label) => typeof label !== "string")) {
+      throw new TextError("CONFIG_INVALID", "id2label must hold strings");
+    }
+  } else {
+    // Unreachable through the union; JSON configs and `as any` both get here.
+    throw new TextError("CONFIG_INVALID", `task '${String((config as { task?: unknown }).task)}' is not implemented yet`);
+  }
+}
+
+function toSpecModelConfig(config: TextModelConfig): TextModelConfigSpec {
+  const dtypeOverride: DtypeOverrideEntrySpec[] | undefined =
+    config.dtypeOverride == null
+      ? undefined
+      : Object.entries(config.dtypeOverride)
+          .filter(([, dtype]) => dtype != null)
+          .map(([name, dtype]) => ({ name, dtype: dtype as ModelDTypeSpec }));
+
+  const prefix: ModelPrefixSpec | undefined =
+    config.task === "embedding" && config.prefix != null
+      ? { common: config.prefix.default, query: config.prefix.query, passage: config.prefix.passage }
+      : undefined;
+
+  const embedding = config.task === "embedding" ? config : undefined;
+  // ner and pos are token classification too: same logits output and activation.
+  const tokenTask = config.task === "ner" || config.task === "pos" ? config : undefined;
+  const classification = config.task === "classification" ? config : undefined;
+
+  return {
+    task: config.task as TextTaskSpec,
+    // A build without the tokenizer takes ids instead, so the field is absent.
+    tokenizer:
+      config.tokenizer == null
+        ? undefined
+        : {
+            tokenizer: config.tokenizer.tokenizer,
+            truncation: config.tokenizer.truncation,
+            maxTokenLength: config.tokenizer.maxTokenLength,
+            padding: { tokenId: config.tokenizer.padding?.tokenId },
+            jieba: config.tokenizer.jieba,
+            addSpecialTokens: config.tokenizer.addSpecialTokens ?? true,
+            typeIds: config.tokenizer.typeIds,
+          },
+    model: config.model,
+    inputs: {
+      inputIds: config.inputs.inputIds,
+      attentionMask: config.inputs.attentionMask,
+      typeIds: config.inputs.typeIds,
+    },
+    outputs: {
+      tokenEmbeddings: embedding?.outputs?.tokenEmbeddings,
+      pooledEmbedding: embedding?.outputs?.pooledEmbedding,
+      logits: (classification ?? tokenTask)?.outputs?.logits,
+    },
+    pooling: embedding == null ? undefined : (embedding.pooling as PoolingSpec),
+    normalize: embedding?.normalize,
+    prefix,
+    id2label: config.id2label,
+    labelScheme: config.labelScheme as spectypes_NerLabelScheme | undefined,
+    tagset: config.tagset as spectypes_PosScheme | undefined,
+    activation: (config.task === "ner" || config.task === "pos"
+      ? config.activation ?? "softmax"
+      : config.task === "classification"
+        ? config.activation
+        : undefined) as ActivationSpec | undefined,
+    maxSequenceLength: config.maxSequenceLength,
+    maxBatchSize: config.maxBatchSize,
+    truncation: config.truncation,
+    dynamicBatch: config.dynamicBatch,
+    dynamicSequence: config.dynamicSequence,
+    dtypeOverride,
+  } as TextModelConfigSpec;
+}
+
+// ------------------------------------------------------------------------------
+// Wrapper around the native encoder
+// ------------------------------------------------------------------------------
+
+class EncoderHandle implements TextEncoder {
+  readonly #native: TextEncoderSpec;
+
+  constructor(native: TextEncoderSpec) {
+    this.#native = native;
+  }
+
+  async load(config: EmbeddingModelConfig): Promise<void> {
+    assertModelConfig(config);
+    try {
+      await this.#native.load(toSpecModelConfig(config));
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  isLoaded(): boolean {
+    return this.#native.isLoaded();
+  }
+
+  async encode(texts: string[], options?: EmbeddingOptions): Promise<EmbeddingResult> {
+    assertWellFormedList(texts, "texts");
+    if (options?.kind != null && options.kind !== "query" && options.kind !== "passage") {
+      throw new TextError("CONFIG_INVALID", `unknown prefix kind: ${String(options.kind)}`);
+    }
+    try {
+      return await this.#native.encode(
+        texts,
+        options?.kind == null ? undefined : ({ kind: options.kind as TextPrefixKindSpec } as EncodeKindOptionsSpec),
+      );
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  async encodeIds(batch: TokenIdBatch, options?: EmbeddingOptions): Promise<EmbeddingResult> {
+    try {
+      return await this.#native.encodeIds(batch as TokenIdBatchSpec, options as EncodeKindOptionsSpec | undefined);
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  async similarity(a: string, b: string, options?: SimilarityConfig): Promise<number> {
+    assertWellFormed(a, "a");
+    assertWellFormed(b, "b");
+    try {
+      return await this.#native.similarity(
+        a,
+        b,
+        options == null
+          ? undefined
+          : ({ kindA: options.kindA as TextPrefixKindSpec, kindB: options.kindB as TextPrefixKindSpec } as SimilarityOptionsSpec),
+      );
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  async unload(): Promise<void> {
+    try {
+      await this.#native.unload();
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+}
+
+// ------------------------------------------------------------------------------
+// Wrapper around the native classifier
+// ------------------------------------------------------------------------------
+
+class ClassifierHandle implements TextClassifier {
+  readonly #native: TextClassifierSpec;
+
+  constructor(native: TextClassifierSpec) {
+    this.#native = native;
+  }
+
+  async load(config: ClassificationModelConfig): Promise<void> {
+    assertModelConfig(config);
+    try {
+      await this.#native.load(toSpecModelConfig(config));
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  isLoaded(): boolean {
+    return this.#native.isLoaded();
+  }
+
+  async classify(texts: string[], options?: ClassifyOptions): Promise<ClassificationResult[]> {
+    assertWellFormedList(texts, "texts");
+    assertPositiveInteger(options?.topK, "topK");
+    try {
+      const nativeOptions: ClassifyOptionsSpec | undefined =
+        options == null ? undefined : { topK: options.topK, all: options.all ?? false };
+      return await this.#native.classify(texts, nativeOptions);
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  async classifyIds(batch: TokenIdBatch, options?: ClassifyOptions): Promise<ClassificationResult[]> {
+    assertPositiveInteger(options?.topK, "topK");
+    try {
+      const nativeOptions: ClassifyOptionsSpec | undefined =
+        options == null ? undefined : { topK: options.topK, all: options.all ?? false };
+      return await this.#native.classifyIds(batch as TokenIdBatchSpec, nativeOptions);
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  async unload(): Promise<void> {
+    try {
+      await this.#native.unload();
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+}
+
+// ------------------------------------------------------------------------------
+// Wrappers around the native token classifiers
+// ------------------------------------------------------------------------------
+
+class NerHandle implements TextNer {
+  readonly #native: TextNerSpec;
+
+  constructor(native: TextNerSpec) {
+    this.#native = native;
+  }
+
+  async load(config: NerModelConfig): Promise<void> {
+    assertModelConfig(config);
+    try {
+      await this.#native.load(toSpecModelConfig(config));
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  isLoaded(): boolean {
+    return this.#native.isLoaded();
+  }
+
+  async extractEntities(texts: string[], options?: NerOptions): Promise<EntityResult[][]> {
+    assertWellFormedList(texts, "texts");
+    if (options?.aggregation != null && !["simple", "first", "max"].includes(options.aggregation)) {
+      throw new TextError("CONFIG_INVALID", `unknown aggregation: ${String(options.aggregation)}`);
+    }
+    try {
+      const nativeOptions: NerOptionsSpec | undefined =
+        options?.aggregation == null ? undefined : { aggregation: options.aggregation as NerAggregationSpec };
+      return await this.#native.extractEntities(texts, nativeOptions);
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  async extractEntitiesIds(batch: TokenIdBatch, options?: NerOptions): Promise<EntityResult[][]> {
+    assertIdBatch(batch, true);
+    if (options?.aggregation != null && !["simple", "first", "max"].includes(options.aggregation)) {
+      throw new TextError("CONFIG_INVALID", `unknown aggregation: ${String(options.aggregation)}`);
+    }
+    try {
+      const nativeOptions: NerOptionsSpec | undefined =
+        options?.aggregation == null ? undefined : { aggregation: options.aggregation as NerAggregationSpec };
+      return await this.#native.extractEntitiesIds(batch as TokenIdBatchSpec, nativeOptions);
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  async unload(): Promise<void> {
+    try {
+      await this.#native.unload();
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+}
+
+class PosHandle implements TextPos {
+  readonly #native: TextPosSpec;
+
+  constructor(native: TextPosSpec) {
+    this.#native = native;
+  }
+
+  async load(config: PosModelConfig): Promise<void> {
+    assertModelConfig(config);
+    try {
+      await this.#native.load(toSpecModelConfig(config));
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  isLoaded(): boolean {
+    return this.#native.isLoaded();
+  }
+
+  async tag(texts: string[]): Promise<PosToken[][]> {
+    assertWellFormedList(texts, "texts");
+    try {
+      return await this.#native.tag(texts);
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  async tagIds(batch: TokenIdBatch): Promise<PosToken[][]> {
+    assertIdBatch(batch, true);
+    try {
+      return await this.#native.tagIds(batch as TokenIdBatchSpec);
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  async unload(): Promise<void> {
+    try {
+      await this.#native.unload();
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+}
+
+class SummarizerHandle implements TextSummarizer {
+  readonly #native: TextSummarizerSpec;
+
+  constructor(native: TextSummarizerSpec) {
+    this.#native = native;
+  }
+
+  async load(config: SummarizerConfig): Promise<void> {
+    if (config.maxSentences != null && !isPositiveInteger(config.maxSentences)) {
+      throw new TextError("CONFIG_INVALID", "maxSentences must be a positive integer");
+    }
+    if (config.maxLength != null && !isNonNegativeInteger(config.maxLength)) {
+      throw new TextError("CONFIG_INVALID", "maxLength must be a non-negative integer");
+    }
+    try {
+      await this.#native.load({
+        maxSentences: config.maxSentences,
+        maxLength: config.maxLength,
+      } as SummarizerConfigSpec);
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  isLoaded(): boolean {
+    return this.#native.isLoaded();
+  }
+
+  async summarize(text: string, options?: SummaryOptions): Promise<SummaryResult> {
+    assertWellFormed(text, "text");
+    if (options?.maxSentences != null && !isPositiveInteger(options.maxSentences)) {
+      throw new TextError("CONFIG_INVALID", "maxSentences must be a positive integer");
+    }
+    if (options?.maxLength != null && !isNonNegativeInteger(options.maxLength)) {
+      throw new TextError("CONFIG_INVALID", "maxLength must be a non-negative integer");
+    }
+    try {
+      return await this.#native.summarize(text, options as SummaryOptionsSpec | undefined);
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  async unload(): Promise<void> {
+    try {
+      await this.#native.unload();
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+}
+
+// ------------------------------------------------------------------------------
+// Facade
+// ------------------------------------------------------------------------------
+
+class OnnxTextFacade implements OnnxText {
+  readonly #native: OnnxTextSpec;
+
+  constructor(native: OnnxTextSpec) {
+    this.#native = native;
+  }
+
+  availableComponents(): TextComponent[] {
+    return this.#native.availableComponents();
+  }
+
+  createTokenizer(): TextTokenizer {
+    return new TokenizerHandle(this.#native.createTokenizer());
+  }
+
+  createEncoder(): TextEncoder {
+    return new EncoderHandle(this.#native.createEncoder());
+  }
+
+  createClassifier(): TextClassifier {
+    return new ClassifierHandle(this.#native.createClassifier());
+  }
+
+  createNer(): TextNer {
+    return new NerHandle(this.#native.createNer());
+  }
+
+  createPos(): TextPos {
+    return new PosHandle(this.#native.createPos());
+  }
+
+  createSummarizer(): TextSummarizer {
+    return new SummarizerHandle(this.#native.createSummarizer());
+  }
+
+  createCompleter(): TextCompleter {
+    return new CompleterHandle(this.#native.createCompleter());
+  }
+
+  createLanguageDetector(): TextLanguageDetector {
+    return new LanguageDetectorHandle(this.#native.createLanguageDetector());
+  }
+
+  createSpellChecker(): TextSpellChecker {
+    return new SpellCheckerHandle(this.#native.createSpellChecker());
+  }
+}
+
+let cached: OnnxTextFacade | undefined;
+
+/**
+ * The single entry point. The native object is created once per runtime and
+ * reused; creating it is cheap but there is no reason to do it per call.
+ */
+export function getOnnxText(): OnnxText {
+  if (cached == null) {
+    cached = new OnnxTextFacade(NitroModules.createHybridObject<OnnxTextSpec>("OnnxText"));
+  }
+  return cached;
+}

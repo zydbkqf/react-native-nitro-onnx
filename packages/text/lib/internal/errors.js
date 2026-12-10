@@ -1,0 +1,68 @@
+// ------------------------------------------------------------------------------
+// Error codes and their text form on the wire.
+//
+// Nitro turns a C++ exception into a JS Error that carries the message only,
+// so the code travels as a "CODE: detail" prefix and is split back out here
+// (design §8.10). The prefix format is part of the native contract: adding a
+// code means adding it to this union in the same commit.
+// ------------------------------------------------------------------------------
+const CODES = new Set([
+    "INVALID_UNICODE_INPUT",
+    "EMPTY_TEXT",
+    "INVALID_INPUT",
+    "NOT_LOADED",
+    "ALREADY_LOADED",
+    "LOAD_IN_PROGRESS",
+    "RUN_IN_PROGRESS",
+    "UNLOAD_IN_FLIGHT",
+    "CONFIG_INVALID",
+    "MODEL_LOAD_FAILED",
+    "MODEL_CONTRACT_MISMATCH",
+    "INPUT_TOO_LONG",
+    "BATCH_TOO_LARGE",
+    "PREFIX_BOUNDARY_UNRESOLVED",
+    "PREFIX_UNSUPPORTED",
+    "TOKENIZER_OFFSET_UNAVAILABLE",
+    "UNSUPPORTED_TASK",
+    "FEATURE_UNAVAILABLE",
+    "INFERENCE_FAILED",
+]);
+/** Thrown for every failure this package raises. `code` is the contract. */
+export class TextError extends Error {
+    code;
+    /** Index of the offending sample, when the native side reports one. */
+    index;
+    constructor(code, message, index) {
+        super(message);
+        this.name = "TextError";
+        this.code = code;
+        this.index = index;
+    }
+}
+/**
+ * Turns a native rejection into a TextError.
+ *
+ * Anything that does not carry a known prefix is rethrown untouched: a
+ * TypeError from a wrong argument shape, for instance, must reach the caller
+ * as-is rather than become INVALID_INPUT (design §8.10.1).
+ */
+export function toTextError(error) {
+    if (error instanceof TextError) {
+        return error;
+    }
+    if (!(error instanceof Error)) {
+        return error;
+    }
+    const separator = error.message.indexOf(":");
+    if (separator <= 0) {
+        return error;
+    }
+    const code = error.message.slice(0, separator);
+    if (!CODES.has(code)) {
+        return error;
+    }
+    const detail = error.message.slice(separator + 1).trim();
+    // `INPUT_TOO_LONG` carries the offending row so callers can point at it.
+    const indexMatch = /^sample (\d+)/.exec(detail);
+    return new TextError(code, detail.length > 0 ? detail : code, indexMatch ? Number(indexMatch[1]) : undefined);
+}

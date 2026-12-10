@@ -115,3 +115,10 @@ packages/*/dev/
 /packages/vision/lib-test/
 /packages/integration/lib/
 /packages/session/lib/
+
+# Rust build output of packages/text rust shims (cargo regenerates)
+packages/text/rust/**/target/
+
+# Rust build scratch of packages/text prebuilt-library builds (artifacts live
+# in android/rust and ios/NitroTextTokenizers.xcframework, this is throwaway)
+packages/text/.rust-build/

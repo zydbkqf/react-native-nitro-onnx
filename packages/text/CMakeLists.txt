@@ -1,0 +1,261 @@
+cmake_minimum_required(VERSION 3.16)
+project(NitroOnnxText LANGUAGES C CXX)
+
+# Base layer always builds standalone (utf8proc vendored, no prebuilt binaries).
+#
+# Tokenizer switch, following runtime-android-qnn's QNN_ROOT convention: the
+# environment variable is the entry point and CMake just mirrors it.
+#   ONNX_TEXT_TOKENIZER unset / "all" -> the Rust-backed adapter is compiled
+#   ONNX_TEXT_TOKENIZER "" / off / none -> the adapter is left out entirely
+# The Rust archives are precompiled and never rebuilt here, so leaving the
+# adapter out only stops the C++ side from linking it; unused objects in a
+# static archive are never pulled into the app anyway.
+set(NITRO_ONNX_TEXT_TOKENIZER "${NITRO_ONNX_TEXT_TOKENIZER}" CACHE STRING "all, off/none or empty")
+if(NITRO_ONNX_TEXT_TOKENIZER STREQUAL "")
+  if(DEFINED ENV{ONNX_TEXT_TOKENIZER})
+    set(NITRO_ONNX_TEXT_TOKENIZER "$ENV{ONNX_TEXT_TOKENIZER}" CACHE STRING "" FORCE)
+  else()
+    set(NITRO_ONNX_TEXT_TOKENIZER "all" CACHE STRING "" FORCE)
+  endif()
+endif()
+string(TOLOWER "${NITRO_ONNX_TEXT_TOKENIZER}" NITRO_ONNX_TEXT_TOKENIZER_NORMALISED)
+if(NITRO_ONNX_TEXT_TOKENIZER_NORMALISED STREQUAL "off" OR NITRO_ONNX_TEXT_TOKENIZER_NORMALISED STREQUAL "none" OR
+   NITRO_ONNX_TEXT_TOKENIZER_NORMALISED STREQUAL "0")
+  set(NITRO_ONNX_TEXT_TOKENIZERS_ENABLED OFF)
+  message(STATUS "ONNX_TEXT_TOKENIZER=${NITRO_ONNX_TEXT_TOKENIZER}: tokenizer adapter disabled")
+else()
+  set(NITRO_ONNX_TEXT_TOKENIZERS_ENABLED ON)
+endif()
+
+option(NITRO_ONNX_TEXT_BUILD_TESTS "Build standalone tests" OFF)
+option(NITRO_ONNX_TEXT_WITH_JIEBA "Build the cppjieba segmenter (vendored, dictionaries at runtime)" ON)
+option(NITRO_ONNX_TEXT_WITH_FASTTEXT "Build the vendored fastText language detector" ON)
+option(NITRO_ONNX_TEXT_WITH_HUNSPELL "Build the vendored Hunspell checker" ON)
+# Mobile builds consume the committed libraries (scripts/build-rust-libs.sh);
+# desktop builds rebuild through cargo so a source change is picked up.
+option(NITRO_ONNX_TEXT_PREBUILT_RUST "Link the precompiled Rust tokenizer library" OFF)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+add_library(nitro_onnx_text_utf8proc STATIC
+  thirdparty/utf8proc/utf8proc.c
+)
+target_include_directories(nitro_onnx_text_utf8proc SYSTEM PUBLIC
+  ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/utf8proc/include
+)
+set_target_properties(nitro_onnx_text_utf8proc PROPERTIES
+  C_STANDARD 99
+  POSITION_INDEPENDENT_CODE ON
+)
+
+add_library(nitro_onnx_text_base STATIC
+  cpp/base/utf8_offset.cpp
+  cpp/base/sentence_break.cpp
+  cpp/completion/trie_completer.cpp
+)
+target_include_directories(nitro_onnx_text_base PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/cpp>
+  $<INSTALL_INTERFACE:include>
+)
+target_link_libraries(nitro_onnx_text_base PUBLIC nitro_onnx_text_utf8proc)
+target_compile_features(nitro_onnx_text_base PUBLIC cxx_std_20)
+if(NITRO_ONNX_TEXT_TOKENIZERS_ENABLED)
+  # Every target links the base layer, so one PUBLIC definition reaches all of
+  # them: code that needs the adapter is guarded by #ifdef.
+  target_compile_definitions(nitro_onnx_text_base PUBLIC NITRO_ONNX_TEXT_HAS_TOKENIZERS=1)
+endif()
+set_target_properties(nitro_onnx_text_base PROPERTIES CXX_EXTENSIONS OFF)
+
+if(NITRO_ONNX_TEXT_TOKENIZERS_ENABLED)
+  if(NITRO_ONNX_TEXT_PREBUILT_RUST AND ANDROID)
+    set(NITRO_RUST_LIB "${CMAKE_CURRENT_SOURCE_DIR}/android/rust/${ANDROID_ABI}/libnitro_tokenizers.a")
+    if(NOT EXISTS "${NITRO_RUST_LIB}")
+      message(FATAL_ERROR "Missing prebuilt Rust library for ABI ${ANDROID_ABI}. Run packages/text/scripts/build-rust-libs.sh")
+    endif()
+    add_library(nitro_onnx_text_tokenizers STATIC IMPORTED GLOBAL)
+    set_target_properties(nitro_onnx_text_tokenizers PROPERTIES IMPORTED_LOCATION "${NITRO_RUST_LIB}")
+    set(NITRO_RUST_EXTRA_LIBS log dl)
+  else()
+    find_program(CARGO_EXECUTABLE cargo HINTS "$ENV{HOME}/.cargo/bin" REQUIRED)
+    set(NITRO_RUST_DIR "${CMAKE_CURRENT_SOURCE_DIR}/rust/nitro_tokenizers")
+    set(NITRO_RUST_TARGET_DIR "${CMAKE_BINARY_DIR}/rust-target")
+
+    set(NITRO_CARGO_ENV ${CMAKE_COMMAND} -E env "PATH=$ENV{HOME}/.cargo/bin:$ENV{PATH}")
+    add_custom_target(nitro_tokenizers_rust
+      COMMAND ${NITRO_CARGO_ENV} ${CARGO_EXECUTABLE} build --release
+              --manifest-path "${NITRO_RUST_DIR}/Cargo.toml"
+              --target-dir "${NITRO_RUST_TARGET_DIR}"
+      BYPRODUCTS "${NITRO_RUST_TARGET_DIR}/release/libnitro_tokenizers.a"
+      COMMENT "cargo build nitro_tokenizers"
+      VERBATIM
+    )
+
+    add_library(nitro_onnx_text_tokenizers STATIC IMPORTED GLOBAL)
+    set_target_properties(nitro_onnx_text_tokenizers PROPERTIES
+      IMPORTED_LOCATION "${NITRO_RUST_TARGET_DIR}/release/libnitro_tokenizers.a"
+    )
+    add_dependencies(nitro_onnx_text_tokenizers nitro_tokenizers_rust)
+  endif()
+
+  add_library(nitro_onnx_text_tokenizer STATIC cpp/tokenizer/tokenizer_adapter.cpp)
+  target_link_libraries(nitro_onnx_text_tokenizer PUBLIC
+    nitro_onnx_text_base
+    nitro_onnx_text_tokenizers
+    ${NITRO_RUST_EXTRA_LIBS}
+  )
+  if(APPLE)
+    target_link_libraries(nitro_onnx_text_tokenizer PUBLIC
+      "-framework Foundation" "-framework Security"
+    )
+  endif()
+endif()
+
+if(NITRO_ONNX_TEXT_WITH_JIEBA)
+  add_library(nitro_onnx_text_jieba STATIC cpp/jieba/jieba_adapter.cpp)
+  target_include_directories(nitro_onnx_text_jieba SYSTEM PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/cppjieba/include
+  )
+  target_link_libraries(nitro_onnx_text_jieba PUBLIC nitro_onnx_text_base)
+  set_target_properties(nitro_onnx_text_jieba PROPERTIES CXX_EXTENSIONS OFF)
+endif()
+
+
+# fastText: vendored sources, no model in the binary (lid.176.ftz is a runtime
+# ModelPath). Only the supervised path is exercised, but the library compiles
+# as one unit because its internals share headers.
+if(NITRO_ONNX_TEXT_WITH_FASTTEXT)
+  add_library(nitro_onnx_text_fasttext STATIC
+    thirdparty/fasttext/src/args.cc
+    thirdparty/fasttext/src/autotune.cc
+    thirdparty/fasttext/src/densematrix.cc
+    thirdparty/fasttext/src/dictionary.cc
+    thirdparty/fasttext/src/fasttext.cc
+    thirdparty/fasttext/src/loss.cc
+    thirdparty/fasttext/src/matrix.cc
+    thirdparty/fasttext/src/meter.cc
+    thirdparty/fasttext/src/model.cc
+    thirdparty/fasttext/src/productquantizer.cc
+    thirdparty/fasttext/src/quantmatrix.cc
+    thirdparty/fasttext/src/utils.cc
+    thirdparty/fasttext/src/vector.cc
+    cpp/lid/fasttext_lid_adapter.cpp
+  )
+  target_include_directories(nitro_onnx_text_fasttext SYSTEM PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/fasttext/src
+  )
+  target_include_directories(nitro_onnx_text_fasttext PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/cpp>
+  )
+  target_link_libraries(nitro_onnx_text_fasttext PUBLIC nitro_onnx_text_base)
+  set_target_properties(nitro_onnx_text_fasttext PROPERTIES CXX_EXTENSIONS OFF)
+endif()
+
+# Hunspell: vendored sources (MPL/GPL/LGPL tri-licence), dictionaries at runtime.
+if(NITRO_ONNX_TEXT_WITH_HUNSPELL)
+  add_library(nitro_onnx_text_hunspell STATIC
+    thirdparty/hunspell/src/hunspell/affentry.cxx
+    thirdparty/hunspell/src/hunspell/affixmgr.cxx
+    thirdparty/hunspell/src/hunspell/csutil.cxx
+    thirdparty/hunspell/src/hunspell/filemgr.cxx
+    thirdparty/hunspell/src/hunspell/hashmgr.cxx
+    thirdparty/hunspell/src/hunspell/hunspell.cxx
+    thirdparty/hunspell/src/hunspell/hunzip.cxx
+    thirdparty/hunspell/src/hunspell/phonet.cxx
+    thirdparty/hunspell/src/hunspell/replist.cxx
+    thirdparty/hunspell/src/hunspell/suggestmgr.cxx
+    cpp/hunspell/hunspell_adapter.cpp
+  )
+  target_include_directories(nitro_onnx_text_hunspell SYSTEM PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/hunspell/src/hunspell
+  )
+  target_include_directories(nitro_onnx_text_hunspell PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/cpp>
+  )
+  target_link_libraries(nitro_onnx_text_hunspell PUBLIC nitro_onnx_text_base)
+  set_target_properties(nitro_onnx_text_hunspell PROPERTIES CXX_EXTENSIONS OFF)
+endif()
+
+# TextRank is pure compute over the sentence splitter; no ORT, no Nitro.
+add_library(nitro_onnx_text_summarize STATIC cpp/summarize/TextRankEngine.cpp)
+target_link_libraries(nitro_onnx_text_summarize PUBLIC nitro_onnx_text_base)
+set_target_properties(nitro_onnx_text_summarize PROPERTIES CXX_EXTENSIONS OFF)
+
+if(NITRO_ONNX_TEXT_BUILD_TESTS)
+  enable_testing()
+
+  # The model contract and the maths around it are deliberately free of ORT and
+  # Nitro, so they are tested straight from sources. TextBatchBuilder is left
+  # out on purpose: it pulls the tokenizer adapter and its Rust archive.
+  # core ships its dtype names in one translation unit with no ORT dependency,
+  # so the pure tests take it directly instead of linking the runtime.
+  add_library(nitro_onnx_text_model_pure STATIC
+    cpp/model/ModelContract.cpp
+    cpp/model/PoolingEngine.cpp
+    cpp/model/TokenDecoding.cpp
+    cpp/base/utf8_offset.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../core/cpp/common/DtypeNames.cpp
+  )
+  target_include_directories(nitro_onnx_text_model_pure PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../core/include
+  )
+  target_compile_features(nitro_onnx_text_model_pure PUBLIC cxx_std_20)
+  set_target_properties(nitro_onnx_text_model_pure PROPERTIES CXX_EXTENSIONS OFF)
+
+  set(NITRO_TEXT_TESTS utf8_offset_test sentence_break_test trie_completer_test
+      pooling_engine_test model_contract_test token_decoding_test textrank_test)
+  if(NITRO_ONNX_TEXT_WITH_JIEBA)
+    list(APPEND NITRO_TEXT_TESTS jieba_adapter_test)
+  endif()
+  if(NITRO_ONNX_TEXT_TOKENIZERS_ENABLED)
+    list(APPEND NITRO_TEXT_TESTS tokenizer_adapter_test)
+  endif()
+  if(NITRO_ONNX_TEXT_WITH_FASTTEXT)
+    list(APPEND NITRO_TEXT_TESTS lid_adapter_test)
+  endif()
+  if(NITRO_ONNX_TEXT_WITH_HUNSPELL)
+    list(APPEND NITRO_TEXT_TESTS hunspell_adapter_test)
+  endif()
+  # TextBatchBuilder needs the tokenizer archive, so it cannot live in the pure
+  # library above; it gets its own executable instead.
+  if(NITRO_ONNX_TEXT_TOKENIZERS_ENABLED)
+    add_executable(batch_builder_test cpp/tests/batch_builder_test.cpp cpp/model/TextBatchBuilder.cpp)
+    target_link_libraries(batch_builder_test PRIVATE nitro_onnx_text_model_pure nitro_onnx_text_tokenizer)
+    target_compile_definitions(batch_builder_test PRIVATE
+      NITRO_ONNX_TEXT_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+    )
+    add_test(NAME batch_builder_test COMMAND batch_builder_test)
+  endif()
+
+  foreach(test_name IN LISTS NITRO_TEXT_TESTS)
+    add_executable(${test_name} cpp/tests/${test_name}.cpp)
+    if(test_name STREQUAL "jieba_adapter_test")
+      target_link_libraries(${test_name} PRIVATE nitro_onnx_text_jieba)
+      target_compile_definitions(${test_name} PRIVATE
+        NITRO_ONNX_TEXT_JIEBA_DICT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/jieba"
+      )
+    elseif(test_name STREQUAL "lid_adapter_test")
+      target_link_libraries(${test_name} PRIVATE nitro_onnx_text_fasttext)
+    elseif(test_name STREQUAL "hunspell_adapter_test")
+      target_link_libraries(${test_name} PRIVATE nitro_onnx_text_hunspell)
+      target_compile_definitions(${test_name} PRIVATE
+        NITRO_ONNX_TEXT_SPELL_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/hunspell"
+      )
+    elseif(test_name STREQUAL "textrank_test")
+      target_link_libraries(${test_name} PRIVATE nitro_onnx_text_summarize)
+    elseif(test_name STREQUAL "pooling_engine_test" OR test_name STREQUAL "model_contract_test" OR
+           test_name STREQUAL "token_decoding_test")
+      target_link_libraries(${test_name} PRIVATE nitro_onnx_text_model_pure)
+    else()
+      target_link_libraries(${test_name} PRIVATE nitro_onnx_text_base)
+    endif()
+    add_test(NAME ${test_name} COMMAND ${test_name})
+  endforeach()
+  if(NITRO_ONNX_TEXT_TOKENIZERS_ENABLED)
+    target_link_libraries(tokenizer_adapter_test PRIVATE nitro_onnx_text_tokenizer)
+    target_compile_definitions(tokenizer_adapter_test PRIVATE
+      NITRO_ONNX_TEXT_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+    )
+  endif()
+endif()

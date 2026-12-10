@@ -1,0 +1,78 @@
+{
+  "name": "@react-native-nitro-onnx/text",
+  "version": "0.1.0",
+  "description": "On-device text primitives for react-native-nitro-onnx: tokenization with UTF-16 offsets, word segmentation, sentence bounds and the task layer built on them",
+  "license": "MIT",
+  "author": {
+    "name": "Denis Cheung",
+    "email": "zydbkqf@gmail.com"
+  },
+  "homepage": "https://github.com/zydbkqf/react-native-nitro-onnx",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zydbkqf/react-native-nitro-onnx.git",
+    "directory": "packages/text"
+  },
+  "dependencies": {
+    "@react-native-nitro-onnx/core": "0.3.17",
+    "@react-native-nitro-onnx/runtime-android": "0.3.16",
+    "@react-native-nitro-onnx/runtime-ios": "0.3.16"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "source": "src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    }
+  },
+  "files": [
+    "src",
+    "lib",
+    "cpp",
+    "!cpp/tests",
+    "rust",
+    "!rust/**/target",
+    "!rust/**/Cargo.lock.bak",
+    "ios",
+    "!ios/.rust-build",
+    "android",
+    "!android/build",
+    "!android/.cxx",
+    "thirdparty/utf8proc",
+    "thirdparty/utf8proc/LICENSE.md",
+    "thirdparty/rust-licenses",
+    "thirdparty/cppjieba",
+    "thirdparty/fasttext",
+    "thirdparty/hunspell",
+    "scripts",
+    "nitrogen",
+    "react-native.config.cjs",
+    "nitro.json",
+    "CMakeLists.txt",
+    "NitroOnnxText.podspec",
+    "README.md",
+    "NOTICE"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "specs": "nitrogen",
+    "typecheck": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "react": "*",
+    "react-native": ">=0.78.0",
+    "react-native-nitro-modules": ">=0.35.8"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "nitrogen": "^0.37.2",
+    "react-native-nitro-modules": "^0.37.2",
+    "typescript": "^5.9.3"
+  }
+}

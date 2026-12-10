@@ -1,0 +1,99 @@
+# Third-party notices for @react-native-nitro-onnx/text
+
+The package ships the following third-party code. The base layer and the
+tokenizer path always need utf8proc; the JIEBA component (default build) adds
+cppjieba plus its limonp dependency; the LID and spell components (default
+build) add fastText and Hunspell.
+
+## 1. Vendored C sources (`thirdparty/`)
+
+| Component | Version | License | Location |
+|---|---|---|---|
+| utf8proc | 2.9.0 | MIT | `thirdparty/utf8proc/` (LICENSE.md alongside the sources) |
+| cppjieba | 5.4.1 | MIT | `thirdparty/cppjieba/include/cppjieba/`, `thirdparty/cppjieba/LICENSE` |
+| limonp (cppjieba submodule) | upstream head | MIT | `thirdparty/cppjieba/include/limonp/`, `thirdparty/cppjieba/LICENSE-limonp` |
+| fastText | 0.9.2 | MIT | `thirdparty/fasttext/src/`, `thirdparty/fasttext/LICENSE` |
+| Hunspell | 1.7.2 | MPL 1.1 / GPL 2.0 / LGPL 2.1 (tri-licence) | `thirdparty/hunspell/src/hunspell/`, `thirdparty/hunspell/COPYING` |
+
+utf8proc is compiled into the base library and into both mobile artifacts. It
+provides the Unicode character properties the sentence-breaker and the
+byte-offset mapper need.
+
+cppjieba and limonp are header-only and are compiled into the JIEBA component
+(`cpp/jieba/jieba_adapter.cpp`). Their dictionaries are data, not code: see
+section 5.
+
+## 2. Precompiled Rust tokenizer libraries
+
+`ios/NitroTextTokenizers.xcframework` and `android/rust/<abi>/libnitro_tokenizers.a`
+are built from `rust/nitro_tokenizers` (crate `tokenizers 0.21.4`) by
+`scripts/build-rust-libs.sh`. The lockfile is the authoritative dependency list;
+`cargo metadata --locked` reports the license of every crate that ends up in the
+archive.
+
+Almost everything is dual MIT/Apache-2.0 or a permissive variant of it. The
+exceptions worth naming:
+
+| Component | Version | License | Notice file |
+|---|---|---|---|
+| tokenizers | 0.21.4 | Apache-2.0 | `thirdparty/rust-licenses/tokenizers-0.21.4-LICENSE` |
+| onig | 6.5.3 | MIT | `thirdparty/rust-licenses/onig-6.5.3-LICENSE.md` |
+| onig_sys | 69.9.3 | MIT | `thirdparty/rust-licenses/onig_sys-69.9.3-LICENSE.md` |
+| Oniguruma (bundled by onig_sys) | 6.9.x | BSD-2-Clause | `thirdparty/rust-licenses/oniguruma-COPYING` |
+| esaxx-rs | 0.1.10 | Apache-2.0 | `thirdparty/rust-licenses/esaxx-rs-0.1.10-LICENSE` |
+| spm_precompiled | 0.1.4 | Apache-2.0 | `thirdparty/rust-licenses/spm_precompiled-0.1.4-LICENSE` |
+| aho-corasick | 1.1.5 | Unlicense OR MIT | `thirdparty/rust-licenses/aho-corasick-1.1.5-LICENSE-MIT` |
+| memchr | 2.8.4 | Unlicense OR MIT | `thirdparty/rust-licenses/memchr-2.8.4-LICENSE-MIT` |
+
+The regex engine is Oniguruma, not the `fancy-regex` alternative: `tokenizers`
+is built with `default-features = false, features = ["onig"]`, so Oniguruma's C
+sources are compiled into the archives too. Oniguruma is not vendored as source
+in this repository; its BSD-2-Clause text travels with this notice instead.
+
+Apache-2.0 requires the license text and any upstream NOTICE to be redistributed
+with the binary. The license texts are in `thirdparty/rust-licenses/`; no
+upstream crate in the tree carries a separate NOTICE file.
+
+## 2a. Vendored fastText and Hunspell
+
+fastText 0.9.2 (MIT) and Hunspell 1.7.2 (MPL 1.1 / GPL 2.0 / LGPL 2.1) are
+compiled from source into the LID and spell components. One local patch marks
+`FastText::checkModel` public so the adapter can consume the file signature for
+an in-memory model; nothing else is modified. Models and dictionaries are data,
+not code: `lid.176.ftz` and `.aff`/`.dic` pairs are passed as runtime
+`ModelPath`s and never ship in the binary.
+
+## 3. Golden fixtures
+
+`tests/fixtures/tiny_bpe/` is produced locally by `tools/make_golden.py`: the
+tokenizer is trained from a synthetic corpus in that script, so the fixture
+carries no third-party vocabulary or model weights.
+
+## 4. Test-only tooling
+
+`tools/make_golden.py` imports Hugging Face `tokenizers` (Apache-2.0) from a
+local virtualenv. It is not a runtime dependency and is not shipped.
+
+## 5. JIEBA dictionaries
+
+`dict/jieba/jieba.dict.utf8` and `dict/jieba/hmm_model.utf8` come from cppjieba
+v5.4.1 (MIT, same upstream as the headers) and are distributed as bundle
+resources, not compiled into the binary. `idf.utf8`, `stop_words.utf8`, the
+`pos_dict` files and the demo `user.dict.utf8` are not shipped: P0 only runs the
+MixSegment path, which reads the two dictionaries above.
+
+## Regenerating this file
+
+After changing `rust/nitro_tokenizers/Cargo.toml` or `Cargo.lock`, re-run the
+build script and refresh the crate/license list:
+
+```
+cd rust/nitro_tokenizers
+cargo metadata --format-version 1 --locked | \
+  node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const m=JSON.parse(s);' \
+'const pk=new Map(m.packages.map(p=>[p.id,p]));' \
+'m.resolve.nodes.forEach(n=>{const p=pk.get(n.id);if(p)console.log(p.name,p.version,p.license||"UNKNOWN")})})'
+```
+
+Any archive rebuilt for a new crate version needs its license text copied into
+`thirdparty/rust-licenses/` before it is committed.

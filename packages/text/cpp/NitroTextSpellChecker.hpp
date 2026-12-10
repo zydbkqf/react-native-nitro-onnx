@@ -1,0 +1,41 @@
+#pragma once
+
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <vector>
+
+#include "HybridTextSpellCheckerSpec.hpp"
+
+namespace nitro::onnx::text {
+class HunspellAdapter;
+}
+
+namespace margelo::nitro::onnx::text {
+
+// Holds the dictionary set. Lookups run in array order: the first dictionary
+// that accepts a word ends the check, and suggestions are gathered from every
+// dictionary then ranked once (design §6.3 / §8.7).
+class NitroTextSpellChecker final : public HybridTextSpellCheckerSpec {
+ public:
+  NitroTextSpellChecker();
+  ~NitroTextSpellChecker() override;
+
+  std::shared_ptr<Promise<void>> load(const SpellCheckerConfig& config) override;
+  bool isLoaded() override;
+  std::shared_ptr<Promise<std::vector<SpellCandidate>>> check(const std::string& text,
+                                                             const std::optional<CheckOptions>& options) override;
+  std::shared_ptr<Promise<void>> unload() override;
+
+ private:
+  enum class State { Idle, Loading, Loaded, Unloading };
+
+  void assertLoaded();
+
+  mutable std::mutex mutex_;
+  State state_ = State::Idle;
+  std::vector<std::unique_ptr<::nitro::onnx::text::HunspellAdapter>> dictionaries_;
+  size_t maxCandidates_ = 5;
+};
+
+}  // namespace margelo::nitro::onnx::text

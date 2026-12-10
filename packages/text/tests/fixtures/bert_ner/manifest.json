@@ -1,0 +1,16 @@
+{
+  "source": "https://hf-mirror.com/Xenova/bert-base-NER",
+  "files": {
+    "tokenizer.json": "https://hf-mirror.com/Xenova/bert-base-NER/resolve/main/tokenizer.json",
+    "config.json": "https://hf-mirror.com/Xenova/bert-base-NER/resolve/main/config.json",
+    "onnx_model_quantized.onnx": "https://hf-mirror.com/Xenova/bert-base-NER/resolve/main/onnx/model_quantized.onnx"
+  },
+  "modelBytes": 108952255,
+  "labels": ["O", "B-MISC", "I-MISC", "B-PER", "I-PER", "B-ORG", "I-ORG", "B-LOC", "I-LOC"],
+  "contract": {
+    "inputs": ["input_ids", "attention_mask", "token_type_ids"],
+    "outputs": ["logits"],
+    "dtype": "int64",
+    "typeIds": "zeros"
+  }
+}

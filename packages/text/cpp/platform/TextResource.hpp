@@ -1,0 +1,43 @@
+#pragma once
+
+#include <string>
+
+namespace nitro::onnx::text::platform {
+
+// Where a tokenizer.json's bytes come from, split by platform:
+//   - an app-bundle resource (iOS NSBundle / Android assets)
+//   - an absolute filesystem path (debugging, downloaded models, tests)
+// The two entry points exist so the platform file is a leaf: everything above
+// it only ever sees "bytes or an error string".
+struct ReadResult {
+  bool ok = false;
+  std::string bytes;
+  // Human-readable reason; the caller wraps it into CONFIG_INVALID.
+  std::string error;
+};
+
+// Reads a resource shipped inside the app (iOS main bundle, Android assets).
+ReadResult readAppResource(const std::string& path);
+
+// Reads a file at an absolute path.
+ReadResult readAbsoluteFile(const std::string& path);
+
+// Resolves an app-bundle resource to a real file path. Only consumers that need
+// a path rather than bytes use it (cppjieba opens dictionaries with ifstream).
+struct PathResult {
+  bool ok = false;
+  std::string path;
+  // Human-readable reason; the caller wraps it into CONFIG_INVALID.
+  std::string error;
+};
+
+PathResult resolveAppResourcePath(const std::string& path);
+
+#if defined(__ANDROID__)
+// Android reaches assets through an AAssetManager that only JNI can produce.
+// The JNI entry point hands the JavaVM over once; the platform file then
+// resolves Application#getAssets() and Application#getCacheDir() lazily.
+void initializeAndroid(void* javaVm);
+#endif
+
+}  // namespace nitro::onnx::text::platform
