@@ -649,13 +649,18 @@ void appendProvider(const std::string& canonical, const EpPreference& preference
   }
 #endif
 #if defined(__ANDROID__)
-  if (canonical == kNnapi) {
-    // NNAPI has no exported legacy factory symbol in every ABI prebuilt, so append it
-    // through the name-based C API, mirroring XNNPACK. A missing/unsupported backend
-    // returns a status that the fallback loop downgrades to CPU.
-    throwStatus(api().SessionOptionsAppendExecutionProvider(options, "Nnapi", keys, values,
+  if (canonical == kNnapi || canonical == kQnn) {
+    // Neither NNAPI nor a statically linked QNN exports a legacy factory symbol
+    // or registers an OrtEpDevice. ONNX Runtime still exposes them through the
+    // name-based append: it maps "Nnapi" / "QNN" onto the provider factory and
+    // prefixes the options with "ep.<name>.", which the QNN factory unwraps.
+    // This path is only reached when the runtime listed no device above, so a
+    // plugin-EP build keeps using OrtEpDevice.
+    const char* const name = canonical == kQnn ? "QNN" : "Nnapi";
+    throwStatus(api().SessionOptionsAppendExecutionProvider(options, name, keys, values,
                                                             optionCount),
-                Error::Code::ProviderInitializationFailed, "append NNAPI", preference.name);
+                Error::Code::ProviderInitializationFailed, "append " + canonical,
+                preference.name);
     return;
   }
 #endif
