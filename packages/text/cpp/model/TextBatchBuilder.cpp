@@ -1,6 +1,8 @@
 #include "TextBatchBuilder.hpp"
 
 #include <algorithm>
+#include <limits>
+#include <string>
 
 #include "TextErrors.hpp"
 #ifdef NITRO_ONNX_TEXT_HAS_TOKENIZERS
@@ -117,7 +119,7 @@ TextBatch buildBatchFromIds(const ModelContract& contract, const std::vector<std
   }
   for (const auto& row : ids) {
     if (row.size() != width) {
-      throw TextException(TextErrorCode::ConfigInvalid, "ids rows must all have the same length; the caller pads");
+      throw TextException(TextErrorCode::InvalidInput, "ids rows must all have the same length; the caller pads");
     }
   }
   if (attentionMask != nullptr) {
@@ -128,6 +130,26 @@ TextBatch buildBatchFromIds(const ModelContract& contract, const std::vector<std
       if (row.size() != width) {
         throw TextException(TextErrorCode::InvalidInput, "attentionMask rows must match the ids width");
       }
+    }
+  }
+
+  // The ids path has no truncation of its own, so the model's own sequence rule
+  // is the only bound. A fixed-extent model demands the exact width; a dynamic
+  // one still cannot exceed the declared maximum (design §6.4).
+  if (width > static_cast<size_t>(std::numeric_limits<std::int32_t>::max())) {
+    throw TextException(TextErrorCode::InvalidInput, "ids rows are too wide");
+  }
+  if (contract.sequenceLength != 0) {
+    if (contract.fixedSequence()) {
+      if (width != contract.sequenceLength) {
+        throw TextException(TextErrorCode::ModelContractMismatch,
+                            "the model has a fixed sequence length of " + std::to_string(contract.sequenceLength) +
+                                ", the caller must pad ids to it");
+      }
+    } else if (width > contract.sequenceLength) {
+      throw TextException(TextErrorCode::InputTooLong,
+                          "ids are " + std::to_string(width) + " wide, maxSequenceLength is " +
+                              std::to_string(contract.sequenceLength));
     }
   }
 

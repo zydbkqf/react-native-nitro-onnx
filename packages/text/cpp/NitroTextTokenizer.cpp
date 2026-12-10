@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <exception>
 #include <utility>
 
@@ -299,17 +300,37 @@ std::shared_ptr<Promise<std::vector<std::string>>> NitroTextTokenizer::decode(co
 
   const double rawBatchSize = batch.batchSize;
   const double rawSequenceLength = batch.sequenceLength;
-  if (rawBatchSize < 0 || rawSequenceLength < 0 || std::floor(rawBatchSize) != rawBatchSize ||
-      std::floor(rawSequenceLength) != rawSequenceLength) {
+  // `floor(Infinity) == Infinity`, so the integral check alone would let an
+  // infinite value through and make the cast undefined behaviour.
+  const size_t maxCount = static_cast<size_t>(std::numeric_limits<std::int32_t>::max());
+  if (!std::isfinite(rawBatchSize) || !std::isfinite(rawSequenceLength) || rawBatchSize < 0 ||
+      rawSequenceLength < 0 || std::floor(rawBatchSize) != rawBatchSize ||
+      std::floor(rawSequenceLength) != rawSequenceLength || rawBatchSize > static_cast<double>(maxCount) ||
+      rawSequenceLength > static_cast<double>(maxCount)) {
     inFlight_.fetch_sub(1);
-    throw TextException(TextErrorCode::InvalidInput, "batchSize and sequenceLength must be non-negative integers");
+    throw TextException(TextErrorCode::InvalidInput,
+                        "batchSize and sequenceLength must be integers in [0, 2147483647]");
   }
   const size_t batchSize = static_cast<size_t>(rawBatchSize);
   const size_t sequenceLength = static_cast<size_t>(rawSequenceLength);
+  if (batchSize == 0 && sequenceLength == 0) {
+    inFlight_.fetch_sub(1);
+    throw TextException(TextErrorCode::InvalidInput, "batchSize and sequenceLength must not both be zero");
+  }
 
   // Shape checks happen before the thread hop: a mismatched buffer is a caller
-  // bug, and the message should name the buffer (design §8.10.1).
-  const size_t expectedIdsBytes = batchSize * sequenceLength * sizeof(int32_t);
+  // bug, and the message should name the buffer (design §8.10.1). The product
+  // is validated to fit size_t before it is multiplied.
+  if (sequenceLength != 0 && batchSize > std::numeric_limits<size_t>::max() / sequenceLength) {
+    inFlight_.fetch_sub(1);
+    throw TextException(TextErrorCode::InvalidInput, "batchSize * sequenceLength overflows");
+  }
+  const size_t pairs = batchSize * sequenceLength;
+  if (pairs > std::numeric_limits<size_t>::max() / sizeof(int32_t)) {
+    inFlight_.fetch_sub(1);
+    throw TextException(TextErrorCode::InvalidInput, "batchSize * sequenceLength overflows");
+  }
+  const size_t expectedIdsBytes = pairs * sizeof(int32_t);
   const size_t expectedLengthsBytes = batchSize * sizeof(int32_t);
   if (batch.inputIds == nullptr || batch.inputIds->size() != expectedIdsBytes) {
     inFlight_.fetch_sub(1);
@@ -318,6 +339,16 @@ std::shared_ptr<Promise<std::vector<std::string>>> NitroTextTokenizer::decode(co
   if (batch.lengths == nullptr || batch.lengths->size() != expectedLengthsBytes) {
     inFlight_.fetch_sub(1);
     throw TextException(TextErrorCode::InvalidInput, "lengths length does not match batchSize");
+  }
+  // Every row length indexes into the ids rectangle; a value past the width
+  // would walk off the buffer inside the adapter.
+  const std::int32_t* rowLengths = reinterpret_cast<const std::int32_t*>(batch.lengths->data());
+  for (size_t row = 0; row < batchSize; ++row) {
+    if (rowLengths[row] < 0 || static_cast<size_t>(rowLengths[row]) > sequenceLength) {
+      inFlight_.fetch_sub(1);
+      throw TextException(TextErrorCode::InvalidInput,
+                          "lengths[" + std::to_string(row) + "] is outside [0, sequenceLength]");
+    }
   }
 
   const bool skipSpecialTokens = !options.has_value() || options->skipSpecialTokens.value_or(true);

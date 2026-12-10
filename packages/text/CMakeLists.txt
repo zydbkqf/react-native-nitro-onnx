@@ -10,17 +10,19 @@ project(NitroOnnxText LANGUAGES C CXX)
 # The Rust archives are precompiled and never rebuilt here, so leaving the
 # adapter out only stops the C++ side from linking it; unused objects in a
 # static archive are never pulled into the app anyway.
-set(NITRO_ONNX_TEXT_TOKENIZER "${NITRO_ONNX_TEXT_TOKENIZER}" CACHE STRING "all, off/none or empty")
-if(NITRO_ONNX_TEXT_TOKENIZER STREQUAL "")
+# Absent means "all"; an explicitly empty value means "disabled", so the fallback
+# keys off DEFINED instead of testing the value.
+if(NOT DEFINED NITRO_ONNX_TEXT_TOKENIZER)
   if(DEFINED ENV{ONNX_TEXT_TOKENIZER})
-    set(NITRO_ONNX_TEXT_TOKENIZER "$ENV{ONNX_TEXT_TOKENIZER}" CACHE STRING "" FORCE)
+    set(NITRO_ONNX_TEXT_TOKENIZER "$ENV{ONNX_TEXT_TOKENIZER}" CACHE STRING "all, off/none or empty")
   else()
-    set(NITRO_ONNX_TEXT_TOKENIZER "all" CACHE STRING "" FORCE)
+    set(NITRO_ONNX_TEXT_TOKENIZER "all" CACHE STRING "all, off/none or empty")
   endif()
 endif()
+set(NITRO_ONNX_TEXT_TOKENIZER "${NITRO_ONNX_TEXT_TOKENIZER}" CACHE STRING "all, off/none or empty" FORCE)
 string(TOLOWER "${NITRO_ONNX_TEXT_TOKENIZER}" NITRO_ONNX_TEXT_TOKENIZER_NORMALISED)
-if(NITRO_ONNX_TEXT_TOKENIZER_NORMALISED STREQUAL "off" OR NITRO_ONNX_TEXT_TOKENIZER_NORMALISED STREQUAL "none" OR
-   NITRO_ONNX_TEXT_TOKENIZER_NORMALISED STREQUAL "0")
+if(NITRO_ONNX_TEXT_TOKENIZER_NORMALISED STREQUAL "" OR NITRO_ONNX_TEXT_TOKENIZER_NORMALISED STREQUAL "off" OR
+   NITRO_ONNX_TEXT_TOKENIZER_NORMALISED STREQUAL "none" OR NITRO_ONNX_TEXT_TOKENIZER_NORMALISED STREQUAL "0")
   set(NITRO_ONNX_TEXT_TOKENIZERS_ENABLED OFF)
   message(STATUS "ONNX_TEXT_TOKENIZER=${NITRO_ONNX_TEXT_TOKENIZER}: tokenizer adapter disabled")
 else()

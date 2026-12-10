@@ -27,11 +27,12 @@ NitroOnnxText::NitroOnnxText() : HybridObject(TAG) {}
 std::vector<TextComponent> NitroOnnxText::availableComponents() {
   // Static build info, synchronously readable (design §8.0.1). Tokenizers
   // appear only in builds that compiled the adapter (ONNX_TEXT_TOKENIZER);
-  // completion is in-memory code and always present, and the vendored
-  // fastText/Hunspell objects follow their build flags.
+  // completion and textrank are in-memory code and always present, and the
+  // vendored fastText/Hunspell objects follow their build flags.
   // `runtime` means a linked ONNX Runtime; the two model tasks are compiled
   // whenever core is, and report themselves through `runtime`.
-  std::vector<TextComponent> components{TextComponent::RUNTIME, TextComponent::COMPLETION};
+  std::vector<TextComponent> components{TextComponent::RUNTIME, TextComponent::COMPLETION,
+                                        TextComponent::TEXTRANK};
 #ifdef NITRO_ONNX_TEXT_HAS_TOKENIZERS
   components.push_back(TextComponent::TOKENIZERS);
 #endif

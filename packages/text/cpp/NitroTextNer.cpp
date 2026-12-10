@@ -63,10 +63,12 @@ void NitroTextNer::assertLoadedUnderLock() {
 }
 
 void NitroTextNer::assertNoRunInFlight() {
-  if (inFlight_.load() != 0) {
+  // The check and the reservation have to be one step, or two callers racing
+  // from different native threads could both observe zero.
+  int expected = 0;
+  if (!inFlight_.compare_exchange_strong(expected, 1)) {
     throw TextException(TextErrorCode::RunInProgress, "another task is still running");
   }
-  inFlight_.fetch_add(1);
 }
 
 std::shared_ptr<Promise<void>> NitroTextNer::load(const TextModelConfig& config) {
@@ -85,13 +87,15 @@ std::shared_ptr<Promise<void>> NitroTextNer::load(const TextModelConfig& config)
   }
 
   return Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextNer>(shared_from_this()), config]() {
-    auto nativeConfig = ::nitro::onnx::text::modelConfigFromSpec(config);
     std::shared_ptr<::nitro::onnx::text::TextTokenEngine> engine;
     // The engine owns the config from here on, so everything the object needs
     // later is copied out first.
     std::vector<std::string> labels;
     ::nitro::onnx::text::NerLabelScheme scheme = ::nitro::onnx::text::NerLabelScheme::Bio;
     try {
+      // Parsing inside the try: a spec that fails to convert must not leave the
+      // object stuck in Loading, where unload() would refuse to run.
+      auto nativeConfig = ::nitro::onnx::text::modelConfigFromSpec(config);
       labels = nativeConfig.id2label;
       scheme = nativeConfig.labelScheme;
       const auto loaded = ::nitro::onnx::text::loadTextModelSession(config.model);
@@ -146,9 +150,10 @@ bool NitroTextNer::isLoaded() {
 std::shared_ptr<Promise<std::vector<std::vector<EntityResult>>>> NitroTextNer::extractEntities(
     const std::vector<std::string>& texts, const std::optional<NerOptions>& options) {
   assertLoaded();
-  assertNoRunInFlight();
 
+  // aggregationFromSpec can throw; keep it ahead of the reservation.
   const auto aggregation = aggregationFromSpec(options);
+  assertNoRunInFlight();
 
   return Promise<std::vector<std::vector<EntityResult>>>::async(
       [self = std::dynamic_pointer_cast<NitroTextNer>(shared_from_this()), texts, aggregation]() {
@@ -293,6 +298,11 @@ std::shared_ptr<Promise<std::vector<std::vector<EntityResult>>>> NitroTextNer::e
 }
 
 std::shared_ptr<Promise<void>> NitroTextNer::unload() {
+  if (inFlight_.load() != 0) {
+    // A run still holds the engine through its own shared_ptr, so resolving here
+    // would free nothing and let the next load() alias the old session.
+    throw TextException(TextErrorCode::UnloadInFlight, "a task is still running");
+  }
   {
     std::unique_lock lock(mutex_);
     if (state_ == State::Idle) {

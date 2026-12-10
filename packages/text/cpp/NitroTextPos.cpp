@@ -57,10 +57,12 @@ void NitroTextPos::assertLoadedUnderLock() {
 }
 
 void NitroTextPos::assertNoRunInFlight() {
-  if (inFlight_.load() != 0) {
+  // The check and the reservation have to be one step, or two callers racing
+  // from different native threads could both observe zero.
+  int expected = 0;
+  if (!inFlight_.compare_exchange_strong(expected, 1)) {
     throw TextException(TextErrorCode::RunInProgress, "another task is still running");
   }
-  inFlight_.fetch_add(1);
 }
 
 std::shared_ptr<Promise<void>> NitroTextPos::load(const TextModelConfig& config) {
@@ -79,11 +81,13 @@ std::shared_ptr<Promise<void>> NitroTextPos::load(const TextModelConfig& config)
   }
 
   return Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextPos>(shared_from_this()), config]() {
-    auto nativeConfig = ::nitro::onnx::text::modelConfigFromSpec(config);
     std::shared_ptr<::nitro::onnx::text::TextTokenEngine> engine;
     std::vector<std::string> labels;
     PosTagset tagset = PosTagset::UD;
     try {
+      // Parsing inside the try: a spec that fails to convert must not leave the
+      // object stuck in Loading, where unload() would refuse to run.
+      auto nativeConfig = ::nitro::onnx::text::modelConfigFromSpec(config);
       labels = nativeConfig.id2label;
       tagset = tagsetFromScheme(nativeConfig.tagset);
       const auto loaded = ::nitro::onnx::text::loadTextModelSession(config.model);
@@ -270,6 +274,11 @@ std::shared_ptr<Promise<std::vector<std::vector<PosToken>>>> NitroTextPos::tagId
 }
 
 std::shared_ptr<Promise<void>> NitroTextPos::unload() {
+  if (inFlight_.load() != 0) {
+    // A run still holds the engine through its own shared_ptr, so resolving here
+    // would free nothing and let the next load() alias the old session.
+    throw TextException(TextErrorCode::UnloadInFlight, "a task is still running");
+  }
   {
     std::unique_lock lock(mutex_);
     if (state_ == State::Idle) {

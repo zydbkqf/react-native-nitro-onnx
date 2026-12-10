@@ -54,10 +54,12 @@ void NitroTextClassifier::assertLoadedUnderLock() {
 }
 
 void NitroTextClassifier::assertNoRunInFlight() {
-  if (inFlight_.load() != 0) {
+  // The check and the reservation have to be one step, or two callers racing
+  // from different native threads could both observe zero.
+  int expected = 0;
+  if (!inFlight_.compare_exchange_strong(expected, 1)) {
     throw TextException(TextErrorCode::RunInProgress, "another task is still running");
   }
-  inFlight_.fetch_add(1);
 }
 
 std::shared_ptr<Promise<void>> NitroTextClassifier::load(const TextModelConfig& config) {
@@ -76,12 +78,14 @@ std::shared_ptr<Promise<void>> NitroTextClassifier::load(const TextModelConfig& 
   }
 
   return Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextClassifier>(shared_from_this()), config]() {
-    auto nativeConfig = ::nitro::onnx::text::modelConfigFromSpec(config);
     std::shared_ptr<::nitro::onnx::text::TextClassifierEngine> engine;
     // nativeConfig is moved into the engine below, so the label table has to be
-    // copied out first or it would be read from a moved-from vector.
+    // copied out first or it would be read from a moved-from vector. Parsing it
+    // lives inside the try: a spec that fails to convert must not leave the
+    // object stuck in Loading, where unload() would refuse to run.
     std::vector<std::string> id2label;
     try {
+      auto nativeConfig = ::nitro::onnx::text::modelConfigFromSpec(config);
       id2label = nativeConfig.id2label;
       const auto loaded = ::nitro::onnx::text::loadTextModelSession(config.model);
       const auto contract = ::nitro::onnx::text::resolveContract(nativeConfig, loaded.metadata);
@@ -145,10 +149,10 @@ std::shared_ptr<Promise<std::vector<ClassificationResult>>> NitroTextClassifier:
   throw TextException(TextErrorCode::UnsupportedTask,
                       "tokenizer component is not compiled in; use classifyIds()");
 #endif
-  assertNoRunInFlight();
 
   // `all` wins over topK; a call that asks for neither keeps the single best
   // label, which is what a caller showing a category wants by default.
+  // Parsed before the reservation: a bad topK must not occupy the object.
   bool all = options.has_value() && options->all.value_or(false);
   size_t topK = 1;
   if (options.has_value() && options->topK.has_value()) {
@@ -158,6 +162,7 @@ std::shared_ptr<Promise<std::vector<ClassificationResult>>> NitroTextClassifier:
     }
     topK = static_cast<size_t>(value);
   }
+  assertNoRunInFlight();
 
   return Promise<std::vector<ClassificationResult>>::async(
       [self = std::dynamic_pointer_cast<NitroTextClassifier>(shared_from_this()), texts, topK, all]() {
@@ -203,8 +208,9 @@ std::shared_ptr<Promise<std::vector<ClassificationResult>>> NitroTextClassifier:
                       "tokenizer is compiled in; use classify(text) instead of classifyIds()");
 #else
   assertLoaded();
-  assertNoRunInFlight();
 
+  // Every synchronous failure has to happen before the reservation, otherwise
+  // the object stays RUN_IN_PROGRESS forever with no Promise to release it.
   bool all = options.has_value() && options->all.value_or(false);
   size_t topK = 1;
   if (options.has_value() && options->topK.has_value()) {
@@ -214,10 +220,10 @@ std::shared_ptr<Promise<std::vector<ClassificationResult>>> NitroTextClassifier:
     }
     topK = static_cast<size_t>(value);
   }
-
   auto ids = ::nitro::onnx::text::idRowsFromSpec(batch.ids);
   std::optional<std::vector<std::vector<std::uint8_t>>> mask;
   if (batch.attentionMask.has_value()) mask = ::nitro::onnx::text::maskRowsFromSpec(batch.attentionMask.value());
+  assertNoRunInFlight();
 
   return Promise<std::vector<ClassificationResult>>::async(
       [self = std::dynamic_pointer_cast<NitroTextClassifier>(shared_from_this()), ids = std::move(ids),

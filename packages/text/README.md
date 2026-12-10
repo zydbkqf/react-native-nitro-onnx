@@ -23,11 +23,14 @@
 ## 安装
 
 ```sh
-yarn add @react-native-nitro-onnx/text
+yarn add @react-native-nitro-onnx/text @react-native-nitro-onnx/core \
+  @react-native-nitro-onnx/runtime-ios @react-native-nitro-onnx/runtime-android
 cd ios && bundle exec pod install
 ```
 
-要求 `react-native >= 0.78`、`react-native-nitro-modules >= 0.35.8`，并已接入 `@react-native-nitro-onnx/runtime-ios` / `runtime-android`（推理依赖它们提供的 ONNX Runtime）。
+要求 `react-native >= 0.78`、`react-native-nitro-modules >= 0.35.8`。
+
+`@react-native-nitro-onnx/core` 必须写进宿主 `package.json`：`text` 在 podspec 与 Gradle 里都直接依赖 core，而 RN autolinking 不会跟随传递依赖，漏装会在 Android 构建时被 `:react-native-nitro-onnx_core` 缺失直接拦下。`runtime-ios` / `runtime-android` 提供 ONNX Runtime，装哪个取决于目标平台。
 
 ## 快速上手
 

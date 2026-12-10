@@ -55,10 +55,12 @@ void NitroTextEncoder::assertLoadedUnderLock() {
 }
 
 void NitroTextEncoder::assertNoRunInFlight() {
-  if (inFlight_.load() != 0) {
+  // The check and the reservation have to be one step, or two callers racing
+  // from different native threads could both observe zero.
+  int expected = 0;
+  if (!inFlight_.compare_exchange_strong(expected, 1)) {
     throw TextException(TextErrorCode::RunInProgress, "another task is still running");
   }
-  inFlight_.fetch_add(1);
 }
 
 std::string NitroTextEncoder::prefixFor(const std::optional<TextPrefixKind>& kind) const {
@@ -86,9 +88,18 @@ std::shared_ptr<Promise<void>> NitroTextEncoder::load(const TextModelConfig& con
   }
 
   return Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextEncoder>(shared_from_this()), config]() {
-    auto nativeConfig = ::nitro::onnx::text::modelConfigFromSpec(config);
     std::shared_ptr<::nitro::onnx::text::TextEncoderEngine> engine;
+    // The engine takes nativeConfig by value, so anything the object keeps is
+    // copied out before the move. Parsing lives inside the try: a spec that
+    // fails to convert must not leave the object stuck in Loading.
+    std::string prefixDefault;
+    std::string prefixQuery;
+    std::string prefixPassage;
     try {
+      auto nativeConfig = ::nitro::onnx::text::modelConfigFromSpec(config);
+      prefixDefault = nativeConfig.prefixDefault;
+      prefixQuery = nativeConfig.prefixQuery;
+      prefixPassage = nativeConfig.prefixPassage;
       const auto loaded = ::nitro::onnx::text::loadTextModelSession(config.model);
       const auto contract = ::nitro::onnx::text::resolveContract(nativeConfig, loaded.metadata);
 
@@ -135,9 +146,9 @@ std::shared_ptr<Promise<void>> NitroTextEncoder::load(const TextModelConfig& con
       self->engine_ = std::move(engine);
       // Prefixes live next to the engine: they arrive in the same config but
       // are chosen per call, which is a decision the object owns.
-      self->prefixDefault_ = nativeConfig.prefixDefault;
-      self->prefixQuery_ = nativeConfig.prefixQuery;
-      self->prefixPassage_ = nativeConfig.prefixPassage;
+      self->prefixDefault_ = std::move(prefixDefault);
+      self->prefixQuery_ = std::move(prefixQuery);
+      self->prefixPassage_ = std::move(prefixPassage);
       self->state_ = State::Loaded;
     }
   });
@@ -187,11 +198,13 @@ std::shared_ptr<Promise<EmbeddingResult>> NitroTextEncoder::encodeIds(
                       "tokenizer is compiled in; use encode(text) instead of encodeIds()");
 #else
   assertLoaded();
-  assertNoRunInFlight();
 
+  // Conversions throw synchronously; they must run before the reservation or
+  // the object would stay RUN_IN_PROGRESS with no Promise to release it.
   auto ids = ::nitro::onnx::text::idRowsFromSpec(batch.ids);
   std::optional<std::vector<std::vector<std::uint8_t>>> mask;
   if (batch.attentionMask.has_value()) mask = ::nitro::onnx::text::maskRowsFromSpec(batch.attentionMask.value());
+  assertNoRunInFlight();
 
   return Promise<EmbeddingResult>::async(
       [self = std::dynamic_pointer_cast<NitroTextEncoder>(shared_from_this()), ids = std::move(ids),
@@ -252,6 +265,11 @@ std::shared_ptr<Promise<double>> NitroTextEncoder::similarity(const std::string&
 }
 
 std::shared_ptr<Promise<void>> NitroTextEncoder::unload() {
+  if (inFlight_.load() != 0) {
+    // A run still holds the engine through its own shared_ptr, so resolving here
+    // would free nothing and let the next load() alias the old session.
+    throw TextException(TextErrorCode::UnloadInFlight, "a task is still running");
+  }
   {
     std::unique_lock lock(mutex_);
     if (state_ == State::Idle) {

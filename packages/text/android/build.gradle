@@ -77,10 +77,15 @@ if (findProject(':react-native-nitro-onnx_core') == null) {
     "autolinking does not follow transitive dependencies.")
 }
 
+// unset means "all"; an explicitly empty value turns the adapter off.
+def tokenizerState = System.getenv("ONNX_TEXT_TOKENIZER")
+def tokenizersEnabled = tokenizerState == null ||
+  !(["", "off", "none", "0"].contains(tokenizerState.trim().toLowerCase()))
+
 // The Rust tokenizer archives are checked in per ABI. A missing one means the
 // developer never ran the build script, so fail with that instruction instead
-// of a CMake error further down.
-def missingRustLibs = reactNativeArchitectures().findAll { abi ->
+// of a CMake error further down. Skipped when the adapter is compiled out.
+def missingRustLibs = !tokenizersEnabled ? [] : reactNativeArchitectures().findAll { abi ->
   !new File(projectDir, "rust/${abi}/libnitro_tokenizers.a").exists()
 }
 if (!missingRustLibs.isEmpty()) {

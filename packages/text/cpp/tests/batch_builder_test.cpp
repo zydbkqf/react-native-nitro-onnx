@@ -131,6 +131,22 @@ int main() {
     check(fixed.mask[fixed.sequenceLength + p] == 0, "fixed: the spare row is masked out");
   }
 
+  // The ids path must obey the same sequence rule as the text path; it has no
+  // truncation of its own, so width is checked against the contract.
+  const auto idsExact = buildBatchFromIds(contract(true, false, 8, 4, 0), {{1, 2, 3, 4}}, nullptr, false);
+  check(idsExact.batchSize == 1 && idsExact.sequenceLength == 4, "ids: exact fixed width is accepted");
+  check(reject([&] { buildBatchFromIds(contract(true, false, 8, 4, 0), {{1, 2, 3}}, nullptr, false); }) ==
+            "MODEL_CONTRACT_MISMATCH",
+        "ids: short of a fixed width is MODEL_CONTRACT_MISMATCH");
+  check(reject([&] { buildBatchFromIds(contract(true, true, 8, 4, 0), {{1, 2, 3, 4, 5}}, nullptr, false); }) ==
+            "INPUT_TOO_LONG",
+        "ids: wider than the cap is INPUT_TOO_LONG");
+  const auto idsUnknown = buildBatchFromIds(contract(true, true, 8, 0, 0), {{1, 2, 3, 4, 5}}, nullptr, false);
+  check(idsUnknown.sequenceLength == 5, "ids: an undeclared width accepts any row");
+  check(reject([&] { buildBatchFromIds(contract(true, true, 8, 4, 0), {{1, 2}, {3}}, nullptr, false); }) ==
+            "INVALID_INPUT",
+        "ids: ragged rows are INVALID_INPUT");
+
   if (g_failures != 0) {
     std::fprintf(stderr, "%d check(s) failed\n", g_failures);
     return 1;

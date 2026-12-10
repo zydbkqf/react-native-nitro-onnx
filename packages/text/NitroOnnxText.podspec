@@ -23,8 +23,11 @@ Pod::Spec.new do |s|
   # ONNX_TEXT_TOKENIZER: unset/"all" compiles the Rust-backed adapter, ""/off/
   # none leaves it out so a host can tokenize on its own. The precompiled Rust
   # archive stays on disk either way; unused static objects never enter the app.
-  tokenizer_env = ENV['ONNX_TEXT_TOKENIZER'].to_s.strip.downcase
-  tokenizers_enabled = !(tokenizer_env == 'off' || tokenizer_env == 'none' || tokenizer_env == '0')
+  # unset (nil) compiles the adapter; an explicitly empty value turns it off.
+  tokenizer_env = ENV['ONNX_TEXT_TOKENIZER']
+  tokenizer_state = tokenizer_env.nil? ? 'all' : tokenizer_env.strip.downcase
+  tokenizers_enabled = !(tokenizer_state == '' || tokenizer_state == 'off' || tokenizer_state == 'none' ||
+                         tokenizer_state == '0')
   tokenizer_define = tokenizers_enabled ? ' NITRO_ONNX_TEXT_HAS_TOKENIZERS=1' : ''
 
   base_sources = [
