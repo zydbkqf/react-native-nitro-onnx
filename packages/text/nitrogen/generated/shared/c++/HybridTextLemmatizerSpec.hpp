@@ -15,11 +15,16 @@
 
 // Forward declaration of `LemmatizerConfig` to properly resolve imports.
 namespace margelo::nitro::onnx::text { struct LemmatizerConfig; }
+// Forward declaration of `LexiconIndexInfo` to properly resolve imports.
+namespace margelo::nitro::onnx::text { struct LexiconIndexInfo; }
 // Forward declaration of `LemmaToken` to properly resolve imports.
 namespace margelo::nitro::onnx::text { struct LemmaToken; }
 
 #include <NitroModules/Promise.hpp>
 #include "LemmatizerConfig.hpp"
+#include <NitroModules/Null.hpp>
+#include "LexiconIndexInfo.hpp"
+#include <variant>
 #include "LemmaToken.hpp"
 #include <vector>
 #include <string>
@@ -57,6 +62,7 @@ namespace margelo::nitro::onnx::text {
       // Methods
       virtual std::shared_ptr<Promise<void>> load(const LemmatizerConfig& config) = 0;
       virtual bool isLoaded() = 0;
+      virtual std::variant<nitro::NullType, LexiconIndexInfo> indexInfo() = 0;
       virtual std::shared_ptr<Promise<std::vector<LemmaToken>>> lemmatize(const std::string& text) = 0;
       virtual std::shared_ptr<Promise<void>> unload() = 0;
 

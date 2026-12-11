@@ -31,7 +31,11 @@ export interface TextTokenizerConfig {
     truncation?: Truncation;
     maxTokenLength?: number;
     padding: PaddingConfig;
-    /** Required by `segment()`; without it that call rejects CONFIG_INVALID. */
+    /**
+     * Optional. Without it `segment()` segments with the packaged `dict-jieba`
+     * unit; CONFIG_INVALID only when the build ships no bundle. An explicit value
+     * always wins, so an app with its own dictionary is never second-guessed.
+     */
     jieba?: JiebaDictionary;
     addSpecialTokens?: boolean;
     /** `auto` passes the tokenizer's own token type ids through (§3.1). */
@@ -264,7 +268,10 @@ export interface ReadabilityConfig {
     language: "en" | "zh" | "auto";
     /** Defaults to `none`; `en` only allows `none`. */
     wordSegmentation?: "none" | "jieba";
-    /** Required for `wordSegmentation: "jieba"`. */
+    /**
+     * Optional; defaults to the packaged `dict-jieba` unit. Required only when
+     * `wordSegmentation` is `"jieba"` and the build carries no bundle.
+     */
     jieba?: JiebaDictionary;
     /** Optional syllable dictionary; absent uses the builtin rule counter. */
     syllableDictionary?: ModelPath;
@@ -426,9 +433,31 @@ export interface LemmatizerConfig {
     /** UTF-8 `word<TAB>lemma` list; irregular forms are ordinary entries. */
     dictionary: ModelPath;
 }
+/**
+ * Identity of the loaded dictionary and of the normalization that produced its
+ * keys. Lemmas from two devices are comparable only when `indexRevision`
+ * matches; see `TextLemmatizer.indexInfo()`.
+ */
+export interface LexiconIndexInfo {
+    /** Always `"nfc-then-lower"` today; a different order means a different index. */
+    normalizationOrder: string;
+    unicodeVersion: string;
+    /** SHA-256 over the simple lowercase mapping table; 64 hex characters. */
+    lowercaseMappingDigest: string;
+    /** SHA-256 of the dictionary bytes; 64 hex characters. */
+    dictionaryDigest: string;
+    /** First 16 hex characters over the four fields above. */
+    indexRevision: string;
+}
 export interface TextLemmatizer {
     load(config: LemmatizerConfig): Promise<void>;
     isLoaded(): boolean;
+    /**
+     * Index identity, or `null` when no dictionary has been loaded successfully.
+     * `null` is not "empty dictionary": an empty file loads and then has a real
+     * digest, which is a different statement from "nothing was loaded".
+     */
+    indexInfo(): LexiconIndexInfo | null;
     lemmatize(text: string): Promise<LemmaToken[]>;
     unload(): Promise<void>;
 }

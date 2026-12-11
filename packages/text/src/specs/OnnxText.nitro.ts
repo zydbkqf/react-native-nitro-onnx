@@ -887,9 +887,37 @@ export interface LemmatizerConfig {
   dictionary: ModelPath;
 }
 
+/**
+ * Identity of the loaded dictionary and of the normalization that produced its
+ * keys (P2-gaps §9.4). Lemmas from two devices are comparable only when
+ * `indexRevision` agrees: a different mapping table or a different file can
+ * change a lemma without changing anything else in the payload.
+ */
+export interface LexiconIndexInfo {
+  /**
+   * Always `"nfc-then-lower"` in this version. Typed as `string`, not as the
+   * literal union: nitrogen cannot tell a one-member union apart from a string
+   * and refuses to guess. The value still comes from native code, so a future
+   * ordering shows up as a different string rather than as the same identity.
+   */
+  normalizationOrder: string;
+  unicodeVersion: string;
+  /** SHA-256 over the simple lowercase mapping table; 64 hex characters. */
+  lowercaseMappingDigest: string;
+  /** SHA-256 of the dictionary bytes; 64 hex characters. Reordering lines changes it. */
+  dictionaryDigest: string;
+  /** First 16 hex characters over the four fields above. */
+  indexRevision: string;
+}
+
 export interface TextLemmatizer extends HybridObject<TextPlatforms> {
   load(config: LemmatizerConfig): Promise<void>;
   isLoaded(): boolean;
+  /**
+   * `null` when no dictionary has been loaded successfully - not "the dictionary
+   * is empty": an empty file loads, and then this returns a real digest.
+   */
+  indexInfo(): LexiconIndexInfo | null;
   lemmatize(text: string): Promise<LemmaToken[]>;
   unload(): Promise<void>;
 }

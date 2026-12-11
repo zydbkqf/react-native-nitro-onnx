@@ -919,13 +919,15 @@ class PunctuatorHandle {
         if (config.outputs == null || typeof config.outputs.logits !== "string" || config.outputs.logits.length === 0) {
             throw new TextError("CONFIG_INVALID", "outputs.logits is required");
         }
-        if (config.jieba == null) {
-            throw new TextError("CONFIG_INVALID", "jieba is required");
+        // Optional: the native layer falls back to the packaged dict-jieba unit and
+        // rejects the load itself when this build ships no bundle. Only a partially
+        // specified dictionary is a caller error, and it is caught here.
+        if (config.jieba != null) {
+            assertModelPath(config.jieba.dict, "jieba.dict");
+            assertModelPath(config.jieba.hmm, "jieba.hmm");
+            if (config.jieba.userDict != null)
+                assertModelPath(config.jieba.userDict, "jieba.userDict");
         }
-        assertModelPath(config.jieba.dict, "jieba.dict");
-        assertModelPath(config.jieba.hmm, "jieba.hmm");
-        if (config.jieba.userDict != null)
-            assertModelPath(config.jieba.userDict, "jieba.userDict");
         if (config.maxChars != null && (!Number.isSafeInteger(config.maxChars) || config.maxChars <= 0)) {
             throw new TextError("CONFIG_INVALID", "maxChars must be a positive integer");
         }
@@ -1054,6 +1056,18 @@ class LemmatizerHandle {
     }
     isLoaded() {
         return this.#native.isLoaded();
+    }
+    indexInfo() {
+        const info = this.#native.indexInfo();
+        if (info == null)
+            return null;
+        return {
+            normalizationOrder: info.normalizationOrder,
+            unicodeVersion: info.unicodeVersion,
+            lowercaseMappingDigest: info.lowercaseMappingDigest,
+            dictionaryDigest: info.dictionaryDigest,
+            indexRevision: info.indexRevision,
+        };
     }
     async lemmatize(text) {
         assertWellFormed(text, "text");

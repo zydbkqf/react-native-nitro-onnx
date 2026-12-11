@@ -16,6 +16,7 @@ namespace margelo::nitro::onnx::text {
     registerHybrids(this, [](Prototype& prototype) {
       prototype.registerHybridMethod("load", &HybridTextLemmatizerSpec::load);
       prototype.registerHybridMethod("isLoaded", &HybridTextLemmatizerSpec::isLoaded);
+      prototype.registerHybridMethod("indexInfo", &HybridTextLemmatizerSpec::indexInfo);
       prototype.registerHybridMethod("lemmatize", &HybridTextLemmatizerSpec::lemmatize);
       prototype.registerHybridMethod("unload", &HybridTextLemmatizerSpec::unload);
     });

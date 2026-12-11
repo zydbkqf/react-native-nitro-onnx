@@ -3,6 +3,7 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
+#include <variant>
 
 #include "HybridTextLemmatizerSpec.hpp"
 
@@ -22,6 +23,7 @@ class NitroTextLemmatizer final : public HybridTextLemmatizerSpec {
 
   std::shared_ptr<Promise<void>> load(const LemmatizerConfig& config) override;
   bool isLoaded() override;
+  std::variant<nitro::NullType, LexiconIndexInfo> indexInfo() override;
   std::shared_ptr<Promise<std::vector<LemmaToken>>> lemmatize(const std::string& text) override;
   std::shared_ptr<Promise<void>> unload() override;
 

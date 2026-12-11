@@ -51,6 +51,7 @@ import type {
   LemmatizerConfig as LemmatizerConfigSpec,
   TextLemmatizer as TextLemmatizerSpec,
   LemmaToken as LemmaTokenSpec,
+  LexiconIndexInfo as LexiconIndexInfoSpec,
   CjkSpellConfig as CjkSpellConfigSpec,
   TextCjkSpellChecker as TextCjkSpellCheckerSpec,
   CjkSuggestion as CjkSuggestionSpec,
@@ -637,9 +638,32 @@ export interface LemmatizerConfig {
   dictionary: ModelPath;
 }
 
+/**
+ * Identity of the loaded dictionary and of the normalization that produced its
+ * keys. Lemmas from two devices are comparable only when `indexRevision`
+ * matches; see `TextLemmatizer.indexInfo()`.
+ */
+export interface LexiconIndexInfo {
+  /** Always `"nfc-then-lower"` today; a different order means a different index. */
+  normalizationOrder: string;
+  unicodeVersion: string;
+  /** SHA-256 over the simple lowercase mapping table; 64 hex characters. */
+  lowercaseMappingDigest: string;
+  /** SHA-256 of the dictionary bytes; 64 hex characters. */
+  dictionaryDigest: string;
+  /** First 16 hex characters over the four fields above. */
+  indexRevision: string;
+}
+
 export interface TextLemmatizer {
   load(config: LemmatizerConfig): Promise<void>;
   isLoaded(): boolean;
+  /**
+   * Index identity, or `null` when no dictionary has been loaded successfully.
+   * `null` is not "empty dictionary": an empty file loads and then has a real
+   * digest, which is a different statement from "nothing was loaded".
+   */
+  indexInfo(): LexiconIndexInfo | null;
   lemmatize(text: string): Promise<LemmaToken[]>;
   unload(): Promise<void>;
 }
@@ -1829,6 +1853,18 @@ class LemmatizerHandle implements TextLemmatizer {
 
   isLoaded(): boolean {
     return this.#native.isLoaded();
+  }
+
+  indexInfo(): LexiconIndexInfo | null {
+    const info: LexiconIndexInfoSpec | null = this.#native.indexInfo();
+    if (info == null) return null;
+    return {
+      normalizationOrder: info.normalizationOrder,
+      unicodeVersion: info.unicodeVersion,
+      lowercaseMappingDigest: info.lowercaseMappingDigest,
+      dictionaryDigest: info.dictionaryDigest,
+      indexRevision: info.indexRevision,
+    };
   }
 
   async lemmatize(text: string): Promise<LemmaToken[]> {

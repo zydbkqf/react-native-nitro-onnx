@@ -17,6 +17,7 @@ Built on Nitro Modules; inference goes through the ONNX Runtime (CPU EP) provide
 | `TextSpellChecker` | `check` | Hunspell `.aff` / `.dic` |
 | `TextCompleter` | `complete` | a plain-text word list |
 | `TextSummarizer` | `summarize` | nothing (TextRank, pure computation) |
+| `TextLemmatizer` | `lemmatize` / `indexInfo` | a UTF-8 `word<TAB>lemma` dictionary; `indexInfo()` is `null` until one loads, and identifies the dictionary plus the normalization that built its keys |
 
 `getOnnxText().availableComponents()` synchronously returns the real subset of this list: compile flags decide whether `tokenizers` / segmentation / lid / spell are available.
 

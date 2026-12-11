@@ -82,6 +82,34 @@ bool NitroTextLemmatizer::isLoaded() {
   return state_ == State::Loaded;
 }
 
+// `null` is a state, not an omission: it says no dictionary is loaded, which is
+// why it must not be flattened into a struct of empty strings (that would claim
+// an identity nobody computed, P2-gaps §9.4).
+// `::nitro` does not exist here - inside `margelo::nitro::onnx::text` the name
+// `nitro` resolves to `margelo::nitro`, which is the namespace the generated
+// spec's `nitro::NullType` refers to.
+std::variant<nitro::NullType, LexiconIndexInfo> NitroTextLemmatizer::indexInfo() {
+  std::shared_ptr<::nitro::onnx::text::LemmaDictionary> dictionary;
+  {
+    std::unique_lock lock(mutex_);
+    dictionary = dictionary_;
+  }
+  if (dictionary == nullptr) return nitro::null;
+
+  // The shared_ptr keeps this dictionary alive for the whole call, so a
+  // concurrent unload() can drop the member without invalidating the read.
+  const auto described = ::nitro::onnx::text::describeLemmaIndex(*dictionary);
+  if (!described.has_value()) return nitro::null;
+
+  LexiconIndexInfo info;
+  info.normalizationOrder = described->normalizationOrder;
+  info.unicodeVersion = described->unicodeVersion;
+  info.lowercaseMappingDigest = described->lowercaseMappingDigest;
+  info.dictionaryDigest = described->dictionaryDigest;
+  info.indexRevision = described->indexRevision;
+  return info;
+}
+
 std::shared_ptr<Promise<std::vector<LemmaToken>>> NitroTextLemmatizer::lemmatize(
     const std::string& text) {
   if (::nitro::onnx::text::validateUtf8(text) != OffsetMapStatus::Ok) {

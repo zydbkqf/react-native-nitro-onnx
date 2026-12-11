@@ -62,7 +62,11 @@ export interface TextTokenizerConfig {
     /** Caps this tokenizer's own encode(); it knows nothing about model limits. */
     maxTokenLength?: number;
     padding: NativePaddingConfig;
-    /** Required by `segment()`; without it that call rejects CONFIG_INVALID. */
+    /**
+     * Optional. Without it `segment()` segments with the packaged `dict-jieba`
+     * unit; CONFIG_INVALID only when the build ships no bundle. An explicit value
+     * always wins, so an app with its own dictionary is never second-guessed.
+     */
     jieba?: JiebaDictionary;
     /** Defaults to true (applied by the JS wrapper, design §8.0). */
     addSpecialTokens?: boolean;
@@ -539,7 +543,10 @@ export interface ReadabilityConfig {
     language: ReadabilityLanguage;
     /** Defaults to `none`. `en` only allows `none`. */
     wordSegmentation?: ReadabilityWordSegmentation;
-    /** Required when wordSegmentation is `jieba`; the resource backing it. */
+    /**
+     * Optional; defaults to the packaged `dict-jieba` unit. Required only when
+     * wordSegmentation is `jieba` and the build carries no bundle.
+     */
     jieba?: JiebaDictionary;
     /** Optional rule-backed dictionary; absent means the builtin rule counter. */
     syllableDictionary?: ModelPath;
@@ -605,8 +612,11 @@ export interface PunctuatorConfig {
     /** Every text input the graph declares; `inputIds` is required. */
     inputs: ModelInputs;
     outputs: PunctuatorOutputs;
-    /** Word boundaries come from cppjieba, whose dictionaries are runtime paths. */
-    jieba: JiebaDictionary;
+    /**
+     * Word boundaries come from cppjieba. Optional: defaults to the packaged
+     * `dict-jieba` unit; pass it to override that with your own dictionaries.
+     */
+    jieba?: JiebaDictionary;
     /** Chunk budget in code points; 480 by default, must be positive. */
     maxChars?: number;
 }
@@ -691,9 +701,36 @@ export interface LemmatizerConfig {
     /** UTF-8 `word<TAB>lemma` list; irregular forms are ordinary entries. */
     dictionary: ModelPath;
 }
+/**
+ * Identity of the loaded dictionary and of the normalization that produced its
+ * keys (P2-gaps §9.4). Lemmas from two devices are comparable only when
+ * `indexRevision` agrees: a different mapping table or a different file can
+ * change a lemma without changing anything else in the payload.
+ */
+export interface LexiconIndexInfo {
+    /**
+     * Always `"nfc-then-lower"` in this version. Typed as `string`, not as the
+     * literal union: nitrogen cannot tell a one-member union apart from a string
+     * and refuses to guess. The value still comes from native code, so a future
+     * ordering shows up as a different string rather than as the same identity.
+     */
+    normalizationOrder: string;
+    unicodeVersion: string;
+    /** SHA-256 over the simple lowercase mapping table; 64 hex characters. */
+    lowercaseMappingDigest: string;
+    /** SHA-256 of the dictionary bytes; 64 hex characters. Reordering lines changes it. */
+    dictionaryDigest: string;
+    /** First 16 hex characters over the four fields above. */
+    indexRevision: string;
+}
 export interface TextLemmatizer extends HybridObject<TextPlatforms> {
     load(config: LemmatizerConfig): Promise<void>;
     isLoaded(): boolean;
+    /**
+     * `null` when no dictionary has been loaded successfully - not "the dictionary
+     * is empty": an empty file loads, and then this returns a real digest.
+     */
+    indexInfo(): LexiconIndexInfo | null;
     lemmatize(text: string): Promise<LemmaToken[]>;
     unload(): Promise<void>;
 }
