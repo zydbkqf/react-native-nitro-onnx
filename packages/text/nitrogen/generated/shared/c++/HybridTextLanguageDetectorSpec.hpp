@@ -19,6 +19,12 @@ namespace margelo::nitro::onnx::text { struct LanguageDetectorConfig; }
 namespace margelo::nitro::onnx::text { struct LanguageDetectionResponse; }
 // Forward declaration of `DetectOptions` to properly resolve imports.
 namespace margelo::nitro::onnx::text { struct DetectOptions; }
+// Forward declaration of `SentenceLanguageResult` to properly resolve imports.
+namespace margelo::nitro::onnx::text { struct SentenceLanguageResult; }
+// Forward declaration of `SentenceSpan` to properly resolve imports.
+namespace margelo::nitro::onnx::text { struct SentenceSpan; }
+// Forward declaration of `SentenceDetectOptions` to properly resolve imports.
+namespace margelo::nitro::onnx::text { struct SentenceDetectOptions; }
 
 #include <NitroModules/Promise.hpp>
 #include "LanguageDetectorConfig.hpp"
@@ -26,6 +32,10 @@ namespace margelo::nitro::onnx::text { struct DetectOptions; }
 #include <string>
 #include "DetectOptions.hpp"
 #include <optional>
+#include "SentenceLanguageResult.hpp"
+#include "SentenceSpan.hpp"
+#include <vector>
+#include "SentenceDetectOptions.hpp"
 
 namespace margelo::nitro::onnx::text {
 
@@ -61,6 +71,7 @@ namespace margelo::nitro::onnx::text {
       virtual std::shared_ptr<Promise<void>> load(const LanguageDetectorConfig& config) = 0;
       virtual bool isLoaded() = 0;
       virtual std::shared_ptr<Promise<LanguageDetectionResponse>> detect(const std::string& text, const std::optional<DetectOptions>& options) = 0;
+      virtual std::shared_ptr<Promise<SentenceLanguageResult>> detectSentences(const std::string& text, const std::vector<SentenceSpan>& segments, const std::optional<SentenceDetectOptions>& options) = 0;
       virtual std::shared_ptr<Promise<void>> unload() = 0;
 
     protected:

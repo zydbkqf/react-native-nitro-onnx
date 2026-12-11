@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "base/grapheme.hpp"
+#include "utf8proc.h"
 
 using namespace nitro::onnx::text;
 
@@ -94,6 +95,32 @@ void testLookup() {
   check(!isGraphemeBoundary(family, -1), "negative");
 }
 
+// `minLength` counts these, so the count has to differ from both the byte
+// count and the code point count exactly where a user would count differently
+// (P2-gaps §7.2).
+void testCount() {
+  check(graphemeCount("") == 0, "count empty");
+  check(graphemeCount("abc") == 3, "count ascii");
+  // "é" as base + combining mark: one character, two code points, three bytes.
+  check(graphemeCount("e\xCC\x81") == 1, "count combining mark");
+  // ZWJ family: four emoji, seven code points, eleven UTF-16 units.
+  check(graphemeCount("\xF0\x9F\x91\xA8\xE2\x80\x8D\xF0\x9F\x91\xA9\xE2\x80\x8D\xF0\x9F\x91\xA7\xE2\x80\x8D\xF0\x9F\x91\xA6") == 1,
+        "count zwj family");
+  check(graphemeCount("\xF0\x9F\x87\xA8\xF0\x9F\x87\xB3") == 1, "count flag");
+  // A threshold sitting between the two readings must land on the visible one.
+  check(graphemeCount("e\xCC\x81"
+                      "x") == 2,
+        "count mixed");
+  check(graphemeCount("abc\xFF") == -1, "count invalid utf8");
+}
+
+// The revision label is a contract with provenance, so it must come from the
+// table that actually ran, not from a comment someone forgot to update.
+void testRevision() {
+  const std::string expected = std::string("unicode-") + utf8proc_unicode_version();
+  check(std::string(kGraphemeRevision) == expected, "revision matches utf8proc");
+}
+
 }  // namespace
 
 int main() {
@@ -103,6 +130,8 @@ int main() {
   testControlAndHangul();
   testInvalidUtf8();
   testLookup();
+  testCount();
+  testRevision();
 
   if (g_failures == 0) {
     std::printf("grapheme_test: all checks passed\n");

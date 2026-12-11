@@ -59,4 +59,11 @@ bool isGraphemeBoundary(const GraphemeBoundaries& boundaries, int32_t utf16Offse
   return it != boundaries.offsets.end() && *it == utf16Offset;
 }
 
+int64_t graphemeCount(std::string_view utf8) {
+  const GraphemeBoundaries boundaries = graphemeBoundaries(utf8);
+  if (boundaries.status != GraphemeStatus::Ok) return -1;
+  // The offsets table holds every cluster start plus the end: n + 1 entries.
+  return static_cast<int64_t>(boundaries.offsets.size()) - 1;
+}
+
 }  // namespace nitro::onnx::text

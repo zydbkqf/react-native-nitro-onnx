@@ -1,62 +1,37 @@
 #pragma once
 
+#include <iterator>
 #include <stdexcept>
 #include <string>
 
 namespace nitro::onnx::text {
 
-// Wire codes from P0-design §8.10. The spelling here is the one that travels in
-// the exception message: Nitro turns a C++ exception into a JS Error that keeps
-// only `message`, so `what()` is "CODE: detail" and the JS wrapper splits it
-// back into `TextError.code`. Changing a name here is a breaking API change.
+// Wire codes from P0-design §8.10 plus the P2 asset/lease layer. The spelling
+// travels in the exception message: Nitro turns a C++ exception into a JS Error
+// that keeps only `message`, so `what()` is "CODE: detail" and the JS wrapper
+// splits it back into `TextError.code`. Changing a wire name is a breaking API
+// change.
+//
+// The list itself lives in TextErrors.def so the enum and the name table cannot
+// disagree; neither is edited here.
 enum class TextErrorCode {
-  InvalidUnicodeInput,
-  EmptyText,
-  InvalidInput,
-  NotLoaded,
-  AlreadyLoaded,
-  LoadInProgress,
-  RunInProgress,
-  UnloadInFlight,
-  ConfigInvalid,
-  ModelLoadFailed,
-  ModelContractMismatch,
-  InputTooLong,
-  BatchTooLarge,
-  PrefixBoundaryUnresolved,
-  PrefixUnsupported,
-  TokenizerOffsetUnavailable,
-  /** §3.5: the prebuilt tokenizer archive is not the ABI this header expects. */
-  TokenizerAbiMismatch,
-  UnsupportedTask,
-  FeatureUnavailable,
-  InferenceFailed,
+#define NITRO_TEXT_ERROR_CODE(enum_name, wire_name) enum_name,
+#include "TextErrors.def"
+#undef NITRO_TEXT_ERROR_CODE
 };
 
+/** Wire names in declaration order, i.e. indexed by the enum value. */
+inline constexpr const char* kTextErrorCodeNames[] = {
+#define NITRO_TEXT_ERROR_CODE(enum_name, wire_name) wire_name,
+#include "TextErrors.def"
+#undef NITRO_TEXT_ERROR_CODE
+};
+
+inline constexpr size_t kTextErrorCodeCount = std::size(kTextErrorCodeNames);
+
 inline const char* textErrorCodeName(TextErrorCode code) {
-  switch (code) {
-    case TextErrorCode::InvalidUnicodeInput: return "INVALID_UNICODE_INPUT";
-    case TextErrorCode::EmptyText: return "EMPTY_TEXT";
-    case TextErrorCode::InvalidInput: return "INVALID_INPUT";
-    case TextErrorCode::NotLoaded: return "NOT_LOADED";
-    case TextErrorCode::AlreadyLoaded: return "ALREADY_LOADED";
-    case TextErrorCode::LoadInProgress: return "LOAD_IN_PROGRESS";
-    case TextErrorCode::RunInProgress: return "RUN_IN_PROGRESS";
-    case TextErrorCode::UnloadInFlight: return "UNLOAD_IN_FLIGHT";
-    case TextErrorCode::ConfigInvalid: return "CONFIG_INVALID";
-    case TextErrorCode::ModelLoadFailed: return "MODEL_LOAD_FAILED";
-    case TextErrorCode::ModelContractMismatch: return "MODEL_CONTRACT_MISMATCH";
-    case TextErrorCode::InputTooLong: return "INPUT_TOO_LONG";
-    case TextErrorCode::BatchTooLarge: return "BATCH_TOO_LARGE";
-    case TextErrorCode::PrefixBoundaryUnresolved: return "PREFIX_BOUNDARY_UNRESOLVED";
-    case TextErrorCode::PrefixUnsupported: return "PREFIX_UNSUPPORTED";
-    case TextErrorCode::TokenizerOffsetUnavailable: return "TOKENIZER_OFFSET_UNAVAILABLE";
-    case TextErrorCode::TokenizerAbiMismatch: return "TOKENIZER_ABI_MISMATCH";
-    case TextErrorCode::UnsupportedTask: return "UNSUPPORTED_TASK";
-    case TextErrorCode::FeatureUnavailable: return "FEATURE_UNAVAILABLE";
-    case TextErrorCode::InferenceFailed: return "INFERENCE_FAILED";
-  }
-  return "INTERNAL";
+  const auto index = static_cast<size_t>(code);
+  return index < kTextErrorCodeCount ? kTextErrorCodeNames[index] : "INTERNAL";
 }
 
 // Thrown by the native layer and caught by the JS wrapper. `detail` stays

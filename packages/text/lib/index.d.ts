@@ -1,10 +1,11 @@
-import type { SentenceSpan as SentenceSpanSpec, CompleterScorer, NgramJiebaConfig, ClassificationResult, EmbeddingResult, EntityResult, SummaryResult, SummarizerConfig, SummaryOptions, TokenIdBatch, ModelDType, NerOptions, TextPrefixKind, CompletionCandidate, DecodeInput, LanguageDetectionResponse, LanguageDetectorConfig, EncodedBatch, JiebaDictionary, ModelPath, PosToken, SpellCandidate, SpellCheckerConfig, TextComponent, Truncation } from "./specs/OnnxText.nitro";
+import type { SentenceSpan as SentenceSpanSpec, CompleterScorer, NgramJiebaConfig, ClassificationResult, EmbeddingResult, EntityResult, SummaryResult, SummarizerConfig, SummaryOptions, TokenIdBatch, ModelDType, NerOptions, TextPrefixKind, CompletionCandidate, DecodeInput, LanguageDetectionResponse, SentenceDetectOptions, SentenceLanguageResult, LanguageDetectorConfig, EncodedBatch, JiebaDictionary, ModelPath, PosToken, SpellCandidate, SpellCheckerConfig, TextComponent, Truncation } from "./specs/OnnxText.nitro";
 import type { PunctuationResult, PunctuatorConfig } from "./specs/OnnxText.nitro";
 export type { TextComponent } from "./specs/OnnxText.nitro";
 export type { JiebaDictionary, ModelPath, Truncation } from "./specs/OnnxText.nitro";
 export type { EncodedBatch, PosToken } from "./specs/OnnxText.nitro";
 export type { CompletionCandidate, CompleterScorer, NgramJiebaConfig } from "./specs/OnnxText.nitro";
 export type { LanguageDetectionResponse, LanguageDetectionResult, LanguageDetectorConfig } from "./specs/OnnxText.nitro";
+export type { SentenceDetectOptions, SentenceLanguage, SentenceLanguageProvenance, SentenceLanguageResult, } from "./specs/OnnxText.nitro";
 export type { HunspellDictionary, SpellCandidate, SpellCheckerConfig } from "./specs/OnnxText.nitro";
 export type { ClassificationLabel, ClassificationResult, EmbeddingResult } from "./specs/OnnxText.nitro";
 export type { EntityResult, NerOptions, NerAggregation } from "./specs/OnnxText.nitro";
@@ -176,7 +177,14 @@ export interface CheckOptions {
 export interface TextLanguageDetector {
     load(config: LanguageDetectorConfig): Promise<void>;
     isLoaded(): boolean;
+    /** Document-level: one language ranking for the whole text. */
     detect(text: string, options?: DetectOptions): Promise<LanguageDetectionResponse>;
+    /**
+     * Sentence-level: one row per caller-supplied span. Segmentation belongs to
+     * `TextSentenceSegmenter`; this keeps the detector free of the tokenizer layer
+     * (P2-gaps §7.1), at the cost of one extra call at the use site.
+     */
+    detectSentences(text: string, segments: SentenceSpanSpec[], options?: SentenceDetectOptions): Promise<SentenceLanguageResult>;
     unload(): Promise<void>;
 }
 export interface TextSpellChecker {

@@ -185,7 +185,11 @@ export interface TextTokenizer extends HybridObject<TextPlatforms> {
 export interface LanguageDetectorConfig {
   /** A supervised fastText model such as `lid.176.ftz`. */
   model: ModelPath;
-  /** Below this many code points the result is marked lowConfidence. */
+  /**
+   * Extended grapheme clusters (visible characters), not code points and not
+   * UTF-16 units. Defaults to 10; `0` disables the gate. `detect()` marks a
+   * shorter input lowConfidence, `detectSentences()` skips the model for it.
+   */
   minLength?: number;
 }
 
@@ -205,10 +209,60 @@ export interface DetectOptions {
   topK?: number;
 }
 
+/**
+ * One row of a sentence-level run. `language` is `null` only when the model was
+ * not run at all (input below `minLength`); a run that produced no usable label
+ * reports `und`, so the two "unsure" states stay distinguishable (P2-gaps §7.3).
+ */
+export interface SentenceLanguage {
+  /** Always `text.slice(start, end)` of the input; the native side fills it. */
+  text: string;
+  start: number;
+  end: number;
+  language: string | null;
+  /** The model probability for `language`; `null` exactly when `language` is. */
+  confidence: number | null;
+}
+
+export interface SentenceDetectOptions {
+  /**
+   * Sentence-level override in extended grapheme clusters; `0` disables the
+   * gate. Missing means the value from `load()` applies (default 10).
+   */
+  minLength?: number;
+}
+
+/** Component identity for the whole run, not per sentence (P2-gaps §7.0). */
+export interface SentenceLanguageProvenance {
+  /** SHA-256 of the model bytes that were loaded; never empty. */
+  modelArtifactDigest: string;
+  /** Effective gate, after the per-call override. */
+  minLength: number;
+  /** Rules used to count grapheme clusters, e.g. `unicode-15.1.0`. */
+  graphemeRevision: string;
+  /** Detector algorithm version, currently `lid-v1`. */
+  algorithm: string;
+}
+
+export interface SentenceLanguageResult {
+  sentences: SentenceLanguage[];
+  provenance: SentenceLanguageProvenance;
+}
+
 export interface TextLanguageDetector extends HybridObject<TextPlatforms> {
   load(config: LanguageDetectorConfig): Promise<void>;
   isLoaded(): boolean;
   detect(text: string, options?: DetectOptions): Promise<LanguageDetectionResponse>;
+  /**
+   * Per-sentence detection over caller-supplied spans. Segmentation stays with
+   * `TextSentenceSegmenter`, so this object never imports the tokenizer layer;
+   * spans are validated here and INVALID_INPUT names the offending index.
+   */
+  detectSentences(
+    text: string,
+    segments: SentenceSpan[],
+    options?: SentenceDetectOptions
+  ): Promise<SentenceLanguageResult>;
   unload(): Promise<void>;
 }
 

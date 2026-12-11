@@ -64,7 +64,8 @@
     "gen:incb": "node scripts/gen-incb-tables.mjs",
     "specs": "nitrogen",
     "typecheck": "tsc --noEmit",
-    "test:punctuation": "npm run build && node --test tests/punctuation_edits_test.mjs"
+    "test:punctuation": "npm run build && node --test tests/punctuation_edits_test.mjs",
+    "test:errors": "npm run build && node --test tests/error_codes_test.mjs"
   },
   "peerDependencies": {
     "react": "*",

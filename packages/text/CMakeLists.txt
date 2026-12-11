@@ -58,6 +58,8 @@ add_library(nitro_onnx_text_base STATIC
   cpp/base/word_splitter.cpp
   cpp/base/grapheme.cpp
   cpp/base/sentence_break.cpp
+  cpp/base/sentence_spans.cpp
+  cpp/base/sha256.cpp
   cpp/completion/trie_completer.cpp
 )
 target_include_directories(nitro_onnx_text_base PUBLIC
@@ -296,7 +298,8 @@ if(NITRO_ONNX_TEXT_BUILD_TESTS)
       readability_test keyword_test grapheme_test punctuation_chunk_test
       punctuation_vocab_test
       run_admission_test rerank_scoring_test lemma_engine_test cjk_spell_test
-      dependency_test grammar_rules_test)
+      dependency_test grammar_rules_test sha256_test sentence_spans_test
+      error_codes_test)
   if(NITRO_ONNX_TEXT_WITH_NGRAM)
     list(APPEND NITRO_TEXT_TESTS ngram_test)
   endif()

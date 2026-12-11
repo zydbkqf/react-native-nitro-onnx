@@ -13,7 +13,7 @@ Built on Nitro Modules; inference goes through the ONNX Runtime (CPU EP) provide
 | `TextClassifier` | `classify` / `classifyIds` | an ONNX classification model |
 | `TextNer` | `extractEntities` / `extractEntitiesIds` | an ONNX token-classification model |
 | `TextPos` | `tag` / `tagIds` | an ONNX token-classification model |
-| `TextLanguageDetector` | `detect` | fastText `lid.176.ftz` |
+| `TextLanguageDetector` | `detect` / `detectSentences` | fastText `lid.176.ftz` |
 | `TextSpellChecker` | `check` | Hunspell `.aff` / `.dic` |
 | `TextCompleter` | `complete` | a plain-text word list |
 | `TextSummarizer` | `summarize` | nothing (TextRank, pure computation) |
@@ -103,8 +103,17 @@ const entities = await ner.extractEntities(["Alice Smith founded Acme"]);
 
 // language detection / spelling / autocomplete / summarization
 const lid = text.createLanguageDetector();
-await lid.load({ model: { path: "/data/lid.176.ftz", base: "absolute" }, minLength: 20 });
+// minLength counts extended grapheme clusters (visible characters) and defaults to 10.
+await lid.load({ model: { path: "/data/lid.176.ftz", base: "absolute" } });
 const language = await lid.detect("今天天气不错");
+
+// per sentence: the segmenter owns sentence bounds, the detector only classifies
+const segmenter = text.createSentenceSegmenter();
+await segmenter.load({ language: "en" });
+const spans = (await segmenter.segment(["Hello there. ¿Cómo estás?"]))[0];
+const perSentence = await lid.detectSentences("Hello there. ¿Cómo estás?", spans);
+// perSentence.sentences[0].text === "Hello there." and .language === "en"
+// .language === null only when that span was shorter than minLength, i.e. the model did not run
 
 const spell = text.createSpellChecker();
 await spell.load({
@@ -123,6 +132,20 @@ const summary = await summarizer.summarize(article, { maxLength: 120 });
 ```
 
 Every object exposes `load()` / `isLoaded()` / `unload()`; after `unload()`, `isLoaded()` is `false` and task methods reject with `NOT_LOADED`.
+
+`detect()` keeps its document-level shape: a ranked list of `{ code, score, lowConfidence }`. `detectSentences()` returns one row per span plus a `provenance` object (`modelArtifactDigest`, `minLength`, `graphemeRevision`, `algorithm`) so a recorded result can be traced back to the exact model bytes and counting rules that produced it.
+
+### Language detection semantics
+
+`detect()` and `detectSentences()` answer different questions, so they report "not sure" differently:
+
+| Case | `detect()` | `detectSentences()` |
+|---|---|---|
+| input below `minLength` | runs anyway, `lowConfidence: true` | does not run, `language: null` / `confidence: null` |
+| model ran, label unmapped | `code: "und"`, `lowConfidence: true` | `language: "und"` with the model score |
+| sentence with no judgeable token | — | `language: null` / `confidence: null` |
+
+`null` therefore means "no judgement was made", never "a low-confidence judgement". A caller that needs to fall back (extra context, human review) can act on `null` without also discarding uncertain-but-real answers.
 
 ## Tokenizer compile flag
 
@@ -177,11 +200,16 @@ All async methods reject with `TextError`, carrying `code` and `message` (the na
 
 `INVALID_INPUT`, `INVALID_UNICODE_INPUT`, `EMPTY_TEXT`, `NOT_LOADED`, `ALREADY_LOADED`, `LOAD_IN_PROGRESS`, `RUN_IN_PROGRESS`, `UNLOAD_IN_FLIGHT`, `CONFIG_INVALID`, `MODEL_LOAD_FAILED`, `MODEL_CONTRACT_MISMATCH`, `INPUT_TOO_LONG`, `BATCH_TOO_LARGE`, `UNSUPPORTED_TASK`, `FEATURE_UNAVAILABLE`, `INFERENCE_FAILED`.
 
+Reserved for the asset and lease layer (`ASSET_NOT_FOUND`, `ASSET_INTEGRITY_MISMATCH`, `ASSET_EXTRACT_FAILED`, `COMPONENT_UNAVAILABLE`, `LANGUAGE_UNAVAILABLE`, `MODEL_SEMANTIC_MISMATCH`, `TOKENIZER_LAYOUT_UNSUPPORTED`, `LEMMA_NOT_FOUND`, `REQUEST_CANCELLED`, `MEMORY_LIMIT_EXCEEDED`): declared in both the C++ enum and `TEXT_ERROR_CODES`, so a caller can switch over the full set today, but raised only once the corresponding component lands.
+
+`detectSentences()` reports a caller-supplied span that does not fit with `INVALID_INPUT` and names the index (`segments[2] starts before the previous span ends`), rather than silently clamping: the returned offsets are what callers slice with.
+
 One object runs one task at a time; re-entry rejects with `RUN_IN_PROGRESS`, and new tasks issued while `unload()` is in progress reject with `UNLOAD_IN_FLIGHT`.
 
 ## Notes
 
 - Entity and tag `text` always equals `input.slice(start, end)` (UTF-16 units, surrogate-pair boundaries included).
+- `minLength` is measured in extended grapheme clusters, not code points or UTF-16 units: `é` written as `e` + combining accent counts once, and a ZWJ emoji family counts once. The default is 10 (`0` disables the gate). Before 0.3.19 the native side counted code points with a default of 0, so a `< 10` cluster input now yields `lowConfidence: true` (`detect`) or `language: null` (`detectSentences`); pass `minLength: 0` to restore the old gate-free behavior.
 - Text longer than the window is re-encoded with the §4.3 two-pass rule that drops **whole words**, so no entity can end up half a word; the ids entry points do not truncate — padding is the caller's job.
 - Inference is fixed to the CPU EP; the tokenizer's Rust archive is a prebuilt artifact distributed with the package.
 - Third-party licenses: see [NOTICE](./NOTICE).

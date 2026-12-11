@@ -1,0 +1,48 @@
+// Wire error codes, one line each (P0-design §8.10, P2-gaps §5.4):
+//
+//   NITRO_TEXT_ERROR_CODE(CppEnumerator, "WIRE_NAME")
+//
+// This file is the single source for the C++ half of the contract: the enum and
+// the wire-name table are both generated from it by TextErrors.hpp, so the two
+// cannot drift apart. tests/error_codes_test.mjs reads the same lines to check
+// that src/internal/errors.ts declares exactly this set, and
+// tests/error_codes_test.cpp checks the table against the enum. Adding a code
+// means one line here plus one entry in TEXT_ERROR_CODES; skipping either half
+// fails a test.
+//
+// Order is irrelevant on the wire (the name travels, not the index), so new
+// codes are appended rather than inserted.
+
+// P0
+NITRO_TEXT_ERROR_CODE(InvalidUnicodeInput, "INVALID_UNICODE_INPUT")
+NITRO_TEXT_ERROR_CODE(EmptyText, "EMPTY_TEXT")
+NITRO_TEXT_ERROR_CODE(InvalidInput, "INVALID_INPUT")
+NITRO_TEXT_ERROR_CODE(NotLoaded, "NOT_LOADED")
+NITRO_TEXT_ERROR_CODE(AlreadyLoaded, "ALREADY_LOADED")
+NITRO_TEXT_ERROR_CODE(LoadInProgress, "LOAD_IN_PROGRESS")
+NITRO_TEXT_ERROR_CODE(RunInProgress, "RUN_IN_PROGRESS")
+NITRO_TEXT_ERROR_CODE(UnloadInFlight, "UNLOAD_IN_FLIGHT")
+NITRO_TEXT_ERROR_CODE(ConfigInvalid, "CONFIG_INVALID")
+NITRO_TEXT_ERROR_CODE(ModelLoadFailed, "MODEL_LOAD_FAILED")
+NITRO_TEXT_ERROR_CODE(ModelContractMismatch, "MODEL_CONTRACT_MISMATCH")
+NITRO_TEXT_ERROR_CODE(InputTooLong, "INPUT_TOO_LONG")
+NITRO_TEXT_ERROR_CODE(BatchTooLarge, "BATCH_TOO_LARGE")
+NITRO_TEXT_ERROR_CODE(PrefixBoundaryUnresolved, "PREFIX_BOUNDARY_UNRESOLVED")
+NITRO_TEXT_ERROR_CODE(PrefixUnsupported, "PREFIX_UNSUPPORTED")
+NITRO_TEXT_ERROR_CODE(TokenizerOffsetUnavailable, "TOKENIZER_OFFSET_UNAVAILABLE")
+NITRO_TEXT_ERROR_CODE(TokenizerAbiMismatch, "TOKENIZER_ABI_MISMATCH")
+NITRO_TEXT_ERROR_CODE(UnsupportedTask, "UNSUPPORTED_TASK")
+NITRO_TEXT_ERROR_CODE(FeatureUnavailable, "FEATURE_UNAVAILABLE")
+NITRO_TEXT_ERROR_CODE(InferenceFailed, "INFERENCE_FAILED")
+
+// P2
+NITRO_TEXT_ERROR_CODE(AssetNotFound, "ASSET_NOT_FOUND")
+NITRO_TEXT_ERROR_CODE(AssetIntegrityMismatch, "ASSET_INTEGRITY_MISMATCH")
+NITRO_TEXT_ERROR_CODE(AssetExtractFailed, "ASSET_EXTRACT_FAILED")
+NITRO_TEXT_ERROR_CODE(ComponentUnavailable, "COMPONENT_UNAVAILABLE")
+NITRO_TEXT_ERROR_CODE(LanguageUnavailable, "LANGUAGE_UNAVAILABLE")
+NITRO_TEXT_ERROR_CODE(ModelSemanticMismatch, "MODEL_SEMANTIC_MISMATCH")
+NITRO_TEXT_ERROR_CODE(TokenizerLayoutUnsupported, "TOKENIZER_LAYOUT_UNSUPPORTED")
+NITRO_TEXT_ERROR_CODE(LemmaNotFound, "LEMMA_NOT_FOUND")
+NITRO_TEXT_ERROR_CODE(RequestCancelled, "REQUEST_CANCELLED")
+NITRO_TEXT_ERROR_CODE(MemoryLimitExceeded, "MEMORY_LIMIT_EXCEEDED")

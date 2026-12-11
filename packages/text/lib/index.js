@@ -255,6 +255,30 @@ class LanguageDetectorHandle {
             throw toTextError(error);
         }
     }
+    async detectSentences(text, segments, options) {
+        assertWellFormed(text, "text");
+        // Shape only. Whether a span fits the text, overlaps its predecessor or is
+        // empty depends on the text in UTF-16 units; the native side owns those
+        // rules so there is one implementation of them (P2-gaps §7.1).
+        if (!Array.isArray(segments)) {
+            throw new TextError("INVALID_INPUT", "segments must be an array");
+        }
+        for (let index = 0; index < segments.length; index++) {
+            const span = segments[index];
+            if (span == null || !Number.isInteger(span.start) || !Number.isInteger(span.end)) {
+                throw new TextError("INVALID_INPUT", `segments[${index}] must hold integer offsets`);
+            }
+        }
+        if (options?.minLength != null && (!Number.isInteger(options.minLength) || options.minLength < 0)) {
+            throw new TextError("CONFIG_INVALID", "minLength must be a non-negative integer");
+        }
+        try {
+            return await this.#native.detectSentences(text, segments, options?.minLength == null ? undefined : { minLength: options.minLength });
+        }
+        catch (error) {
+            throw toTextError(error);
+        }
+    }
     async unload() {
         try {
             await this.#native.unload();

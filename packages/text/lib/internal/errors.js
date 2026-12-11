@@ -6,7 +6,14 @@
 // (design §8.10). The prefix format is part of the native contract: adding a
 // code means adding it to this union in the same commit.
 // ------------------------------------------------------------------------------
-const CODES = new Set([
+/**
+ * Every code the native side may raise (design §8.10, P2-gaps §5.4).
+ *
+ * The C++ half of this contract is `cpp/TextErrors.def`; `tests/error_codes_test.mjs`
+ * parses that file and fails when the two sets differ, so a new code must be
+ * added to both in the same commit.
+ */
+export const TEXT_ERROR_CODES = [
     "INVALID_UNICODE_INPUT",
     "EMPTY_TEXT",
     "INVALID_INPUT",
@@ -27,7 +34,19 @@ const CODES = new Set([
     "UNSUPPORTED_TASK",
     "FEATURE_UNAVAILABLE",
     "INFERENCE_FAILED",
-]);
+    // P2 asset and lease layer.
+    "ASSET_NOT_FOUND",
+    "ASSET_INTEGRITY_MISMATCH",
+    "ASSET_EXTRACT_FAILED",
+    "COMPONENT_UNAVAILABLE",
+    "LANGUAGE_UNAVAILABLE",
+    "MODEL_SEMANTIC_MISMATCH",
+    "TOKENIZER_LAYOUT_UNSUPPORTED",
+    "LEMMA_NOT_FOUND",
+    "REQUEST_CANCELLED",
+    "MEMORY_LIMIT_EXCEEDED",
+];
+const CODES = new Set(TEXT_ERROR_CODES);
 /** Thrown for every failure this package raises. `code` is the contract. */
 export class TextError extends Error {
     code;

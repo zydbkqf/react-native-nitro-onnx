@@ -80,6 +80,10 @@ import type {
   DecodeInput,
   HunspellDictionary,
   LanguageDetectionResponse,
+  SentenceDetectOptions,
+  SentenceLanguage,
+  SentenceLanguageProvenance,
+  SentenceLanguageResult,
   LanguageDetectorConfig,
   EncodedBatch,
   JiebaDictionary,
@@ -106,6 +110,12 @@ export type { JiebaDictionary, ModelPath, Truncation } from "./specs/OnnxText.ni
 export type { EncodedBatch, PosToken } from "./specs/OnnxText.nitro";
 export type { CompletionCandidate, CompleterScorer, NgramJiebaConfig } from "./specs/OnnxText.nitro";
 export type { LanguageDetectionResponse, LanguageDetectionResult, LanguageDetectorConfig } from "./specs/OnnxText.nitro";
+export type {
+  SentenceDetectOptions,
+  SentenceLanguage,
+  SentenceLanguageProvenance,
+  SentenceLanguageResult,
+} from "./specs/OnnxText.nitro";
 export type { HunspellDictionary, SpellCandidate, SpellCheckerConfig } from "./specs/OnnxText.nitro";
 export type { ClassificationLabel, ClassificationResult, EmbeddingResult } from "./specs/OnnxText.nitro";
 export type { EntityResult, NerOptions, NerAggregation } from "./specs/OnnxText.nitro";
@@ -331,7 +341,18 @@ export interface CheckOptions {
 export interface TextLanguageDetector {
   load(config: LanguageDetectorConfig): Promise<void>;
   isLoaded(): boolean;
+  /** Document-level: one language ranking for the whole text. */
   detect(text: string, options?: DetectOptions): Promise<LanguageDetectionResponse>;
+  /**
+   * Sentence-level: one row per caller-supplied span. Segmentation belongs to
+   * `TextSentenceSegmenter`; this keeps the detector free of the tokenizer layer
+   * (P2-gaps §7.1), at the cost of one extra call at the use site.
+   */
+  detectSentences(
+    text: string,
+    segments: SentenceSpanSpec[],
+    options?: SentenceDetectOptions
+  ): Promise<SentenceLanguageResult>;
   unload(): Promise<void>;
 }
 
@@ -926,6 +947,38 @@ class LanguageDetectorHandle implements TextLanguageDetector {
     }
     try {
       return await this.#native.detect(text, options?.topK == null ? undefined : { topK: options.topK });
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  async detectSentences(
+    text: string,
+    segments: SentenceSpanSpec[],
+    options?: SentenceDetectOptions
+  ): Promise<SentenceLanguageResult> {
+    assertWellFormed(text, "text");
+    // Shape only. Whether a span fits the text, overlaps its predecessor or is
+    // empty depends on the text in UTF-16 units; the native side owns those
+    // rules so there is one implementation of them (P2-gaps §7.1).
+    if (!Array.isArray(segments)) {
+      throw new TextError("INVALID_INPUT", "segments must be an array");
+    }
+    for (let index = 0; index < segments.length; index++) {
+      const span = segments[index];
+      if (span == null || !Number.isInteger(span.start) || !Number.isInteger(span.end)) {
+        throw new TextError("INVALID_INPUT", `segments[${index}] must hold integer offsets`);
+      }
+    }
+    if (options?.minLength != null && (!Number.isInteger(options.minLength) || options.minLength < 0)) {
+      throw new TextError("CONFIG_INVALID", "minLength must be a non-negative integer");
+    }
+    try {
+      return await this.#native.detectSentences(
+        text,
+        segments,
+        options?.minLength == null ? undefined : { minLength: options.minLength }
+      );
     } catch (error) {
       throw toTextError(error);
     }

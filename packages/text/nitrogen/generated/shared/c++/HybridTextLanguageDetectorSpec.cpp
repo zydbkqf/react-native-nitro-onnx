@@ -17,6 +17,7 @@ namespace margelo::nitro::onnx::text {
       prototype.registerHybridMethod("load", &HybridTextLanguageDetectorSpec::load);
       prototype.registerHybridMethod("isLoaded", &HybridTextLanguageDetectorSpec::isLoaded);
       prototype.registerHybridMethod("detect", &HybridTextLanguageDetectorSpec::detect);
+      prototype.registerHybridMethod("detectSentences", &HybridTextLanguageDetectorSpec::detectSentences);
       prototype.registerHybridMethod("unload", &HybridTextLanguageDetectorSpec::unload);
     });
   }

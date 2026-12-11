@@ -1,12 +1,19 @@
 #include "NitroTextLanguageDetector.hpp"
 
 #include <cmath>
+#include <cstdint>
 #include <exception>
+#include <limits>
 #include <utility>
+#include <variant>
 
+#include <NitroModules/Null.hpp>
 #include <NitroModules/Promise.hpp>
 
 #include "TextErrors.hpp"
+#include "base/grapheme.hpp"
+#include "base/sentence_spans.hpp"
+#include "base/sha256.hpp"
 #include "base/utf8_offset.hpp"
 #include "lid/fasttext_lid_adapter.hpp"
 #include "platform/ModelBytes.hpp"
@@ -17,29 +24,33 @@ namespace {
 
 using ::nitro::onnx::text::FasttextLidAdapter;
 using ::nitro::onnx::text::LanguagePrediction;
+using ::nitro::onnx::text::SentenceSpanIn;
+using ::nitro::onnx::text::SpanCheck;
+using ::nitro::onnx::text::SpanCheckError;
 using ::nitro::onnx::text::TextErrorCode;
 using ::nitro::onnx::text::TextException;
+using ::nitro::onnx::text::checkSentenceSpans;
+using ::nitro::onnx::text::graphemeCount;
+using ::nitro::onnx::text::isBlankText;
+using ::nitro::onnx::text::kGraphemeRevision;
+using ::nitro::onnx::text::sha256Hex;
+using ::nitro::onnx::text::utf16Length;
+using ::nitro::onnx::text::utf8SliceUtf16;
+using ::nitro::onnx::text::validateUtf8;
 using ::nitro::onnx::text::platform::readModelBytes;
 
-// Code point length, not UTF-16 units: `minLength` is specified that way
-// (design §8.9), and a surrogate pair must count once.
-size_t countCodePoints(const std::string& text) {
-  size_t count = 0;
-  size_t index = 0;
-  while (index < text.size()) {
-    const unsigned char lead = static_cast<unsigned char>(text[index]);
-    if (lead >= 0xF0) {
-      index += 4;
-    } else if (lead >= 0xE0) {
-      index += 3;
-    } else if (lead >= 0xC0) {
-      index += 2;
-    } else {
-      index += 1;
-    }
-    count++;
-  }
-  return count;
+// `T | null` crosses as optional<variant<NullType, T>>: the optional maps to
+// `undefined`, so "no value" must be the NullType arm to reach JS as `null`
+// (the same shape the readability report uses).
+using NullableString = std::optional<std::variant<nitro::NullType, std::string>>;
+using NullableNumber = std::optional<std::variant<nitro::NullType, double>>;
+
+NullableString noString() {
+  return NullableString(std::variant<nitro::NullType, std::string>(nitro::null));
+}
+
+NullableNumber noNumber() {
+  return NullableNumber(std::variant<nitro::NullType, double>(nitro::null));
 }
 
 bool isWhitespaceOnly(const std::string& text) {
@@ -51,6 +62,28 @@ bool isWhitespaceOnly(const std::string& text) {
   return true;
 }
 
+/** Integral check for a JS number that must become a span or a count. */
+bool toCount(double value, size_t& out) {
+  // The 2^53 bound keeps the cast defined: beyond it a double can no longer
+  // represent every integer, so "integral" is not a meaningful question.
+  constexpr double kMaxExact = 9007199254740992.0;
+  if (!std::isfinite(value) || value < 0 || value > kMaxExact || std::trunc(value) != value) {
+    return false;
+  }
+  out = static_cast<size_t>(value);
+  return true;
+}
+
+bool toOffset(double value, int32_t& out) {
+  if (!std::isfinite(value) || value != std::trunc(value) ||
+      value < static_cast<double>(std::numeric_limits<int32_t>::min()) ||
+      value > static_cast<double>(std::numeric_limits<int32_t>::max())) {
+    return false;
+  }
+  out = static_cast<int32_t>(value);
+  return true;
+}
+
 }  // namespace
 
 NitroTextLanguageDetector::NitroTextLanguageDetector() : HybridObject(TAG) {}
@@ -58,7 +91,7 @@ NitroTextLanguageDetector::~NitroTextLanguageDetector() = default;
 
 void NitroTextLanguageDetector::assertLoaded() {
   if (state_ == State::Idle) {
-    throw TextException(TextErrorCode::NotLoaded, "detect() needs a loaded model");
+    throw TextException(TextErrorCode::NotLoaded, "the detector needs a loaded model");
   }
   if (state_ == State::Loading || state_ == State::Unloading) {
     throw TextException(TextErrorCode::UnloadInFlight, "the model is being (un)loaded");
@@ -66,7 +99,7 @@ void NitroTextLanguageDetector::assertLoaded() {
 }
 
 std::shared_ptr<Promise<void>> NitroTextLanguageDetector::load(const LanguageDetectorConfig& config) {
-  size_t minLength = 0;
+  size_t minLength = kDefaultMinLength;
   {
     std::unique_lock lock(mutex_);
     if (state_ == State::Loading) {
@@ -78,12 +111,8 @@ std::shared_ptr<Promise<void>> NitroTextLanguageDetector::load(const LanguageDet
     if (state_ == State::Unloading) {
       throw TextException(TextErrorCode::LoadInProgress, "an unload is still in progress");
     }
-    if (config.minLength.has_value()) {
-      const double value = config.minLength.value();
-      if (!std::isfinite(value) || value < 0 || value != static_cast<double>(static_cast<size_t>(value))) {
-        throw TextException(TextErrorCode::ConfigInvalid, "minLength must be a non-negative integer");
-      }
-      minLength = static_cast<size_t>(value);
+    if (config.minLength.has_value() && !toCount(config.minLength.value(), minLength)) {
+      throw TextException(TextErrorCode::ConfigInvalid, "minLength must be a non-negative integer");
     }
     state_ = State::Loading;
   }
@@ -91,8 +120,13 @@ std::shared_ptr<Promise<void>> NitroTextLanguageDetector::load(const LanguageDet
   return Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextLanguageDetector>(shared_from_this()),
                                path = config.model, minLength]() mutable {
     auto detector = std::unique_ptr<FasttextLidAdapter>();
+    std::string digest;
     try {
-      detector = FasttextLidAdapter::create(readModelBytes(path));
+      // The digest covers the bytes that were parsed, so it identifies the
+      // model in a result envelope without a second read (P2-gaps §7.0).
+      const std::string bytes = readModelBytes(path);
+      digest = sha256Hex(bytes);
+      detector = FasttextLidAdapter::create(bytes);
     } catch (...) {
       std::unique_lock lock(self->mutex_);
       self->state_ = State::Idle;
@@ -102,6 +136,7 @@ std::shared_ptr<Promise<void>> NitroTextLanguageDetector::load(const LanguageDet
     std::unique_lock lock(self->mutex_);
     self->detector_ = std::move(detector);
     self->minLength_ = minLength;
+    self->modelDigest_ = std::move(digest);
     self->state_ = State::Loaded;
   });
 }
@@ -117,18 +152,16 @@ std::shared_ptr<Promise<LanguageDetectionResponse>> NitroTextLanguageDetector::d
   {
     std::unique_lock lock(mutex_);
     assertLoaded();
-    if (options.has_value() && options->topK.has_value()) {
-      const double value = options->topK.value();
-      if (!std::isfinite(value) || value < 1 || value != static_cast<double>(static_cast<size_t>(value))) {
-        throw TextException(TextErrorCode::ConfigInvalid, "topK must be a positive integer");
-      }
-      topK = static_cast<size_t>(value);
+    // `toCount` accepts 0, which is meaningful for minLength but not for topK.
+    if (options.has_value() && options->topK.has_value() &&
+        (!toCount(options->topK.value(), topK) || topK == 0)) {
+      throw TextException(TextErrorCode::ConfigInvalid, "topK must be a positive integer");
     }
   }
 
   return Promise<LanguageDetectionResponse>::async(
       [self = std::dynamic_pointer_cast<NitroTextLanguageDetector>(shared_from_this()), text, topK]() mutable {
-        if (::nitro::onnx::text::validateUtf8(text) != ::nitro::onnx::text::OffsetMapStatus::Ok) {
+        if (validateUtf8(text) != ::nitro::onnx::text::OffsetMapStatus::Ok) {
           throw TextException(TextErrorCode::InvalidUnicodeInput, "text is not well-formed UTF-8");
         }
         // Scalar interface: an empty or whitespace-only input is EMPTY_TEXT, not
@@ -137,14 +170,16 @@ std::shared_ptr<Promise<LanguageDetectionResponse>> NitroTextLanguageDetector::d
           throw TextException(TextErrorCode::EmptyText, "detect() needs some text");
         }
 
-        const size_t length = countCodePoints(text);
+        // Visible characters, not code points: `minLength` asks whether the input
+        // is long enough to judge, and a user counts characters (P2-gaps §7.2).
+        const int64_t length = graphemeCount(text);
         std::unique_lock lock(self->mutex_);
         self->assertLoaded();
         if (self->detector_ == nullptr) {
           return LanguageDetectionResponse{};
         }
         const std::vector<LanguagePrediction> predictions = self->detector_->predict(text, topK);
-        const bool tooShort = self->minLength_ > 0 && length < self->minLength_;
+        const bool tooShort = self->minLength_ > 0 && length < static_cast<int64_t>(self->minLength_);
 
         LanguageDetectionResponse response;
         response.results.reserve(predictions.size());
@@ -158,6 +193,86 @@ std::shared_ptr<Promise<LanguageDetectionResponse>> NitroTextLanguageDetector::d
           response.results.push_back(std::move(result));
         }
         return response;
+      });
+}
+
+std::shared_ptr<Promise<SentenceLanguageResult>> NitroTextLanguageDetector::detectSentences(
+    const std::string& text, const std::vector<SentenceSpan>& segments,
+    const std::optional<SentenceDetectOptions>& options) {
+  size_t override = 0;
+  const bool hasOverride = options.has_value() && options->minLength.has_value();
+  std::vector<SentenceSpanIn> spans;
+  {
+    std::unique_lock lock(mutex_);
+    assertLoaded();
+    if (hasOverride && !toCount(options->minLength.value(), override)) {
+      throw TextException(TextErrorCode::ConfigInvalid, "minLength must be a non-negative integer");
+    }
+    // Argument shape is a synchronous failure, like topK: a non-integer offset
+    // is a caller bug, not a property of the text.
+    spans.reserve(segments.size());
+    for (size_t i = 0; i < segments.size(); i++) {
+      SentenceSpanIn span;
+      if (!toOffset(segments[i].start, span.start) || !toOffset(segments[i].end, span.end)) {
+        throw TextException(TextErrorCode::InvalidInput,
+                            "segments[" + std::to_string(i) + "] must hold integer offsets");
+      }
+      spans.push_back(span);
+    }
+  }
+
+  return Promise<SentenceLanguageResult>::async(
+      [self = std::dynamic_pointer_cast<NitroTextLanguageDetector>(shared_from_this()), text,
+       spans = std::move(spans), hasOverride, override]() mutable {
+        if (validateUtf8(text) != ::nitro::onnx::text::OffsetMapStatus::Ok) {
+          throw TextException(TextErrorCode::InvalidUnicodeInput, "text is not well-formed UTF-8");
+        }
+        // Empty text is legal here: the caller may hand over text that
+        // segmented into nothing, and the span check below is what rejects a
+        // segment that does not fit.
+        const SpanCheck check = checkSentenceSpans(spans, utf16Length(text));
+        if (check.error != SpanCheckError::Ok) {
+          throw TextException(TextErrorCode::InvalidInput, check.detail());
+        }
+
+        std::unique_lock lock(self->mutex_);
+        self->assertLoaded();
+        const size_t minLength = hasOverride ? override : self->minLength_;
+
+        SentenceLanguageResult result;
+        result.provenance.modelArtifactDigest = self->modelDigest_;
+        result.provenance.minLength = static_cast<double>(minLength);
+        result.provenance.graphemeRevision = kGraphemeRevision;
+        result.provenance.algorithm = "lid-v1";
+        result.sentences.reserve(spans.size());
+
+        for (const SentenceSpanIn& span : spans) {
+          SentenceLanguage sentence;
+          sentence.start = static_cast<double>(span.start);
+          sentence.end = static_cast<double>(span.end);
+          sentence.text = utf8SliceUtf16(text, span.start, span.end);
+
+          // Two ways to end up without a judgement, both reported as null:
+          // below the gate (model deliberately not run) and a span with no
+          // judgeable token (the model would return nothing to report). A label
+          // that is merely unknown still travels as `und` (P2-gaps §7.3).
+          const int64_t clusters = isBlankText(sentence.text) ? 0 : graphemeCount(sentence.text);
+          const bool tooShort = minLength > 0 && clusters < static_cast<int64_t>(minLength);
+          std::vector<LanguagePrediction> predictions;
+          if (!tooShort && clusters > 0) {
+            predictions = self->detector_->predict(sentence.text, 1);
+          }
+
+          if (predictions.empty()) {
+            sentence.language = noString();
+            sentence.confidence = noNumber();
+          } else {
+            sentence.language = NullableString(std::variant<nitro::NullType, std::string>(predictions[0].code));
+            sentence.confidence = NullableNumber(std::variant<nitro::NullType, double>(predictions[0].score));
+          }
+          result.sentences.push_back(std::move(sentence));
+        }
+        return result;
       });
 }
 
@@ -177,6 +292,7 @@ std::shared_ptr<Promise<void>> NitroTextLanguageDetector::unload() {
       [self = std::dynamic_pointer_cast<NitroTextLanguageDetector>(shared_from_this())]() mutable {
         std::unique_lock lock(self->mutex_);
         self->detector_.reset();
+        self->modelDigest_.clear();
         self->state_ = State::Idle;
       });
 }
