@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <string>
 
@@ -26,6 +27,12 @@ namespace nitro::onnx::text::assets {
 std::unique_ptr<AssetResolver> makeAndroidAssetResolver(AssetManifest manifest, AAssetManager* manager,
                                                         std::string cacheRoot, std::string assetPrefix = {},
                                                         bool verify = true);
+
+// The same source on its own, for callers that materialise assets the manifest does
+// not describe (`MaterializedAssets`). Kept here so the AAssetManager dependency
+// stays in one file.
+class AssetSource;
+std::shared_ptr<const AssetSource> makeAndroidAssetSource(AAssetManager* manager, std::string assetPrefix = {});
 
 #endif
 

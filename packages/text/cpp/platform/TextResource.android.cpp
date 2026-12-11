@@ -5,9 +5,13 @@
 #include <cstdio>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <mutex>
 #include <string>
 
+#include "TextErrors.hpp"
+#include "assets/android_asset_resolver.hpp"
+#include "assets/materialized_assets.hpp"
 #include "platform/TextResource.hpp"
 
 namespace nitro::onnx::text::platform {
@@ -76,6 +80,22 @@ bool resolveEnvironment() {
   return true;
 }
 
+// One instance per process: the per-path locks inside only serialise if the object
+// is shared, and the cache root has to be the same one across calls anyway.
+std::shared_ptr<assets::MaterializedAssets> materializedAssets() {
+  static std::mutex mutex;
+  static std::shared_ptr<assets::MaterializedAssets> instance;
+  const std::lock_guard<std::mutex> lock(mutex);
+  if (instance == nullptr) {
+    // A subtree of its own: manifest units live under nitro-text-assets and are
+    // purged against the manifest, while these files have no manifest entry to be
+    // purged against.
+    instance = std::make_shared<assets::MaterializedAssets>(gCacheDir + "/nni-text-unlisted",
+                                                            assets::makeAndroidAssetSource(gAssets));
+  }
+  return instance;
+}
+
 }  // namespace
 
 void initializeAndroid(void* javaVm) { gJavaVm = static_cast<JavaVM*>(javaVm); }
@@ -109,40 +129,20 @@ ReadResult readAppResource(const std::string& path) {
 
 PathResult resolveAppResourcePath(const std::string& path) {
   PathResult result;
-  // Libraries that open files (cppjieba) need a real path, so the asset is
-  // copied into the app cache once and reused by size.
-  const ReadResult bytes = readAppResource(path);
-  if (!bytes.ok) {
-    result.error = bytes.error;
+  if (!resolveEnvironment()) {
+    result.error = "assets are unavailable: no AAssetManager (JNI_OnLoad never ran?)";
     return result;
   }
-  if (gCacheDir.empty()) {
-    result.error = "cache directory is unavailable, cannot materialize " + path;
-    return result;
-  }
-  std::string name = path;
-  for (char& c : name) {
-    if (c == '/') c = '_';
-  }
-  const std::string target = gCacheDir + "/nni-text-" + std::to_string(bytes.bytes.size()) + "-" + name;
-
-  std::ifstream existing(target, std::ios::binary | std::ios::ate);
-  if (existing && static_cast<size_t>(existing.tellg()) == bytes.bytes.size()) {
-    result.path = target;
+  try {
+    // The extraction cache owns the temp-file, fsync and rename rules; this function
+    // used to copy the bytes itself, straight into the final name, so a reader could
+    // open a half-written dictionary and the only reuse check was the byte count in
+    // the file name.
+    result.path = materializedAssets()->pathFor(path);
     result.ok = true;
-    return result;
+  } catch (const TextException& error) {
+    result.error = std::string(error.what()) + " (" + path + ")";
   }
-  existing.close();
-
-  std::ofstream out(target, std::ios::binary | std::ios::trunc);
-  if (!out) {
-    result.error = "could not write materialized asset: " + target;
-    return result;
-  }
-  out.write(bytes.bytes.data(), static_cast<std::streamsize>(bytes.bytes.size()));
-  out.close();
-  result.path = target;
-  result.ok = true;
   return result;
 }
 

@@ -1,5 +1,6 @@
 #include "assets/asset_source.hpp"
 
+#include <filesystem>
 #include <fstream>
 #include <utility>
 
@@ -47,6 +48,14 @@ FileAssetSource::FileAssetSource(std::string root) : root_(std::move(root)) {
 
 std::unique_ptr<AssetStream> FileAssetSource::open(const std::string& logicalPath) const {
   return std::make_unique<SourceFileStream>(joinAssetRoot(root_, logicalPath));
+}
+
+std::uint64_t FileAssetSource::size(const std::string& logicalPath) const {
+  const std::string path = joinAssetRoot(root_, logicalPath);
+  std::error_code ec;
+  const auto bytes = std::filesystem::file_size(path, ec);
+  if (ec) throw TextException(TextErrorCode::AssetNotFound, "asset source has no file at " + path);
+  return static_cast<std::uint64_t>(bytes);
 }
 
 }  // namespace nitro::onnx::text::assets

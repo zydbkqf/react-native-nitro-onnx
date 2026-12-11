@@ -58,6 +58,22 @@ class AndroidAssetSource final : public AssetSource {
     return std::make_unique<AAssetStream>(asset, path);
   }
 
+  std::uint64_t size(const std::string& logicalPath) const override {
+    // AAsset_getLength needs the asset open; that is a directory lookup plus a
+    // header read, not a copy of the bytes.
+    const std::string path = prefix_ + logicalPath;
+    AAsset* asset = AAssetManager_open(manager_, path.c_str(), AASSET_MODE_UNKNOWN);
+    if (asset == nullptr) {
+      throw TextException(TextErrorCode::AssetNotFound, "APK asset not found: " + path);
+    }
+    const off_t length = AAsset_getLength(asset);
+    AAsset_close(asset);
+    if (length < 0) {
+      throw TextException(TextErrorCode::AssetExtractFailed, "failed-retryable: cannot size APK asset " + path);
+    }
+    return static_cast<std::uint64_t>(length);
+  }
+
  private:
   AAssetManager* manager_;
   std::string prefix_;
@@ -65,15 +81,19 @@ class AndroidAssetSource final : public AssetSource {
 
 }  // namespace
 
+std::shared_ptr<const AssetSource> makeAndroidAssetSource(AAssetManager* manager, std::string assetPrefix) {
+  if (manager == nullptr) {
+    // Reaching here means JNI_OnLoad never ran, or Application#getAssets() returned
+    // null: a wiring error, not a runtime condition.
+    throw TextException(TextErrorCode::ConfigInvalid, "android asset source needs an AAssetManager");
+  }
+  return std::make_shared<AndroidAssetSource>(manager, std::move(assetPrefix));
+}
+
 std::unique_ptr<AssetResolver> makeAndroidAssetResolver(AssetManifest manifest, AAssetManager* manager,
                                                         std::string cacheRoot, std::string assetPrefix,
                                                         bool verify) {
-  if (manager == nullptr) {
-    // Reaching here means JNI_OnLoad never ran or Application#getAssets() returned
-    // null: a wiring error, not a runtime condition.
-    throw TextException(TextErrorCode::ConfigInvalid, "android asset resolver needs an AAssetManager");
-  }
-  auto source = std::make_shared<AndroidAssetSource>(manager, std::move(assetPrefix));
+  auto source = makeAndroidAssetSource(manager, std::move(assetPrefix));
   return std::make_unique<ExtractedAssetCache>(std::move(manifest), std::move(cacheRoot), std::move(source), verify);
 }
 

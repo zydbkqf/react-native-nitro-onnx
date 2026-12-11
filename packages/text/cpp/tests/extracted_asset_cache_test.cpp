@@ -93,6 +93,7 @@ class CountingSource final : public AssetSource {
     ++opens;
     return inner_.open(logicalPath);
   }
+  std::uint64_t size(const std::string& logicalPath) const override { return inner_.size(logicalPath); }
 
   mutable std::atomic<int> opens{0};
 

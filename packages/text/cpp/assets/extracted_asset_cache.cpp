@@ -1,18 +1,13 @@
 #include "assets/extracted_asset_cache.hpp"
 
-#include <fcntl.h>
-#include <unistd.h>
-
 #include <algorithm>
 #include <array>
-#include <atomic>
-#include <cerrno>
-#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <utility>
 
 #include "TextErrors.hpp"
+#include "assets/asset_file_ops.hpp"
 #include "base/sha256.hpp"
 
 namespace nitro::onnx::text::assets {
@@ -20,68 +15,6 @@ namespace nitro::onnx::text::assets {
 namespace fs = std::filesystem;
 
 namespace {
-
-constexpr std::size_t kCopyChunk = 64 * 1024;
-
-std::atomic<unsigned long> gTempCounter{0};
-
-[[noreturn]] void failExtraction(const std::string& detail) {
-  // The prefix is part of the contract, not decoration: a full cache directory or
-  // a vanished source is worth retrying, and the JS layer decides that by string
-  // match on the code's recoverability, which this suffix spells out.
-  throw TextException(TextErrorCode::AssetExtractFailed, "failed-retryable: " + detail);
-}
-
-class FileDescriptor {
- public:
-  explicit FileDescriptor(int fd) : fd_(fd) {}
-  ~FileDescriptor() {
-    if (fd_ >= 0) ::close(fd_);
-  }
-  FileDescriptor(const FileDescriptor&) = delete;
-  FileDescriptor& operator=(const FileDescriptor&) = delete;
-  int get() const { return fd_; }
-  void close() {
-    if (fd_ >= 0) {
-      ::close(fd_);
-      fd_ = -1;
-    }
-  }
-
- private:
-  int fd_;
-};
-
-// Unlinks the temporary file unless the extraction committed. Keeping this in a
-// destructor is what makes "no half-written dictionary on disk" true on every
-// error path, including an exception thrown by the source stream.
-class TemporaryFile {
- public:
-  explicit TemporaryFile(std::string path) : path_(std::move(path)) {}
-  ~TemporaryFile() {
-    if (!committed_ && !path_.empty()) ::unlink(path_.c_str());
-  }
-  TemporaryFile(const TemporaryFile&) = delete;
-  TemporaryFile& operator=(const TemporaryFile&) = delete;
-  const std::string& path() const { return path_; }
-  void commit() { committed_ = true; }
-
- private:
-  std::string path_;
-  bool committed_ = false;
-};
-
-void writeAll(int fd, const char* data, std::size_t size, const std::string& path) {
-  std::size_t written = 0;
-  while (written != size) {
-    const ssize_t chunk = ::write(fd, data + written, size - written);
-    if (chunk < 0) {
-      if (errno == EINTR) continue;
-      failExtraction("cannot write " + path + ": " + std::strerror(errno));
-    }
-    written += static_cast<std::size_t>(chunk);
-  }
-}
 
 bool olderThan(const fs::path& path, std::chrono::seconds minAge) {
   std::error_code ec;
@@ -134,8 +67,8 @@ std::string ExtractedAssetCache::directoryForUnit(const AssetUnit& unit) {
 }
 
 std::string ExtractedAssetCache::targetFor(const AssetUnit& unit, const AssetFile& file) {
-  // The manifest path is kept verbatim under the unit directory, so a consumer
-  // can rebuild any path from the manifest without knowing the cache layout.
+  // The manifest path is kept verbatim under the unit directory, so a consumer can
+  // rebuild any path from the manifest without knowing the cache layout.
   return joinAssetRoot(directoryForUnit(unit), file.path);
 }
 
@@ -162,14 +95,14 @@ bool ExtractedAssetCache::matchesOnDisk(const AssetFile& file, const std::string
   if (!fs::is_regular_file(target, ec) || ec) return false;
   if (fs::file_size(target, ec) != file.bytes || ec) return false;
 
-  // Size alone is enough to *reject*, never enough to accept: a truncated file
-  // is the common interruption, and a same-size different file is what a
-  // half-applied update looks like.
+  // Size alone is enough to *reject*, never enough to accept: a truncated file is
+  // the common interruption, and a same-size different file is what a half-applied
+  // update looks like.
   if (!verify_) return true;
 
   std::ifstream stream(target, std::ios::binary);
   if (!stream) return false;
-  std::array<char, kCopyChunk> buffer{};
+  std::array<char, detail::kCopyChunk> buffer{};
   Sha256 hasher;
   while (true) {
     stream.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
@@ -189,7 +122,7 @@ AssetHandle ExtractedAssetCache::resolve(const std::string& logicalPath) {
   const AssetUnit* unit = manifest_.ownerOf(logicalPath);
   if (unit == nullptr) {
     // Unreachable while the manifest indexes both maps in the same pass, but a
-    // resolver that returns a path built from a null unit would be a crash far
+    // resolver that returned a path built from a null unit would be a crash far
     // from here.
     throw TextException(TextErrorCode::ConfigInvalid, "manifest indexes \"" + logicalPath + "\" without an owner unit");
   }
@@ -235,62 +168,16 @@ void ExtractedAssetCache::extractIfNeeded(const AssetUnit& unit, const AssetFile
 }
 
 void ExtractedAssetCache::writeExtracted(const AssetUnit& unit, const AssetFile& file, const std::string& target) {
-  const fs::path targetPath(target);
-  const std::string directory = targetPath.parent_path().string();
-
+  (void)unit;
   std::error_code ec;
-  fs::create_directories(directory, ec);
-  if (ec) failExtraction("cannot create " + directory + ": " + ec.message());
+  const fs::path parent = fs::path(target).parent_path();
+  fs::create_directories(parent, ec);
+  if (ec) detail::failExtraction("cannot create " + parent.string() + ": " + ec.message());
 
   // The source is opened before the temp file exists: if the packaged asset is
   // missing, nothing is created on disk at all.
   std::unique_ptr<AssetStream> input = source_->open(file.path);
-
-  const std::string temp =
-      joinAssetRoot(directory, ".tmp-" + std::to_string(::getpid()) + "-" +
-                                   std::to_string(gTempCounter.fetch_add(1) + 1) + "-" +
-                                   targetPath.filename().string());
-  TemporaryFile temporary(temp);
-
-  FileDescriptor fd(::open(temp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644));
-  if (fd.get() < 0) failExtraction("cannot create " + temp + ": " + std::strerror(errno));
-
-  std::array<char, kCopyChunk> buffer{};
-  Sha256 hasher;
-  std::uint64_t total = 0;
-  while (true) {
-    const std::size_t read = input->read(buffer.data(), buffer.size());
-    if (read == 0) break;
-    total += static_cast<std::uint64_t>(read);
-    if (total > file.bytes) {
-      throw TextException(TextErrorCode::AssetIntegrityMismatch,
-                          "source for \"" + file.path + "\" is longer than the manifest's " +
-                              std::to_string(file.bytes) + " bytes");
-    }
-    hasher.update(std::string_view(buffer.data(), read));
-    writeAll(fd.get(), buffer.data(), read, temp);
-  }
-
-  // fsync before rename: rename makes the *name* atomic, not the contents. Without
-  // this a power cut can leave a complete-looking name over unwritten blocks.
-  if (::fsync(fd.get()) != 0) failExtraction("cannot flush " + temp + ": " + std::strerror(errno));
-  fd.close();
-
-  if (total != file.bytes) {
-    throw TextException(TextErrorCode::AssetIntegrityMismatch,
-                        "source for \"" + file.path + "\" is " + std::to_string(total) +
-                            " bytes, manifest says " + std::to_string(file.bytes));
-  }
-  const std::string digest = hasher.hexDigest();
-  if (digest != file.sha256) {
-    throw TextException(TextErrorCode::AssetIntegrityMismatch,
-                        "sha256 mismatch for \"" + file.path + "\": expected " + file.sha256 + ", got " + digest);
-  }
-
-  if (::rename(temp.c_str(), target.c_str()) != 0) {
-    failExtraction("cannot rename " + temp + " to " + target + ": " + std::strerror(errno));
-  }
-  temporary.commit();
+  detail::writeAtomically(*input, target, &file);
 }
 
 std::size_t ExtractedAssetCache::purgeObsolete(std::chrono::seconds minAge) {
