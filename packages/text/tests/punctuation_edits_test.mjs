@@ -93,6 +93,7 @@ test("forced fallback rejects Indic conjunct interior", async () => {
     const zwjConjunct = "\u0915\u094d\u200d\u0937";
     const myanmarConjunct = "\u1000\u1039\u1001";
     const khmerConjunct = "\u1780\u17d2\u1781";
+    const spacingMarkBreak = "\u0915\u094d\u093e\u0937";
 
     assert.throws(
       () => applyPunctuationEdits(conjunct, [{ position: 2, text: "," }]),
@@ -109,6 +110,11 @@ test("forced fallback rejects Indic conjunct interior", async () => {
     assert.throws(
       () => applyPunctuationEdits(khmerConjunct, [{ position: 2, text: "," }]),
       /not a grapheme cluster boundary/
+    );
+    // U+093E is SpacingMark, not InCB=Extend: it must not extend the conjunct.
+    assert.equal(
+      applyPunctuationEdits(spacingMarkBreak, [{ position: 3, text: "," }]),
+      "\u0915\u094d\u093e,\u0937"
     );
     assert.equal(
       applyPunctuationEdits("\u0915\u0937", [{ position: 1, text: "," }]),
@@ -147,6 +153,7 @@ test("forced fallback agrees with Intl.Segmenter on curated boundaries", async (
     "\u0000\u0301",
     "\u0915\u094d\u0937",
     "\u0915\u094d\u200d\u0937",
+    "\u0915\u094d\u093e\u0937",
     "\u1000\u1039\u1001",
     "\u1780\u17d2\u1781",
     "\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67",
