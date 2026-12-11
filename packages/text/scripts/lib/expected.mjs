@@ -206,12 +206,17 @@ export function verifyPackaged({ expected, platform, containerDir, disabledFiles
   if (!fs.existsSync(containerDir) || !fs.statSync(containerDir).isDirectory()) {
     throw new AssetsError(`${containerDir} is not a directory`);
   }
+  if (fs.lstatSync(containerDir).isSymbolicLink()) {
+    throw new AssetsError(`${containerDir} is a symbolic link; pass the directory it points at`);
+  }
 
   const problems = [];
   const checked = [];
   const ignored = [];
   /** @type {Map<string, string>} relative path -> absolute path */
   const found = new Map();
+  /** Paths occupied by a symbolic link: already reported, so not "missing" too. */
+  const linked = new Set();
 
   const walk = (directory, prefix) => {
     for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
@@ -219,7 +224,13 @@ export function verifyPackaged({ expected, platform, containerDir, disabledFiles
       const absolute = path.join(directory, entry.name);
       if (entry.isDirectory()) {
         walk(absolute, relative);
-      } else if (entry.isFile() || entry.isSymbolicLink()) {
+      } else if (entry.isSymbolicLink()) {
+        // A link holds no bytes of its own: readFileSync would follow it and hash
+        // whatever sits at the other end, possibly outside the container. What
+        // this verifier claims is that the file is packaged *here*.
+        linked.add(relative);
+        problems.push(`${relative}: is a symbolic link, not a packaged file`);
+      } else if (entry.isFile()) {
         found.set(relative, absolute);
       } else {
         problems.push(`${relative}: not a regular file (devices do not ship sockets or fifos)`);
@@ -261,7 +272,9 @@ export function verifyPackaged({ expected, platform, containerDir, disabledFiles
   }
 
   for (const relative of expectedFiles.keys()) {
-    if (!found.has(relative)) problems.push(`${relative}: missing from the artifact`);
+    // A link on an expected path is reported once, as a link. Saying "missing"
+    // as well would describe the same defect twice and imply two fixes.
+    if (!found.has(relative) && !linked.has(relative)) problems.push(`${relative}: missing from the artifact`);
   }
 
   checked.sort();

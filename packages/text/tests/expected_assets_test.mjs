@@ -299,6 +299,51 @@ test("files of a disabled unit that ship anyway are named as such", () => {
   ]);
 });
 
+test("a declared file that is a symbolic link fails, even when the target has the right bytes", () => {
+  const tree = fixture();
+  const built = build(tree);
+  const dir = materialise(tree, built.document, "android");
+
+  // Outside the container, with exactly the content the manifest declares: a
+  // verifier that followed the link would hash the right bytes and pass, while
+  // the container itself contains no copy of the file.
+  const outside = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "outside-")), "a.utf8");
+  fs.writeFileSync(outside, CONTENT["dict/demo/a.utf8"]);
+  fs.rmSync(path.join(dir, "dict/demo/a.utf8"));
+  fs.symlinkSync(outside, path.join(dir, "dict/demo/a.utf8"));
+
+  const result = verify(built.document, "android", dir);
+  assert.deepEqual(result.problems, ["dict/demo/a.utf8: is a symbolic link, not a packaged file"]);
+  assert.ok(!result.checked.includes("dict/demo/a.utf8"));
+});
+
+test("a directory replaced by a symbolic link is reported, and its contents as missing", () => {
+  const tree = fixture();
+  const built = build(tree);
+  const dir = materialise(tree, built.document, "android");
+
+  const moved = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "moved-")), "demo");
+  fs.renameSync(path.join(dir, "dict/demo"), moved);
+  fs.symlinkSync(moved, path.join(dir, "dict/demo"));
+
+  const { problems } = verify(built.document, "android", dir);
+  assert.deepEqual(problems, [
+    "dict/demo: is a symbolic link, not a packaged file",
+    "dict/demo/a.utf8: missing from the artifact",
+    "dict/demo/b.utf8: missing from the artifact",
+  ]);
+});
+
+test("a container that is itself a symbolic link is refused", () => {
+  const tree = fixture();
+  const built = build(tree);
+  const dir = materialise(tree, built.document, "android");
+  const link = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "link-")), "assets");
+  fs.symlinkSync(dir, link);
+
+  assert.throws(() => verify(built.document, "android", link), (error) => error instanceof AssetsError && /is a symbolic link/.test(error.message));
+});
+
 test("the verifier refuses to run against a missing container or unknown platform", () => {
   const built = build(fixture());
   assert.throws(
