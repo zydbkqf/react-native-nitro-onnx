@@ -11,10 +11,13 @@
 
 #include "assets/json.hpp"
 #include "base/lemma_key.hpp"
+#include "base/sha256.hpp"
 #include "utf8proc.h"
 
 using nitro::onnx::text::LemmaKeyStatus;
+using nitro::onnx::text::Sha256;
 using nitro::onnx::text::kLemmaUnicodeVersion;
+using nitro::onnx::text::kLowercaseMappingDigest;
 using nitro::onnx::text::normalizeLemmaKey;
 using nitro::onnx::text::assets::JsonValue;
 using nitro::onnx::text::assets::parseJson;
@@ -71,6 +74,28 @@ std::string hexList(const std::vector<std::uint32_t>& points) {
     out += buffer;
   }
   return out;
+}
+
+// Recomputes the mapping-table digest the constant claims. Slow by design: it
+// walks every scalar value, which is why the shipped code does not.
+std::string computeMappingDigest() {
+  Sha256 hasher;
+  char codePointBytes[4];
+  char mappedBytes[4];
+  const auto put = [](char* buffer, std::uint32_t value) {
+    buffer[0] = static_cast<char>((value >> 24) & 0xFF);
+    buffer[1] = static_cast<char>((value >> 16) & 0xFF);
+    buffer[2] = static_cast<char>((value >> 8) & 0xFF);
+    buffer[3] = static_cast<char>(value & 0xFF);
+  };
+  for (std::uint32_t codePoint = 0; codePoint <= 0x10FFFF; ++codePoint) {
+    if (codePoint >= 0xD800 && codePoint <= 0xDFFF) continue;
+    put(codePointBytes, codePoint);
+    put(mappedBytes, static_cast<std::uint32_t>(utf8proc_tolower(static_cast<utf8proc_int32_t>(codePoint))));
+    hasher.update(std::string_view(codePointBytes, 4));
+    hasher.update(std::string_view(mappedBytes, 4));
+  }
+  return hasher.hexDigest();
 }
 
 }  // namespace
@@ -148,6 +173,13 @@ int main() {
   std::string twice;
   check(normalizeLemmaKey("ẞÉİ", once) == LemmaKeyStatus::Ok, "mixed input normalizes");
   check(normalizeLemmaKey(once, twice) == LemmaKeyStatus::Ok && twice == once, "normalization is idempotent");
+
+  // Same contract as kGraphemeRevision: the label must come from the table that
+  // actually ran, not from a comment someone forgot to update.
+  check(std::string(kLemmaUnicodeVersion) == utf8proc_unicode_version(),
+        std::string("unicode version matches utf8proc (") + utf8proc_unicode_version() + ")");
+  const std::string recomputed = computeMappingDigest();
+  check(recomputed == kLowercaseMappingDigest, "mapping digest matches the linked table (" + recomputed + ")");
 
   if (failures == 0) {
     std::printf("lemma_key_test: ok\n");

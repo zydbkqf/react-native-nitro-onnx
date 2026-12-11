@@ -31,4 +31,17 @@ enum class LemmaKeyStatus {
 // exactly the equivalence precise lookup must not claim.
 LemmaKeyStatus normalizeLemmaKey(std::string_view input, std::string& out);
 
+// SHA-256 over every code point's simple lowercase mapping in this table
+// (4-byte code point, 4-byte target, for U+0000..U+10FFFF minus surrogates).
+// It answers "is this the same mapping table", which the Unicode version alone
+// cannot: two patch releases can carry the same version label.
+//
+// Stored as a constant rather than computed at runtime because the walk costs
+// ~70 ms on a desktop and several times that on a phone, and the answer cannot
+// change during a process. `lemma_key_test` recomputes it from the linked table
+// and fails when the two disagree - a stale constant must break the build's
+// tests, not ship as a plausible-looking label.
+inline constexpr const char* kLowercaseMappingDigest =
+    "fe1114e9f5bdbed13dd3a3ebd16f22e2705cd6c5be35ca19b585b33af12fa650";
+
 }  // namespace nitro::onnx::text

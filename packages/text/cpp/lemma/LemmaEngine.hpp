@@ -28,6 +28,8 @@ class LemmaDictionary {
   LemmaDictionaryStatus load(std::string_view bytes);
 
   bool empty() const { return entries_.empty(); }
+  /** Lowercase hex of the bytes that were loaded; empty before a successful load. */
+  const std::string& digest() const { return digest_; }
   /**
    * Match by lookup key: NFC, then Unicode simple lowercase (base/lemma_key.hpp).
    * Both sides normalize, so `Straße` and `STRAẞE` hit the same entry while
@@ -38,6 +40,21 @@ class LemmaDictionary {
 
  private:
   std::unordered_map<std::string, std::string> entries_;
+  std::string digest_;
+};
+
+// What a caller must compare before comparing lemmas across two devices
+// (P2-gaps §9.4). Two runs can disagree for reasons the lemmas themselves never
+// reveal: a different mapping table, a different dictionary file.
+struct LemmaIndexInfo {
+  /** Literal, not prose: the order NFC -> lowercase is a contract. */
+  std::string normalizationOrder = "nfc-then-lower";
+  std::string unicodeVersion;
+  std::string lowercaseMappingDigest;
+  /** SHA-256 of the loaded bytes. The file is the artifact, not the entry set. */
+  std::string dictionaryDigest;
+  /** First 16 hex characters over the fields above. */
+  std::string indexRevision;
 };
 
 struct LemmaToken {
@@ -58,6 +75,9 @@ struct LemmaResult {
 // §5.3 chain: irregular/dictionary -> suffix rules -> identity. No POS and no
 // stemming promise: `running -> run` is a target, `runner -> runn` is not.
 LemmaResult lemmatize(const LemmaDictionary& dictionary, std::string_view utf8);
+
+/** Index identity for a loaded dictionary; all digests are lowercase hex. */
+LemmaIndexInfo describeLemmaIndex(const LemmaDictionary& dictionary);
 
 /** Suffix restoration on one lower-case ASCII word; empty when no rule fires. */
 std::string restoreByRule(const std::string& word, const LemmaDictionary& dictionary);

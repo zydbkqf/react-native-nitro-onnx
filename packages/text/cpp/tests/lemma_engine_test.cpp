@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "base/lemma_key.hpp"
 #include "base/utf8_offset.hpp"
 #include "lemma/LemmaEngine.hpp"
 
@@ -211,12 +212,54 @@ void testDictionaryKeys() {
   check(lemma != nullptr && *lemma == "school", "lookup returns the stored lemma, not the query");
 }
 
+// indexInfo() answers "can two devices' lemmas be compared at all" (P2-gaps
+// §9.4). It must be stable for one dictionary, change when the dictionary
+// changes, and never claim the order it did not use.
+void testIndexInfo() {
+  LemmaDictionary dictionary;
+  check(dictionary.load(readFixture()) == LemmaDictionaryStatus::Ok, "fixture parses");
+  const LemmaIndexInfo info = describeLemmaIndex(dictionary);
+
+  check(info.normalizationOrder == "nfc-then-lower", "normalization order is stated");
+  check(info.unicodeVersion == "15.1.0", "unicode version is reported");
+  check(info.lowercaseMappingDigest == std::string(kLowercaseMappingDigest), "mapping digest is the table's");
+  check(info.lowercaseMappingDigest.size() == 64, "mapping digest is a full sha256");
+  check(info.dictionaryDigest.size() == 64, "dictionary digest is a full sha256");
+  check(info.indexRevision.size() == 16, "revision is shortened for log lines");
+
+  // Same bytes, a second object: nothing about the identity may move.
+  LemmaDictionary again;
+  check(again.load(readFixture()) == LemmaDictionaryStatus::Ok, "fixture parses twice");
+  check(describeLemmaIndex(again).indexRevision == info.indexRevision, "revision is stable across loads");
+
+  // One changed lemma is a different table, whatever the entries still answer.
+  LemmaDictionary changed;
+  check(changed.load("city\tcities\n") == LemmaDictionaryStatus::Ok, "alternate dictionary loads");
+  check(changed.digest() != dictionary.digest(), "a different file has a different digest");
+  check(describeLemmaIndex(changed).indexRevision != info.indexRevision, "revision follows the dictionary");
+
+  // Reordering lines keeps lookups identical but changes the artifact; the
+  // revision says so rather than pretending the two files are one.
+  LemmaDictionary reordered;
+  check(reordered.load("city\tcities\nrun\trun\n") == LemmaDictionaryStatus::Ok, "reordered loads");
+  LemmaDictionary ordered;
+  check(ordered.load("run\trun\ncity\tcities\n") == LemmaDictionaryStatus::Ok, "original order loads");
+  check(describeLemmaIndex(reordered).indexRevision != describeLemmaIndex(ordered).indexRevision,
+        "line order changes the revision");
+
+  // Before a load there is nothing to describe, and an empty digest must not
+  // read as "the empty dictionary".
+  LemmaDictionary fresh;
+  check(fresh.digest().empty(), "an unloaded dictionary has no digest");
+}
+
 int main() {
   testDictionaryParsing();
   testChain();
   testRules();
   testBoundaries();
   testDictionaryKeys();
+  testIndexInfo();
   if (g_failures != 0) {
     std::fprintf(stderr, "%d check(s) failed\n", g_failures);
     return 1;

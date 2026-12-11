@@ -4,6 +4,7 @@
 #include <cctype>
 
 #include "base/lemma_key.hpp"
+#include "base/sha256.hpp"
 #include "base/utf8_offset.hpp"
 #include "base/word_splitter.hpp"
 
@@ -70,9 +71,10 @@ bool usableStem(const std::string& stem) {
 }  // namespace
 
 LemmaDictionaryStatus LemmaDictionary::load(std::string_view bytes) {
+  entries_.clear();
+  digest_.clear();
   if (validateUtf8(bytes) != OffsetMapStatus::Ok) return LemmaDictionaryStatus::InvalidUtf8;
 
-  entries_.clear();
   size_t lineStart = 0;
   while (lineStart <= bytes.size()) {
     size_t lineEnd = bytes.find('\n', lineStart);
@@ -100,6 +102,10 @@ LemmaDictionaryStatus LemmaDictionary::load(std::string_view bytes) {
       return LemmaDictionaryStatus::DuplicateEntry;
     }
   }
+  // Digest the bytes, not the entries: reordering lines produces an identical
+  // lookup table but a different artifact, and a revision that called those the
+  // same would hide the difference from whoever compares two devices.
+  digest_ = sha256Hex(bytes);
   return LemmaDictionaryStatus::Ok;
 }
 
@@ -108,6 +114,19 @@ const std::string* LemmaDictionary::lookup(const std::string& word) const {
   if (normalizeLemmaKey(word, key) != LemmaKeyStatus::Ok) return nullptr;
   const auto found = entries_.find(key);
   return found == entries_.end() ? nullptr : &found->second;
+}
+
+LemmaIndexInfo describeLemmaIndex(const LemmaDictionary& dictionary) {
+  LemmaIndexInfo info;
+  info.unicodeVersion = std::string(kLemmaUnicodeVersion);
+  info.lowercaseMappingDigest = kLowercaseMappingDigest;
+  info.dictionaryDigest = dictionary.digest();
+  const std::string joined = info.normalizationOrder + "\n" + info.unicodeVersion + "\n" +
+                             info.lowercaseMappingDigest + "\n" + info.dictionaryDigest;
+  // 16 characters is enough to tell two builds apart and short enough to print
+  // in a log line next to the lemmas it explains.
+  info.indexRevision = sha256Hex(joined).substr(0, 16);
+  return info;
 }
 
 std::string restoreByRule(const std::string& word, const LemmaDictionary& dictionary) {
