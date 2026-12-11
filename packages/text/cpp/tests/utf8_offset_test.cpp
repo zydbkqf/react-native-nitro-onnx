@@ -2,8 +2,10 @@
 // Build:  cmake -S packages/text -B /tmp/text-build -DNITRO_ONNX_TEXT_BUILD_TESTS=ON
 // Run:    /tmp/text-build/utf8_offset_test
 
+#include <algorithm>
 #include <cstdio>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -161,6 +163,27 @@ void testSpanAtEnd() {
   EXPECT_EQ(r.spans[1].start, -1);
 }
 
+// Independent of the production index: the same walk written the straightforward
+// way, so comparing against it stays a differential test. `utf8SliceUtf16()` is
+// now a thin wrapper over the index and would make the comparison circular.
+std::string referenceSlice(std::string_view utf8, int32_t start, int32_t end) {
+  if (start < 0) start = 0;
+  if (end <= start) return {};
+  std::vector<size_t> bytes{0};
+  for (size_t i = 0; i < utf8.size();) {
+    const unsigned char b = static_cast<unsigned char>(utf8[i]);
+    const size_t step = b < 0x80 ? 1 : (b < 0xE0 ? 2 : (b < 0xF0 ? 3 : 4));
+    i = std::min(i + step, utf8.size());
+    bytes.push_back(i);
+    if (step == 4) bytes.push_back(i);
+  }
+  const size_t total = bytes.size() - 1;
+  const size_t begin = std::min<size_t>(static_cast<size_t>(start), total);
+  const size_t finish = std::min<size_t>(static_cast<size_t>(end), total);
+  if (finish <= begin) return {};
+  return std::string(utf8.substr(bytes[begin], bytes[finish] - bytes[begin]));
+}
+
 void testByteIndexUnitCount() {
   const std::string s = "a" + std::string("\xF0\x9F\x98\x80") + "\xE4\xB8\xAD";  // a + emoji + 中
   const Utf16ByteIndex index(s);
@@ -177,7 +200,7 @@ void testByteIndexMatchesPerCallSlice() {
   const std::vector<std::pair<int32_t, int32_t>> ranges = {
       {0, 1}, {1, 3}, {3, 4}, {0, 4}, {4, 6}, {0, 8}, {2, 3}, {-5, 2}, {7, 99}, {9, 12}, {3, 3}};
   for (const auto& [start, end] : ranges) {
-    EXPECT_STR(std::string(index.slice(start, end)), utf8SliceUtf16(s, start, end));
+    EXPECT_STR(std::string(index.slice(start, end)), referenceSlice(s, start, end));
   }
   EXPECT_STR(std::string(index.slice(1, 3)), "\xF0\x9F\x98\x80");
   EXPECT_STR(std::string(index.slice(4, 6)), "bc");
@@ -202,7 +225,7 @@ void testByteIndexManySpans() {
   EXPECT_EQ(index.unitCount(), units);
   bool allMatch = true;
   for (const Utf16Span& span : spans) {
-    if (index.slice(span.start, span.end) != utf8SliceUtf16(text, span.start, span.end)) {
+    if (index.slice(span.start, span.end) != referenceSlice(text, span.start, span.end)) {
       allMatch = false;
       break;
     }

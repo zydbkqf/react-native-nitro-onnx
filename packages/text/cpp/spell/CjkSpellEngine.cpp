@@ -328,15 +328,18 @@ SpellResult checkCjkSpell(const SpellLexicon& lexicon, const SpellConfusion& con
     }
   }
 
+  // One index for the whole text: every hit slices its own span plus the prefix
+  // before it, so per-hit rebuilding would be O(H × T).
+  const Utf16ByteIndex units(utf8);
+
   for (auto& [span, raw] : hits) {
-    const std::string original =
-        utf8SliceUtf16(utf8, span.first, span.second);
+    const std::string original(units.slice(span.first, span.second));
 
     // Only left context counts (§5.7): the tokens before this span, trimmed to
     // the model order. The right side never participates.
     std::vector<std::string> contextTokens;
     if (ngram != nullptr && ngram->tokenize && ngram->score) {
-      const std::string left = utf8SliceUtf16(utf8, 0, span.first);
+      const std::string left(units.slice(0, span.first));
       contextTokens = ngram->tokenize(left);
       if (ngram->window > 0 && contextTokens.size() > ngram->window) {
         contextTokens.erase(contextTokens.begin(),

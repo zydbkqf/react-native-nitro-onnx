@@ -528,6 +528,8 @@ std::vector<std::vector<WordPrediction>> TextTokenEngine::runRows(const TextBatc
     const RowTokens& tokens = rows[row];
     const size_t length = tokens.length;
     const std::string& input = *tokens.text;
+    // One index per row: flushRun() slices the same input once per run.
+    const Utf16ByteIndex units(input);
 
     std::vector<WordPrediction> words;
     WordRun run;
@@ -547,7 +549,7 @@ std::vector<std::vector<WordPrediction>> TextTokenEngine::runRows(const TextBatc
       word.score = scores[best];
       word.start = (*tokens.offsets)[run.first].start;
       word.end = (*tokens.offsets)[run.last].end;
-      word.text = utf8SliceUtf16(input, word.start, word.end);
+      word.text = std::string(units.slice(word.start, word.end));
       words.push_back(std::move(word));
       run = WordRun();
     };

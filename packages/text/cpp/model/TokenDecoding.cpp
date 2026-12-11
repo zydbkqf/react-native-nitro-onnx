@@ -42,7 +42,8 @@ ParsedTag parseTag(const std::string& label) {
 
 class EntityBuilder {
  public:
-  EntityBuilder(std::vector<DecodedEntity>& out, const std::string& input) : out_(out), input_(input) {}
+  EntityBuilder(std::vector<DecodedEntity>& out, const std::string& input)
+      : out_(out), input_(input), index_(input) {}
 
   void begin(const WordPrediction& word, const std::string& type) {
     flush();
@@ -67,7 +68,7 @@ class EntityBuilder {
     entity.label = type_;
     // Slice the original input instead of stitching words together: the gaps
     // between words (spaces, punctuation) belong to the span.
-    entity.text = utf8SliceUtf16(input_, firstStart_, lastEnd_);
+    entity.text = std::string(index_.slice(firstStart_, lastEnd_));
     entity.start = firstStart_;
     entity.end = lastEnd_;
     entity.score = scoreSum_ / static_cast<float>(words_);
@@ -87,6 +88,8 @@ class EntityBuilder {
 
   std::vector<DecodedEntity>& out_;
   const std::string& input_;
+  /** Built once: one entity per flush would otherwise rescan the whole input. */
+  Utf16ByteIndex index_;
   bool open_ = false;
   std::string type_;
   std::int32_t firstStart_ = 0;

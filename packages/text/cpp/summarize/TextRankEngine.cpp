@@ -91,11 +91,13 @@ std::vector<RankedSentence> rankSentences(const std::string& text, const TextRan
   const SentenceBreakResult split = splitSentences(text);
   if (split.status != SentenceBreakStatus::Ok || split.spans.empty()) return {};
 
+  // One index for the whole text: every loop below slices sentences of `text`.
+  const Utf16ByteIndex units(text);
+
   std::vector<std::unordered_set<std::string>> terms;
   terms.reserve(split.spans.size());
   for (const SentenceSpan& span : split.spans) {
-    const std::string sentence = utf8SliceUtf16(text, span.start, span.end);
-    auto raw = termsOf(sentence);
+    auto raw = termsOf(units.slice(span.start, span.end));
     terms.emplace_back(raw.begin(), raw.end());
   }
 
@@ -134,7 +136,7 @@ std::vector<RankedSentence> rankSentences(const std::string& text, const TextRan
     const size_t index = order[k];
     const SentenceSpan& span = split.spans[index];
     RankedSentence sentence;
-    sentence.text = utf8SliceUtf16(text, span.start, span.end);
+    sentence.text = std::string(units.slice(span.start, span.end));
     sentence.score = static_cast<float>(rank[index] / best);
     sentence.start = span.start;
     sentence.end = span.end;
@@ -164,14 +166,14 @@ std::vector<RankedSentence> rankSentences(const std::string& text, const TextRan
     // A boundary that lands between the two halves of a surrogate pair resolves
     // forwards in the slice helper, which can overshoot the budget by one unit;
     // stepping back one unit lands before the pair (§8.11).
-    std::string trimmed = utf8SliceUtf16(text, sentence.start, sentence.start + static_cast<int32_t>(remaining));
+    std::string_view trimmed = units.slice(sentence.start, sentence.start + static_cast<int32_t>(remaining));
     size_t trimmedUnits = utf16Units(trimmed);
     if (trimmedUnits > remaining && remaining > 1) {
-      trimmed = utf8SliceUtf16(text, sentence.start, sentence.start + static_cast<int32_t>(remaining - 1));
+      trimmed = units.slice(sentence.start, sentence.start + static_cast<int32_t>(remaining - 1));
       trimmedUnits = utf16Units(trimmed);
     }
     if (trimmed.empty() || trimmedUnits == 0) break;
-    sentence.text = trimmed;
+    sentence.text = std::string(trimmed);
     sentence.end = sentence.start + static_cast<int32_t>(trimmedUnits);
     budgeted.push_back(std::move(sentence));
     break;

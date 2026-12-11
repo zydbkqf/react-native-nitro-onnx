@@ -137,9 +137,10 @@ void applySubjectVerbRule(const std::vector<OffsetToken>& tokens,
 std::vector<GrammarRuleSuggestion> applyGrammarRules(std::string_view utf8,
                                                     const std::vector<SentenceSpan>& sentences) {
   std::vector<GrammarRuleSuggestion> out;
+  const Utf16ByteIndex units(utf8);
   for (const SentenceSpan& span : sentences) {
     if (span.start < 0 || span.end <= span.start) continue;
-    const std::string sentence = utf8SliceUtf16(utf8, span.start, span.end);
+    const std::string_view sentence = units.slice(span.start, span.end);
     const std::vector<OffsetToken> tokens = tokensOf(sentence, span.start);
     applyArticleRule(tokens, out);
     applyRepeatedWordRule(tokens, out);

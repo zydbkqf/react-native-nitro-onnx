@@ -43,6 +43,8 @@ DependencyAlignResult alignDependencyTokens(std::string_view utf8, const std::ve
     return result;
   }
 
+  const Utf16ByteIndex units(utf8);
+
   int32_t previousEnd = 0;
   for (const SentenceSpan& span : spans) {
     if (span.start < previousEnd || span.end < span.start || span.end > length) {
@@ -50,7 +52,7 @@ DependencyAlignResult alignDependencyTokens(std::string_view utf8, const std::ve
       result.errorByte = 0;
       return result;
     }
-    const std::string slice = utf8SliceUtf16(utf8, span.start, span.end);
+    const std::string_view slice = units.slice(span.start, span.end);
     const WordSplitResult words = splitWords(slice);
     if (words.status == WordSplitStatus::InvalidUtf8) {
       result.status = DependencyAlignStatus::InvalidUtf8;

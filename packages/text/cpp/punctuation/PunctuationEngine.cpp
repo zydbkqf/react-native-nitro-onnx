@@ -277,18 +277,22 @@ PunctuationOutput PunctuationEngine::restore(std::string_view utf8, JiebaSegment
   // point in half as soon as the input leaves ASCII.
   const int64_t utf16End = utf16Length(utf8);
   out.text.reserve(utf8.size() + out.edits.size());
+  // One index for the whole text: one slice per edit plus the tail.
+  const Utf16ByteIndex units(utf8);
   int32_t cursor = 0;
   size_t i = 0;
   while (i < out.edits.size()) {
     const int32_t position = out.edits[i].position;
-    out.text.append(utf8SliceUtf16(utf8, cursor, position));
+    const std::string_view before = units.slice(cursor, position);
+    out.text.append(before.data(), before.size());
     while (i < out.edits.size() && out.edits[i].position == position) {
       out.text.append(out.edits[i].text);
       ++i;
     }
     cursor = position;
   }
-  out.text.append(utf8SliceUtf16(utf8, cursor, static_cast<int32_t>(utf16End)));
+  const std::string_view tail = units.slice(cursor, static_cast<int32_t>(utf16End));
+  out.text.append(tail.data(), tail.size());
   return out;
 }
 

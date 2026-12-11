@@ -37,12 +37,16 @@ GrammarOutcome GrammarEngine::check(std::string_view utf8) {
     throw TextException(TextErrorCode::InvalidUnicodeInput, "sentence split failed");
   }
 
+  // One index for the whole text: both loops below slice every sentence, and
+  // rebuilding the boundary table per sentence would be O(S × T).
+  const Utf16ByteIndex units(utf8);
+
   // §5.8: a span with no word tokens (pure punctuation or symbols) is not a
   // sentence, so it never reaches the classifier.
   std::vector<SentenceSpan> spans;
   spans.reserve(split.spans.size());
   for (const SentenceSpan& span : split.spans) {
-    WordSplitResult words = splitWords(utf8SliceUtf16(utf8, span.start, span.end));
+    WordSplitResult words = splitWords(units.slice(span.start, span.end));
     if (words.status != WordSplitStatus::Ok) {
       throw TextException(TextErrorCode::InvalidUnicodeInput, "sentence split failed");
     }
@@ -60,7 +64,7 @@ GrammarOutcome GrammarEngine::check(std::string_view utf8) {
     texts.reserve(count);
     for (size_t i = 0; i < count; ++i) {
       const SentenceSpan& span = spans[offset + i];
-      texts.push_back(utf8SliceUtf16(utf8, span.start, span.end));
+      texts.emplace_back(units.slice(span.start, span.end));
     }
     ClassifyOutcome batch = classifier_->classify(texts, 1, false);
     if (batch.rows.size() != count) {
