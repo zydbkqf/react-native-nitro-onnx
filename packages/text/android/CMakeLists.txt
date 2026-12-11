@@ -36,6 +36,8 @@ set(NITRO_TEXT_SOURCES
   ${NITRO_ONNX_TEXT_ROOT}/cpp/base/abbreviation_dictionary.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/base/word_splitter.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/base/grapheme.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/base/sentence_spans.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/base/sha256.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/base/lemma_key.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/assets/json.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/assets/asset_manifest.cpp

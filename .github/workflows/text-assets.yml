@@ -39,6 +39,12 @@ jobs:
           node scripts/check-capability-manifest.mjs
           node scripts/check-g7-probe-corpus.mjs
 
+      # Android links from a hand-written list while iOS globs cpp/**, so a new
+      # .cpp builds on iOS and silently vanishes from the APK. This caught
+      # sha256.cpp and sentence_spans.cpp, missing since 1e262fe.
+      - name: android source list covers every translation unit
+        run: node scripts/check-android-sources.mjs
+
       - name: generator and verifier tests
         run: npm run test:assets
 
