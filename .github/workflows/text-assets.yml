@@ -1,0 +1,48 @@
+name: text assets
+
+on:
+  pull_request:
+    paths:
+      - "packages/text/**"
+      - ".github/workflows/text-assets.yml"
+  push:
+    branches: [main]
+    paths:
+      - "packages/text/**"
+      - ".github/workflows/text-assets.yml"
+
+defaults:
+  run:
+    working-directory: packages/text
+
+jobs:
+  assets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      # Deliberately no install step: the generators, the schema validator and
+      # every test import node built-ins only. A job that can fail on dependency
+      # resolution is a job that stops answering the question it was added for.
+      - name: committed artifacts match the files on disk
+        run: |
+          node scripts/gen-assets-manifest.mjs --check
+          node scripts/gen-expected-assets.mjs --check
+          node scripts/asset-volume.mjs
+
+      - name: manifests stay schema-valid
+        run: |
+          node scripts/check-capability-manifest.mjs
+          node scripts/check-g7-probe-corpus.mjs
+
+      - name: generator and verifier tests
+        run: npm run test:assets
+
+      # verify-packaged-assets is not run here: it needs a built .app/.apk, and
+      # this repo builds neither. Run it where the app is built:
+      #   npm run verify-packaged-assets -- --platform ios --artifact <path>/app.app
+      #   npm run verify-packaged-assets -- --platform android --artifact <path>/app.apk

@@ -233,6 +233,8 @@ An asset that was not in the baseline at all fails regardless of size: a new 12 
 
 The Rust tokenizer archive is prebuilt and committed. `scripts/build-rust-libs.sh` rebuilds all 7 targets (4 Android ABIs, plus iOS device and two simulator slices) into `android/rust/<abi>/*.a` and `ios/NitroTextTokenizers.xcframework`; it needs the Rust toolchain and the corresponding `rustup target`s. Desktop C++ tests build with CMake and run under `ctest`.
 
+`.github/workflows/text-assets.yml` runs the check modes plus `test:assets` on every change under `packages/text/` — no install step, since the scripts import node built-ins only. `verify-packaged-assets` is not part of it: this repository builds no app, so the artifact check belongs to whichever pipeline produces one.
+
 ## Errors
 
 All async methods reject with `TextError`, carrying `code` and `message` (the native side returns a `CODE: detail` prefix and JS splits it back into fields). Common codes:
