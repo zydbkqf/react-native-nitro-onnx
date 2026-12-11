@@ -31,10 +31,8 @@ using ::nitro::onnx::text::TextErrorCode;
 using ::nitro::onnx::text::TextException;
 using ::nitro::onnx::text::checkSentenceSpans;
 using ::nitro::onnx::text::graphemeCount;
-using ::nitro::onnx::text::isBlankText;
 using ::nitro::onnx::text::kGraphemeRevision;
 using ::nitro::onnx::text::sha256Hex;
-using ::nitro::onnx::text::utf16Length;
 using ::nitro::onnx::text::utf8SliceUtf16;
 using ::nitro::onnx::text::validateUtf8;
 using ::nitro::onnx::text::platform::readModelBytes;
@@ -229,8 +227,9 @@ std::shared_ptr<Promise<SentenceLanguageResult>> NitroTextLanguageDetector::dete
         }
         // Empty text is legal here: the caller may hand over text that
         // segmented into nothing, and the span check below is what rejects a
-        // segment that does not fit.
-        const SpanCheck check = checkSentenceSpans(spans, utf16Length(text));
+        // segment that does not fit. Spans must land on code point boundaries,
+        // so `sentence.text` is exactly `text.slice(start, end)`.
+        const SpanCheck check = checkSentenceSpans(spans, text);
         if (check.error != SpanCheckError::Ok) {
           throw TextException(TextErrorCode::InvalidInput, check.detail());
         }
@@ -252,23 +251,29 @@ std::shared_ptr<Promise<SentenceLanguageResult>> NitroTextLanguageDetector::dete
           sentence.end = static_cast<double>(span.end);
           sentence.text = utf8SliceUtf16(text, span.start, span.end);
 
-          // Two ways to end up without a judgement, both reported as null:
-          // below the gate (model deliberately not run) and a span with no
-          // judgeable token (the model would return nothing to report). A label
-          // that is merely unknown still travels as `und` (P2-gaps §7.3).
-          const int64_t clusters = isBlankText(sentence.text) ? 0 : graphemeCount(sentence.text);
-          const bool tooShort = minLength > 0 && clusters < static_cast<int64_t>(minLength);
-          std::vector<LanguagePrediction> predictions;
-          if (!tooShort && clusters > 0) {
-            predictions = self->detector_->predict(sentence.text, 1);
-          }
-
-          if (predictions.empty()) {
+          // The gate is the only case where the model does not run. Everything
+          // past it gets an attempt, and an attempt that returns no label says
+          // so through `status` instead of hiding behind the same null
+          // (P2-gaps §7.3). A label that is merely unmapped still travels as
+          // `und` with its score.
+          const int64_t clusters = graphemeCount(sentence.text);
+          if (minLength > 0 && clusters < static_cast<int64_t>(minLength)) {
+            sentence.status = SentenceLanguageStatus::BELOW_MIN_LENGTH;
             sentence.language = noString();
             sentence.confidence = noNumber();
           } else {
-            sentence.language = NullableString(std::variant<nitro::NullType, std::string>(predictions[0].code));
-            sentence.confidence = NullableNumber(std::variant<nitro::NullType, double>(predictions[0].score));
+            // fastText drops every out-of-vocabulary token, so text with no
+            // known word or subword legitimately yields no prediction.
+            const std::vector<LanguagePrediction> predictions = self->detector_->predict(sentence.text, 1);
+            if (predictions.empty()) {
+              sentence.status = SentenceLanguageStatus::NO_PREDICTION;
+              sentence.language = noString();
+              sentence.confidence = noNumber();
+            } else {
+              sentence.status = SentenceLanguageStatus::PREDICTED;
+              sentence.language = NullableString(std::variant<nitro::NullType, std::string>(predictions[0].code));
+              sentence.confidence = NullableNumber(std::variant<nitro::NullType, double>(predictions[0].score));
+            }
           }
           result.sentences.push_back(std::move(sentence));
         }

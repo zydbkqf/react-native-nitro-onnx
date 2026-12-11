@@ -28,9 +28,11 @@
 #error NitroModules cannot be found! Are you sure you installed NitroModules properly?
 #endif
 
-
+// Forward declaration of `SentenceLanguageStatus` to properly resolve imports.
+namespace margelo::nitro::onnx::text { enum class SentenceLanguageStatus; }
 
 #include <string>
+#include "SentenceLanguageStatus.hpp"
 #include <NitroModules/Null.hpp>
 #include <variant>
 #include <optional>
@@ -45,12 +47,13 @@ namespace margelo::nitro::onnx::text {
     std::string text     SWIFT_PRIVATE;
     double start     SWIFT_PRIVATE;
     double end     SWIFT_PRIVATE;
+    SentenceLanguageStatus status     SWIFT_PRIVATE;
     std::optional<std::variant<nitro::NullType, std::string>> language     SWIFT_PRIVATE;
     std::optional<std::variant<nitro::NullType, double>> confidence     SWIFT_PRIVATE;
 
   public:
     SentenceLanguage() = default;
-    explicit SentenceLanguage(std::string text, double start, double end, std::optional<std::variant<nitro::NullType, std::string>> language, std::optional<std::variant<nitro::NullType, double>> confidence): text(text), start(start), end(end), language(language), confidence(confidence) {}
+    explicit SentenceLanguage(std::string text, double start, double end, SentenceLanguageStatus status, std::optional<std::variant<nitro::NullType, std::string>> language, std::optional<std::variant<nitro::NullType, double>> confidence): text(text), start(start), end(end), status(status), language(language), confidence(confidence) {}
 
   public:
     friend bool operator==(const SentenceLanguage& lhs, const SentenceLanguage& rhs) = default;
@@ -69,6 +72,7 @@ namespace margelo::nitro {
         JSIConverter<std::string>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "text"))),
         JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "start"))),
         JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "end"))),
+        JSIConverter<margelo::nitro::onnx::text::SentenceLanguageStatus>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "status"))),
         JSIConverter<std::optional<std::variant<nitro::NullType, std::string>>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "language"))),
         JSIConverter<std::optional<std::variant<nitro::NullType, double>>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "confidence")))
       );
@@ -78,6 +82,7 @@ namespace margelo::nitro {
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "text"), JSIConverter<std::string>::toJSI(runtime, arg.text));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "start"), JSIConverter<double>::toJSI(runtime, arg.start));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "end"), JSIConverter<double>::toJSI(runtime, arg.end));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "status"), JSIConverter<margelo::nitro::onnx::text::SentenceLanguageStatus>::toJSI(runtime, arg.status));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "language"), JSIConverter<std::optional<std::variant<nitro::NullType, std::string>>>::toJSI(runtime, arg.language));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "confidence"), JSIConverter<std::optional<std::variant<nitro::NullType, double>>>::toJSI(runtime, arg.confidence));
       return obj;
@@ -93,6 +98,7 @@ namespace margelo::nitro {
       if (!JSIConverter<std::string>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "text")))) return false;
       if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "start")))) return false;
       if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "end")))) return false;
+      if (!JSIConverter<margelo::nitro::onnx::text::SentenceLanguageStatus>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "status")))) return false;
       if (!JSIConverter<std::optional<std::variant<nitro::NullType, std::string>>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "language")))) return false;
       if (!JSIConverter<std::optional<std::variant<nitro::NullType, double>>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "confidence")))) return false;
       return true;

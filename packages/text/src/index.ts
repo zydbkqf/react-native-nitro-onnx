@@ -84,6 +84,7 @@ import type {
   SentenceLanguage,
   SentenceLanguageProvenance,
   SentenceLanguageResult,
+  SentenceLanguageStatus,
   LanguageDetectorConfig,
   EncodedBatch,
   JiebaDictionary,
@@ -115,6 +116,7 @@ export type {
   SentenceLanguage,
   SentenceLanguageProvenance,
   SentenceLanguageResult,
+  SentenceLanguageStatus,
 } from "./specs/OnnxText.nitro";
 export type { HunspellDictionary, SpellCandidate, SpellCheckerConfig } from "./specs/OnnxText.nitro";
 export type { ClassificationLabel, ClassificationResult, EmbeddingResult } from "./specs/OnnxText.nitro";

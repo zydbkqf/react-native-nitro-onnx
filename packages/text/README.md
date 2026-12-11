@@ -113,7 +113,7 @@ await segmenter.load({ language: "en" });
 const spans = (await segmenter.segment(["Hello there. ¿Cómo estás?"]))[0];
 const perSentence = await lid.detectSentences("Hello there. ¿Cómo estás?", spans);
 // perSentence.sentences[0].text === "Hello there." and .language === "en"
-// .language === null only when that span was shorter than minLength, i.e. the model did not run
+// .status tells you why a row has no language: "below-min-length" or "no-prediction"
 
 const spell = text.createSpellChecker();
 await spell.load({
@@ -141,11 +141,13 @@ Every object exposes `load()` / `isLoaded()` / `unload()`; after `unload()`, `is
 
 | Case | `detect()` | `detectSentences()` |
 |---|---|---|
-| input below `minLength` | runs anyway, `lowConfidence: true` | does not run, `language: null` / `confidence: null` |
-| model ran, label unmapped | `code: "und"`, `lowConfidence: true` | `language: "und"` with the model score |
-| sentence with no judgeable token | — | `language: null` / `confidence: null` |
+| input below `minLength` | runs anyway, `lowConfidence: true` | model skipped, `status: "below-min-length"`, `language`/`confidence` `null` |
+| model ran, label outside the code map | `code: "und"`, `lowConfidence: true` | `status: "predicted"`, `language: "und"` with the model score |
+| model ran, returned no label at all | `results: []` | `status: "no-prediction"`, `language`/`confidence` `null` |
 
-`null` therefore means "no judgement was made", never "a low-confidence judgement". A caller that needs to fall back (extra context, human review) can act on `null` without also discarding uncertain-but-real answers.
+`status` is what separates the last two rows: `language` alone cannot, because both used to be `null`. The third row is real — fastText drops every out-of-vocabulary token, so a span made only of words the model never saw (or only emoji) yields no prediction at all.
+
+Spans must fall on **code point** boundaries, not just inside the string: a span ending between the two UTF-16 units of an emoji is rejected with `INVALID_INPUT` rather than snapped, because `text.slice(start, end)` would hand back a lone surrogate while the native slice cannot. Splitting a *grapheme cluster* (for example between a base character and its variation selector) is allowed — the slice is still exact.
 
 ## Tokenizer compile flag
 

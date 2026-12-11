@@ -5,7 +5,7 @@ export type { JiebaDictionary, ModelPath, Truncation } from "./specs/OnnxText.ni
 export type { EncodedBatch, PosToken } from "./specs/OnnxText.nitro";
 export type { CompletionCandidate, CompleterScorer, NgramJiebaConfig } from "./specs/OnnxText.nitro";
 export type { LanguageDetectionResponse, LanguageDetectionResult, LanguageDetectorConfig } from "./specs/OnnxText.nitro";
-export type { SentenceDetectOptions, SentenceLanguage, SentenceLanguageProvenance, SentenceLanguageResult, } from "./specs/OnnxText.nitro";
+export type { SentenceDetectOptions, SentenceLanguage, SentenceLanguageProvenance, SentenceLanguageResult, SentenceLanguageStatus, } from "./specs/OnnxText.nitro";
 export type { HunspellDictionary, SpellCandidate, SpellCheckerConfig } from "./specs/OnnxText.nitro";
 export type { ClassificationLabel, ClassificationResult, EmbeddingResult } from "./specs/OnnxText.nitro";
 export type { EntityResult, NerOptions, NerAggregation } from "./specs/OnnxText.nitro";

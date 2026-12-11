@@ -210,15 +210,26 @@ export interface DetectOptions {
 }
 
 /**
- * One row of a sentence-level run. `language` is `null` only when the model was
- * not run at all (input below `minLength`); a run that produced no usable label
- * reports `und`, so the two "unsure" states stay distinguishable (P2-gaps §7.3).
+ * Why a sentence row holds what it holds. The three states exist because `null`
+ * alone cannot carry the reason: a gate that skipped the model and a model that
+ * returned no label are different facts (P2-gaps §7.3).
+ */
+export type SentenceLanguageStatus = "predicted" | "below-min-length" | "no-prediction";
+
+/**
+ * One row of a sentence-level run.
+ *
+ * `status` says whether the model ran; `language` holds the answer only when it
+ * did. A run that produced no label reports `no-prediction`, while a label that
+ * is merely outside the code map still travels as `und` with its score — so
+ * "unknown language" and "no judgement" stay distinguishable.
  */
 export interface SentenceLanguage {
   /** Always `text.slice(start, end)` of the input; the native side fills it. */
   text: string;
   start: number;
   end: number;
+  status: SentenceLanguageStatus;
   language: string | null;
   /** The model probability for `language`; `null` exactly when `language` is. */
   confidence: number | null;
