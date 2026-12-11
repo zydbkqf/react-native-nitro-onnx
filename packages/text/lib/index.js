@@ -419,8 +419,26 @@ function assertModelConfig(config) {
         throw new TextError("CONFIG_INVALID", "config is required");
     }
     assertModelPath(config.model, "model");
+    if (config.task !== "nli" && config.premiseSide != null) {
+        // The C++ contract check rejects this too; catching it here names the field
+        // that is wrong instead of the whole config.
+        throw new TextError("CONFIG_INVALID", "premiseSide only applies to task 'nli'");
+    }
     if (config.inputs == null || typeof config.inputs.inputIds !== "string" || config.inputs.inputIds.length === 0) {
         throw new TextError("CONFIG_INVALID", "inputs.inputIds is required");
+    }
+    // Required by the bridge, not just by the contract: `TextModelConfig` in C++
+    // takes a plain `double`/`bool` for these, so leaving one out fails inside the
+    // JSI converter ("Value is undefined, expected a number") with no field name.
+    // Rejecting them here keeps the error a CONFIG_INVALID with a name.
+    if (typeof config.maxBatchSize !== "number") {
+        throw new TextError("CONFIG_INVALID", "maxBatchSize is required");
+    }
+    if (typeof config.dynamicBatch !== "boolean") {
+        throw new TextError("CONFIG_INVALID", "dynamicBatch is required");
+    }
+    if (typeof config.dynamicSequence !== "boolean") {
+        throw new TextError("CONFIG_INVALID", "dynamicSequence is required");
     }
     assertPositiveInteger(config.maxBatchSize, "maxBatchSize");
     assertPositiveInteger(config.maxSequenceLength, "maxSequenceLength");
@@ -472,6 +490,35 @@ function assertModelConfig(config) {
             throw new TextError("CONFIG_INVALID", "typeIds 'zeros' is not allowed for pair tasks");
         }
     }
+    else if (config.task === "nli") {
+        if (config.outputs?.logits == null) {
+            throw new TextError("CONFIG_INVALID", "task 'nli' needs outputs.logits");
+        }
+        // §8.3: the three classes are resolved by name, case-insensitively, on the
+        // native side. JS only checks that something was handed over; duplicating
+        // the parsing here would give two places to disagree.
+        if (config.id2label == null || config.id2label.length === 0) {
+            throw new TextError("CONFIG_INVALID", "task 'nli' needs id2label");
+        }
+        if (config.id2label.some((label) => typeof label !== "string")) {
+            throw new TextError("CONFIG_INVALID", "id2label must hold strings");
+        }
+        if (config.pooling != null) {
+            throw new TextError("CONFIG_INVALID", "pooling does not apply to task 'nli'");
+        }
+        if (config.scoreMode != null) {
+            throw new TextError("CONFIG_INVALID", "scoreMode does not apply to task 'nli'");
+        }
+        if (config.tokenizer.typeIds === "zeros") {
+            // Same reason as rerank: a pair task needs the B side to be identifiable.
+            throw new TextError("CONFIG_INVALID", "typeIds 'zeros' is not allowed for pair tasks");
+        }
+        if (!config.dynamicBatch && config.maxBatchSize < 2) {
+            // §8.3 judges both directions, so a fixed batch of one can never hold a
+            // pair; the engine says the same thing, this just says it earlier.
+            throw new TextError("CONFIG_INVALID", "nli needs maxBatchSize >= 2 or dynamicBatch");
+        }
+    }
     else if (config.task === "ner" || config.task === "pos") {
         if (config.outputs?.logits == null) {
             throw new TextError("CONFIG_INVALID", `task '${config.task}' needs outputs.logits`);
@@ -502,6 +549,7 @@ function toSpecModelConfig(config) {
     const tokenTask = config.task === "ner" || config.task === "pos" ? config : undefined;
     const classification = config.task === "classification" ? config : undefined;
     const rerank = config.task === "rerank" ? config : undefined;
+    const nli = config.task === "nli" ? config : undefined;
     if (config.task !== "rerank" && config.scoreMode != null) {
         throw new TextError("CONFIG_INVALID", "scoreMode belongs to task 'rerank' only");
     }
@@ -529,12 +577,15 @@ function toSpecModelConfig(config) {
         outputs: {
             tokenEmbeddings: embedding?.outputs?.tokenEmbeddings,
             pooledEmbedding: embedding?.outputs?.pooledEmbedding,
-            logits: (classification ?? tokenTask ?? rerank)?.outputs?.logits,
+            logits: (classification ?? tokenTask ?? rerank ?? nli)?.outputs?.logits,
         },
         pooling: embedding == null ? undefined : embedding.pooling,
         normalize: embedding?.normalize,
         prefix,
         scoreMode: (rerank?.scoreMode ?? undefined),
+        // Dropped until P2.1: without this line `premiseSide: 'second'` reached the
+        // contract as nullopt and the pair was silently judged the other way round.
+        premiseSide: nli?.premiseSide,
         id2label: config.id2label,
         labelScheme: config.labelScheme,
         tagset: config.tagset,
