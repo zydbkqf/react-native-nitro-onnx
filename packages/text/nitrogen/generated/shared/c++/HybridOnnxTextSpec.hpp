@@ -47,6 +47,8 @@ namespace margelo::nitro::onnx::text { class HybridTextKeywordExtractorSpec; }
 namespace margelo::nitro::onnx::text { class HybridTextPunctuatorSpec; }
 // Forward declaration of `HybridTextRerankerSpec` to properly resolve imports.
 namespace margelo::nitro::onnx::text { class HybridTextRerankerSpec; }
+// Forward declaration of `HybridTextSemanticMatcherSpec` to properly resolve imports.
+namespace margelo::nitro::onnx::text { class HybridTextSemanticMatcherSpec; }
 // Forward declaration of `HybridTextDependencyParserSpec` to properly resolve imports.
 namespace margelo::nitro::onnx::text { class HybridTextDependencyParserSpec; }
 // Forward declaration of `HybridTextLemmatizerSpec` to properly resolve imports.
@@ -73,6 +75,7 @@ namespace margelo::nitro::onnx::text { class HybridTextCjkSpellCheckerSpec; }
 #include "HybridTextKeywordExtractorSpec.hpp"
 #include "HybridTextPunctuatorSpec.hpp"
 #include "HybridTextRerankerSpec.hpp"
+#include "HybridTextSemanticMatcherSpec.hpp"
 #include "HybridTextDependencyParserSpec.hpp"
 #include "HybridTextLemmatizerSpec.hpp"
 #include "HybridTextCjkSpellCheckerSpec.hpp"
@@ -125,6 +128,7 @@ namespace margelo::nitro::onnx::text {
       virtual std::shared_ptr<HybridTextKeywordExtractorSpec> createKeywordExtractor() = 0;
       virtual std::shared_ptr<HybridTextPunctuatorSpec> createPunctuator() = 0;
       virtual std::shared_ptr<HybridTextRerankerSpec> createReranker() = 0;
+      virtual std::shared_ptr<HybridTextSemanticMatcherSpec> createSemanticMatcher() = 0;
       virtual std::shared_ptr<HybridTextDependencyParserSpec> createDependencyParser() = 0;
       virtual std::shared_ptr<HybridTextLemmatizerSpec> createLemmatizer() = 0;
       virtual std::shared_ptr<HybridTextCjkSpellCheckerSpec> createCjkSpellChecker() = 0;

@@ -17,6 +17,7 @@
 #include "NitroTextLemmatizer.hpp"
 #include "NitroTextPunctuator.hpp"
 #include "NitroTextReranker.hpp"
+#include "NitroTextSemanticMatcher.hpp"
 #include "NitroTextLanguageDetector.hpp"
 #include "NitroTextNer.hpp"
 #include "NitroTextPos.hpp"
@@ -240,6 +241,10 @@ std::shared_ptr<HybridTextPunctuatorSpec> NitroOnnxText::createPunctuator() {
 
 std::shared_ptr<HybridTextRerankerSpec> NitroOnnxText::createReranker() {
   return std::make_shared<NitroTextReranker>();
+}
+
+std::shared_ptr<HybridTextSemanticMatcherSpec> NitroOnnxText::createSemanticMatcher() {
+  return std::make_shared<NitroTextSemanticMatcher>();
 }
 
 std::shared_ptr<HybridTextDependencyParserSpec> NitroOnnxText::createDependencyParser() {

@@ -372,6 +372,48 @@ function assertPositiveInteger(value, name) {
         throw new TextError("CONFIG_INVALID", `${name} must be a positive integer`);
     }
 }
+function assertReferences(references) {
+    // §8.5: `load([])` and `setReferences([])` must reach the same verdict; an
+    // empty reference list is a configuration error on both paths.
+    if (!Array.isArray(references) || references.length === 0) {
+        throw new TextError("CONFIG_INVALID", "references must hold at least one candidate");
+    }
+    references.forEach((reference, index) => {
+        assertWellFormed(reference, `references[${index}]`);
+        if (reference.trim().length === 0) {
+            throw new TextError("CONFIG_INVALID", `references[${index}] is empty or whitespace`);
+        }
+    });
+}
+function assertMatcherConfig(config) {
+    if (config == null || typeof config !== "object") {
+        throw new TextError("CONFIG_INVALID", "config is required");
+    }
+    assertReferences(config.references);
+    if (config.nli == null || typeof config.nli !== "object") {
+        throw new TextError("CONFIG_INVALID", "nli is required");
+    }
+    if (config.nli.task !== "nli") {
+        throw new TextError("CONFIG_INVALID", "nli.task must be 'nli'");
+    }
+    // The underlying config carries `premiseSide`; passing it through a matcher
+    // whose NLI contract is anything else would be silently ignored.
+    assertModelConfig(config.nli);
+    const thresholds = config.thresholds;
+    if (thresholds != null) {
+        for (const key of ["contradiction", "equivalent", "partial"]) {
+            const value = thresholds[key];
+            if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1) {
+                throw new TextError("CONFIG_INVALID", `thresholds.${key} must be within [0, 1]`);
+            }
+        }
+        // A lower band above the higher one makes `partial` unreachable: the
+        // equivalent branch returns first, and the config looks like it works.
+        if (thresholds.partial > thresholds.equivalent) {
+            throw new TextError("CONFIG_INVALID", "thresholds.partial must not exceed thresholds.equivalent");
+        }
+    }
+}
 function assertModelConfig(config) {
     if (config == null || typeof config !== "object") {
         throw new TextError("CONFIG_INVALID", "config is required");
@@ -1224,6 +1266,66 @@ class RerankerHandle {
         }
     }
 }
+class SemanticMatcherHandle {
+    #native;
+    constructor(native) {
+        this.#native = native;
+    }
+    async load(config) {
+        assertMatcherConfig(config);
+        try {
+            await this.#native.load({
+                references: config.references,
+                nli: toSpecModelConfig(config.nli),
+                thresholds: config.thresholds,
+                truncationPolicy: config.truncationPolicy,
+            });
+        }
+        catch (error) {
+            throw toTextError(error);
+        }
+    }
+    isLoaded() {
+        return this.#native.isLoaded();
+    }
+    async setReferences(references) {
+        assertReferences(references);
+        try {
+            await this.#native.setReferences(references);
+        }
+        catch (error) {
+            throw toTextError(error);
+        }
+    }
+    async match(answer) {
+        assertWellFormed(answer, "answer");
+        try {
+            const result = await this.#native.match(answer);
+            return {
+                label: result.label,
+                score: result.score,
+                algorithm: result.algorithm,
+                thresholds: result.thresholds,
+                truncation: result.truncation,
+                truncationPolicy: result.truncationPolicy,
+                bestReferenceIndex: result.bestReferenceIndex,
+                perReference: result.perReference,
+                provenance: result.provenance,
+            };
+        }
+        catch (error) {
+            throw toTextError(error);
+        }
+    }
+    async unload() {
+        try {
+            await this.#native.unload();
+        }
+        catch (error) {
+            throw toTextError(error);
+        }
+    }
+}
 class DependencyParserHandle {
     #native;
     constructor(native) {
@@ -1384,6 +1486,9 @@ class OnnxTextFacade {
     }
     createReranker() {
         return new RerankerHandle(this.#native.createReranker());
+    }
+    createSemanticMatcher() {
+        return new SemanticMatcherHandle(this.#native.createSemanticMatcher());
     }
     createDependencyParser() {
         return new DependencyParserHandle(this.#native.createDependencyParser());

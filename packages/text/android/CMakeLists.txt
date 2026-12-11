@@ -94,6 +94,7 @@ set(NITRO_TEXT_SOURCES
   ${NITRO_ONNX_TEXT_ROOT}/cpp/NitroTextKeywordExtractor.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/NitroTextPunctuator.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/NitroTextReranker.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/NitroTextSemanticMatcher.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/NitroTextLemmatizer.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/NitroTextCjkSpellChecker.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/NitroTextDependencyParser.cpp

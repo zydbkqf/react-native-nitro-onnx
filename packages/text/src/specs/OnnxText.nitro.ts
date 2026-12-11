@@ -827,6 +827,103 @@ export interface TextReranker extends HybridObject<TextPlatforms> {
 }
 
 // ------------------------------------------------------------------------------
+// Semantic matching (P2 §8.3–§8.6)
+// ------------------------------------------------------------------------------
+//
+// `match()` runs NLI on every (reference, answer) pair in both directions. The
+// number below is not a calibrated probability and the label is not a model
+// output: the label is computed from the NLI result and the caller's
+// thresholds, so a log line saying "the model judged these equivalent" is
+// always wrong.
+
+export type MatchLabel = "equivalent" | "partial" | "contradiction" | "unrelated";
+
+/** Where the triple in force came from; a triple is never assembled from two layers. */
+export type MatchThresholdSource = "call" | "catalog" | "builtin";
+
+/** Stated in semantic roles, never in tokenizer positions (§8.6). */
+export type PairTruncationPolicy = "truncate-answer" | "truncate-longest" | "error";
+
+export interface MatchThresholds {
+  /** `[0, 1]`; 0 turns the gate into "always", 1 into "almost never". */
+  contradiction: number;
+  /** Must satisfy `partial <= equivalent`, else `partial` is unreachable. */
+  equivalent: number;
+  partial: number;
+}
+
+export interface EffectiveMatchThresholds extends MatchThresholds {
+  source: MatchThresholdSource;
+}
+
+export interface MatchTruncation {
+  answer: boolean;
+  reference: boolean;
+}
+
+/** One reference's aggregate; `entailment = min(forward, backward)`. */
+export interface ReferenceJudgement {
+  index: number;
+  entailment: number;
+  /** `max` of the two directions' contradiction, taken from *this* reference. */
+  contradiction: number;
+  /** Identical to `entailment`; kept so this reads the same as the top-level score. */
+  score: number;
+  /** What happened to this reference's pair only, not the whole call. */
+  truncation: MatchTruncation;
+}
+
+export interface MatchProvenance {
+  /**
+   * Empty when this build has no model catalog: the field exists so a result
+   * can be reproduced later, and a made-up id would defeat that.
+   */
+  catalogId: string;
+  catalogEntryDigest: string;
+  catalogEntryDigestVersion: number;
+  /** Digest of the NLI artifact plus its external data, if any. */
+  nliArtifactDigest: string;
+  tokenizerDigest: string;
+}
+
+export interface SemanticMatchResult {
+  label: MatchLabel;
+  score: number;
+  /** Result-shape version, not a model name. */
+  algorithm: string;
+  thresholds: EffectiveMatchThresholds;
+  /** Summary: true when any reference was truncated. Details are per reference. */
+  truncation: MatchTruncation;
+  truncationPolicy: PairTruncationPolicy;
+  /**
+   * Absent when nothing was judged (blank answer): the bridge has no `null` for
+   * struct fields, and 0 would claim the first reference was the best match.
+   */
+  bestReferenceIndex?: number;
+  perReference: ReferenceJudgement[];
+  provenance: MatchProvenance;
+}
+
+export interface SemanticMatcherConfig {
+  /** Mutually exclusive candidate answers; at least one, none blank. */
+  references: string[];
+  nli: TextModelConfig;
+  /** Either absent (three layers pick) or complete; per-field overrides are refused. */
+  thresholds?: MatchThresholds;
+  /** Defaults to `truncate-answer`. */
+  truncationPolicy?: PairTruncationPolicy;
+}
+
+export interface TextSemanticMatcher extends HybridObject<TextPlatforms> {
+  load(config: SemanticMatcherConfig): Promise<void>;
+  isLoaded(): boolean;
+  /** Same rules as `load()`: empty or blank entries are CONFIG_INVALID. */
+  setReferences(references: string[]): Promise<void>;
+  match(answer: string): Promise<SemanticMatchResult>;
+  unload(): Promise<void>;
+}
+
+// ------------------------------------------------------------------------------
 // Dependency parsing (P1 §5.4)
 // ------------------------------------------------------------------------------
 
@@ -1190,6 +1287,7 @@ export interface OnnxText extends HybridObject<TextPlatforms> {
   createKeywordExtractor(): TextKeywordExtractor;
   createPunctuator(): TextPunctuator;
   createReranker(): TextReranker;
+  createSemanticMatcher(): TextSemanticMatcher;
   createDependencyParser(): TextDependencyParser;
   createLemmatizer(): TextLemmatizer;
   createCjkSpellChecker(): TextCjkSpellChecker;

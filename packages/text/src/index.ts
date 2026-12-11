@@ -44,6 +44,7 @@ import type {
   TextPos as TextPosSpec,
   TextModelConfig as TextModelConfigSpec,
   TextReranker as TextRerankerSpec,
+  TextSemanticMatcher as TextSemanticMatcherSpec,
   RankedDocument as RankedDocumentSpec,
   DependencyParserConfig as DependencyParserConfigSpec,
   DependencyTree as DependencyTreeSpec,
@@ -315,12 +316,23 @@ export interface RerankModelConfig extends ModelConfigBase {
   scoreMode: ScoreMode;
 }
 
+/** `task: "nli"` (§8.3): three named columns, no pooling, no score mode. */
+export interface NliModelConfig extends ModelConfigBase {
+  task: "nli";
+  outputs: Pick<ModelOutputsConfig, "logits">;
+  /** Required: exactly one entry each for entailment / neutral / contradiction. */
+  id2label: string[];
+  /** Which side of the pair the reference goes on; defaults to 'first'. */
+  premiseSide?: "first" | "second";
+}
+
 export type TextModelConfig =
   | EmbeddingModelConfig
   | ClassificationModelConfig
   | NerModelConfig
   | PosModelConfig
-  | RerankModelConfig;
+  | RerankModelConfig
+  | NliModelConfig;
 
 export interface EmbeddingOptions {
   kind?: TextPrefixKind;
@@ -600,6 +612,7 @@ export interface OnnxText {
   createKeywordExtractor(): TextKeywordExtractor;
   createPunctuator(): TextPunctuator;
   createReranker(): TextReranker;
+  createSemanticMatcher(): TextSemanticMatcher;
   createDependencyParser(): TextDependencyParser;
   createLemmatizer(): TextLemmatizer;
   createCjkSpellChecker(): TextCjkSpellChecker;
@@ -617,6 +630,71 @@ export interface RankedDocument {
 export interface RerankOptions {
   /** Absent returns every document; 0 returns [] before any inference. */
   topK?: number;
+}
+
+export type MatchLabel = "equivalent" | "partial" | "contradiction" | "unrelated";
+export type MatchThresholdSource = "call" | "catalog" | "builtin";
+export type PairTruncationPolicy = "truncate-answer" | "truncate-longest" | "error";
+
+export interface MatchThresholds {
+  contradiction: number;
+  equivalent: number;
+  partial: number;
+}
+
+export interface EffectiveMatchThresholds extends MatchThresholds {
+  source: MatchThresholdSource;
+}
+
+export interface MatchTruncation {
+  answer: boolean;
+  reference: boolean;
+}
+
+export interface ReferenceJudgement {
+  index: number;
+  entailment: number;
+  contradiction: number;
+  /** Same value as `entailment`; named to line up with the top-level score. */
+  score: number;
+  truncation: MatchTruncation;
+}
+
+export interface MatchProvenance {
+  /** Empty until a model catalog ships with this package. */
+  catalogId: string;
+  catalogEntryDigest: string;
+  catalogEntryDigestVersion: number;
+  nliArtifactDigest: string;
+  tokenizerDigest: string;
+}
+
+export interface SemanticMatchResult {
+  label: MatchLabel;
+  score: number;
+  algorithm: string;
+  thresholds: EffectiveMatchThresholds;
+  truncation: MatchTruncation;
+  truncationPolicy: PairTruncationPolicy;
+  /** Undefined when nothing was judged (blank answer); never a stand-in index. */
+  bestReferenceIndex?: number;
+  perReference: ReferenceJudgement[];
+  provenance: MatchProvenance;
+}
+
+export interface SemanticMatcherConfig {
+  references: string[];
+  nli: NliModelConfig;
+  thresholds?: MatchThresholds;
+  truncationPolicy?: PairTruncationPolicy;
+}
+
+export interface TextSemanticMatcher {
+  load(config: SemanticMatcherConfig): Promise<void>;
+  isLoaded(): boolean;
+  setReferences(references: string[]): Promise<void>;
+  match(answer: string): Promise<SemanticMatchResult>;
+  unload(): Promise<void>;
 }
 
 export interface TextReranker {
@@ -1131,6 +1209,50 @@ function assertPositiveInteger(value: number | undefined, name: string): void {
   if (value == null) return;
   if (!Number.isInteger(value) || value <= 0) {
     throw new TextError("CONFIG_INVALID", `${name} must be a positive integer`);
+  }
+}
+
+function assertReferences(references: string[]): void {
+  // §8.5: `load([])` and `setReferences([])` must reach the same verdict; an
+  // empty reference list is a configuration error on both paths.
+  if (!Array.isArray(references) || references.length === 0) {
+    throw new TextError("CONFIG_INVALID", "references must hold at least one candidate");
+  }
+  references.forEach((reference, index) => {
+    assertWellFormed(reference, `references[${index}]`);
+    if (reference.trim().length === 0) {
+      throw new TextError("CONFIG_INVALID", `references[${index}] is empty or whitespace`);
+    }
+  });
+}
+
+function assertMatcherConfig(config: SemanticMatcherConfig): void {
+  if (config == null || typeof config !== "object") {
+    throw new TextError("CONFIG_INVALID", "config is required");
+  }
+  assertReferences(config.references);
+  if (config.nli == null || typeof config.nli !== "object") {
+    throw new TextError("CONFIG_INVALID", "nli is required");
+  }
+  if (config.nli.task !== "nli") {
+    throw new TextError("CONFIG_INVALID", "nli.task must be 'nli'");
+  }
+  // The underlying config carries `premiseSide`; passing it through a matcher
+  // whose NLI contract is anything else would be silently ignored.
+  assertModelConfig(config.nli as unknown as TextModelConfig);
+  const thresholds = config.thresholds;
+  if (thresholds != null) {
+    for (const key of ["contradiction", "equivalent", "partial"] as const) {
+      const value = thresholds[key];
+      if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1) {
+        throw new TextError("CONFIG_INVALID", `thresholds.${key} must be within [0, 1]`);
+      }
+    }
+    // A lower band above the higher one makes `partial` unreachable: the
+    // equivalent branch returns first, and the config looks like it works.
+    if (thresholds.partial > thresholds.equivalent) {
+      throw new TextError("CONFIG_INVALID", "thresholds.partial must not exceed thresholds.equivalent");
+    }
   }
 }
 
@@ -2043,6 +2165,69 @@ class RerankerHandle implements TextReranker {
   }
 }
 
+class SemanticMatcherHandle implements TextSemanticMatcher {
+  readonly #native: TextSemanticMatcherSpec;
+
+  constructor(native: TextSemanticMatcherSpec) {
+    this.#native = native;
+  }
+
+  async load(config: SemanticMatcherConfig): Promise<void> {
+    assertMatcherConfig(config);
+    try {
+      await this.#native.load({
+        references: config.references,
+        nli: toSpecModelConfig(config.nli),
+        thresholds: config.thresholds,
+        truncationPolicy: config.truncationPolicy,
+      });
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  isLoaded(): boolean {
+    return this.#native.isLoaded();
+  }
+
+  async setReferences(references: string[]): Promise<void> {
+    assertReferences(references);
+    try {
+      await this.#native.setReferences(references);
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  async match(answer: string): Promise<SemanticMatchResult> {
+    assertWellFormed(answer, "answer");
+    try {
+      const result = await this.#native.match(answer);
+      return {
+        label: result.label,
+        score: result.score,
+        algorithm: result.algorithm,
+        thresholds: result.thresholds,
+        truncation: result.truncation,
+        truncationPolicy: result.truncationPolicy,
+        bestReferenceIndex: result.bestReferenceIndex,
+        perReference: result.perReference,
+        provenance: result.provenance,
+      };
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  async unload(): Promise<void> {
+    try {
+      await this.#native.unload();
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+}
+
 class DependencyParserHandle implements TextDependencyParser {
   readonly #native: TextDependencyParserSpec;
 
@@ -2228,6 +2413,10 @@ class OnnxTextFacade implements OnnxText {
 
   createReranker(): TextReranker {
     return new RerankerHandle(this.#native.createReranker());
+  }
+
+  createSemanticMatcher(): TextSemanticMatcher {
+    return new SemanticMatcherHandle(this.#native.createSemanticMatcher());
   }
 
   createDependencyParser(): TextDependencyParser {

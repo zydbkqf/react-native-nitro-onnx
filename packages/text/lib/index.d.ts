@@ -152,7 +152,16 @@ export interface RerankModelConfig extends ModelConfigBase {
     /** Required: `C == 1` takes logit/sigmoid, `C == 2` takes softmax1. */
     scoreMode: ScoreMode;
 }
-export type TextModelConfig = EmbeddingModelConfig | ClassificationModelConfig | NerModelConfig | PosModelConfig | RerankModelConfig;
+/** `task: "nli"` (§8.3): three named columns, no pooling, no score mode. */
+export interface NliModelConfig extends ModelConfigBase {
+    task: "nli";
+    outputs: Pick<ModelOutputsConfig, "logits">;
+    /** Required: exactly one entry each for entailment / neutral / contradiction. */
+    id2label: string[];
+    /** Which side of the pair the reference goes on; defaults to 'first'. */
+    premiseSide?: "first" | "second";
+}
+export type TextModelConfig = EmbeddingModelConfig | ClassificationModelConfig | NerModelConfig | PosModelConfig | RerankModelConfig | NliModelConfig;
 export interface EmbeddingOptions {
     kind?: TextPrefixKind;
 }
@@ -391,6 +400,7 @@ export interface OnnxText {
     createKeywordExtractor(): TextKeywordExtractor;
     createPunctuator(): TextPunctuator;
     createReranker(): TextReranker;
+    createSemanticMatcher(): TextSemanticMatcher;
     createDependencyParser(): TextDependencyParser;
     createLemmatizer(): TextLemmatizer;
     createCjkSpellChecker(): TextCjkSpellChecker;
@@ -406,6 +416,62 @@ export interface RankedDocument {
 export interface RerankOptions {
     /** Absent returns every document; 0 returns [] before any inference. */
     topK?: number;
+}
+export type MatchLabel = "equivalent" | "partial" | "contradiction" | "unrelated";
+export type MatchThresholdSource = "call" | "catalog" | "builtin";
+export type PairTruncationPolicy = "truncate-answer" | "truncate-longest" | "error";
+export interface MatchThresholds {
+    contradiction: number;
+    equivalent: number;
+    partial: number;
+}
+export interface EffectiveMatchThresholds extends MatchThresholds {
+    source: MatchThresholdSource;
+}
+export interface MatchTruncation {
+    answer: boolean;
+    reference: boolean;
+}
+export interface ReferenceJudgement {
+    index: number;
+    entailment: number;
+    contradiction: number;
+    /** Same value as `entailment`; named to line up with the top-level score. */
+    score: number;
+    truncation: MatchTruncation;
+}
+export interface MatchProvenance {
+    /** Empty until a model catalog ships with this package. */
+    catalogId: string;
+    catalogEntryDigest: string;
+    catalogEntryDigestVersion: number;
+    nliArtifactDigest: string;
+    tokenizerDigest: string;
+}
+export interface SemanticMatchResult {
+    label: MatchLabel;
+    score: number;
+    algorithm: string;
+    thresholds: EffectiveMatchThresholds;
+    truncation: MatchTruncation;
+    truncationPolicy: PairTruncationPolicy;
+    /** Undefined when nothing was judged (blank answer); never a stand-in index. */
+    bestReferenceIndex?: number;
+    perReference: ReferenceJudgement[];
+    provenance: MatchProvenance;
+}
+export interface SemanticMatcherConfig {
+    references: string[];
+    nli: NliModelConfig;
+    thresholds?: MatchThresholds;
+    truncationPolicy?: PairTruncationPolicy;
+}
+export interface TextSemanticMatcher {
+    load(config: SemanticMatcherConfig): Promise<void>;
+    isLoaded(): boolean;
+    setReferences(references: string[]): Promise<void>;
+    match(answer: string): Promise<SemanticMatchResult>;
+    unload(): Promise<void>;
 }
 export interface TextReranker {
     load(config: RerankModelConfig): Promise<void>;

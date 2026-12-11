@@ -29,8 +29,8 @@ namespace margelo::nitro::onnx::text {
    * An enum which can be represented as a JavaScript union (ComponentStatus).
    */
   enum class ComponentStatus {
-    FULL      SWIFT_NAME(full) = 0,
-    PARTIAL      SWIFT_NAME(partial) = 1,
+    PARTIAL      SWIFT_NAME(partial) = 0,
+    FULL      SWIFT_NAME(full) = 1,
   } CLOSED_ENUM;
 
 } // namespace margelo::nitro::onnx::text
@@ -43,16 +43,16 @@ namespace margelo::nitro {
     static inline margelo::nitro::onnx::text::ComponentStatus fromJSI(jsi::Runtime& runtime, const jsi::Value& arg) {
       std::string unionValue = JSIConverter<std::string>::fromJSI(runtime, arg);
       switch (hashString(unionValue.c_str(), unionValue.size())) {
-        case hashString("full"): return margelo::nitro::onnx::text::ComponentStatus::FULL;
         case hashString("partial"): return margelo::nitro::onnx::text::ComponentStatus::PARTIAL;
+        case hashString("full"): return margelo::nitro::onnx::text::ComponentStatus::FULL;
         default: [[unlikely]]
           throw std::invalid_argument("Cannot convert \"" + unionValue + "\" to enum ComponentStatus - invalid value!");
       }
     }
     static inline jsi::Value toJSI(jsi::Runtime& runtime, margelo::nitro::onnx::text::ComponentStatus arg) {
       switch (arg) {
-        case margelo::nitro::onnx::text::ComponentStatus::FULL: return JSIConverter<std::string>::toJSI(runtime, "full");
         case margelo::nitro::onnx::text::ComponentStatus::PARTIAL: return JSIConverter<std::string>::toJSI(runtime, "partial");
+        case margelo::nitro::onnx::text::ComponentStatus::FULL: return JSIConverter<std::string>::toJSI(runtime, "full");
         default: [[unlikely]]
           throw std::invalid_argument("Cannot convert ComponentStatus to JS - invalid value: "
                                     + std::to_string(static_cast<int>(arg)) + "!");
@@ -64,8 +64,8 @@ namespace margelo::nitro {
       }
       std::string unionValue = JSIConverter<std::string>::fromJSI(runtime, value);
       switch (hashString(unionValue.c_str(), unionValue.size())) {
-        case hashString("full"):
         case hashString("partial"):
+        case hashString("full"):
           return true;
         default:
           return false;

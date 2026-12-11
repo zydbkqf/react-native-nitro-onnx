@@ -47,6 +47,7 @@ target_sources(
   ../nitrogen/generated/shared/c++/HybridTextKeywordExtractorSpec.cpp
   ../nitrogen/generated/shared/c++/HybridTextPunctuatorSpec.cpp
   ../nitrogen/generated/shared/c++/HybridTextRerankerSpec.cpp
+  ../nitrogen/generated/shared/c++/HybridTextSemanticMatcherSpec.cpp
   ../nitrogen/generated/shared/c++/HybridTextDependencyParserSpec.cpp
   ../nitrogen/generated/shared/c++/HybridTextLemmatizerSpec.cpp
   ../nitrogen/generated/shared/c++/HybridTextCjkSpellCheckerSpec.cpp

@@ -31,6 +31,7 @@ namespace margelo::nitro::onnx::text {
       prototype.registerHybridMethod("createKeywordExtractor", &HybridOnnxTextSpec::createKeywordExtractor);
       prototype.registerHybridMethod("createPunctuator", &HybridOnnxTextSpec::createPunctuator);
       prototype.registerHybridMethod("createReranker", &HybridOnnxTextSpec::createReranker);
+      prototype.registerHybridMethod("createSemanticMatcher", &HybridOnnxTextSpec::createSemanticMatcher);
       prototype.registerHybridMethod("createDependencyParser", &HybridOnnxTextSpec::createDependencyParser);
       prototype.registerHybridMethod("createLemmatizer", &HybridOnnxTextSpec::createLemmatizer);
       prototype.registerHybridMethod("createCjkSpellChecker", &HybridOnnxTextSpec::createCjkSpellChecker);
