@@ -16,8 +16,10 @@ namespace ns = ::nitro_onnx::session;
 LoadedModelSession loadTextModelSession(const ::margelo::nitro::onnx::text::ModelPath& path) {
   // Bytes, not a file path: core parses them and never keeps the buffer, and
   // this is the only source form every `ModelPath.base` can produce.
-  const std::string bytes = platform::readModelBytes(path);
+  return loadTextModelSession(platform::readModelBytes(path));
+}
 
+LoadedModelSession loadTextModelSession(const std::string& bytes) {
   // P0 text tasks run on the CPU provider only: an EP override would need a
   // materialized path and a provider registry, neither of which the text
   // config carries (design §6.2).

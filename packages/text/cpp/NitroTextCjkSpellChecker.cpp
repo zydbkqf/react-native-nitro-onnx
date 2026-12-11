@@ -110,17 +110,11 @@ std::shared_ptr<Promise<void>> NitroTextCjkSpellChecker::load(const CjkSpellConf
   }
   const size_t maxCandidates = resolveMaxCandidates(config.maxCandidates, TextErrorCode::ConfigInvalid);
 
-  // Resolve before the async hop, as Keyword does: a bad ModelPath is a
-  // load-time error the caller sees immediately.
-  std::string lexiconBytes = readModelBytes(config.lexicon);
-  std::string confusionBytes = readModelBytes(config.confusion);
-  std::string pinyinBytes;
-  if (config.pinyin.has_value()) {
-    pinyinBytes = readModelBytes(config.pinyin.value());
-  }
-  std::string ngramBytes;
-  if (wantsNgram) ngramBytes = readModelBytes(config.ngram->model);
-
+  // The state check comes first: a load() on an already-loaded checker is
+  // ALREADY_LOADED whatever paths it carries. The bytes are still resolved
+  // synchronously (before the async hop) so a bad ModelPath stays a load-time
+  // error the caller sees immediately, but the object is already marked Loading
+  // and has to fall back to Idle if a read fails.
   {
     std::unique_lock lock(mutex_);
     if (state_ == State::Loading) {
@@ -133,6 +127,23 @@ std::shared_ptr<Promise<void>> NitroTextCjkSpellChecker::load(const CjkSpellConf
       throw TextException(TextErrorCode::LoadInProgress, "an unload is still in progress");
     }
     state_ = State::Loading;
+  }
+
+  std::string lexiconBytes;
+  std::string confusionBytes;
+  std::string pinyinBytes;
+  std::string ngramBytes;
+  try {
+    lexiconBytes = readModelBytes(config.lexicon);
+    confusionBytes = readModelBytes(config.confusion);
+    if (config.pinyin.has_value()) {
+      pinyinBytes = readModelBytes(config.pinyin.value());
+    }
+    if (wantsNgram) ngramBytes = readModelBytes(config.ngram->model);
+  } catch (...) {
+    std::unique_lock lock(mutex_);
+    state_ = State::Idle;
+    throw;
   }
 
   return Promise<void>::async(

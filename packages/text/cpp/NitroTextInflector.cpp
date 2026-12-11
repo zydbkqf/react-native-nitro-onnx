@@ -157,8 +157,10 @@ std::shared_ptr<Promise<void>> NitroTextInflector::load(const InflectorConfig& c
                         "v1 ships a paradigm table for 'en' only, got '" + language + "'");
   }
 
-  std::string bytes = readParadigmBytes(config.paradigm);
-
+  // State before I/O: a second load() on a loaded object is ALREADY_LOADED even
+  // when the path it passes does not exist. Reading first would report a file
+  // error for a call that should never have touched the filesystem, and every
+  // other text object answers this question the same way.
   {
     std::unique_lock lock(mutex_);
     if (state_ == State::Loading) {
@@ -171,6 +173,15 @@ std::shared_ptr<Promise<void>> NitroTextInflector::load(const InflectorConfig& c
       throw TextException(TextErrorCode::LoadInProgress, "an unload is still in progress");
     }
     state_ = State::Loading;
+  }
+
+  std::string bytes;
+  try {
+    bytes = readParadigmBytes(config.paradigm);
+  } catch (...) {
+    std::unique_lock lock(mutex_);
+    state_ = State::Idle;
+    throw;
   }
 
   return Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextInflector>(shared_from_this()),

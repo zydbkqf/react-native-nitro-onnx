@@ -75,10 +75,6 @@ std::shared_ptr<Promise<void>> NitroTextKeywordExtractor::load(const KeywordConf
   std::unordered_set<std::string> stopwords;
   bool customTable = false;
   std::string stopwordBytes;
-  if (config.stopwords.has_value()) {
-    customTable = true;
-    stopwordBytes = readModelBytes(config.stopwords.value());
-  }
 
   {
     std::unique_lock lock(mutex_);
@@ -92,6 +88,17 @@ std::shared_ptr<Promise<void>> NitroTextKeywordExtractor::load(const KeywordConf
       throw TextException(TextErrorCode::LoadInProgress, "an unload is still in progress");
     }
     state_ = State::Loading;
+  }
+
+  if (config.stopwords.has_value()) {
+    customTable = true;
+    try {
+      stopwordBytes = readModelBytes(config.stopwords.value());
+    } catch (...) {
+      std::unique_lock lock(mutex_);
+      state_ = State::Idle;
+      throw;
+    }
   }
 
   return Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextKeywordExtractor>(

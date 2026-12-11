@@ -166,10 +166,14 @@ std::shared_ptr<Promise<void>> NitroTextSemanticMatcher::load(const SemanticMatc
     std::string tokenizerDigest;
     try {
       auto nativeConfig = ::nitro::onnx::text::modelConfigFromSpec(config.nli);
-      const auto loaded = ::nitro::onnx::text::loadTextModelSession(config.nli.model);
+      // One read, one hash, one session: `nliArtifactDigest` has to identify the
+      // bytes ORT parsed. Reading the path twice - once for the session, once
+      // for the digest - leaves a window where the digest describes a file the
+      // session never saw, which is exactly what provenance is meant to rule out.
+      const std::string nliBytes = ::nitro::onnx::text::platform::readModelBytes(config.nli.model);
+      nliDigest = ::nitro::onnx::text::sha256Hex(nliBytes);
+      const auto loaded = ::nitro::onnx::text::loadTextModelSession(nliBytes);
       const auto contract = ::nitro::onnx::text::resolveContract(nativeConfig, loaded.metadata);
-      nliDigest = ::nitro::onnx::text::sha256Hex(
-          ::nitro::onnx::text::platform::readModelBytes(config.nli.model));
 
       ::nitro::onnx::text::AdapterPtr adapter;
 #ifdef NITRO_ONNX_TEXT_HAS_TOKENIZERS

@@ -33,8 +33,7 @@ std::shared_ptr<Promise<void>> NitroTextLemmatizer::load(const LemmatizerConfig&
     throw TextException(TextErrorCode::ConfigInvalid, "v1 only supports language 'en'");
   }
 
-  std::string bytes = readModelBytes(config.dictionary);
-
+  // State before I/O: ALREADY_LOADED must not depend on the path being readable.
   {
     std::unique_lock lock(mutex_);
     if (state_ == State::Loading) {
@@ -47,6 +46,15 @@ std::shared_ptr<Promise<void>> NitroTextLemmatizer::load(const LemmatizerConfig&
       throw TextException(TextErrorCode::LoadInProgress, "an unload is still in progress");
     }
     state_ = State::Loading;
+  }
+
+  std::string bytes;
+  try {
+    bytes = readModelBytes(config.dictionary);
+  } catch (...) {
+    std::unique_lock lock(mutex_);
+    state_ = State::Idle;
+    throw;
   }
 
   return Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextLemmatizer>(shared_from_this()),

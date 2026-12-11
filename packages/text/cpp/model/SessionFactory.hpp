@@ -24,4 +24,10 @@ struct LoadedModelSession {
 // TextException(MODEL_LOAD_FAILED) with the runtime's own message.
 LoadedModelSession loadTextModelSession(const ::margelo::nitro::onnx::text::ModelPath& path);
 
+// Same, from bytes the caller already holds. A caller that publishes a digest of
+// the model it loaded must use this overload: hashing a second read of the same
+// path proves nothing about the file the session actually parsed, and provenance
+// exists precisely to answer "which bytes produced this inference".
+LoadedModelSession loadTextModelSession(const std::string& bytes);
+
 }  // namespace nitro::onnx::text
