@@ -93,7 +93,11 @@ export interface TextTokenizerConfig {
 
   padding: NativePaddingConfig;
 
-  /** Required by `segment()`; without it that call rejects CONFIG_INVALID. */
+  /**
+   * Optional. Without it `segment()` segments with the packaged `dict-jieba`
+   * unit; CONFIG_INVALID only when the build ships no bundle. An explicit value
+   * always wins, so an app with its own dictionary is never second-guessed.
+   */
   jieba?: JiebaDictionary;
 
   /** Defaults to true (applied by the JS wrapper, design §8.0). */
@@ -683,7 +687,10 @@ export interface ReadabilityConfig {
   language: ReadabilityLanguage;
   /** Defaults to `none`. `en` only allows `none`. */
   wordSegmentation?: ReadabilityWordSegmentation;
-  /** Required when wordSegmentation is `jieba`; the resource backing it. */
+  /**
+   * Optional; defaults to the packaged `dict-jieba` unit. Required only when
+   * wordSegmentation is `jieba` and the build carries no bundle.
+   */
   jieba?: JiebaDictionary;
   /** Optional rule-backed dictionary; absent means the builtin rule counter. */
   syllableDictionary?: ModelPath;
@@ -767,8 +774,11 @@ export interface PunctuatorConfig {
   /** Every text input the graph declares; `inputIds` is required. */
   inputs: ModelInputs;
   outputs: PunctuatorOutputs;
-  /** Word boundaries come from cppjieba, whose dictionaries are runtime paths. */
-  jieba: JiebaDictionary;
+  /**
+   * Word boundaries come from cppjieba. Optional: defaults to the packaged
+   * `dict-jieba` unit; pass it to override that with your own dictionaries.
+   */
+  jieba?: JiebaDictionary;
   /** Chunk budget in code points; 480 by default, must be positive. */
   maxChars?: number;
 }

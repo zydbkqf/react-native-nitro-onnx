@@ -22,6 +22,7 @@
 // Included regardless of the flag: the member holds a unique_ptr, so its
 // destructor needs the complete type even when segment() is not compiled in.
 #include "jieba/jieba_adapter.hpp"
+#include "jieba/jieba_config.hpp"
 
 namespace margelo::nitro::onnx::text {
 
@@ -416,17 +417,12 @@ std::shared_ptr<Promise<std::vector<std::vector<PosToken>>>> NitroTextTokenizer:
         {
           std::unique_lock lock(self->mutex_);
           if (self->jieba_ == nullptr) {
-            if (!self->jiebaConfig_.has_value()) {
-              throw TextException(TextErrorCode::ConfigInvalid,
-                                  "segment() needs config.jieba: the dictionaries are not bundled by default");
-            }
+            // config.jieba is optional: without it the packaged dict-jieba unit is
+            // the default, and only a build with no bundle in it makes this fail.
+            const ::nitro::onnx::text::JiebaLoadPaths paths =
+                ::nitro::onnx::text::resolveJiebaPaths(self->jiebaConfig_, "segment()");
             auto created = std::make_unique<::nitro::onnx::text::JiebaSegmenter>();
-            std::string dictPath = ::nitro::onnx::text::platform::resolveModelPath(self->jiebaConfig_->dict);
-            std::string hmmPath = ::nitro::onnx::text::platform::resolveModelPath(self->jiebaConfig_->hmm);
-            std::string userDictPath =
-                self->jiebaConfig_->userDict.has_value() ? ::nitro::onnx::text::platform::resolveModelPath(self->jiebaConfig_->userDict.value())
-                                                         : std::string();
-            const ::nitro::onnx::text::JiebaResult loaded = created->load(dictPath, hmmPath, userDictPath);
+            const ::nitro::onnx::text::JiebaResult loaded = created->load(paths.dict, paths.hmm, paths.userDict);
             if (loaded.status != ::nitro::onnx::text::JiebaStatus::Ok) {
               throw TextException(TextErrorCode::ConfigInvalid,
                                   std::string("jieba dictionaries could not be loaded (status ") +

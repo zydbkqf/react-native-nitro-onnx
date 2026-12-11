@@ -9,6 +9,7 @@
 #include "TextErrors.hpp"
 #include "base/utf8_offset.hpp"
 #include "jieba/jieba_adapter.hpp"
+#include "jieba/jieba_config.hpp"
 #include "model/SessionFactory.hpp"
 #include "platform/ModelBytes.hpp"
 #include "punctuation/PunctuationEngine.hpp"
@@ -103,13 +104,12 @@ std::shared_ptr<Promise<void>> NitroTextPunctuator::load(const PunctuatorConfig&
                               "a positional vocabulary token is not a single code point");
       }
 
+      // config.jieba is optional: without it the packaged dict-jieba unit is the
+      // default, and only a build with no bundle in it makes this fail.
+      const ::nitro::onnx::text::JiebaLoadPaths jiebaPaths =
+          ::nitro::onnx::text::resolveJiebaPaths(config.jieba, "TextPunctuator");
       jieba = std::make_unique<::nitro::onnx::text::JiebaSegmenter>();
-      const auto jiebaStatus = jieba->load(
-          ::nitro::onnx::text::platform::resolveModelPath(config.jieba.dict, "jieba.dict"),
-          ::nitro::onnx::text::platform::resolveModelPath(config.jieba.hmm, "jieba.hmm"),
-          config.jieba.userDict.has_value()
-              ? ::nitro::onnx::text::platform::resolveModelPath(config.jieba.userDict.value(), "jieba.userDict")
-              : std::string());
+      const auto jiebaStatus = jieba->load(jiebaPaths.dict, jiebaPaths.hmm, jiebaPaths.userDict);
       if (jiebaStatus.status != ::nitro::onnx::text::JiebaStatus::Ok) {
         throw TextException(TextErrorCode::ModelLoadFailed, "jieba dictionaries could not be loaded");
       }

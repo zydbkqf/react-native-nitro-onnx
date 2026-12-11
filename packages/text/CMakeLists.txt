@@ -92,6 +92,11 @@ add_library(nitro_onnx_text_assets STATIC
   cpp/assets/asset_source.cpp
   cpp/assets/extracted_asset_cache.cpp
   cpp/assets/materialized_assets.cpp
+  cpp/assets/bundled_assets.cpp
+  # Desktop builds ship no dictionary tree; this stub answers that for the
+  # standalone tests. The Android and iOS factories are other translation units
+  # for the same symbol, selected by the platform build.
+  cpp/assets/bundled_assets_source.stub.cpp
 )
 target_link_libraries(nitro_onnx_text_assets PUBLIC nitro_onnx_text_base)
 set_target_properties(nitro_onnx_text_assets PROPERTIES CXX_EXTENSIONS OFF)
@@ -315,7 +320,7 @@ if(NITRO_ONNX_TEXT_BUILD_TESTS)
       run_admission_test rerank_scoring_test lemma_engine_test cjk_spell_test
       dependency_test grammar_rules_test sha256_test sentence_spans_test
       error_codes_test assets_json_test asset_manifest_test asset_resolver_test
-      extracted_asset_cache_test materialized_assets_test)
+      extracted_asset_cache_test materialized_assets_test bundled_assets_test)
   if(NITRO_ONNX_TEXT_WITH_NGRAM)
     list(APPEND NITRO_TEXT_TESTS ngram_test)
   endif()
@@ -378,11 +383,12 @@ if(NITRO_ONNX_TEXT_BUILD_TESTS)
       target_link_libraries(${test_name} PRIVATE nitro_onnx_text_grammar)
     elseif(test_name STREQUAL "assets_json_test" OR test_name STREQUAL "asset_manifest_test" OR
            test_name STREQUAL "asset_resolver_test" OR test_name STREQUAL "extracted_asset_cache_test" OR
-           test_name STREQUAL "materialized_assets_test")
+           test_name STREQUAL "materialized_assets_test" OR test_name STREQUAL "bundled_assets_test")
       target_link_libraries(${test_name} PRIVATE nitro_onnx_text_assets Threads::Threads)
       target_compile_definitions(${test_name} PRIVATE
         NITRO_ONNX_TEXT_TEST_TMP="${CMAKE_CURRENT_BINARY_DIR}"
         NITRO_ONNX_TEXT_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
+        NITRO_ONNX_TEXT_TEXT_ROOT="${CMAKE_CURRENT_SOURCE_DIR}"
       )
     elseif(test_name STREQUAL "ngram_test")
       target_link_libraries(${test_name} PRIVATE nitro_onnx_text_ngram)

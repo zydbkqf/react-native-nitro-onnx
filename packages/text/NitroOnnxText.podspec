@@ -36,10 +36,13 @@ Pod::Spec.new do |s|
     # reader. TextErrors.hpp travels with them because both throw through it.
     "cpp/*.{h,hpp,cpp}",
     "cpp/platform/*.{h,hpp,mm,cpp}",
-    # Asset manifest parsing plus the resolver interface. No platform API here;
-    # each platform adds only its storage half (bundle file, APK asset, extracted).
+    # Asset manifest parsing, the resolver interface and the packaged bundle. No
+    # platform API here except in the two .mm/-android pieces, which are added or
+    # excluded below.
     "cpp/assets/*.{h,hpp,cpp}",
-    # cppjieba is header-only; its adapter is the only translation unit.
+    "cpp/assets/*.mm",
+    # cppjieba is header-only; its adapter and the config-to-paths helper are the
+    # only translation units.
     "cpp/jieba/*.{h,hpp,cpp}",
     # Model tasks: contract validation, pooling, batch building and the two
     # engines. These are the only translation units that need core's session.
@@ -78,7 +81,11 @@ Pod::Spec.new do |s|
   ]
   base_sources << "cpp/tokenizer/*.{h,hpp,cpp}" if tokenizers_enabled
   s.source_files = base_sources
-  excluded = ["cpp/tests/**/*", "cpp/platform/TextResource.android.cpp"]
+  # The desktop stub and the Android factory are other platforms' translation
+  # units for the same symbol; only the .mm belongs in this pod.
+  excluded = ["cpp/tests/**/*", "cpp/platform/TextResource.android.cpp",
+              "cpp/assets/bundled_assets_source.android.cpp",
+              "cpp/assets/bundled_assets_source.stub.cpp"]
   # The adapter TU and its public header only exist in on-builds, so the
   # tokenizer glob is appended to the base list rather than listed there.
   if tokenizers_enabled
@@ -105,8 +112,17 @@ Pod::Spec.new do |s|
     s.vendored_frameworks = "ios/NitroTextTokenizers.xcframework"
   end
 
-  # No dictionaries ship in the pod: jieba's dict/hmm, spell dictionaries and
-  # the LID model are all runtime ModelPaths provided by the host (errata 47).
+  # The Chinese dictionaries and the manifest that describes them ship as one
+  # resource bundle: a resource bundle is copied into the app as a directory, so
+  # a rooted resolver can use the files in place - no extraction, no cache dir,
+  # and the manifest and the bytes it lists cannot drift apart inside a release.
+  # Everything else (spell dictionaries, LID model, user dictionaries) stays a
+  # runtime ModelPath. Only the manifest is bundled, not the whole assets/
+  # folder: goldens, schemas and capability data are build inputs, and packaging
+  # them would be the "多打" case the asset policy rejects.
+  s.resource_bundles = {
+    "NitroOnnxTextAssets" => ["assets/assets-manifest.json", "dict/**/*"]
+  }
 
   s.frameworks = "Foundation", "Security"
   s.requires_arc = true

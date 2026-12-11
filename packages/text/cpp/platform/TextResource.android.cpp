@@ -100,6 +100,16 @@ std::shared_ptr<assets::MaterializedAssets> materializedAssets() {
 
 void initializeAndroid(void* javaVm) { gJavaVm = static_cast<JavaVM*>(javaVm); }
 
+std::string cacheDirectory() {
+  resolveEnvironment();
+  return gCacheDir;
+}
+
+std::shared_ptr<const assets::AssetSource> appAssetSource() {
+  if (!resolveEnvironment()) return nullptr;
+  return assets::makeAndroidAssetSource(gAssets);
+}
+
 ReadResult readAppResource(const std::string& path) {
   ReadResult result;
   if (!resolveEnvironment()) {

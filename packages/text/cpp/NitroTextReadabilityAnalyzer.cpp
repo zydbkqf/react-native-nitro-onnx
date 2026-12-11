@@ -12,6 +12,7 @@
 #include "base/sentence_break.hpp"
 #include "base/utf8_offset.hpp"
 #include "base/word_splitter.hpp"
+#include "jieba/jieba_config.hpp"
 #include "platform/ModelBytes.hpp"
 #include "readability/readability_metrics.hpp"
 
@@ -27,6 +28,8 @@ namespace margelo::nitro::onnx::text {
 namespace {
 
 using ::nitro::onnx::text::AbbreviationDictionary;
+using ::nitro::onnx::text::JiebaLoadPaths;
+using ::nitro::onnx::text::resolveJiebaPaths;
 using ::nitro::onnx::text::AbbreviationParseStatus;
 using ::nitro::onnx::text::JiebaResult;
 using ::nitro::onnx::text::JiebaSegmenter;
@@ -123,11 +126,10 @@ std::shared_ptr<Promise<void>> NitroTextReadabilityAnalyzer::load(
   if (jiebaRequested) {
     throw TextException(TextErrorCode::FeatureUnavailable, "JIEBA is not compiled in");
   }
-#else
-  if (jiebaRequested && !config.jieba.has_value()) {
-    throw TextException(TextErrorCode::ConfigInvalid, "wordSegmentation jieba requires jieba");
-  }
 #endif
+  // No "jieba requires jieba" check here any more: without a configured
+  // dictionary the packaged dict-jieba unit is the default. Whether either one
+  // exists is settled on the worker, where the rest of the file IO already runs.
 #if !NITRO_ONNX_TEXT_HAS_FASTTEXT
   if (config.language == ReadabilityLanguage::AUTO) {
     throw TextException(TextErrorCode::FeatureUnavailable, "FASTTEXT is not compiled in");
@@ -162,12 +164,10 @@ std::shared_ptr<Promise<void>> NitroTextReadabilityAnalyzer::load(
     SyllableCounter syllables;
     AbbreviationDictionary abbreviations;
     try {
-      if (jiebaRequested && jiebaConfig.has_value()) {
+      if (jiebaRequested) {
+        const JiebaLoadPaths paths = resolveJiebaPaths(jiebaConfig, "wordSegmentation jieba");
         jieba = std::make_unique<JiebaSegmenter>();
-        const JiebaResult loaded = jieba->load(
-            resolveModelPath(jiebaConfig->dict), resolveModelPath(jiebaConfig->hmm),
-            jiebaConfig->userDict.has_value() ? resolveModelPath(jiebaConfig->userDict.value())
-                                              : std::string());
+        const JiebaResult loaded = jieba->load(paths.dict, paths.hmm, paths.userDict);
         if (loaded.status != JiebaStatus::Ok) {
           throw TextException(TextErrorCode::ModelLoadFailed,
                               "jieba dictionaries could not be loaded");

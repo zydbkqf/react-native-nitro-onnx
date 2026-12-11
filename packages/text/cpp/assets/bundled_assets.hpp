@@ -1,0 +1,90 @@
+#pragma once
+
+#include <memory>
+#include <string>
+#include <string_view>
+
+#include "assets/asset_manifest.hpp"
+#include "assets/asset_resolver.hpp"
+
+namespace nitro::onnx::text::assets {
+
+// The two files cppjieba cannot work without, plus the optional user dictionary.
+struct BundledJieba {
+  std::string dict;
+  std::string hmm;
+  std::string userDict;  // empty when the caller supplied none
+};
+
+// What this build actually ships, as the platform sees it. `ok == false` is a
+// normal state, not an error: a host that builds its own dictionary tree has no
+// bundle, and the components then fall back to their "you must pass a path"
+// message. `error` only exists so that message can say why.
+struct BundledSource {
+  bool ok = false;
+  std::string error;
+  // Kept here rather than read back out of the resolver: the interface has no
+  // manifest accessor, and adding one would make every future resolver answer a
+  // question only this caller asks.
+  std::shared_ptr<const AssetManifest> manifest;
+  std::shared_ptr<AssetResolver> resolver;
+};
+
+// One implementation per platform, because "where the bytes are" is the whole
+// question this layer answers:
+//   .ios.mm      a resource bundle next to the app binary; files are used in
+//                place, no copy is ever made
+//   .android.cpp APK assets have no path, so they are extracted into the app
+//                cache on first use (ExtractedAssetCache owns those rules)
+//   .stub.cpp    desktop builds ship nothing; every lookup reports that
+BundledSource openBundledSource();
+
+// Logical paths of the built-in Chinese dictionaries, taken from the shipped
+// manifest rather than derived from it. The manifest can say a unit has files;
+// it cannot say which file is the maximum-probability dictionary and which is
+// the HMM model. Keeping the two names here is what lets a rename break a test
+// (cpp/tests/bundled_assets_test.cpp checks them against the real manifest)
+// instead of quietly loading the wrong file at runtime.
+inline constexpr std::string_view kBundledJiebaUnit = "dict-jieba";
+inline constexpr std::string_view kBundledJiebaDictPath = "dict/jieba/jieba.dict.utf8";
+inline constexpr std::string_view kBundledJiebaHmmPath = "dict/jieba/hmm_model.utf8";
+
+// The packaged asset tree, as one process-wide object.
+//
+// Process-wide because the extraction cache only serialises concurrent first
+// visits through per-path locks that live inside it: two instances over the same
+// cache root would race, and the alternative - one cache per component - would
+// extract the same 5.5 MB once per jieba consumer. The manifest is immutable, so
+// there is nothing to invalidate between callers.
+class BundledAssets {
+ public:
+  static bool available();
+  // nullptr when nothing is bundled. The object outlives every caller (static
+  // storage), so handing out the pointer is safe.
+  static const AssetManifest* manifest();
+  // Empty string when nothing is bundled.
+  static std::string manifestDigest();
+
+  // Real filesystem path for a manifest path. Throws AssetNotFound,
+  // AssetIntegrityMismatch or AssetExtractFailed, and ConfigInvalid when this
+  // build ships no assets at all.
+  static std::string resolve(const std::string& logicalPath);
+
+  // The built-in Chinese dictionaries. Throws ConfigInvalid naming the missing
+  // path when the shipped manifest does not declare them - that is a packaging
+  // bug, not a caller mistake, so it must not look like AssetNotFound.
+  static BundledJieba jieba();
+  static BundledJieba jieba(std::string_view userDictPath);
+
+  // Test seam: replaces the platform source. Only meaningful before the first
+  // lookup in a process, which for the test binary is the whole run.
+  static void installForTesting(std::shared_ptr<const AssetManifest> manifest,
+                                std::shared_ptr<AssetResolver> resolver);
+  static void resetForTesting();
+
+ private:
+  struct State;
+  static State& state();
+};
+
+}  // namespace nitro::onnx::text::assets

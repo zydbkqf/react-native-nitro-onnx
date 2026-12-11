@@ -1,6 +1,11 @@
 #pragma once
 
+#include <memory>
 #include <string>
+
+namespace nitro::onnx::text::assets {
+class AssetSource;
+}
 
 namespace nitro::onnx::text::platform {
 
@@ -38,6 +43,13 @@ PathResult resolveAppResourcePath(const std::string& path);
 // The JNI entry point hands the JavaVM over once; the platform file then
 // resolves Application#getAssets() and Application#getCacheDir() lazily.
 void initializeAndroid(void* javaVm);
+
+// The two handles the asset layer needs, exposed here so the JNI lookup keeps
+// living in this one file. Both return empty/null until initializeAndroid() ran
+// and the environment resolved; a caller that needs them reports that as "no
+// bundled assets" rather than failing inside a JNI call.
+std::string cacheDirectory();
+std::shared_ptr<const assets::AssetSource> appAssetSource();
 #endif
 
 }  // namespace nitro::onnx::text::platform

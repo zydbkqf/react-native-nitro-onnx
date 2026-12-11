@@ -156,7 +156,11 @@ export interface TextTokenizerConfig {
   truncation?: Truncation;
   maxTokenLength?: number;
   padding: PaddingConfig;
-  /** Required by `segment()`; without it that call rejects CONFIG_INVALID. */
+  /**
+   * Optional. Without it `segment()` segments with the packaged `dict-jieba`
+   * unit; CONFIG_INVALID only when the build ships no bundle. An explicit value
+   * always wins, so an app with its own dictionary is never second-guessed.
+   */
   jieba?: JiebaDictionary;
   addSpecialTokens?: boolean;
   /** `auto` passes the tokenizer's own token type ids through (§3.1). */
@@ -447,7 +451,10 @@ export interface ReadabilityConfig {
   language: "en" | "zh" | "auto";
   /** Defaults to `none`; `en` only allows `none`. */
   wordSegmentation?: "none" | "jieba";
-  /** Required for `wordSegmentation: "jieba"`. */
+  /**
+   * Optional; defaults to the packaged `dict-jieba` unit. Required only when
+   * `wordSegmentation` is `"jieba"` and the build carries no bundle.
+   */
   jieba?: JiebaDictionary;
   /** Optional syllable dictionary; absent uses the builtin rule counter. */
   syllableDictionary?: ModelPath;
@@ -1680,12 +1687,14 @@ class PunctuatorHandle implements TextPunctuator {
     if (config.outputs == null || typeof config.outputs.logits !== "string" || config.outputs.logits.length === 0) {
       throw new TextError("CONFIG_INVALID", "outputs.logits is required");
     }
-    if (config.jieba == null) {
-      throw new TextError("CONFIG_INVALID", "jieba is required");
+    // Optional: the native layer falls back to the packaged dict-jieba unit and
+    // rejects the load itself when this build ships no bundle. Only a partially
+    // specified dictionary is a caller error, and it is caught here.
+    if (config.jieba != null) {
+      assertModelPath(config.jieba.dict, "jieba.dict");
+      assertModelPath(config.jieba.hmm, "jieba.hmm");
+      if (config.jieba.userDict != null) assertModelPath(config.jieba.userDict, "jieba.userDict");
     }
-    assertModelPath(config.jieba.dict, "jieba.dict");
-    assertModelPath(config.jieba.hmm, "jieba.hmm");
-    if (config.jieba.userDict != null) assertModelPath(config.jieba.userDict, "jieba.userDict");
     if (config.maxChars != null && (!Number.isSafeInteger(config.maxChars) || config.maxChars <= 0)) {
       throw new TextError("CONFIG_INVALID", "maxChars must be a positive integer");
     }

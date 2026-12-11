@@ -188,13 +188,24 @@ When the tokenizer is compiled in, these methods reject instead, and `availableC
 | Component | Required input |
 |---|---|
 | tokenizer | `TextTokenizerConfig.tokenizer` → `tokenizer.json` |
-| segmentation (`segment()`) | `config.jieba.dict`, `config.jieba.hmm` (required), `userDict` optional |
+| segmentation (`segment()`) | bundled: `dict-jieba` (nothing to pass). Override with `config.jieba.dict` / `.hmm`, `userDict` optional |
 | encoder / classifier / ner / pos | `model` → `.onnx` |
 | language detection | `model` → fastText `lid.176.ftz` |
 | spelling | `dictionary.aff` / `dictionary.dic` as a pair |
 | autocomplete | `dictionary` → `word [freq [tag]]` text |
 
 `ModelPath.base` accepts `absolute` / `resource` / `bundle` / `asset`. On iOS, `resource` / `bundle` resolve to real paths; on Android, `asset` is read out and copied into the app cache once.
+
+### Bundled assets
+
+The Chinese dictionaries ship with the package and are the default for `segment()`, `createPunctuator()` and readability's `wordSegmentation: "jieba"` — passing `jieba` is only needed to override them. The set is described by `assets/assets-manifest.json`, which lists every file with its size and SHA-256 and is covered by `assetsManifestDigest`.
+
+How the files reach the loader differs by platform, and the difference is the reason this is one component rather than a path convention:
+
+- **iOS** — `NitroOnnxTextAssets.bundle` is copied into the app, so a bundle resource already is a file. Files are used in place; the first access verifies size and SHA-256, later accesses reuse that verdict (the bundle is immutable for the life of the process).
+- **Android** — an APK asset has no filesystem path, and cppjieba opens dictionaries with `ifstream`. The bundle is extracted once into `<cacheDir>/nni-text-assets/<unit>-<key>/…`, written through a temp file, `fsync` and `rename`, and reused afterwards; a truncated copy is detected by size and re-extracted.
+
+Override the defaults by passing `config.jieba`; supply your own dictionary when the build ships none. Nothing else in the package is bundled: spell dictionaries, the LID model and every model weight stay runtime `ModelPath`s.
 
 ## Errors
 

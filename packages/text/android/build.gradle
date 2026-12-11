@@ -104,6 +104,21 @@ if (!missingRustLibs.isEmpty()) {
     "Run packages/text/scripts/build-rust-libs.sh (needs Rust once, on the build machine only).")
 }
 
+// The packaged text assets, assembled into one directory whose layout *is* the
+// manifest's own layout (`assets-manifest.json` + `dict/...`). A copy step rather
+// than pointing assets.srcDirs at ../assets and ../dict: those two directories
+// also hold schemas, goldens and capability data, which are build inputs. Shipping
+// them would be exactly the "packed but never used" case the asset policy rejects,
+// and it would quietly grow the APK with every new fixture.
+def bundledAssetsDir = new File(project.buildDir, "generated/bundled-text-assets")
+def syncBundledAssets = tasks.register("syncBundledAssets", Copy) {
+  from("../assets/assets-manifest.json")
+  from("../dict") {
+    into "dict"
+  }
+  into bundledAssetsDir
+}
+
 dependencies {
   //noinspection GradleDynamicVersion
   implementation "com.facebook.react:react-native:+"
@@ -198,6 +213,12 @@ android {
     }
   }
 
+  // mergeAssets reads the generated directory; without this the copy can run
+  // after the assets are merged on a clean build.
+  tasks.named("preBuild").configure {
+    dependsOn(syncBundledAssets)
+  }
+
   lintOptions {
     disable "GradleCompatible"
   }
@@ -209,8 +230,11 @@ android {
 
   sourceSets {
     main {
-      // No dictionaries ship with the module: jieba's dict/hmm, spell
-      // dictionaries and the LID model are runtime ModelPaths the app provides.
+      // The Chinese dictionaries and the manifest describing them ship with the
+      // module; spell dictionaries, the LID model and user dictionaries stay
+      // runtime ModelPaths. The asset root mirrors the manifest paths, because an
+      // APK asset has no package root to hand a resolver.
+      assets.srcDirs += [bundledAssetsDir]
       if (isNewArchitectureEnabled()) {
         java.srcDirs += [
           "${project.buildDir}/generated/source/codegen/java"

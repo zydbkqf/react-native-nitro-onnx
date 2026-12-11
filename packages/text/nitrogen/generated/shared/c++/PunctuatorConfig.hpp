@@ -54,12 +54,12 @@ namespace margelo::nitro::onnx::text {
     ModelPath vocab     SWIFT_PRIVATE;
     ModelInputs inputs     SWIFT_PRIVATE;
     PunctuatorOutputs outputs     SWIFT_PRIVATE;
-    JiebaDictionary jieba     SWIFT_PRIVATE;
+    std::optional<JiebaDictionary> jieba     SWIFT_PRIVATE;
     std::optional<double> maxChars     SWIFT_PRIVATE;
 
   public:
     PunctuatorConfig() = default;
-    explicit PunctuatorConfig(ModelPath model, ModelPath vocab, ModelInputs inputs, PunctuatorOutputs outputs, JiebaDictionary jieba, std::optional<double> maxChars): model(model), vocab(vocab), inputs(inputs), outputs(outputs), jieba(jieba), maxChars(maxChars) {}
+    explicit PunctuatorConfig(ModelPath model, ModelPath vocab, ModelInputs inputs, PunctuatorOutputs outputs, std::optional<JiebaDictionary> jieba, std::optional<double> maxChars): model(model), vocab(vocab), inputs(inputs), outputs(outputs), jieba(jieba), maxChars(maxChars) {}
 
   public:
     friend bool operator==(const PunctuatorConfig& lhs, const PunctuatorConfig& rhs) = default;
@@ -79,7 +79,7 @@ namespace margelo::nitro {
         JSIConverter<margelo::nitro::onnx::text::ModelPath>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "vocab"))),
         JSIConverter<margelo::nitro::onnx::text::ModelInputs>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "inputs"))),
         JSIConverter<margelo::nitro::onnx::text::PunctuatorOutputs>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "outputs"))),
-        JSIConverter<margelo::nitro::onnx::text::JiebaDictionary>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "jieba"))),
+        JSIConverter<std::optional<margelo::nitro::onnx::text::JiebaDictionary>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "jieba"))),
         JSIConverter<std::optional<double>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "maxChars")))
       );
     }
@@ -89,7 +89,7 @@ namespace margelo::nitro {
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "vocab"), JSIConverter<margelo::nitro::onnx::text::ModelPath>::toJSI(runtime, arg.vocab));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "inputs"), JSIConverter<margelo::nitro::onnx::text::ModelInputs>::toJSI(runtime, arg.inputs));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "outputs"), JSIConverter<margelo::nitro::onnx::text::PunctuatorOutputs>::toJSI(runtime, arg.outputs));
-      obj.setProperty(runtime, PropNameIDCache::get(runtime, "jieba"), JSIConverter<margelo::nitro::onnx::text::JiebaDictionary>::toJSI(runtime, arg.jieba));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "jieba"), JSIConverter<std::optional<margelo::nitro::onnx::text::JiebaDictionary>>::toJSI(runtime, arg.jieba));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "maxChars"), JSIConverter<std::optional<double>>::toJSI(runtime, arg.maxChars));
       return obj;
     }
@@ -105,7 +105,7 @@ namespace margelo::nitro {
       if (!JSIConverter<margelo::nitro::onnx::text::ModelPath>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "vocab")))) return false;
       if (!JSIConverter<margelo::nitro::onnx::text::ModelInputs>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "inputs")))) return false;
       if (!JSIConverter<margelo::nitro::onnx::text::PunctuatorOutputs>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "outputs")))) return false;
-      if (!JSIConverter<margelo::nitro::onnx::text::JiebaDictionary>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "jieba")))) return false;
+      if (!JSIConverter<std::optional<margelo::nitro::onnx::text::JiebaDictionary>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "jieba")))) return false;
       if (!JSIConverter<std::optional<double>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "maxChars")))) return false;
       return true;
     }
