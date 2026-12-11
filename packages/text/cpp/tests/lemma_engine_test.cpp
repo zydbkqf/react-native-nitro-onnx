@@ -3,6 +3,7 @@
 
 #include <cstdio>
 #include <fstream>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -218,7 +219,10 @@ void testDictionaryKeys() {
 void testIndexInfo() {
   LemmaDictionary dictionary;
   check(dictionary.load(readFixture()) == LemmaDictionaryStatus::Ok, "fixture parses");
-  const LemmaIndexInfo info = describeLemmaIndex(dictionary);
+  const std::optional<LemmaIndexInfo> described = describeLemmaIndex(dictionary);
+  check(described.has_value(), "a loaded dictionary is describable");
+  if (!described.has_value()) return;
+  const LemmaIndexInfo info = *described;
 
   check(info.normalizationOrder == "nfc-then-lower", "normalization order is stated");
   check(info.unicodeVersion == "15.1.0", "unicode version is reported");
@@ -230,13 +234,13 @@ void testIndexInfo() {
   // Same bytes, a second object: nothing about the identity may move.
   LemmaDictionary again;
   check(again.load(readFixture()) == LemmaDictionaryStatus::Ok, "fixture parses twice");
-  check(describeLemmaIndex(again).indexRevision == info.indexRevision, "revision is stable across loads");
+  check(describeLemmaIndex(again)->indexRevision == info.indexRevision, "revision is stable across loads");
 
   // One changed lemma is a different table, whatever the entries still answer.
   LemmaDictionary changed;
   check(changed.load("city\tcities\n") == LemmaDictionaryStatus::Ok, "alternate dictionary loads");
   check(changed.digest() != dictionary.digest(), "a different file has a different digest");
-  check(describeLemmaIndex(changed).indexRevision != info.indexRevision, "revision follows the dictionary");
+  check(describeLemmaIndex(changed)->indexRevision != info.indexRevision, "revision follows the dictionary");
 
   // Reordering lines keeps lookups identical but changes the artifact; the
   // revision says so rather than pretending the two files are one.
@@ -244,13 +248,56 @@ void testIndexInfo() {
   check(reordered.load("city\tcities\nrun\trun\n") == LemmaDictionaryStatus::Ok, "reordered loads");
   LemmaDictionary ordered;
   check(ordered.load("run\trun\ncity\tcities\n") == LemmaDictionaryStatus::Ok, "original order loads");
-  check(describeLemmaIndex(reordered).indexRevision != describeLemmaIndex(ordered).indexRevision,
+  check(describeLemmaIndex(reordered)->indexRevision != describeLemmaIndex(ordered)->indexRevision,
         "line order changes the revision");
 
   // Before a load there is nothing to describe, and an empty digest must not
   // read as "the empty dictionary".
   LemmaDictionary fresh;
+  check(!fresh.loaded(), "a new dictionary is not loaded");
   check(fresh.digest().empty(), "an unloaded dictionary has no digest");
+  check(!describeLemmaIndex(fresh).has_value(), "an unloaded dictionary has no identity");
+
+  // An empty file is a loaded dictionary with no entries, which is a different
+  // state from never loaded: it has a real digest (the empty string's) and a
+  // real revision.
+  LemmaDictionary emptyFile;
+  check(emptyFile.load("") == LemmaDictionaryStatus::Ok, "an empty file loads");
+  check(emptyFile.loaded() && emptyFile.empty(), "an empty file is loaded and empty");
+  check(emptyFile.digest() == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "the empty digest is sha256 of no bytes");
+  check(describeLemmaIndex(emptyFile).has_value(), "an empty file still has an identity");
+}
+
+// A rejected file must not leave a half-built dictionary behind: entries without
+// a digest can be queried but cannot be identified, and a component that swallows
+// the load error would then answer from the fragment.
+void testFailedLoadIsTransactional() {
+  LemmaDictionary dictionary;
+  check(dictionary.load("cat\tcat\n") == LemmaDictionaryStatus::Ok, "baseline loads");
+  const std::string before = dictionary.digest();
+  const std::string beforeRevision = describeLemmaIndex(dictionary)->indexRevision;
+
+  // `cat` is accepted, then the line without a tab rejects the whole file.
+  check(dictionary.load("cat\tcat\nbroken\n") == LemmaDictionaryStatus::InvalidLine, "a bad line is rejected");
+  check(dictionary.digest() == before, "a failed load keeps the previous digest");
+  const std::string* cat = dictionary.lookup("cat");
+  check(cat != nullptr && *cat == "cat", "a failed load keeps the previous entries");
+  check(dictionary.lookup("broken") == nullptr, "the half-parsed entry never becomes visible");
+  check(describeLemmaIndex(dictionary)->indexRevision == beforeRevision, "identity is unchanged");
+
+  check(dictionary.load("cat\tcats\nCAT\tcats\n") == LemmaDictionaryStatus::DuplicateEntry, "a duplicate is rejected");
+  check(dictionary.digest() == before, "a duplicate keeps the previous digest");
+  check(dictionary.load(std::string("\xff\tx\n")) == LemmaDictionaryStatus::InvalidUtf8, "invalid utf-8 is rejected");
+  check(dictionary.digest() == before, "invalid utf-8 keeps the previous digest");
+
+  // A fresh object that only ever saw a rejected file stays unloaded and empty.
+  LemmaDictionary untouched;
+  check(untouched.load("broken\n") == LemmaDictionaryStatus::InvalidLine, "a fresh object rejects");
+  check(!untouched.loaded(), "a failed first load leaves it unloaded");
+  check(untouched.digest().empty(), "a failed first load leaves no digest");
+  check(!describeLemmaIndex(untouched).has_value(), "a failed first load has no identity");
+  check(untouched.lookup("broken") == nullptr, "a failed first load has no entries");
 }
 
 int main() {
@@ -260,6 +307,7 @@ int main() {
   testBoundaries();
   testDictionaryKeys();
   testIndexInfo();
+  testFailedLoadIsTransactional();
   if (g_failures != 0) {
     std::fprintf(stderr, "%d check(s) failed\n", g_failures);
     return 1;

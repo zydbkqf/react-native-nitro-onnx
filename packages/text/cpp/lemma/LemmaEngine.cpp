@@ -71,9 +71,10 @@ bool usableStem(const std::string& stem) {
 }  // namespace
 
 LemmaDictionaryStatus LemmaDictionary::load(std::string_view bytes) {
-  entries_.clear();
-  digest_.clear();
   if (validateUtf8(bytes) != OffsetMapStatus::Ok) return LemmaDictionaryStatus::InvalidUtf8;
+
+  // Parse into a local map: every failure below returns with `this` untouched.
+  std::unordered_map<std::string, std::string> parsed;
 
   size_t lineStart = 0;
   while (lineStart <= bytes.size()) {
@@ -98,14 +99,18 @@ LemmaDictionaryStatus LemmaDictionary::load(std::string_view bytes) {
     // the same key are a duplicate rather than a silent last-one-wins.
     std::string key;
     if (normalizeLemmaKey(word, key) != LemmaKeyStatus::Ok) return LemmaDictionaryStatus::InvalidUtf8;
-    if (!entries_.emplace(std::move(key), std::string(lemma)).second) {
+    if (!parsed.emplace(std::move(key), std::string(lemma)).second) {
       return LemmaDictionaryStatus::DuplicateEntry;
     }
   }
+  // Commit only now: the digest and the entries are published together, so no
+  // reader can observe one without the other.
+  entries_ = std::move(parsed);
   // Digest the bytes, not the entries: reordering lines produces an identical
   // lookup table but a different artifact, and a revision that called those the
   // same would hide the difference from whoever compares two devices.
   digest_ = sha256Hex(bytes);
+  loaded_ = true;
   return LemmaDictionaryStatus::Ok;
 }
 
@@ -116,7 +121,8 @@ const std::string* LemmaDictionary::lookup(const std::string& word) const {
   return found == entries_.end() ? nullptr : &found->second;
 }
 
-LemmaIndexInfo describeLemmaIndex(const LemmaDictionary& dictionary) {
+std::optional<LemmaIndexInfo> describeLemmaIndex(const LemmaDictionary& dictionary) {
+  if (!dictionary.loaded()) return std::nullopt;
   LemmaIndexInfo info;
   info.unicodeVersion = std::string(kLemmaUnicodeVersion);
   info.lowercaseMappingDigest = kLowercaseMappingDigest;

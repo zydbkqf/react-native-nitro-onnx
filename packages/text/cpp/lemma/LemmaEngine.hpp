@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -25,8 +26,21 @@ enum class LemmaDictionaryStatus {
 // dictionary, and no separate table can drift from the resource.
 class LemmaDictionary {
  public:
+  /**
+   * Parses the whole file before touching this object: a rejected file leaves
+   * the dictionary exactly as it was, entries and digest together. The
+   * alternative - clearing on failure - would make a failed reload look like
+   * "never loaded" and invite callers to swallow the error and carry on with an
+   * empty lookup table.
+   */
   LemmaDictionaryStatus load(std::string_view bytes);
 
+  /**
+   * True only after a successful load. An empty file loads successfully and
+   * `empty()` is then true; a dictionary that was never loaded is also empty,
+   * which is why the two questions are separate members.
+   */
+  bool loaded() const { return loaded_; }
   bool empty() const { return entries_.empty(); }
   /** Lowercase hex of the bytes that were loaded; empty before a successful load. */
   const std::string& digest() const { return digest_; }
@@ -41,6 +55,7 @@ class LemmaDictionary {
  private:
   std::unordered_map<std::string, std::string> entries_;
   std::string digest_;
+  bool loaded_ = false;
 };
 
 // What a caller must compare before comparing lemmas across two devices
@@ -76,8 +91,13 @@ struct LemmaResult {
 // stemming promise: `running -> run` is a target, `runner -> runn` is not.
 LemmaResult lemmatize(const LemmaDictionary& dictionary, std::string_view utf8);
 
-/** Index identity for a loaded dictionary; all digests are lowercase hex. */
-LemmaIndexInfo describeLemmaIndex(const LemmaDictionary& dictionary);
+/**
+ * Index identity for a loaded dictionary; all digests are lowercase hex.
+ * Returns nullopt for a dictionary that never loaded: there is nothing to
+ * identify, and a revision for an empty table would compare equal across
+ * devices that in fact have no table at all.
+ */
+std::optional<LemmaIndexInfo> describeLemmaIndex(const LemmaDictionary& dictionary);
 
 /** Suffix restoration on one lower-case ASCII word; empty when no rule fires. */
 std::string restoreByRule(const std::string& word, const LemmaDictionary& dictionary);
