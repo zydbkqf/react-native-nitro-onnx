@@ -28,15 +28,23 @@ std::string gCacheDir;
 // Application, whose getAssets()/getCacheDir() are the only handles the native
 // layer needs.
 //
-// Thread model, because it decides whether the attachment below leaks: the first
-// caller is a Nitro worker (a JS-thread hop from a HybridObject method), and those
-// live for the whole process. The attachment is therefore left in place - paying
-// Attach/Detach on every read would be a per-call cost for nothing. It is done
-// with AttachCurrentThreadAsDaemon rather than AttachCurrentThread so a worker
-// cannot keep the JVM from shutting down; a caller arriving from a short-lived
-// native thread instead gets an attachment that lives until that thread exits,
-// which ART cleans up (with a warning) at thread exit. Anything that starts
-// resolving from throwaway threads should call this from a long-lived one.
+// Thread model, because it decides whether the attachment below leaks. Every path
+// that reaches this function was checked, not assumed:
+//   - NitroTextTokenizer::segment()
+//   - NitroTextPunctuator::load()
+//   - NitroTextReadabilityAnalyzer::load()
+// all three call resolveJiebaPaths() from inside Promise<>::async, which runs on
+// margelo::nitro::ThreadPool::shared() - three workers created once and kept for
+// the life of the process. A synchronous HybridObject method would run on the JS
+// thread instead, which is already attached as a JVM thread, so it needs nothing
+// here either. The attachment is therefore left in place: paying Attach/Detach on
+// every read would buy nothing.
+//
+// It uses AttachCurrentThreadAsDaemon rather than AttachCurrentThread so a worker
+// can never be the reason the JVM stays alive. If some future path does resolve
+// from a throwaway native thread, that thread keeps its attachment until it exits
+// (ART cleans up at thread exit, with a warning) - the rule is to resolve from a
+// long-lived thread, and this paragraph is where that rule is written down.
 bool resolveEnvironment() {
   std::unique_lock lock(gEnvironmentMutex);
   if (gEnvironmentReady) return true;

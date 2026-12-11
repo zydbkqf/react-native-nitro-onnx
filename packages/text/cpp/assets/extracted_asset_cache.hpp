@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -86,9 +87,14 @@ class ExtractedAssetCache final : public AssetResolver {
   // What "already verified" remembers: the size and modification time the file
   // had when it passed. A hit still stats the file, so a deleted or replaced
   // target is noticed instead of being served from the cache forever.
+  //
+  // The time point is kept as `file_time_type` itself. Narrowing its `rep` to a
+  // fixed-width integer would describe a value the platform cannot necessarily
+  // produce (libc++ on Android uses __int128 for it), and a comparison that only
+  // works because the numbers happen to be small today is worse than no cast.
   struct Stamp {
     std::uint64_t bytes = 0;
-    std::int64_t written = 0;
+    std::filesystem::file_time_type written{};
   };
   std::optional<Stamp> stampOnDisk(const std::string& target) const;
   bool isStillVerified(const std::string& target, const AssetFile& file);
@@ -104,12 +110,19 @@ class ExtractedAssetCache final : public AssetResolver {
   // One mutex per target: two threads meeting the same dictionary must not both
   // write, while different units still extract in parallel.
   std::map<std::string, std::shared_ptr<std::mutex>, std::less<>> locks_;
-  // Trust model: this cache owns <root>, so a file that still has the size and
-  // mtime we wrote is assumed to still hold our bytes. That assumption is only
-  // valid for a directory nobody else writes to. An outside change that also
-  // restores the mtime is not detectable here - the digest is only recomputed
-  // when either of those two values moves, and callers that need a stronger
-  // guarantee must call invalidate() (or not share the root).
+  // Trust model, stated as an assumption rather than a guarantee: this cache owns
+  // <root>, so a file that still has the size and mtime we wrote is assumed to
+  // still hold our bytes. Nothing here defends against something that writes to
+  // that directory on purpose:
+  //   - a change that also restores size and mtime is invisible, because the
+  //     digest is only recomputed when one of those two values moves;
+  //   - a filesystem whose timestamps are coarse can hide a same-size rewrite
+  //     inside one tick, for the same reason;
+  //   - there is a window between the stat and the consumer's open() in which the
+  //     file can be swapped, which only holding an open descriptor would close.
+  // Callers that need integrity against a hostile writer must recompute the
+  // digest, keep the descriptor, or not share the root. This class is a cache
+  // over an app-private directory, not a signature check.
   std::map<std::string, Stamp, std::less<>> verified_;
   // Built once per unit: the directory name depends only on the manifest, which
   // cannot change under this object.

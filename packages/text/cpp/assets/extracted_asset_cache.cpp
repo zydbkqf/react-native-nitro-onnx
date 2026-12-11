@@ -84,12 +84,9 @@ std::optional<ExtractedAssetCache::Stamp> ExtractedAssetCache::stampOnDisk(const
   if (!fs::is_regular_file(target, ec) || ec) return std::nullopt;
   const std::uint64_t bytes = fs::file_size(target, ec);
   if (ec) return std::nullopt;
-  const auto written = fs::last_write_time(target, ec);
+  const fs::file_time_type written = fs::last_write_time(target, ec);
   if (ec) return std::nullopt;
-  // rep is __int128 on Android libc++; the value is nanoseconds since the epoch,
-  // so narrowing to int64 keeps every representable file time and makes the
-  // comparison below an ordinary integer one.
-  return Stamp{bytes, static_cast<std::int64_t>(written.time_since_epoch().count())};
+  return Stamp{bytes, written};
 }
 
 bool ExtractedAssetCache::isStillVerified(const std::string& target, const AssetFile& file) {
