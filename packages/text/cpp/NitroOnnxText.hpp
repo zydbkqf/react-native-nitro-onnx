@@ -14,6 +14,7 @@ class NitroOnnxText final : public HybridOnnxTextSpec {
   NitroOnnxText();
 
   std::vector<TextComponent> availableComponents() override;
+  std::vector<ComponentCapability> capabilities() override;
   std::shared_ptr<HybridTextTokenizerSpec> createTokenizer() override;
   std::shared_ptr<HybridTextEncoderSpec> createEncoder() override;
   std::shared_ptr<HybridTextClassifierSpec> createClassifier() override;

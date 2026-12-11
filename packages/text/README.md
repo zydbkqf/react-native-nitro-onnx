@@ -21,6 +21,42 @@ Built on Nitro Modules; inference goes through the ONNX Runtime (CPU EP) provide
 
 `getOnnxText().availableComponents()` synchronously returns the real subset of this list: compile flags decide whether `tokenizers` / segmentation / lid / spell are available.
 
+## What works right now: `capabilities()`
+
+`availableComponents()` answers "what is compiled in". `getOnnxText().capabilities()` answers "what works right now", and it is a different answer: a component can be compiled in and still be `partial` because a data file is missing, unverified, or broken. The call is synchronous and reads process state, so the result changes as components load.
+
+The report is aggregated from three layers, per `(language, dimension)`:
+
+- **L1 declared** — `assets/capability-manifest.json`, written by hand. It is compiled into `cpp/capability/capability_table.generated.hpp` at build time (a missing declaration fails CI instead of silently reporting "nothing declared"), so the runtime never parses JSON.
+- **L2 shipped** — whether the unit, and the C++ that reads it, is in this build. `disabled` means "rebuild", not "retry".
+- **L3 verified** — what has actually been confirmed about the bytes in this process. `BundledAssets::resolve()` records every success and failure, so a unit goes from `unverified` to `verified` the first time a component really opens it, or to `failed-permanent` / `failed-retryable` when it does not.
+
+Aggregation rules worth knowing before reading a report:
+
+- Any dependency `disabled` makes the dimension `disabled`.
+- The dimension's `verification` is the most severe of its units (`failed-permanent` > `failed-retryable` > `unverified` > `verified`), and `verificationError` names the unit that caused it.
+- `unverified` counts as `partial`: "not looked at yet" is not "works".
+- `status: "full"` means every declared `(language, dimension)` is shipped and verified. It does not mean the language is linguistically complete.
+
+```ts
+const report = getOnnxText().capabilities();
+const tokenizer = report.find((c) => c.component === "tokenizer");
+const zh = tokenizer?.languages.find((l) => l.language === "zh");
+
+zh?.assets;      // [{ unit: "dict-jieba", serves: ["tokenize"], availability: "enabled",
+                 //    verification: "unverified", verificationError: null, attributes: [] }]
+zh?.dimensions;  // [{ dimension: "tokenize", availability: "enabled", verification: "unverified", ... }]
+```
+
+Dimension semantics are per call, not per pipeline: `spell/zh` declares `check` against `dict-jieba` and leaves `suggest` pending, because `check()` works without the confusion set while candidate generation does not.
+
+Two things the report deliberately does not claim:
+
+- **`analyzeFeatures` / `generateFeatures` / `paradigmFeatures` are declarations, not a combination validator.** A feature appears in the list when the dimension participates in at least one working path; it does not mean that any two listed features compose. `inflector/en` currently declares none at all, because the irregular table is `data-undecided`.
+- **`verified` is a per-process observation, not an integrity guarantee.** On Android the bytes are extracted into the app cache and re-verified against the manifest hash by `ExtractedAssetCache`; on iOS they are read from the bundle. Either way, a file can still change after this report is taken. Use it to decide what to call, not as an audit record.
+
+`indexRevision` is `null` for every component today: the lemmatizer's dictionary identity is still reported by `TextLemmatizer.indexInfo()`.
+
 ## Installation
 
 ```sh

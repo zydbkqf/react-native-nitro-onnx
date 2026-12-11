@@ -101,13 +101,26 @@ import type {
   TextTokenizer as TextTokenizerSpec,
   Truncation,
 } from "./specs/OnnxText.nitro";
-import type { PunctuationResult, PunctuatorConfig } from "./specs/OnnxText.nitro";
+import type { ComponentCapability, PunctuationResult, PunctuatorConfig } from "./specs/OnnxText.nitro";
 
 import { TextError, toTextError } from "./internal/errors";
 import { assertIdBatch } from "./internal/idBatch";
 import { assertWellFormed, assertWellFormedList } from "./internal/unicode";
 
 export type { TextComponent } from "./specs/OnnxText.nitro";
+export type {
+  AssetVerification,
+  BuildAvailability,
+  CapabilityComponent,
+  CapabilityDimension,
+  ComponentCapability,
+  ComponentStatus,
+  DimensionCapability,
+  LanguageCapability,
+  PendingDimension,
+  UnitCapabilityState,
+  VerificationFailure,
+} from "./specs/OnnxText.nitro";
 export type { JiebaDictionary, ModelPath, Truncation } from "./specs/OnnxText.nitro";
 export type { EncodedBatch, PosToken } from "./specs/OnnxText.nitro";
 export type { CompletionCandidate, CompleterScorer, NgramJiebaConfig } from "./specs/OnnxText.nitro";
@@ -572,6 +585,7 @@ export interface TextGrammarChecker {
 
 export interface OnnxText {
   availableComponents(): TextComponent[];
+  capabilities(): ComponentCapability[];
   createTokenizer(): TextTokenizer;
   createEncoder(): TextEncoder;
   createClassifier(): TextClassifier;
@@ -1636,10 +1650,7 @@ class ReadabilityAnalyzerHandle implements TextReadabilityAnalyzer {
     if (config.language === "en" && wordSegmentation === "jieba") {
       throw new TextError("CONFIG_INVALID", "en only allows wordSegmentation none");
     }
-    if (wordSegmentation === "jieba") {
-      if (config.jieba == null) {
-        throw new TextError("CONFIG_INVALID", "wordSegmentation jieba requires jieba");
-      }
+    if (wordSegmentation === "jieba" && config.jieba != null) {
       assertModelPath(config.jieba.dict, "jieba.dict");
       assertModelPath(config.jieba.hmm, "jieba.hmm");
       if (config.jieba.userDict != null) {
@@ -2157,6 +2168,10 @@ class OnnxTextFacade implements OnnxText {
 
   availableComponents(): TextComponent[] {
     return this.#native.availableComponents();
+  }
+
+  capabilities(): ComponentCapability[] {
+    return this.#native.capabilities();
   }
 
   createTokenizer(): TextTokenizer {

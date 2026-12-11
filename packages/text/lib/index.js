@@ -848,10 +848,7 @@ class ReadabilityAnalyzerHandle {
         if (config.language === "en" && wordSegmentation === "jieba") {
             throw new TextError("CONFIG_INVALID", "en only allows wordSegmentation none");
         }
-        if (wordSegmentation === "jieba") {
-            if (config.jieba == null) {
-                throw new TextError("CONFIG_INVALID", "wordSegmentation jieba requires jieba");
-            }
+        if (wordSegmentation === "jieba" && config.jieba != null) {
             assertModelPath(config.jieba.dict, "jieba.dict");
             assertModelPath(config.jieba.hmm, "jieba.hmm");
             if (config.jieba.userDict != null) {
@@ -1342,6 +1339,9 @@ class OnnxTextFacade {
     }
     availableComponents() {
         return this.#native.availableComponents();
+    }
+    capabilities() {
+        return this.#native.capabilities();
     }
     createTokenizer() {
         return new TokenizerHandle(this.#native.createTokenizer());

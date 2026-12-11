@@ -1,6 +1,7 @@
 import type { SentenceSpan as SentenceSpanSpec, CompleterScorer, NgramJiebaConfig, ClassificationResult, EmbeddingResult, EntityResult, SummaryResult, SummarizerConfig, SummaryOptions, TokenIdBatch, ModelDType, NerOptions, TextPrefixKind, CompletionCandidate, DecodeInput, LanguageDetectionResponse, SentenceDetectOptions, SentenceLanguageResult, LanguageDetectorConfig, EncodedBatch, JiebaDictionary, ModelPath, PosToken, SpellCandidate, SpellCheckerConfig, TextComponent, Truncation } from "./specs/OnnxText.nitro";
-import type { PunctuationResult, PunctuatorConfig } from "./specs/OnnxText.nitro";
+import type { ComponentCapability, PunctuationResult, PunctuatorConfig } from "./specs/OnnxText.nitro";
 export type { TextComponent } from "./specs/OnnxText.nitro";
+export type { AssetVerification, BuildAvailability, CapabilityComponent, CapabilityDimension, ComponentCapability, ComponentStatus, DimensionCapability, LanguageCapability, PendingDimension, UnitCapabilityState, VerificationFailure, } from "./specs/OnnxText.nitro";
 export type { JiebaDictionary, ModelPath, Truncation } from "./specs/OnnxText.nitro";
 export type { EncodedBatch, PosToken } from "./specs/OnnxText.nitro";
 export type { CompletionCandidate, CompleterScorer, NgramJiebaConfig } from "./specs/OnnxText.nitro";
@@ -375,6 +376,7 @@ export interface TextGrammarChecker {
 }
 export interface OnnxText {
     availableComponents(): TextComponent[];
+    capabilities(): ComponentCapability[];
     createTokenizer(): TextTokenizer;
     createEncoder(): TextEncoder;
     createClassifier(): TextClassifier;

@@ -94,6 +94,7 @@ add_library(nitro_onnx_text_assets STATIC
   cpp/assets/extracted_asset_cache.cpp
   cpp/assets/materialized_assets.cpp
   cpp/assets/bundled_assets.cpp
+  cpp/assets/unit_verification.cpp
   # Desktop builds ship no dictionary tree; this stub answers that for the
   # standalone tests. The Android and iOS factories are other translation units
   # for the same symbol, selected by the platform build.
@@ -101,6 +102,14 @@ add_library(nitro_onnx_text_assets STATIC
 )
 target_link_libraries(nitro_onnx_text_assets PUBLIC nitro_onnx_text_base)
 set_target_properties(nitro_onnx_text_assets PROPERTIES CXX_EXTENSIONS OFF)
+
+# Capability report: the runtime answer behind capabilities(). Compiled into the
+# binary from the declaration (see cpp/capability/capability_table.generated.hpp)
+# rather than parsed from a shipped JSON, so the answer cannot disagree with the
+# code that ships.
+add_library(nitro_onnx_text_capability STATIC cpp/capability/CapabilityReport.cpp)
+target_link_libraries(nitro_onnx_text_capability PUBLIC nitro_onnx_text_assets)
+set_target_properties(nitro_onnx_text_capability PROPERTIES CXX_EXTENSIONS OFF)
 
 # Lemma is word-level and pure: the splitter plus a dictionary, no tokenizer.
 add_library(nitro_onnx_text_lemma STATIC cpp/lemma/LemmaEngine.cpp)
@@ -321,7 +330,8 @@ if(NITRO_ONNX_TEXT_BUILD_TESTS)
       run_admission_test rerank_scoring_test lemma_engine_test lemma_key_test cjk_spell_test
       dependency_test grammar_rules_test sha256_test sentence_spans_test
       error_codes_test assets_json_test asset_manifest_test asset_resolver_test
-      extracted_asset_cache_test materialized_assets_test bundled_assets_test)
+      extracted_asset_cache_test materialized_assets_test bundled_assets_test
+      capability_report_test)
   if(NITRO_ONNX_TEXT_WITH_NGRAM)
     list(APPEND NITRO_TEXT_TESTS ngram_test)
   endif()
@@ -394,6 +404,16 @@ if(NITRO_ONNX_TEXT_BUILD_TESTS)
       target_link_libraries(${test_name} PRIVATE nitro_onnx_text_assets Threads::Threads)
       target_compile_definitions(${test_name} PRIVATE
         NITRO_ONNX_TEXT_TEST_TMP="${CMAKE_CURRENT_BINARY_DIR}"
+        NITRO_ONNX_TEXT_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
+        NITRO_ONNX_TEXT_TEXT_ROOT="${CMAKE_CURRENT_SOURCE_DIR}"
+      )
+    elseif(test_name STREQUAL "capability_report_test")
+      # Reads the aggregation golden from assets/, and installs a manifest through
+      # the same seam the asset tests use.
+      target_link_libraries(${test_name} PRIVATE nitro_onnx_text_capability Threads::Threads)
+      target_compile_definitions(${test_name} PRIVATE
+        NITRO_ONNX_TEXT_TEST_TMP="${CMAKE_CURRENT_BINARY_DIR}"
+        NITRO_ONNX_TEXT_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
         NITRO_ONNX_TEXT_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
         NITRO_ONNX_TEXT_TEXT_ROOT="${CMAKE_CURRENT_SOURCE_DIR}"
       )

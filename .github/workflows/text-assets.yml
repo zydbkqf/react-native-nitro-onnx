@@ -39,11 +39,17 @@ jobs:
           node scripts/check-capability-manifest.mjs
           node scripts/check-g7-probe-corpus.mjs
 
-      # Android links from a hand-written list while iOS globs cpp/**, so a new
-      # .cpp builds on iOS and silently vanishes from the APK. This caught
-      # sha256.cpp and sentence_spans.cpp, missing since 1e262fe.
-      - name: android source list covers every translation unit
-        run: node scripts/check-android-sources.mjs
+      # The capability declaration is compiled into the binary, so a manifest edit
+      # without a regenerated header ships an answer that disagrees with the file.
+      - name: compiled capability table matches the declaration
+        run: node scripts/gen-capability-table.mjs --check
+
+      # Android lists files by hand and the podspec globs directories, so a new
+      # translation unit can link on one platform and vanish on the other. This
+      # caught sha256.cpp/sentence_spans.cpp on Android (missing since 1e262fe)
+      # and cpp/capability/ on iOS.
+      - name: both mobile builds compile every translation unit
+        run: node scripts/check-native-sources.mjs
 
       - name: generator and verifier tests
         run: npm run test:assets

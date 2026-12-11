@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "TextErrors.hpp"
+#include "assets/unit_verification.hpp"
 
 namespace nitro::onnx::text::assets {
 
@@ -61,7 +62,21 @@ std::string BundledAssets::resolve(const std::string& logicalPath) {
     throw TextException(TextErrorCode::ConfigInvalid,
                         std::string(kNoBundle) + (current.source.error.empty() ? "" : (": " + current.source.error)));
   }
-  AssetHandle handle = current.source.resolver->resolve(logicalPath);
+  // Every resolution is also the L3 observation `capabilities()` reports: the
+  // unit either had the bytes it promised or it did not. Recording here rather
+  // than in each component keeps the state honest for callers that resolve a
+  // path for their own reasons.
+  const AssetUnit* owner = current.source.manifest == nullptr ? nullptr : current.source.manifest->ownerOf(logicalPath);
+  AssetHandle handle = [&]() {
+    try {
+      AssetHandle resolved = current.source.resolver->resolve(logicalPath);
+      if (owner != nullptr) recordUnitVerified(owner->unit);
+      return resolved;
+    } catch (const TextException& error) {
+      if (owner != nullptr) recordUnitFailure(owner->unit, error.code(), error.what());
+      throw;
+    }
+  }();
   if (handle.storage() == AssetStorage::Memory) {
     // Memory storage cannot serve the only consumer of this API (cppjieba opens
     // files). Reaching here means a platform resolver was built wrong.

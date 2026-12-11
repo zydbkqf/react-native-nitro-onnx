@@ -818,6 +818,86 @@ export interface TextGrammarChecker extends HybridObject<TextPlatforms> {
     unload(): Promise<void>;
 }
 export type TextComponent = "runtime" | "tokenizers" | "jieba" | "fasttext" | "hunspell" | "textrank" | "completion" | "punct" | "ngram";
+/** A capability area, not a compiled component: `tokenizer` answers "can I tokenize". */
+export type CapabilityComponent = "tokenizer" | "segment" | "keyword" | "spell" | "lid" | "inflector";
+/** Fixed per component by the declaration; free-form names are rejected by the schema. */
+export type CapabilityDimension = "tokenize" | "segment" | "extract" | "check" | "suggest" | "detect" | "analyze" | "generate" | "paradigm";
+/** L2: what this build contains. `disabled` means "rebuild", not "retry". */
+export type BuildAvailability = "enabled" | "disabled";
+/** L3: what has actually been confirmed about the bytes in this process. */
+export type AssetVerification = "unverified" | "verified" | "failed-permanent" | "failed-retryable";
+export interface VerificationFailure {
+    /** Wire error code, e.g. `ASSET_NOT_FOUND`. */
+    code: string;
+    /** Which unit: the caller's first question after a failure is "which file". */
+    assetUnit: string;
+    message: string;
+}
+/**
+ * One independently switchable data file. `availability` and `verification` are
+ * separate on purpose: a unit left out of this build is `disabled` and carries no
+ * error at all, while a packaged unit whose bytes are wrong is `enabled` with
+ * `failed-permanent`.
+ */
+export interface UnitCapabilityState {
+    unit: string;
+    /** Dimensions that depend on this unit. */
+    serves: CapabilityDimension[];
+    availability: BuildAvailability;
+    verification: AssetVerification;
+    /** Non-null only for `failed-*`. */
+    verificationError: VerificationFailure | null;
+    /** Unit-level switches frozen by the asset manifest, as `name=value`. */
+    attributes: string[];
+}
+export interface DimensionCapability {
+    dimension: CapabilityDimension;
+    /** Any dependency disabled makes the dimension disabled. */
+    availability: BuildAvailability;
+    /** The most severe state among the dependencies. */
+    verification: AssetVerification;
+    verificationError: VerificationFailure | null;
+}
+/** A declared dimension whose data is absent: the reason, not a status. */
+export interface PendingDimension {
+    dimension: CapabilityDimension;
+    /** `unit-absent` | `data-undecided` | `not-implemented` | `host-supplied`. */
+    kind: string;
+    reason: string;
+}
+export interface LanguageCapability {
+    language: string;
+    /** Unit granularity, so a caller can see one file's state. */
+    assets: UnitCapabilityState[];
+    /** Aggregated per dimension; there is deliberately no language-wide single value. */
+    dimensions: DimensionCapability[];
+    /** Declared gaps. Any entry here makes the language partial. */
+    pending: PendingDimension[];
+    /**
+     * Dimensions in which the feature participates in at least one working path.
+     * Declared dimensions only: it is a declaration, never a combination validator.
+     */
+    analyzeFeatures: string[];
+    generateFeatures: string[];
+    paradigmFeatures: string[];
+}
+/**
+ * Aggregated at the component level. `full` means every declared (language,
+ * dimension) in L1 scope is shipped and verified - not that the language itself
+ * is linguistically complete; scope and coverage are different questions.
+ */
+export type ComponentStatus = "full" | "partial";
+export interface ComponentCapability {
+    component: CapabilityComponent;
+    /**
+     * `full` = every declared (language, dimension) is shipped and verified.
+     * `unverified` counts as partial: "not looked yet" is not "works".
+     */
+    status: ComponentStatus;
+    /** Lexicon index identity, where the component has one; `null` otherwise. */
+    indexRevision: string | null;
+    languages: LanguageCapability[];
+}
 /**
  * Synchronous factory. Creating an object never throws: a missing native
  * component surfaces as FEATURE_UNAVAILABLE from `load()` / `segment()`, so
@@ -826,6 +906,14 @@ export type TextComponent = "runtime" | "tokenizers" | "jieba" | "fasttext" | "h
 export interface OnnxText extends HybridObject<TextPlatforms> {
     /** Static build info; the only synchronous data method in this package. */
     availableComponents(): TextComponent[];
+    /**
+     * Degree of availability per component and dimension, synchronously. Answers
+     * "what works right now", which is a different question from
+     * `availableComponents()`'s "what is compiled in": a component can be present
+     * and still `partial` because a data unit is missing, unverified or broken.
+     * Reads runtime state, so it changes as components load.
+     */
+    capabilities(): ComponentCapability[];
     createTokenizer(): TextTokenizer;
     createEncoder(): TextEncoder;
     createClassifier(): TextClassifier;

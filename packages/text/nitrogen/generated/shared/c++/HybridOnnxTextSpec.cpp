@@ -15,6 +15,7 @@ namespace margelo::nitro::onnx::text {
     // load custom methods/properties
     registerHybrids(this, [](Prototype& prototype) {
       prototype.registerHybridMethod("availableComponents", &HybridOnnxTextSpec::availableComponents);
+      prototype.registerHybridMethod("capabilities", &HybridOnnxTextSpec::capabilities);
       prototype.registerHybridMethod("createTokenizer", &HybridOnnxTextSpec::createTokenizer);
       prototype.registerHybridMethod("createEncoder", &HybridOnnxTextSpec::createEncoder);
       prototype.registerHybridMethod("createClassifier", &HybridOnnxTextSpec::createClassifier);

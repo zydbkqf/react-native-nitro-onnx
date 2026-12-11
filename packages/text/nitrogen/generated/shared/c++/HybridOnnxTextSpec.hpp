@@ -15,6 +15,8 @@
 
 // Forward declaration of `TextComponent` to properly resolve imports.
 namespace margelo::nitro::onnx::text { enum class TextComponent; }
+// Forward declaration of `ComponentCapability` to properly resolve imports.
+namespace margelo::nitro::onnx::text { struct ComponentCapability; }
 // Forward declaration of `HybridTextTokenizerSpec` to properly resolve imports.
 namespace margelo::nitro::onnx::text { class HybridTextTokenizerSpec; }
 // Forward declaration of `HybridTextEncoderSpec` to properly resolve imports.
@@ -54,6 +56,7 @@ namespace margelo::nitro::onnx::text { class HybridTextCjkSpellCheckerSpec; }
 
 #include "TextComponent.hpp"
 #include <vector>
+#include "ComponentCapability.hpp"
 #include <memory>
 #include "HybridTextTokenizerSpec.hpp"
 #include "HybridTextEncoderSpec.hpp"
@@ -106,6 +109,7 @@ namespace margelo::nitro::onnx::text {
     public:
       // Methods
       virtual std::vector<TextComponent> availableComponents() = 0;
+      virtual std::vector<ComponentCapability> capabilities() = 0;
       virtual std::shared_ptr<HybridTextTokenizerSpec> createTokenizer() = 0;
       virtual std::shared_ptr<HybridTextEncoderSpec> createEncoder() = 0;
       virtual std::shared_ptr<HybridTextClassifierSpec> createClassifier() = 0;

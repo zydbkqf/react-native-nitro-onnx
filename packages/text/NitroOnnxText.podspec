@@ -40,6 +40,9 @@ Pod::Spec.new do |s|
     # platform API here except in the two .mm/-android pieces, which are added or
     # excluded below.
     "cpp/assets/*.{h,hpp,cpp}",
+    # Capability report: the compiled declaration plus the runtime aggregation
+    # behind capabilities(). Pure C++, no platform API.
+    "cpp/capability/*.{h,hpp,cpp}",
     "cpp/assets/*.mm",
     # cppjieba is header-only; its adapter and the config-to-paths helper are the
     # only translation units.

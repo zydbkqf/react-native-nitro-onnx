@@ -64,6 +64,9 @@
   "scripts": {
     "build": "tsc",
     "gen:incb": "node scripts/gen-incb-tables.mjs",
+    "gen:capability-table": "node scripts/gen-capability-table.mjs",
+    "check:capability-table": "node scripts/gen-capability-table.mjs --check",
+    "check:native-sources": "node scripts/check-native-sources.mjs",
     "gen:assets-manifest": "node scripts/gen-assets-manifest.mjs",
     "check:assets-manifest": "node scripts/gen-assets-manifest.mjs --check",
     "gen:catalog-digest": "node scripts/gen-catalog-digest.mjs",
@@ -75,7 +78,6 @@
     "verify-packaged-assets": "node scripts/verify-packaged-assets.mjs",
     "check:capability-manifest": "node scripts/check-capability-manifest.mjs",
     "check:g7-probe-corpus": "node scripts/check-g7-probe-corpus.mjs",
-    "check:android-sources": "node scripts/check-android-sources.mjs",
     "specs": "nitrogen",
     "typecheck": "tsc --noEmit",
     "test:punctuation": "npm run build && node --test tests/punctuation_edits_test.mjs",
