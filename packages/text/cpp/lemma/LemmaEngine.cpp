@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 
+#include "base/lemma_key.hpp"
 #include "base/utf8_offset.hpp"
 #include "base/word_splitter.hpp"
 
@@ -90,7 +91,12 @@ LemmaDictionaryStatus LemmaDictionary::load(std::string_view bytes) {
     if (word.empty() || lemma.empty() || lemma.find('\t') != std::string_view::npos) {
       return LemmaDictionaryStatus::InvalidLine;
     }
-    if (!entries_.emplace(std::string(word), std::string(lemma)).second) {
+    // Keys are normalized on the way in and on the way out (P2-gaps §9.4), so
+    // `Straße` and `STRAẞE` are one entry, and two spellings that collapse to
+    // the same key are a duplicate rather than a silent last-one-wins.
+    std::string key;
+    if (normalizeLemmaKey(word, key) != LemmaKeyStatus::Ok) return LemmaDictionaryStatus::InvalidUtf8;
+    if (!entries_.emplace(std::move(key), std::string(lemma)).second) {
       return LemmaDictionaryStatus::DuplicateEntry;
     }
   }
@@ -98,10 +104,10 @@ LemmaDictionaryStatus LemmaDictionary::load(std::string_view bytes) {
 }
 
 const std::string* LemmaDictionary::lookup(const std::string& word) const {
-  const auto exact = entries_.find(word);
-  if (exact != entries_.end()) return &exact->second;
-  const auto lower = entries_.find(asciiLower(word));
-  return lower == entries_.end() ? nullptr : &lower->second;
+  std::string key;
+  if (normalizeLemmaKey(word, key) != LemmaKeyStatus::Ok) return nullptr;
+  const auto found = entries_.find(key);
+  return found == entries_.end() ? nullptr : &found->second;
 }
 
 std::string restoreByRule(const std::string& word, const LemmaDictionary& dictionary) {

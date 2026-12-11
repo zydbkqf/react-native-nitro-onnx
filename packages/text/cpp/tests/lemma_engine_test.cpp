@@ -171,11 +171,52 @@ void testBoundaries() {
 
 }  // namespace
 
+// The dictionary is keyed by the lookup key from base/lemma_key.hpp, not by the
+// literal spelling: without this, `Straße` and `STRAẞE` would be different
+// entries and `ёлка`/`елка` handling could not be reasoned about at all.
+void testDictionaryKeys() {
+  LemmaDictionary german;
+  // Straße / STRAẞE / ß: U+0053 U+0074 U+0072 U+0061 U+00DF U+0065
+  check(german.load("Stra\xC3\x9F" "e\tstreet\n") == LemmaDictionaryStatus::Ok, "a non-ASCII key loads");
+  check(german.lookup("stra\xC3\x9F" "e") != nullptr, "the lowercase spelling hits the entry");
+  check(german.lookup("STRA\xE1\xBA\x9E" "E") != nullptr, "capital sharp s lowercases to \xC3\x9F");
+  check(german.lookup("STRASSE") == nullptr, "simple mapping never expands sharp s to ss");
+
+  LemmaDictionary accent;
+  // E + U+0301 (decomposed) on the dictionary side, precomposed on the query side.
+  check(accent.load("E\xCC\x81" "cole\tschool\n") == LemmaDictionaryStatus::Ok,
+        "a decomposed key loads");
+  check(accent.lookup("\xC3\x89" "COLE") != nullptr, "NFC runs before lowercase on the query");
+  check(accent.lookup("\xC3\xA9" "cole") != nullptr, "both spellings land on one key");
+
+  LemmaDictionary turkish;
+  // U+0130 LATIN CAPITAL LETTER I WITH DOT ABOVE
+  check(turkish.load("\xC4\xB0" "stanbul\tcity\n") == LemmaDictionaryStatus::Ok, "dotted capital i loads");
+  check(turkish.lookup("istanbul") != nullptr, "dotted capital i lowercases to plain i, no combining dot");
+  check(turkish.lookup("\xC4\xB1" "stanbul") == nullptr, "dotless i stays a different key");
+
+  // Two spellings that collapse to one key must be a duplicate: the map would
+  // otherwise keep whichever line came last and lose the other silently.
+  LemmaDictionary collide;
+  check(collide.load("cat\tcat\nCAT\tcats\n") == LemmaDictionaryStatus::DuplicateEntry,
+        "keys that only differ by case are duplicates");
+  check(collide.load("\xC4\xB0" "\tfirst\ni\tsecond\n") == LemmaDictionaryStatus::DuplicateEntry,
+        "keys that only differ by Unicode lowercase are duplicates");
+
+  // The stored lemma keeps the dictionary's spelling; the caller's normalized
+  // input is only a key.
+  LemmaDictionary spelling;
+  check(spelling.load("\xC3\x89" "COLE\tschool\n") == LemmaDictionaryStatus::Ok, "mixed-case entry loads");
+  const std::string* lemma = spelling.lookup("\xC3\xA9" "cole");
+  check(lemma != nullptr && *lemma == "school", "lookup returns the stored lemma, not the query");
+}
+
 int main() {
   testDictionaryParsing();
   testChain();
   testRules();
   testBoundaries();
+  testDictionaryKeys();
   if (g_failures != 0) {
     std::fprintf(stderr, "%d check(s) failed\n", g_failures);
     return 1;

@@ -28,7 +28,12 @@ class LemmaDictionary {
   LemmaDictionaryStatus load(std::string_view bytes);
 
   bool empty() const { return entries_.empty(); }
-  /** Exact match only; the splitter's token is already the surface form. */
+  /**
+   * Match by lookup key: NFC, then Unicode simple lowercase (base/lemma_key.hpp).
+   * Both sides normalize, so `Straße` and `STRAẞE` hit the same entry while
+   * `STRASSE` does not - simple mapping never expands ß to ss. Returns the
+   * dictionary's lemma spelling, never the caller's normalized input.
+   */
   const std::string* lookup(const std::string& word) const;
 
  private:
