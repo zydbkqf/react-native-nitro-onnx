@@ -296,12 +296,14 @@ int main() {
     check(static_cast<bool>(stream), "committed manifest is readable");
     const std::string text((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
     const AssetManifest manifest = AssetManifest::parse(text);
-    check(manifest.units().size() == 1, "committed manifest has one unit");
+    check(manifest.units().size() == 2, "committed manifest has two units");
     check(manifest.unit("dict-jieba") != nullptr, "committed manifest carries dict-jieba");
     check(manifest.unit("dict-jieba")->files.size() == 2, "dict-jieba has two files");
-    check(manifest.digest() == "83bac89772f8d638a7fae0e160bd52eea2ba2f5eaecb08d7dff68acc0197864b",
+    check(manifest.unit("paradigm-en") != nullptr, "committed manifest carries paradigm-en");
+    check(manifest.unit("paradigm-en")->files.size() == 1, "paradigm-en has one file");
+    check(manifest.digest() == "7638ebeb4b5c492f8ef19028dbab7a041d0cb32ce13a060d2d61d9f1956c0c36",
           "committed digest is the one the JS generator printed");
-    check(manifest.totalBytes() == 5590943, "committed total bytes");
+    check(manifest.totalBytes() == 5597363, "committed total bytes");
   }
 
   check(isSafeAssetPath("dict/jieba/x.utf8"), "safe path");

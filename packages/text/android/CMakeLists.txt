@@ -104,6 +104,8 @@ set(NITRO_TEXT_SOURCES
   ${NITRO_ONNX_TEXT_ROOT}/cpp/keyword/KeywordEngine.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/keyword/Stopwords.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/lemma/LemmaEngine.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/morph/EnMorphRules.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/morph/ParadigmTable.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/spell/CjkSpellEngine.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/dependency/DependencyAligner.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/dependency/DependencyBatcher.cpp

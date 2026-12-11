@@ -233,7 +233,10 @@ test("packaging: every unit the manifest can ever await is one we intend to ship
     }
   }
   for (const unit of new Set(referencedUnits(manifest))) named.add(unit);
-  for (const unit of manifest.unreferencedUnits ?? []) named.add(unit.id);
+  // `unit`, not `id`: the schema names this field after what it is. The bug
+  // this line had (reading `unit.id`) added `undefined` and passed only because
+  // no manifest had ever used the list.
+  for (const entry of manifest.unreferencedUnits ?? []) named.add(entry.unit);
 
   const strays = [...named].filter((unit) => !SHIPPED_UNITS.has(unit)).sort();
   assert.deepEqual(strays, [], `unit(s) outside the shipped set: ${strays.join(", ")}`);

@@ -69,6 +69,8 @@
     "check:native-sources": "node scripts/check-native-sources.mjs",
     "gen:assets-manifest": "node scripts/gen-assets-manifest.mjs",
     "gen:paradigm-en": "node scripts/gen-paradigm-en.mjs",
+    "gen:morph-golden": "node scripts/gen-morph-golden.mjs",
+    "check:morph-golden": "node scripts/gen-morph-golden.mjs --check",
     "check:paradigm-en": "node scripts/check-paradigm-en.mjs",
     "check:assets-manifest": "node scripts/gen-assets-manifest.mjs --check",
     "gen:catalog-digest": "node scripts/gen-catalog-digest.mjs",
@@ -84,7 +86,7 @@
     "typecheck": "tsc --noEmit",
     "test:punctuation": "npm run build && node --test tests/punctuation_edits_test.mjs",
     "test:errors": "npm run build && node --test tests/error_codes_test.mjs",
-    "test:assets": "node --test tests/jcs_test.mjs tests/assets_manifest_test.mjs tests/catalog_digest_test.mjs tests/capability_manifest_test.mjs tests/g7_probe_corpus_test.mjs tests/expected_assets_test.mjs tests/asset_volume_test.mjs tests/paradigm_table_test.mjs",
+    "test:assets": "node --test tests/jcs_test.mjs tests/assets_manifest_test.mjs tests/catalog_digest_test.mjs tests/capability_manifest_test.mjs tests/g7_probe_corpus_test.mjs tests/expected_assets_test.mjs tests/asset_volume_test.mjs tests/paradigm_table_test.mjs tests/morph_golden_test.mjs",
     "check:paradigm-en-bin": "node scripts/gen-paradigm-en.mjs --check"
   },
   "peerDependencies": {

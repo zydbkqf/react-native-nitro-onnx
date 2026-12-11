@@ -116,6 +116,14 @@ add_library(nitro_onnx_text_lemma STATIC cpp/lemma/LemmaEngine.cpp)
 target_link_libraries(nitro_onnx_text_lemma PUBLIC nitro_onnx_text_base)
 set_target_properties(nitro_onnx_text_lemma PROPERTIES CXX_EXTENSIONS OFF)
 
+# Morphology: the regular English rules plus the irregular table reader. Pure -
+# no tokenizer, no ORT - because both halves are decided by data and arithmetic.
+add_library(nitro_onnx_text_morph STATIC
+  cpp/morph/EnMorphRules.cpp
+  cpp/morph/ParadigmTable.cpp)
+target_link_libraries(nitro_onnx_text_morph PUBLIC nitro_onnx_text_base)
+set_target_properties(nitro_onnx_text_morph PROPERTIES CXX_EXTENSIONS OFF)
+
 # CJK spell: pure resource logic too; n-gram scoring stays out of this library.
 add_library(nitro_onnx_text_spell STATIC cpp/spell/CjkSpellEngine.cpp)
 target_link_libraries(nitro_onnx_text_spell PUBLIC nitro_onnx_text_base)
@@ -331,6 +339,7 @@ if(NITRO_ONNX_TEXT_BUILD_TESTS)
       readability_test keyword_test grapheme_test punctuation_chunk_test
       punctuation_vocab_test
       run_admission_test rerank_scoring_test match_decision_test pair_budget_test nli_scoring_test lemma_engine_test lemma_key_test cjk_spell_test
+      morph_rules_test paradigm_table_test
       dependency_test grammar_rules_test sha256_test sentence_spans_test
       error_codes_test assets_json_test asset_manifest_test asset_resolver_test
       extracted_asset_cache_test materialized_assets_test bundled_assets_test
@@ -396,6 +405,17 @@ if(NITRO_ONNX_TEXT_BUILD_TESTS)
       target_link_libraries(${test_name} PRIVATE nitro_onnx_text_spell)
       target_compile_definitions(${test_name} PRIVATE
         NITRO_ONNX_TEXT_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+      )
+    elseif(test_name STREQUAL "morph_rules_test")
+      # Needs the JSON reader for the generated golden fixture.
+      target_link_libraries(${test_name} PRIVATE nitro_onnx_text_morph nitro_onnx_text_assets)
+      target_compile_definitions(${test_name} PRIVATE
+        NITRO_ONNX_TEXT_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+      )
+    elseif(test_name STREQUAL "paradigm_table_test")
+      target_link_libraries(${test_name} PRIVATE nitro_onnx_text_morph)
+      target_compile_definitions(${test_name} PRIVATE
+        NITRO_ONNX_TEXT_PARADIGM_BIN="${CMAKE_CURRENT_SOURCE_DIR}/dict/en/paradigm.bin"
       )
     elseif(test_name STREQUAL "dependency_test")
       target_link_libraries(${test_name} PRIVATE nitro_onnx_text_dependency)

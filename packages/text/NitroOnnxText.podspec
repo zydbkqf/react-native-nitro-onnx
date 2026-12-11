@@ -68,6 +68,8 @@ Pod::Spec.new do |s|
     "cpp/punctuation/*.{h,hpp,cpp}",
     # Lemmatisation: word-splitter tokenisation, dictionary and suffix rules.
     "cpp/lemma/*.{h,hpp,cpp}",
+    # Morphology: the English rules and the NPD1 irregular-table reader.
+    "cpp/morph/*.{h,hpp,cpp}",
     # CJK spell: lexicon, confusion set, pinyin lookup and candidate ranking.
     "cpp/spell/*.{h,hpp,cpp}",
     # Dependency parsing: token alignment, biaffine decode, batching and the
