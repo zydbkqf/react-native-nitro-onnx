@@ -21,6 +21,8 @@ namespace margelo::nitro::onnx::text { struct LexiconIndexInfo; }
 namespace margelo::nitro::onnx::text { struct MorphToken; }
 // Forward declaration of `UdFeatures` to properly resolve imports.
 namespace margelo::nitro::onnx::text { struct UdFeatures; }
+// Forward declaration of `ParadigmEntry` to properly resolve imports.
+namespace margelo::nitro::onnx::text { struct ParadigmEntry; }
 
 #include <NitroModules/Promise.hpp>
 #include "InflectorConfig.hpp"
@@ -31,6 +33,7 @@ namespace margelo::nitro::onnx::text { struct UdFeatures; }
 #include <vector>
 #include <string>
 #include "UdFeatures.hpp"
+#include "ParadigmEntry.hpp"
 
 namespace margelo::nitro::onnx::text {
 
@@ -68,6 +71,7 @@ namespace margelo::nitro::onnx::text {
       virtual std::variant<nitro::NullType, LexiconIndexInfo> indexInfo() = 0;
       virtual std::shared_ptr<Promise<std::vector<MorphToken>>> analyze(const std::string& text) = 0;
       virtual std::shared_ptr<Promise<std::vector<std::string>>> generate(const std::string& lemma, const UdFeatures& features) = 0;
+      virtual std::shared_ptr<Promise<std::vector<ParadigmEntry>>> paradigm(const std::string& lemma) = 0;
       virtual std::shared_ptr<Promise<void>> unload() = 0;
 
     protected:

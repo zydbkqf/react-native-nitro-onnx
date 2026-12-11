@@ -160,7 +160,7 @@ int main() {
   const ParadigmTable table = ParadigmTable::parse(bytes);
 
   expectTrue("table is loaded", table.loaded());
-  expectEq("entry count", std::to_string(table.size()), "201");
+  expectEq("entry count", std::to_string(table.size()), "225");
 
   // Golden lookups: one per pos, plus the two quirks that matter.
   expectEq("go/Past", joined(table.forms("go", MorphPos::Verb, MorphSlot::Past)), "went");
@@ -211,7 +211,7 @@ int main() {
       }
     }
   }
-  expectEq("slot groups", std::to_string(slots), "333");
+  expectEq("slot groups", std::to_string(slots), "368");
 
   // Corruption: each case names one structural rule.
   const BinaryBuilder base = [] {

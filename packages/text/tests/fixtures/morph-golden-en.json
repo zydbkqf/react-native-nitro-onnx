@@ -188,6 +188,21 @@
    "expected": "prefered"
   },
   {
+   "lemma": "fall",
+   "fn": "pastTense",
+   "expected": "falled"
+  },
+  {
+   "lemma": "pass",
+   "fn": "pastTense",
+   "expected": "passed"
+  },
+  {
+   "lemma": "buzz",
+   "fn": "pastTense",
+   "expected": "buzzed"
+  },
+  {
    "lemma": "make",
    "fn": "presentParticiple",
    "expected": "making"
@@ -231,6 +246,26 @@
    "lemma": "open",
    "fn": "presentParticiple",
    "expected": "opening"
+  },
+  {
+   "lemma": "fall",
+   "fn": "presentParticiple",
+   "expected": "falling"
+  },
+  {
+   "lemma": "kill",
+   "fn": "presentParticiple",
+   "expected": "killing"
+  },
+  {
+   "lemma": "pass",
+   "fn": "presentParticiple",
+   "expected": "passing"
+  },
+  {
+   "lemma": "buzz",
+   "fn": "presentParticiple",
+   "expected": "buzzing"
   },
   {
    "lemma": "big",

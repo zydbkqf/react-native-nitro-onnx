@@ -19,6 +19,7 @@ namespace margelo::nitro::onnx::text {
       prototype.registerHybridMethod("indexInfo", &HybridTextInflectorSpec::indexInfo);
       prototype.registerHybridMethod("analyze", &HybridTextInflectorSpec::analyze);
       prototype.registerHybridMethod("generate", &HybridTextInflectorSpec::generate);
+      prototype.registerHybridMethod("paradigm", &HybridTextInflectorSpec::paradigm);
       prototype.registerHybridMethod("unload", &HybridTextInflectorSpec::unload);
     });
   }

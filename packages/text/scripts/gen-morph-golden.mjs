@@ -32,8 +32,15 @@ const WORDS = {
     'cat', 'bus', 'box', 'quiz', 'watch', 'dish', 'city', 'day', 'toy', 'zoo', 'photo', 'hero', 'sheep', 'fish',
   ],
   thirdPerson: ['go', 'do', 'try', 'play', 'kiss', 'fix', 'buzz', 'catch', 'push', 'be', 'have'],
-  pastTense: ['walk', 'like', 'try', 'play', 'stop', 'visit', 'travel', 'plan', 'open', 'die', 'agree', 'prefer'],
-  presentParticiple: ['make', 'see', 'die', 'run', 'visit', 'panic', 'lie', 'agree', 'open'],
+  pastTense: [
+    'walk', 'like', 'try', 'play', 'stop', 'visit', 'travel', 'plan', 'open', 'die', 'agree', 'prefer',
+    // l/s/f/z never double ("fall", "pass", "buzz" are already long).
+    'fall', 'pass', 'buzz',
+  ],
+  presentParticiple: [
+    'make', 'see', 'die', 'run', 'visit', 'panic', 'lie', 'agree', 'open',
+    'fall', 'kill', 'pass', 'buzz',
+  ],
   comparative: ['big', 'happy', 'nice', 'slow', 'hot', 'clever', 'low'],
   superlative: ['big', 'happy', 'nice', 'slow', 'hot', 'clever', 'low'],
 };

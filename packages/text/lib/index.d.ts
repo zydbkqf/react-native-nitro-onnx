@@ -577,6 +577,22 @@ export interface MorphToken {
      */
     analyses: MorphAnalysis[];
 }
+export interface ParadigmForm {
+    form: string;
+    /** The slot this form fills; `{}` for the citation form of an adjective. */
+    features: UdFeatures;
+    source: import("./specs/OnnxText.nitro").MorphSource;
+}
+export interface ParadigmEntry {
+    pos: import("./specs/OnnxText.nitro").UdUpos;
+    /**
+     * `dict` the table records this lemma under this POS; `rule` the rules can fill
+     * every slot but nothing says the string is a word of that class.
+     */
+    basis: import("./specs/OnnxText.nitro").MorphSource;
+    /** Citation form first, then the POS's slots in a fixed order. */
+    forms: ParadigmForm[];
+}
 export interface InflectorConfig {
     /**
      * v1 ships a paradigm table for `"en"` only. Any other value fails with
@@ -602,6 +618,18 @@ export interface TextInflector {
      * regular rules. Input that is not a word at all is CONFIG_INVALID.
      */
     generate(lemma: string, features: UdFeatures): Promise<string[]>;
+    /**
+     * Whole inflection table for one lemma, one entry per POS.
+     *
+     * Queried by lemma: `paradigm("better")` is empty, because the table records
+     * "better" as the comparative of `good` and never as a lemma of its own. Input
+     * that is not a word is CONFIG_INVALID, the same check as `generate()`.
+     *
+     * Merged per slot, so each entry agrees with `generate(lemma, ...)` for the same
+     * slot; `basis` says whether the lemma is backed by the table under that POS,
+     * which is a different question from what each form's `source` says.
+     */
+    paradigm(lemma: string): Promise<ParadigmEntry[]>;
     unload(): Promise<void>;
 }
 export type CjkErrorType = "homophone" | "shape" | "word";

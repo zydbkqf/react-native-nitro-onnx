@@ -1,5 +1,5 @@
 {
-  "assetsManifestDigest": "4c25910591c826eb1b51a5d82ddfca30234d07368adbaf158c67672ba3fe03bf",
+  "assetsManifestDigest": "d0a338485630c05072ef627f482fb0983fea4aa8eeba9bc7047c8551e64c9bc7",
   "assetsManifestDigestVersion": 1,
   "schemaVersion": 1,
   "units": [
@@ -36,9 +36,9 @@
       "component": "inflector",
       "files": [
         {
-          "bytes": 6656,
+          "bytes": 7301,
           "path": "dict/en/paradigm.bin",
-          "sha256": "166e0ea1a68a5953b10a4c3d4cbd123a322b7b63c03c20ef080c8d8f496b51d8"
+          "sha256": "bf0b4d00a852c4fd04ce7aafbeb4a0928b2c12a84ccddf2f2c6f560a75db53ac"
         }
       ],
       "languages": [

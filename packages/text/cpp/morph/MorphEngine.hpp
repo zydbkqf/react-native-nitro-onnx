@@ -26,6 +26,26 @@ struct MorphAnalysis {
 // tie-break has to be the same on every platform and every build.
 std::string canonicalFeatureTuple(const MorphAnalysis& analysis);
 
+// One form in a paradigm: the surface and the slot it fills.
+struct ParadigmForm {
+  std::string form;
+  std::vector<std::pair<std::string, std::string>> features;
+  bool fromDictionary = false;
+};
+
+// The inflection table of one lemma under one POS.
+//
+// `fromDictionary` is the *basis*, not a per-form property: it says whether the
+// table backs this (lemma, pos) at all. A lemma the table does not know still
+// gets a rule entry, because the rules can fill every slot; what it does not get
+// is the claim that it is a word of that class. Each form carries its own
+// `fromDictionary` for the slot-level merge.
+struct ParadigmEntry {
+  std::string upos;
+  bool fromDictionary = false;
+  std::vector<ParadigmForm> forms;
+};
+
 // English morphology over the shipped table plus the regular rules.
 //
 // The honest boundary, and the reason several results here are empty:
@@ -55,6 +75,17 @@ class MorphEngine {
   //                      the object layer maps requested UD features to slots and
   //                      raises it there.
   std::vector<std::string> generate(std::string_view lemma, MorphPos pos, MorphSlot slot) const;
+
+  // Whole table for one lemma, one entry per pos, in Noun/Verb/Adjective order.
+  //
+  // Merged per slot, not per form: a stored "went" suppresses the rule's "goed"
+  // for Past, and the slot the table leaves alone ("going") is filled by the
+  // rules. Empty means the string is not a lemma this build can describe: a
+  // surface the table already assigns as an inflection ("better", "leaves") and a
+  // non-word are both empty / CONFIG_INVALID rather than an invented paradigm.
+  // Adjectives are only reported when the table has them: comparative rules need
+  // syllable and stress information the spelling does not carry.
+  std::vector<ParadigmEntry> paradigm(std::string_view lemma) const;
 
  private:
   ParadigmTable table_;

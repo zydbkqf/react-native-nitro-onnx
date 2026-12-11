@@ -1300,39 +1300,42 @@ class InflectorHandle {
         }));
     }
     #toAnalysis(analysis) {
-        // Rebuild the struct field by field instead of spreading: absent stays
-        // absent (the native side omits it), while `""` must survive as a value.
+        return {
+            lemma: analysis.lemma,
+            upos: analysis.upos,
+            features: this.#toFeatures(analysis.features),
+            source: analysis.source,
+        };
+    }
+    // Rebuild the struct field by field instead of spreading: absent stays absent
+    // (the native side omits it), while `""` must survive as a value.
+    #toFeatures(spec) {
         const features = {};
         const names = [
-            ["Animacy", analysis.features.Animacy],
-            ["Aspect", analysis.features.Aspect],
-            ["Case", analysis.features.Case],
-            ["Definite", analysis.features.Definite],
-            ["Degree", analysis.features.Degree],
-            ["Gender", analysis.features.Gender],
-            ["Mood", analysis.features.Mood],
-            ["Number", analysis.features.Number],
-            ["NumType", analysis.features.NumType],
-            ["Person", analysis.features.Person],
-            ["Polarity", analysis.features.Polarity],
-            ["Poss", analysis.features.Poss],
-            ["PronType", analysis.features.PronType],
-            ["Reflex", analysis.features.Reflex],
-            ["Tense", analysis.features.Tense],
-            ["Variant", analysis.features.Variant],
-            ["VerbForm", analysis.features.VerbForm],
-            ["Voice", analysis.features.Voice],
+            ["Animacy", spec.Animacy],
+            ["Aspect", spec.Aspect],
+            ["Case", spec.Case],
+            ["Definite", spec.Definite],
+            ["Degree", spec.Degree],
+            ["Gender", spec.Gender],
+            ["Mood", spec.Mood],
+            ["Number", spec.Number],
+            ["NumType", spec.NumType],
+            ["Person", spec.Person],
+            ["Polarity", spec.Polarity],
+            ["Poss", spec.Poss],
+            ["PronType", spec.PronType],
+            ["Reflex", spec.Reflex],
+            ["Tense", spec.Tense],
+            ["Variant", spec.Variant],
+            ["VerbForm", spec.VerbForm],
+            ["Voice", spec.Voice],
         ];
         for (const [name, value] of names) {
             if (value !== undefined)
                 features[name] = value;
         }
-        return {
-            lemma: analysis.lemma,
-            upos: analysis.upos,
-            features,
-            source: analysis.source,
-        };
+        return features;
     }
     async generate(lemma, features) {
         assertWellFormed(lemma, "lemma");
@@ -1343,6 +1346,25 @@ class InflectorHandle {
         catch (error) {
             throw toTextError(error);
         }
+    }
+    async paradigm(lemma) {
+        assertWellFormed(lemma, "lemma");
+        let entries;
+        try {
+            entries = await this.#native.paradigm(lemma);
+        }
+        catch (error) {
+            throw toTextError(error);
+        }
+        return entries.map((entry) => ({
+            pos: entry.pos,
+            basis: entry.basis,
+            forms: entry.forms.map((form) => ({
+                form: form.form,
+                features: this.#toFeatures(form.features),
+                source: form.source,
+            })),
+        }));
     }
     async unload() {
         try {

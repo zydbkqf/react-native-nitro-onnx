@@ -269,8 +269,9 @@ test("features outside the inflector are rejected", () => {
 test("features for a dimension the language does not declare are rejected", () => {
   const doc = clone(manifest);
   const inflector = doc.components.find((component) => component.component === "inflector");
-  const en = inflector.languages.find((language) => language.language === "en");
-  en.features.paradigm = ["Number"];
+  // en now declares paradigm, so the negative case needs a language that does not.
+  const es = inflector.languages.find((language) => language.language === "es");
+  es.features = { paradigm: ["Number"] };
   assert.throws(() => assertManifestSemantics(doc), /claimed for a dimension this language does not declare/);
 });
 

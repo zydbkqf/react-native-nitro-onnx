@@ -1,8 +1,8 @@
 {
   "baselineVersion": 1,
   "platforms": {
-    "android": 5599272,
-    "ios": 5599272
+    "android": 5599917,
+    "ios": 5599917
   },
   "thresholds": {
     "containerPercent": 2,
@@ -10,7 +10,7 @@
   },
   "units": {
     "dict-jieba": 5590943,
-    "paradigm-en": 6656
+    "paradigm-en": 7301
   },
   "version": "0.3.18"
 }

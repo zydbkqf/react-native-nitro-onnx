@@ -143,6 +143,21 @@ MorphAnalysis convertAnalysis(const ::nitro::onnx::text::morph::MorphAnalysis& a
   return out;
 }
 
+ParadigmEntry convertParadigm(const ::nitro::onnx::text::morph::ParadigmEntry& entry) {
+  ParadigmEntry out;
+  out.pos = toUdUpos(entry.upos);
+  out.basis = entry.fromDictionary ? MorphSource::DICT : MorphSource::RULE;
+  out.forms.reserve(entry.forms.size());
+  for (const auto& form : entry.forms) {
+    ParadigmForm converted;
+    converted.form = form.form;
+    converted.features = toUdFeatures(form.features);
+    converted.source = form.fromDictionary ? MorphSource::DICT : MorphSource::RULE;
+    out.forms.push_back(std::move(converted));
+  }
+  return out;
+}
+
 }  // namespace
 
 NitroTextInflector::NitroTextInflector() : HybridObject(TAG) {}
@@ -316,6 +331,33 @@ std::shared_ptr<Promise<std::vector<std::string>>> NitroTextInflector::generate(
           return std::vector<std::string>{lemma};
         }
         return engine->generate(lemma, request.pos, request.slot);
+      });
+}
+
+std::shared_ptr<Promise<std::vector<ParadigmEntry>>> NitroTextInflector::paradigm(
+    const std::string& lemma) {
+  if (::nitro::onnx::text::validateUtf8(lemma) != OffsetMapStatus::Ok) {
+    throw TextException(TextErrorCode::InvalidUnicodeInput, "lemma is not well-formed UTF-8");
+  }
+
+  ::nitro::onnx::text::admitRun(mutex_, state_, inFlight_);
+  ::nitro::onnx::text::SyncRunGuard sync{inFlight_};
+  return ::nitro::onnx::text::spawnAdmitted<Promise<std::vector<ParadigmEntry>>>(
+      sync, [self = std::dynamic_pointer_cast<NitroTextInflector>(shared_from_this()), lemma]() {
+        ::nitro::onnx::text::SyncRunGuard guard{self->inFlight_};
+
+        std::shared_ptr<const MorphEngine> engine;
+        {
+          std::unique_lock lock(self->mutex_);
+          engine = self->engine_;
+        }
+        if (engine == nullptr) {
+          throw TextException(TextErrorCode::NotLoaded, "load() has not completed");
+        }
+
+        std::vector<ParadigmEntry> entries;
+        for (const auto& entry : engine->paradigm(lemma)) entries.push_back(convertParadigm(entry));
+        return entries;
       });
 }
 

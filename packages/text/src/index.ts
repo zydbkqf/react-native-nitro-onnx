@@ -57,6 +57,7 @@ import type {
   TextInflector as TextInflectorSpec,
   MorphToken as MorphTokenSpec,
   MorphAnalysis as MorphAnalysisSpec,
+  ParadigmEntry as ParadigmEntrySpec,
   UdFeatures as UdFeaturesSpec,
   CjkSpellConfig as CjkSpellConfigSpec,
   TextCjkSpellChecker as TextCjkSpellCheckerSpec,
@@ -840,6 +841,24 @@ export interface MorphToken {
   analyses: MorphAnalysis[];
 }
 
+export interface ParadigmForm {
+  form: string;
+  /** The slot this form fills; `{}` for the citation form of an adjective. */
+  features: UdFeatures;
+  source: import("./specs/OnnxText.nitro").MorphSource;
+}
+
+export interface ParadigmEntry {
+  pos: import("./specs/OnnxText.nitro").UdUpos;
+  /**
+   * `dict` the table records this lemma under this POS; `rule` the rules can fill
+   * every slot but nothing says the string is a word of that class.
+   */
+  basis: import("./specs/OnnxText.nitro").MorphSource;
+  /** Citation form first, then the POS's slots in a fixed order. */
+  forms: ParadigmForm[];
+}
+
 export interface InflectorConfig {
   /**
    * v1 ships a paradigm table for `"en"` only. Any other value fails with
@@ -866,6 +885,18 @@ export interface TextInflector {
    * regular rules. Input that is not a word at all is CONFIG_INVALID.
    */
   generate(lemma: string, features: UdFeatures): Promise<string[]>;
+  /**
+   * Whole inflection table for one lemma, one entry per POS.
+   *
+   * Queried by lemma: `paradigm("better")` is empty, because the table records
+   * "better" as the comparative of `good` and never as a lemma of its own. Input
+   * that is not a word is CONFIG_INVALID, the same check as `generate()`.
+   *
+   * Merged per slot, so each entry agrees with `generate(lemma, ...)` for the same
+   * slot; `basis` says whether the lemma is backed by the table under that POS,
+   * which is a different question from what each form's `source` says.
+   */
+  paradigm(lemma: string): Promise<ParadigmEntry[]>;
   unload(): Promise<void>;
 }
 
@@ -2283,38 +2314,42 @@ class InflectorHandle implements TextInflector {
   }
 
   #toAnalysis(analysis: MorphAnalysisSpec): MorphAnalysis {
-    // Rebuild the struct field by field instead of spreading: absent stays
-    // absent (the native side omits it), while `""` must survive as a value.
+    return {
+      lemma: analysis.lemma,
+      upos: analysis.upos,
+      features: this.#toFeatures(analysis.features),
+      source: analysis.source,
+    };
+  }
+
+  // Rebuild the struct field by field instead of spreading: absent stays absent
+  // (the native side omits it), while `""` must survive as a value.
+  #toFeatures(spec: UdFeaturesSpec): UdFeatures {
     const features: UdFeatures = {};
     const names: [keyof UdFeatures, string | undefined][] = [
-      ["Animacy", analysis.features.Animacy],
-      ["Aspect", analysis.features.Aspect],
-      ["Case", analysis.features.Case],
-      ["Definite", analysis.features.Definite],
-      ["Degree", analysis.features.Degree],
-      ["Gender", analysis.features.Gender],
-      ["Mood", analysis.features.Mood],
-      ["Number", analysis.features.Number],
-      ["NumType", analysis.features.NumType],
-      ["Person", analysis.features.Person],
-      ["Polarity", analysis.features.Polarity],
-      ["Poss", analysis.features.Poss],
-      ["PronType", analysis.features.PronType],
-      ["Reflex", analysis.features.Reflex],
-      ["Tense", analysis.features.Tense],
-      ["Variant", analysis.features.Variant],
-      ["VerbForm", analysis.features.VerbForm],
-      ["Voice", analysis.features.Voice],
+      ["Animacy", spec.Animacy],
+      ["Aspect", spec.Aspect],
+      ["Case", spec.Case],
+      ["Definite", spec.Definite],
+      ["Degree", spec.Degree],
+      ["Gender", spec.Gender],
+      ["Mood", spec.Mood],
+      ["Number", spec.Number],
+      ["NumType", spec.NumType],
+      ["Person", spec.Person],
+      ["Polarity", spec.Polarity],
+      ["Poss", spec.Poss],
+      ["PronType", spec.PronType],
+      ["Reflex", spec.Reflex],
+      ["Tense", spec.Tense],
+      ["Variant", spec.Variant],
+      ["VerbForm", spec.VerbForm],
+      ["Voice", spec.Voice],
     ];
     for (const [name, value] of names) {
       if (value !== undefined) features[name] = value;
     }
-    return {
-      lemma: analysis.lemma,
-      upos: analysis.upos,
-      features,
-      source: analysis.source,
-    };
+    return features;
   }
 
   async generate(lemma: string, features: UdFeatures): Promise<string[]> {
@@ -2325,6 +2360,25 @@ class InflectorHandle implements TextInflector {
     } catch (error) {
       throw toTextError(error);
     }
+  }
+
+  async paradigm(lemma: string): Promise<ParadigmEntry[]> {
+    assertWellFormed(lemma, "lemma");
+    let entries: ParadigmEntrySpec[];
+    try {
+      entries = await this.#native.paradigm(lemma);
+    } catch (error) {
+      throw toTextError(error);
+    }
+    return entries.map((entry) => ({
+      pos: entry.pos,
+      basis: entry.basis,
+      forms: entry.forms.map((form) => ({
+        form: form.form,
+        features: this.#toFeatures(form.features),
+        source: form.source,
+      })),
+    }));
   }
 
   async unload(): Promise<void> {

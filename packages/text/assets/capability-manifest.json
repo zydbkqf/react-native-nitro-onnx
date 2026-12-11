@@ -109,18 +109,14 @@
       "languages": [
         {
           "language": "en",
-          "pending": [
-            {
-              "dimension": "paradigm",
-              "kind": "not-implemented",
-              "reason": "不规则表已随包并已服务 analyze / generate（paradigm-en：201 条 lemma、333 个槽位、6656 字节），但“列出整张词形表”的 paradigm() 接口还没设计：它要决定不规则形式与规则形式的合并顺序、是否包含不变词，属于契约问题而不是数据问题。"
-            }
-          ],
           "dimensions": {
             "analyze": [
               "paradigm-en"
             ],
             "generate": [
+              "paradigm-en"
+            ],
+            "paradigm": [
               "paradigm-en"
             ]
           },

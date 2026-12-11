@@ -1111,6 +1111,31 @@ export interface MorphToken {
   analyses: MorphAnalysis[];
 }
 
+/** One form in a paradigm: the surface plus the features its slot fills. */
+export interface ParadigmForm {
+  form: string;
+  features: UdFeatures;
+  source: MorphSource;
+}
+
+/**
+ * The inflection table of one lemma under one POS.
+ *
+ * `basis` is the existence claim, `source` per form is the provenance: a lemma
+ * can be backed by the table under NOUN and only derivable under VERB, and inside
+ * one entry the stored slots keep `dict` while the regular ones say `rule`.
+ */
+export interface ParadigmEntry {
+  pos: UdUpos;
+  /**
+   * `dict` the table records this lemma under this POS; `rule` the rules can fill
+   * every slot but nothing says the string is a word of that class.
+   */
+  basis: MorphSource;
+  /** Base form first, then the POS's slots in a fixed order. */
+  forms: ParadigmForm[];
+}
+
 export interface InflectorConfig {
   /**
    * v1 only supports `en`. An unsupported language fails with
@@ -1142,6 +1167,21 @@ export interface TextInflector extends HybridObject<TextPlatforms> {
    * a leading or trailing hyphen) is CONFIG_INVALID.
    */
   generate(lemma: string, features: UdFeatures): Promise<string[]>;
+  /**
+   * Whole table for one lemma, one entry per POS (NOUN, VERB, ADJ).
+   *
+   * Queried by lemma, not by surface: `paradigm("better")` is empty because the
+   * table assigns "better" as the comparative of `good` and never claims it as a
+   * lemma of its own. Input that is not a word at all (empty, digits, non-ASCII)
+   * is CONFIG_INVALID, the same check as `generate()`.
+   *
+   * Merged per slot: a stored form wins for its slot, and the slots the table
+   * leaves alone are filled by the rules, so every entry agrees with
+   * `generate(lemma, ...)` for the same slot. Adjectives are reported only when
+   * the table has them: comparative rules need syllable and stress information
+   * the spelling does not carry.
+   */
+  paradigm(lemma: string): Promise<ParadigmEntry[]>;
   unload(): Promise<void>;
 }
 

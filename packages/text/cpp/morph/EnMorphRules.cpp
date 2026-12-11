@@ -68,7 +68,9 @@ bool doublesFinal(std::string_view lemma) {
   const char vowel = lemma[lemma.size() - 2];
   const char c2 = lemma[lemma.size() - 1];
   if (!isConsonant(c1) || !isVowel(vowel) || !isConsonant(c2)) return false;
-  if (c2 == 'w' || c2 == 'x' || c2 == 'y') return false;
+  // "w"/"x"/"y" never double; "l"/"s"/"f"/"z" are already long in the spelling
+  // ("fall", "pass", "buzz"), so appending a third copy is always wrong.
+  if (c2 == 'w' || c2 == 'x' || c2 == 'y' || c2 == 'l' || c2 == 's' || c2 == 'f' || c2 == 'z') return false;
   // One vowel letter in the whole word: "stop" doubles, "repeat" does not.
   int vowels = 0;
   for (const char ch : lemma) {
@@ -108,7 +110,9 @@ std::string presentParticiple(std::string_view lemma) {
     out.append("ying");
     return out;
   }
-  // "see" keeps the e ("seeing"), "make" drops it.
+  // "see" keeps the e ("seeing"), "make" drops it, but a stem ending in "ye"
+  // keeps it so that "dye" is "dyeing" and not the unrelated "dying".
+  if (endsWith(lemma, "ye")) return lemmaWithSuffix(lemma, "ing");
   if (endsWith(lemma, "e") && !endsWith(lemma, "ee")) {
     std::string out(lemma.substr(0, lemma.size() - 1));
     out.append("ing");

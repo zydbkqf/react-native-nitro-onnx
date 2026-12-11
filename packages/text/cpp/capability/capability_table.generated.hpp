@@ -33,7 +33,7 @@ inline constexpr CapabilityRow kCapabilityRows[] = {
     {"lid", "mul", "detect", "", "host-supplied", "lid.176.ftz 是 CC BY-SA 3.0 且不随包（§5.1 排除项），由宿主传 ModelPath；没有资产单元可以聚合，状态只能来自调用方是否提供了模型。"},
     {"inflector", "en", "analyze", "paradigm-en", "", ""},
     {"inflector", "en", "generate", "paradigm-en", "", ""},
-    {"inflector", "en", "paradigm", "", "not-implemented", "不规则表已随包并已服务 analyze / generate（paradigm-en：201 条 lemma、333 个槽位、6656 字节），但“列出整张词形表”的 paradigm() 接口还没设计：它要决定不规则形式与规则形式的合并顺序、是否包含不变词，属于契约问题而不是数据问题。"},
+    {"inflector", "en", "paradigm", "paradigm-en", "", ""},
     {"inflector", "es", "paradigm", "", "not-implemented", "西班牙语范式表不随包（v0.21：随包的只有中文分词、中文辅助表、英文拼写与英文不规则表），也没有宿主导入入口；规则路径单独跑只能给出猜测，所以不宣称。等 AssetResolver 的宿主资产入口落地后，再决定这一条要不要改成 host-supplied。"},
     {"inflector", "fr", "paradigm", "", "not-implemented", "法语范式表不随包（v0.21：随包的只有中文分词、中文辅助表、英文拼写与英文不规则表），也没有宿主导入入口；规则路径单独跑只能给出猜测，所以不宣称。同上，宿主入口落地后再定。"},
     {"inflector", "de", "analyze", "", "not-implemented", "德语词典不随包（v0.21），也没有宿主导入入口；缺词典时 analyze() 只能输出规则猜测，猜出来的 lemma 与词类不可当结果用。宿主入口落地后再考虑 host-supplied。"},

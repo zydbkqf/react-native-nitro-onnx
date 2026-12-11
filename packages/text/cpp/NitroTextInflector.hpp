@@ -28,6 +28,7 @@ class NitroTextInflector final : public HybridTextInflectorSpec {
   std::shared_ptr<Promise<std::vector<MorphToken>>> analyze(const std::string& text) override;
   std::shared_ptr<Promise<std::vector<std::string>>> generate(const std::string& lemma,
                                                               const UdFeatures& features) override;
+  std::shared_ptr<Promise<std::vector<ParadigmEntry>>> paradigm(const std::string& lemma) override;
   std::shared_ptr<Promise<void>> unload() override;
 
  private:

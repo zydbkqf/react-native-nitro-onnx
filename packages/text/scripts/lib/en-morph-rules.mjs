@@ -33,13 +33,14 @@ export function thirdPerson(lemma) {
  * CVC doubling: "run" -> "running", but not "visit" -> "visitting".
  * Written as "one syllable, one vowel, ends consonant-vowel-consonant" because
  * a real stress test needs a pronunciation dictionary; single-syllable is the
- * subset both spellings agree on. `w`/`x`/`y` never double.
+ * subset both spellings agree on. `w`/`x`/`y` never double, and `l`/`s`/`f`/`z`
+ * are already long in the spelling ("fall", "pass", "buzz").
  */
 function doublesFinal(lemma) {
   if (lemma.length < 3) return false;
   const [c1, v, c2] = [lemma.at(-3), lemma.at(-2), lemma.at(-1)];
   if (!isConsonant(c1) || !VOWELS.has(v) || !isConsonant(c2)) return false;
-  if ('wxy'.includes(c2)) return false;
+  if ('wxylsfz'.includes(c2)) return false;
   // Only words with a single vowel letter double: "stop" yes, "repeat" no.
   return [...lemma].filter((ch) => VOWELS.has(ch)).length === 1;
 }
@@ -53,7 +54,9 @@ export function pastTense(lemma) {
 
 export function presentParticiple(lemma) {
   if (lemma.endsWith('ie')) return lemma.slice(0, -2) + 'ying';
-  // "see" keeps the e ("seeing"), "make" drops it.
+  // "see" keeps the e ("seeing"), "make" drops it, but a stem ending in "ye"
+  // keeps it so that "dye" is "dyeing" and not the unrelated "dying".
+  if (lemma.endsWith('ye')) return lemma + 'ing';
   if (lemma.endsWith('e') && !lemma.endsWith('ee')) return lemma.slice(0, -1) + 'ing';
   if (doublesFinal(lemma)) return lemma + lemma.at(-1) + 'ing';
   return lemma + 'ing';
