@@ -1,6 +1,6 @@
 # @react-native-nitro-onnx/text
 
-On-device text processing: tokenizer + word segmentation, embeddings, classification, NER / POS, language detection, spelling, autocomplete, and extractive summarization. The package ships one data asset: the jieba dictionaries used by `segment()`, listed with sizes and hashes in `assets/assets-manifest.json`. Every model and every other dictionary (Hunspell `.aff`/`.dic`, `lid.176.ftz`, word lists) is supplied by the host at runtime as a `ModelPath`.
+On-device text processing: tokenizer + word segmentation, embeddings, classification, NER / POS, language detection, spelling, autocomplete, and extractive summarization. The package ships the Chinese core: the jieba dictionaries used by `segment()`, listed with sizes and hashes in `assets/assets-manifest.json`. English spelling and inflection data join that list once their file-level licences are settled; every model, `lid.176.ftz`, and every remaining word list is supplied by the host at runtime as a `ModelPath`. Word-form data for Spanish, French, German and Russian is **not** shipped and not planned — `capabilities()` reports those dimensions as unavailable rather than shipping megabytes nobody asked for.
 
 Built on Nitro Modules; inference goes through the ONNX Runtime (CPU EP) provided by `@react-native-nitro-onnx/runtime-ios` / `runtime-android`.
 

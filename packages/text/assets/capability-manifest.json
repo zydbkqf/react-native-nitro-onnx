@@ -109,9 +109,8 @@
           "pending": [
             {
               "dimension": "paradigm",
-              "kind": "data-undecided",
-              "units": ["paradigm-es"],
-              "reason": "三变位与正字法变化的例外表来源与许可证未定（§5.2）。规则部分不依赖资产，缺表只损失不规则词形。"
+              "kind": "not-implemented",
+              "reason": "西班牙语范式表不随包（v0.21：随包的只有中文分词、中文辅助表、英文拼写与英文不规则表），也没有宿主导入入口；规则路径单独跑只能给出猜测，所以不宣称。等 AssetResolver 的宿主资产入口落地后，再决定这一条要不要改成 host-supplied。"
             }
           ]
         },
@@ -120,9 +119,8 @@
           "pending": [
             {
               "dimension": "paradigm",
-              "kind": "data-undecided",
-              "units": ["paradigm-fr"],
-              "reason": "三组动词与拼写变化的例外表来源与许可证未定（§5.2）。规则部分不依赖资产，缺表只损失不规则词形。"
+              "kind": "not-implemented",
+              "reason": "法语范式表不随包（v0.21：随包的只有中文分词、中文辅助表、英文拼写与英文不规则表），也没有宿主导入入口；规则路径单独跑只能给出猜测，所以不宣称。同上，宿主入口落地后再定。"
             }
           ]
         },
@@ -131,21 +129,18 @@
           "pending": [
             {
               "dimension": "analyze",
-              "kind": "unit-absent",
-              "units": ["dict-de"],
-              "reason": "德语词典尚未列入 §5.1 白名单，缺它时 analyze() 无法确认 lemma 与词类，只能输出规则猜测。"
+              "kind": "not-implemented",
+              "reason": "德语词典不随包（v0.21），也没有宿主导入入口；缺词典时 analyze() 只能输出规则猜测，猜出来的 lemma 与词类不可当结果用。宿主入口落地后再考虑 host-supplied。"
             },
             {
               "dimension": "generate",
-              "kind": "data-undecided",
-              "units": ["dict-de", "paradigm-de-verb", "paradigm-de-noun"],
-              "reason": "名词性别表来源未定（§14 第 4 项）。单元拆分按词性：名词表缺失时动词生成仍可宣称，名词生成降级为 analyze-only。"
+              "kind": "not-implemented",
+              "reason": "德语生成依赖词典与按词性拆分的范式表，两者都不随包（v0.21），也没有宿主导入入口；名词性别表来源仍未定（§14 第 4 项）。"
             },
             {
               "dimension": "paradigm",
-              "kind": "data-undecided",
-              "units": ["paradigm-de-verb", "paradigm-de-noun"],
-              "reason": "同上；范式声明按词性分别登记，任一词性表缺失就只声明另一个。"
+              "kind": "not-implemented",
+              "reason": "德语范式表按词性拆分的前提是规则引擎与数据格式，两者都未启动；数据不随包，也不宣称。"
             }
           ]
         },
@@ -154,21 +149,18 @@
           "pending": [
             {
               "dimension": "analyze",
-              "kind": "unit-absent",
-              "units": ["dict-ru"],
-              "reason": "俄语词典尚未列入 §5.1 白名单，缺它时 analyze() 无法确认 lemma 与体，只能输出规则猜测。"
+              "kind": "not-implemented",
+              "reason": "俄语词典不随包（v0.21），也没有宿主导入入口；缺词典时 analyze() 无法确认 lemma 与体，只能输出规则猜测。宿主入口落地后再考虑 host-supplied。"
             },
             {
               "dimension": "generate",
-              "kind": "data-undecided",
-              "units": ["dict-ru", "paradigm-ru"],
-              "reason": "体对与重音交替表来源未定（§14 第 4 项）。体对无法由规则派生，缺表时相关词类返回 FEATURE_UNAVAILABLE。"
+              "kind": "not-implemented",
+              "reason": "俄语生成依赖体对与重音交替表，两表来源未定（§14 第 4 项）且不随包（v0.21）；没有宿主导入入口，不宣称。"
             },
             {
               "dimension": "paradigm",
-              "kind": "data-undecided",
-              "units": ["paradigm-ru"],
-              "reason": "六格范式表来源与许可证未定；缺表时不宣称俄语范式能力，而不是用规则拼一套出来。"
+              "kind": "not-implemented",
+              "reason": "俄语六格范式表来源与许可证未定，且不随包（v0.21）；缺表时不宣称范式能力，也不用规则拼一套出来。"
             }
           ]
         }

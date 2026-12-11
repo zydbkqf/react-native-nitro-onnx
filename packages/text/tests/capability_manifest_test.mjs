@@ -217,3 +217,39 @@ test("summary counts what the CI log claims", () => {
   assert.equal(summary.units, referencedUnits(manifest).size);
   assert.equal(summary.digest.length, 64);
 });
+
+// The packaging decision (v0.21) is a contract, not a preference: only the
+// Chinese and English core ships. Without this test the manifest drifts back to
+// listing dict-de as "coming soon" the first time someone reopens the question,
+// and the npm tarball grows 5MB with nobody noticing until a release.
+const SHIPPED_UNITS = new Set(["dict-jieba", "dict-zh-aux", "dict-spell-en", "paradigm-en"]);
+
+test("packaging: every unit the manifest can ever await is one we intend to ship", () => {
+  const named = new Set();
+  for (const component of manifest.components) {
+    for (const language of component.languages) {
+      for (const units of Object.values(language.dimensions ?? {})) for (const unit of units) named.add(unit);
+      for (const entry of language.pending ?? []) for (const unit of entry.units ?? []) named.add(unit);
+    }
+  }
+  for (const unit of new Set(referencedUnits(manifest))) named.add(unit);
+  for (const unit of manifest.unreferencedUnits ?? []) named.add(unit.id);
+
+  const strays = [...named].filter((unit) => !SHIPPED_UNITS.has(unit)).sort();
+  assert.deepEqual(strays, [], `unit(s) outside the shipped set: ${strays.join(", ")}`);
+});
+
+test("packaging: a language we do not ship is not-implemented, never host-supplied without a loader", () => {
+  const inflector = manifest.components.find((component) => component.component === "inflector");
+  for (const language of inflector.languages) {
+    for (const entry of language.pending ?? []) {
+      if (language.language === "en") continue;
+      assert.equal(
+        entry.kind,
+        "not-implemented",
+        `${language.language}/${entry.dimension} claims ${entry.kind}, but there is no host asset entry point yet`,
+      );
+      assert.equal(entry.units, undefined, `${language.language}/${entry.dimension} must not list units`);
+    }
+  }
+});
