@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -100,6 +101,83 @@ std::string computeMappingDigest() {
 
 }  // namespace
 
+
+// Independent reference: the full utf8proc path, written out here rather than
+// calling normalizeLemmaKey twice. The ASCII shortcut has to produce exactly
+// this for every ASCII input, and only a second implementation can say so.
+std::string referenceKey(std::string_view input) {
+  utf8proc_uint8_t* composed = nullptr;
+  const utf8proc_ssize_t length = utf8proc_map(
+      reinterpret_cast<const utf8proc_uint8_t*>(input.data()),
+      static_cast<utf8proc_ssize_t>(input.size()),
+      &composed,
+      static_cast<utf8proc_option_t>(UTF8PROC_STABLE | UTF8PROC_COMPOSE));
+  std::string out;
+  if (length < 0) return out;
+  utf8proc_ssize_t pos = 0;
+  while (pos < length) {
+    utf8proc_int32_t codePoint = 0;
+    const utf8proc_ssize_t step = utf8proc_iterate(composed + pos, length - pos, &codePoint);
+    if (step < 0) break;
+    utf8proc_uint8_t encoded[4];
+    const utf8proc_ssize_t written = utf8proc_encode_char(utf8proc_tolower(codePoint), encoded);
+    if (written <= 0) break;
+    out.append(reinterpret_cast<const char*>(encoded), static_cast<std::size_t>(written));
+    pos += step;
+  }
+  std::free(composed);
+  return out;
+}
+
+// The ASCII shortcut is an optimization only if it is indistinguishable: same
+// bytes, same status, for every input that takes it - and it must not take
+// inputs it cannot answer (invalid UTF-8 beyond ASCII).
+void testAsciiFastPath() {
+  std::string allBytes;
+  for (int byte = 0; byte < 128; ++byte) allBytes.push_back(static_cast<char>(byte));
+
+  std::vector<std::string> asciiCases;
+  asciiCases.push_back(allBytes);
+  for (int byte = 0; byte < 128; ++byte) asciiCases.emplace_back(1, static_cast<char>(byte));
+  for (const char* literal : {"Hello, World!", "AZaz09", " \t\r\n", "~!@#$%^&*()_+", "[]\\{}|;':\",./<>?",
+                              "İstanbul", "ABCdefGHI", "zZ"}) {
+    asciiCases.emplace_back(literal);
+  }
+
+  for (const std::string& input : asciiCases) {
+    std::string actual;
+    const LemmaKeyStatus status = normalizeLemmaKey(input, actual);
+    const std::string expected = referenceKey(input);
+    check(status == LemmaKeyStatus::Ok, "ascii input normalizes: " + hexList(codePoints(input)));
+    check(actual == expected,
+          "ascii path matches the table path for " + hexList(codePoints(input)) + ": " + actual + " vs " + expected);
+  }
+
+  // Inputs that only start out ASCII must take the full path: the gate is about
+  // the whole input, not its first byte.
+  for (const std::string& input : {std::string("abc\u00e9"), std::string("\u00e9abc"), std::string("ABC " "\u00e9")}) {
+    std::string actual;
+    const LemmaKeyStatus status = normalizeLemmaKey(input, actual);
+    check(status == LemmaKeyStatus::Ok && actual == referenceKey(input),
+          "mixed ascii/non-ascii matches the table path: " + actual);
+  }
+  // 0xFF is not ASCII, so it must still be rejected rather than lowercased as a
+  // byte. A gate that looked only at length, or that fell back to the byte path
+  // on failure, would accept it here.
+  std::string invalid;
+  check(normalizeLemmaKey("abc\xFF", invalid) == LemmaKeyStatus::InvalidUtf8,
+        "ascii prefix does not excuse invalid utf-8");
+
+  // The output buffer is cleared, not appended to: a caller reusing one string
+  // across tokens must never see a leftover suffix.
+  std::string reused = "leftover that is longer";
+  check(normalizeLemmaKey("ab", reused) == LemmaKeyStatus::Ok && reused == "ab",
+        "ascii path clears the reused buffer");
+  std::string shortReused = "x";
+  check(normalizeLemmaKey("abcdef", shortReused) == LemmaKeyStatus::Ok && shortReused == "abcdef",
+        "ascii path grows the reused buffer");
+}
+
 int main() {
   const std::string source = readFile(std::string(NITRO_ONNX_TEXT_FIXTURE_DIR) + "/lemmatizer-lowercase-golden.json");
   if (source.empty()) return 1;
@@ -180,6 +258,8 @@ int main() {
         std::string("unicode version matches utf8proc (") + utf8proc_unicode_version() + ")");
   const std::string recomputed = computeMappingDigest();
   check(recomputed == kLowercaseMappingDigest, "mapping digest matches the linked table (" + recomputed + ")");
+
+  testAsciiFastPath();
 
   if (failures == 0) {
     std::printf("lemma_key_test: ok\n");

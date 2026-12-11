@@ -419,4 +419,11 @@ if(NITRO_ONNX_TEXT_BUILD_TESTS)
       NITRO_ONNX_TEXT_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
     )
   endif()
+
+  # Timing harness, deliberately without add_test: it prints instead of asserting.
+  add_executable(lemma_bench cpp/tests/lemma_bench.cpp)
+  target_link_libraries(lemma_bench PRIVATE nitro_onnx_text_lemma)
+  target_compile_definitions(lemma_bench PRIVATE
+    NITRO_ONNX_TEXT_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+  )
 endif()

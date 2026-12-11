@@ -29,11 +29,37 @@ LemmaKeyStatus appendSimpleLowercase(std::string_view utf8, std::string& out) {
   return LemmaKeyStatus::Ok;
 }
 
+bool isAscii(std::string_view text) {
+  for (const char raw : text) {
+    if (static_cast<unsigned char>(raw) > 0x7f) return false;
+  }
+  return true;
+}
+
 }  // namespace
 
 LemmaKeyStatus normalizeLemmaKey(std::string_view input, std::string& out) {
   out.clear();
   if (input.empty()) return LemmaKeyStatus::Ok;
+
+  // ASCII is already NFC and its simple lowercase mapping never leaves ASCII, so
+  // the table path cannot change the answer; this skips utf8proc_map's
+  // allocation entirely, which is most of the cost for English text.
+  //
+  // The shortcut is pinned, not assumed: `lemma_key_test` compares it against the
+  // full utf8proc path for every ASCII byte and for mixed strings, so a
+  // divergence breaks the test instead of shipping a second, quieter definition
+  // of the key.
+  if (isAscii(input)) {
+    out.resize(input.size());
+    for (std::size_t index = 0; index < input.size(); ++index) {
+      const char character = input[index];
+      out[index] = (character >= 'A' && character <= 'Z')
+                       ? static_cast<char>(character - 'A' + 'a')
+                       : character;
+    }
+    return LemmaKeyStatus::Ok;
+  }
 
   // UTF8PROC_STABLE | UTF8PROC_COMPOSE is what utf8proc_NFC applies; calling
   // `map` with an explicit length avoids depending on a NUL terminator the

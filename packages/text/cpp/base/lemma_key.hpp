@@ -29,6 +29,10 @@ enum class LemmaKeyStatus {
 // `ı` stays `ı` (distinct from `i`), `Σ` -> `σ` while `ς` stays itself, `ẞ` -> `ß`
 // and never `ss`. Full case folding would merge `Straße` and `Strasse`, which is
 // exactly the equivalence precise lookup must not claim.
+// Pure-ASCII input takes a table-free path (ASCII is already NFC and lowercases
+// within ASCII); it produces exactly what the full path would, and
+// `lemma_key_test` holds it to that. `out` is cleared first and keeps its
+// capacity, so a caller looping over tokens can pass the same string every time.
 LemmaKeyStatus normalizeLemmaKey(std::string_view input, std::string& out);
 
 // SHA-256 over every code point's simple lowercase mapping in this table

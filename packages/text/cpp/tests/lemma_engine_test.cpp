@@ -300,6 +300,38 @@ void testFailedLoadIsTransactional() {
   check(untouched.lookup("broken") == nullptr, "a failed first load has no entries");
 }
 
+// The key buffer is caller-owned and reused, so it must behave as if fresh every
+// time: no stale suffix from a longer query, no leftover key from a failed one.
+void testScratchLookup() {
+  LemmaDictionary dictionary;
+  check(dictionary.load("cat\tcat\nstraße\tStraße\n") == LemmaDictionaryStatus::Ok, "scratch fixture loads");
+
+  std::string scratch;
+  const std::string* wildcard = dictionary.lookup("CAT", scratch);
+  check(wildcard != nullptr && *wildcard == "cat", "a longer query hits through the scratch");
+  const std::string* shorter = dictionary.lookup("cat", scratch);
+  check(shorter != nullptr && *shorter == "cat", "a shorter query after a longer one still hits");
+  check(dictionary.lookup("ca", scratch) == nullptr, "no stale suffix turns 'ca' into a hit");
+
+  // Non-ASCII leaves a different kind of key in the buffer (utf8proc_map path),
+  // and an ASCII query right after it must not inherit any of it.
+  const std::string* nonAscii = dictionary.lookup("STRAẞE", scratch);
+  check(nonAscii != nullptr && *nonAscii == "Straße", "a non-ascii query normalizes through the scratch");
+  check(dictionary.lookup("cat", scratch) != nullptr, "an ascii query after a non-ascii one still hits");
+
+  check(dictionary.lookup(std::string("\xff"), scratch) == nullptr, "invalid utf-8 misses");
+  check(dictionary.lookup("cat", scratch) != nullptr, "a failed query leaves nothing behind");
+
+  // Same answers as the allocating overload: the scratch variant is a cost
+  // change, not a behavior change.
+  for (const char* word : {"cat", "Cat", "CAT", "straße", "Straße", "STRAẞE", "dog", ""}) {
+    const std::string* one = dictionary.lookup(word);
+    const std::string* two = dictionary.lookup(word, scratch);
+    check((one == nullptr) == (two == nullptr), (std::string("same hit for ") + word).c_str());
+    if (one != nullptr && two != nullptr) check(*one == *two, (std::string("same lemma for ") + word).c_str());
+  }
+}
+
 int main() {
   testDictionaryParsing();
   testChain();
@@ -308,6 +340,7 @@ int main() {
   testDictionaryKeys();
   testIndexInfo();
   testFailedLoadIsTransactional();
+  testScratchLookup();
   if (g_failures != 0) {
     std::fprintf(stderr, "%d check(s) failed\n", g_failures);
     return 1;

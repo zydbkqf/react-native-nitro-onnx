@@ -50,7 +50,14 @@ class LemmaDictionary {
    * `STRASSE` does not - simple mapping never expands ß to ss. Returns the
    * dictionary's lemma spelling, never the caller's normalized input.
    */
-  const std::string* lookup(const std::string& word) const;
+  const std::string* lookup(std::string_view word) const;
+  /**
+   * Same answer, but the normalized key is written into `keyScratch` instead of a
+   * per-call string. `keyScratch` belongs to the caller, so this stays a const
+   * method on a dictionary that several threads may share: a loop over tokens
+   * reuses one buffer, and no state moves into the object.
+   */
+  const std::string* lookup(std::string_view word, std::string& keyScratch) const;
 
  private:
   std::unordered_map<std::string, std::string> entries_;

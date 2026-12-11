@@ -114,10 +114,14 @@ LemmaDictionaryStatus LemmaDictionary::load(std::string_view bytes) {
   return LemmaDictionaryStatus::Ok;
 }
 
-const std::string* LemmaDictionary::lookup(const std::string& word) const {
+const std::string* LemmaDictionary::lookup(std::string_view word) const {
   std::string key;
-  if (normalizeLemmaKey(word, key) != LemmaKeyStatus::Ok) return nullptr;
-  const auto found = entries_.find(key);
+  return lookup(word, key);
+}
+
+const std::string* LemmaDictionary::lookup(std::string_view word, std::string& keyScratch) const {
+  if (normalizeLemmaKey(word, keyScratch) != LemmaKeyStatus::Ok) return nullptr;
+  const auto found = entries_.find(keyScratch);
   return found == entries_.end() ? nullptr : &found->second;
 }
 
@@ -139,6 +143,10 @@ std::string restoreByRule(const std::string& word, const LemmaDictionary& dictio
   if (!allAsciiLetters(word)) return {};
   const std::string lower = asciiLower(word);
   if (lower.size() < 3) return {};
+
+  // Up to four lookups per word, all sharing one key buffer. The stems built here
+  // still allocate (`stem + "e"`); that is the next thing to look at, not this.
+  std::string key;
 
   // -ies -> y (`studies` -> `study`), never after a vowel (`ties` is a dict word).
   if (endsWith(lower, "ies") && lower.size() > 3) {
@@ -175,7 +183,7 @@ std::string restoreByRule(const std::string& word, const LemmaDictionary& dictio
   if (endsWith(lower, "ed") && lower.size() > 3) {
     std::string stem = lower.substr(0, lower.size() - 2);
     dropDoubledTail(stem);
-    if (dictionary.lookup(stem + "e") != nullptr) return stem + "e";
+    if (dictionary.lookup(stem + "e", key) != nullptr) return stem + "e";
     if (usableStem(stem)) return stem;
   }
 
@@ -183,7 +191,7 @@ std::string restoreByRule(const std::string& word, const LemmaDictionary& dictio
     std::string stem = lower.substr(0, lower.size() - 3);
     if (endsWith(stem, "y") && stem.size() > 2) return stem;  // `studying` handled by dict
     dropDoubledTail(stem);
-    if (dictionary.lookup(stem + "e") != nullptr) return stem + "e";
+    if (dictionary.lookup(stem + "e", key) != nullptr) return stem + "e";
     if (usableStem(stem)) return stem;
   }
 
@@ -192,8 +200,8 @@ std::string restoreByRule(const std::string& word, const LemmaDictionary& dictio
   const auto confirmedStem = [&](const std::string& raw) -> std::string {
     std::string stem = raw;
     dropDoubledTail(stem);
-    if (dictionary.lookup(stem) != nullptr) return stem;
-    if (dictionary.lookup(stem + "e") != nullptr) return stem + "e";
+    if (dictionary.lookup(stem, key) != nullptr) return stem;
+    if (dictionary.lookup(stem + "e", key) != nullptr) return stem + "e";
     return std::string();
   };
 
@@ -228,13 +236,16 @@ LemmaResult lemmatize(const LemmaDictionary& dictionary, std::string_view utf8) 
   }
 
   result.tokens.reserve(split.tokens.size());
+  // One key buffer for the whole call: normalization writes into it, so the only
+  // allocations left per token are the ones that belong to the result.
+  std::string keyScratch;
   for (const WordToken& token : split.tokens) {
     LemmaToken out;
     out.text = token.text;
     out.start = token.start;
     out.end = token.end;
 
-    if (const std::string* entry = dictionary.lookup(token.text)) {
+    if (const std::string* entry = dictionary.lookup(token.text, keyScratch)) {
       out.lemma = *entry;
       out.source = LemmaSource::Dict;
     } else if (const std::string rule = restoreByRule(token.text, dictionary); !rule.empty()) {
