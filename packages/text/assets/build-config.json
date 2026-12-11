@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "_comment": "Hand-maintained input for scripts/gen-expected-assets.mjs. This is the build side of the packaging contract: which units a variant includes, and where each platform puts them inside the app. It must stay small - anything derivable from assets-manifest.json belongs there, not here. `disabledUnits` is the switch the P2.0 exit criterion needs: a disabled unit is absent from expected-assets.json *and* must be absent from the built artifact.",
+  "variants": {
+    "default": {
+      "disabledUnits": []
+    }
+  },
+  "platforms": {
+    "ios": {
+      "container": "NitroOnnxTextAssets.bundle",
+      "manifestWithinContainer": "assets-manifest.json",
+      "generatedFiles": ["Info.plist"],
+      "_note": "A single-file resource lands in the bundle root, while `dict` ships as a directory; see NitroOnnxText.podspec. Info.plist is written by CocoaPods and is not ours to check."
+    },
+    "android": {
+      "container": "assets",
+      "manifestWithinContainer": "assets-manifest.json",
+      "generatedFiles": [],
+      "_note": "APK assets are flat from the build's point of view: syncBundledAssets assembles assets-manifest.json plus dict/ under the assets root."
+    }
+  }
+}

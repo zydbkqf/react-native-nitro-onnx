@@ -1,0 +1,80 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "expected-assets",
+  "description": "What a build variant must contain after unpacking, derived from assets-manifest.json plus assets/build-config.json. Generated; never hand-edited. This file states expectations before the artifact exists, so 'extra 5MB shipped' cannot define itself as correct.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "variant", "assetsManifestDigest", "units", "disabledUnits", "platforms"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "variant": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+    "assetsManifestDigest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "units": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["unit", "files", "bytes"],
+        "properties": {
+          "unit": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+          "files": { "type": "integer", "minimum": 1 },
+          "bytes": { "type": "integer", "minimum": 1 }
+        }
+      }
+    },
+    "disabledUnits": {
+      "type": "array",
+      "description": "Units the manifest names but this variant turns off. Their files must not appear in the artifact, which is why their paths are recorded here and not just the ids.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["unit", "files"],
+        "properties": {
+          "unit": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+          "files": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string" } }
+        }
+      }
+    },
+    "platforms": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ios", "android"],
+      "properties": {
+        "ios": { "$ref": "#/definitions/platform" },
+        "android": { "$ref": "#/definitions/platform" }
+      }
+    }
+  },
+  "definitions": {
+    "platform": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["container", "manifestWithinContainer", "files", "generatedFiles", "bytes"],
+      "properties": {
+        "container": { "type": "string", "minLength": 1 },
+        "manifestWithinContainer": { "type": "string", "minLength": 1 },
+        "files": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "bytes", "sha256"],
+            "properties": {
+              "path": { "type": "string", "minLength": 1 },
+              "bytes": { "type": "integer", "minimum": 1 },
+              "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+            }
+          }
+        },
+        "generatedFiles": {
+          "type": "array",
+          "uniqueItems": true,
+          "description": "Top-level names the toolchain writes into the container. Present in the artifact but not ours; a match here is reported, not failed.",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "bytes": { "type": "integer", "minimum": 1 }
+      }
+    }
+  }
+}
