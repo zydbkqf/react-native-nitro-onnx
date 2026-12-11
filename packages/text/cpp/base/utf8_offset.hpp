@@ -74,6 +74,37 @@ int64_t utf16Length(std::string_view utf8);
  * above. `end` is clamped to the string and both ends snap to code point
  * boundaries, so the result never holds half a surrogate pair (§4.6).
  */
+/**
+ * UTF-16 unit index → UTF-8 byte offset, built once per text.
+ *
+ * `utf8SliceUtf16()` builds this index per call, so slicing S spans over a text
+ * of T units costs O(S × T). Callers that slice many spans of the same text
+ * (per-sentence LID, sentence-level rewriting) should build the index once:
+ * one pass over the text, then O(1) per span, i.e. O(T + S).
+ *
+ * Holds a non-owning view of the text; the caller must keep it alive.
+ */
+class Utf16ByteIndex {
+ public:
+  explicit Utf16ByteIndex(std::string_view utf8);
+
+  /** Total UTF-16 code units, equal to `text.length` on the JS side. */
+  int32_t unitCount() const { return static_cast<int32_t>(bytes_.size() - 1); }
+
+  /**
+   * Byte range of `[start, end)`. Both ends are clamped to the text, and a
+   * boundary inside a surrogate pair resolves to the code point edge, matching
+   * `utf8SliceUtf16()`; callers validate boundaries before slicing.
+   */
+  std::string_view slice(int32_t start, int32_t end) const;
+
+ private:
+  std::string_view utf8_;
+  /** `bytes_[u]` is the byte offset of UTF-16 unit `u`; see `.cpp`. */
+  std::vector<size_t> bytes_;
+};
+
+/** Convenience wrapper: one text, one slice. Prefer `Utf16ByteIndex` in loops. */
 std::string utf8SliceUtf16(std::string_view utf8, int32_t start, int32_t end);
 
 /** Strict UTF-8 validation used by the adapter before any offset work. */

@@ -167,27 +167,33 @@ OffsetMapResult mapUtf8SpansToUtf16(std::string_view utf8,
   return result;
 }
 
-std::string utf8SliceUtf16(std::string_view utf8, int32_t start, int32_t end) {
-  if (start < 0) start = 0;
-  if (end <= start) return std::string();
-  // Walk every code point once, remembering the byte offset of each UTF-16
-  // boundary. Every unit index in [start, end) then has an exact byte, so a
-  // boundary inside a surrogate pair simply does not exist.
-  std::vector<size_t> boundaries;
-  boundaries.reserve(utf8.size() + 1);
-  boundaries.push_back(0);
+Utf16ByteIndex::Utf16ByteIndex(std::string_view utf8) : utf8_(utf8) {
+  // Walk every code point once, recording the byte offset of each UTF-16 unit.
+  // A 4-byte sequence fills two units, so its end offset is pushed twice and no
+  // byte index exists inside a surrogate pair.
+  bytes_.reserve(utf8.size() + 1);
+  bytes_.push_back(0);
   for (size_t i = 0; i < utf8.size();) {
     const unsigned char b = static_cast<unsigned char>(utf8[i]);
     const size_t step = b < 0x80 ? 1 : (b < 0xE0 ? 2 : (b < 0xF0 ? 3 : 4));
     i = std::min(i + step, utf8.size());
-    boundaries.push_back(i);
-    if (step == 4) boundaries.push_back(i);  // one code point fills two units
+    bytes_.push_back(i);
+    if (step == 4) bytes_.push_back(i);
   }
-  const size_t totalUnits = boundaries.size() - 1;
+}
+
+std::string_view Utf16ByteIndex::slice(int32_t start, int32_t end) const {
+  if (start < 0) start = 0;
+  if (end <= start) return std::string_view();
+  const size_t totalUnits = bytes_.size() - 1;
   const size_t begin = std::min<size_t>(static_cast<size_t>(start), totalUnits);
   const size_t finish = std::min<size_t>(static_cast<size_t>(end), totalUnits);
-  if (finish <= begin) return std::string();
-  return std::string(utf8.substr(boundaries[begin], boundaries[finish] - boundaries[begin]));
+  if (finish <= begin) return std::string_view();
+  return utf8_.substr(bytes_[begin], bytes_[finish] - bytes_[begin]);
+}
+
+std::string utf8SliceUtf16(std::string_view utf8, int32_t start, int32_t end) {
+  return std::string(Utf16ByteIndex(utf8).slice(start, end));
 }
 
 bool isBlankText(std::string_view utf8) {

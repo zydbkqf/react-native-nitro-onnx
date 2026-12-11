@@ -4,6 +4,7 @@
 
 #include <cstdio>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "base/utf8_offset.hpp"
@@ -21,6 +22,14 @@ void expectEq(int32_t actual, int32_t expected, const char* what, int line) {
   }
 }
 
+void expectStr(const std::string& actual, const std::string& expected, const char* what, int line) {
+  if (actual != expected) {
+    std::printf("  FAIL %s (line %d): got \"%s\", want \"%s\"\n", what, line, actual.c_str(),
+                expected.c_str());
+    ++g_failures;
+  }
+}
+
 void expectStatus(OffsetMapStatus actual, OffsetMapStatus expected, const char* what, int line) {
   if (actual != expected) {
     std::printf("  FAIL %s (line %d): got %d, want %d\n", what, line,
@@ -30,6 +39,7 @@ void expectStatus(OffsetMapStatus actual, OffsetMapStatus expected, const char* 
 }
 
 #define EXPECT_EQ(a, b) expectEq((a), (b), #a, __LINE__)
+#define EXPECT_STR(a, b) expectStr((a), (b), #a, __LINE__)
 #define EXPECT_STATUS(a, b) expectStatus((a), (b), #a, __LINE__)
 
 void testAscii() {
@@ -151,6 +161,58 @@ void testSpanAtEnd() {
   EXPECT_EQ(r.spans[1].start, -1);
 }
 
+void testByteIndexUnitCount() {
+  const std::string s = "a" + std::string("\xF0\x9F\x98\x80") + "\xE4\xB8\xAD";  // a + emoji + 中
+  const Utf16ByteIndex index(s);
+  EXPECT_EQ(index.unitCount(), utf16Length(s));
+  EXPECT_EQ(index.unitCount(), 4);
+}
+
+void testByteIndexMatchesPerCallSlice() {
+  // Mixed widths, read through one index: every answer must equal the
+  // single-shot helper, including the clamping and mid-pair cases.
+  // Literals are split so a hex escape cannot swallow the next ASCII character.
+  const std::string s = "a\xF0\x9F\x98\x80" "\xE4\xB8\xAD" "bc" "\xC3\xA9";  // a 😀 中 b c é
+  const Utf16ByteIndex index(s);
+  const std::vector<std::pair<int32_t, int32_t>> ranges = {
+      {0, 1}, {1, 3}, {3, 4}, {0, 4}, {4, 6}, {0, 8}, {2, 3}, {-5, 2}, {7, 99}, {9, 12}, {3, 3}};
+  for (const auto& [start, end] : ranges) {
+    EXPECT_STR(std::string(index.slice(start, end)), utf8SliceUtf16(s, start, end));
+  }
+  EXPECT_STR(std::string(index.slice(1, 3)), "\xF0\x9F\x98\x80");
+  EXPECT_STR(std::string(index.slice(4, 6)), "bc");
+}
+
+void testByteIndexManySpans() {
+  // 2000 sentences over ~200 KB. One index keeps this linear; rebuilding the
+  // boundary table per span would rescan the whole text every time.
+  std::string text;
+  std::vector<Utf16Span> spans;
+  int32_t units = 0;
+  for (int i = 0; i < 2000; ++i) {
+    const std::string digits = std::to_string(i);
+    const std::string body = "SENT" + digits + " \xE4\xB8\xAD\xF0\x9F\x98\x80 ";
+    text += body;
+    // "SENT" + digits, then a space, 中, 😀 (two units) and a space.
+    const int32_t d = static_cast<int32_t>(digits.size());
+    spans.push_back(Utf16Span{units, units + 4 + d});
+    units += 9 + d;
+  }
+  const Utf16ByteIndex index(text);
+  EXPECT_EQ(index.unitCount(), units);
+  bool allMatch = true;
+  for (const Utf16Span& span : spans) {
+    if (index.slice(span.start, span.end) != utf8SliceUtf16(text, span.start, span.end)) {
+      allMatch = false;
+      break;
+    }
+  }
+  if (!allMatch) {
+    std::printf("  FAIL indexed slice differs from per-call slice on a %zu-byte text\n", text.size());
+    ++g_failures;
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -165,6 +227,9 @@ int main() {
   testNestedSpansFromByteLevelBpe();
   testEmptyInput();
   testSpanAtEnd();
+  testByteIndexUnitCount();
+  testByteIndexMatchesPerCallSlice();
+  testByteIndexManySpans();
 
   if (g_failures == 0) {
     std::printf("utf8_offset: all checks passed\n");

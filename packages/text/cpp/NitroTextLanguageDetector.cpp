@@ -27,13 +27,13 @@ using ::nitro::onnx::text::LanguagePrediction;
 using ::nitro::onnx::text::SentenceSpanIn;
 using ::nitro::onnx::text::SpanCheck;
 using ::nitro::onnx::text::SpanCheckError;
+using ::nitro::onnx::text::Utf16ByteIndex;
 using ::nitro::onnx::text::TextErrorCode;
 using ::nitro::onnx::text::TextException;
 using ::nitro::onnx::text::checkSentenceSpans;
 using ::nitro::onnx::text::graphemeCount;
 using ::nitro::onnx::text::kGraphemeRevision;
 using ::nitro::onnx::text::sha256Hex;
-using ::nitro::onnx::text::utf8SliceUtf16;
 using ::nitro::onnx::text::validateUtf8;
 using ::nitro::onnx::text::platform::readModelBytes;
 
@@ -245,11 +245,16 @@ std::shared_ptr<Promise<SentenceLanguageResult>> NitroTextLanguageDetector::dete
         result.provenance.algorithm = "lid-v1";
         result.sentences.reserve(spans.size());
 
+        // One UTF-16 unit index for the whole text: slicing S spans is O(T + S)
+        // rather than O(S × T), and the index is built from validated text, so
+        // every span boundary is an exact unit index.
+        const Utf16ByteIndex units(text);
+
         for (const SentenceSpanIn& span : spans) {
           SentenceLanguage sentence;
           sentence.start = static_cast<double>(span.start);
           sentence.end = static_cast<double>(span.end);
-          sentence.text = utf8SliceUtf16(text, span.start, span.end);
+          sentence.text = std::string(units.slice(span.start, span.end));
 
           // The gate is the only case where the model does not run. Everything
           // past it gets an attempt, and an attempt that returns no label says
