@@ -1,0 +1,64 @@
+#include "base/lemma_key.hpp"
+
+#include <cstdlib>
+#include <stdexcept>
+
+#include "utf8proc.h"
+
+namespace nitro::onnx::text {
+namespace {
+
+/** Appends `utf8` lowercased code point by code point (simple mapping only). */
+LemmaKeyStatus appendSimpleLowercase(std::string_view utf8, std::string& out) {
+  const auto* bytes = reinterpret_cast<const utf8proc_uint8_t*>(utf8.data());
+  const auto total = static_cast<utf8proc_ssize_t>(utf8.size());
+  utf8proc_ssize_t pos = 0;
+  while (pos < total) {
+    utf8proc_int32_t codePoint = 0;
+    const utf8proc_ssize_t step = utf8proc_iterate(bytes + pos, total - pos, &codePoint);
+    if (step < 0) return LemmaKeyStatus::InvalidUtf8;
+    // utf8proc_tolower is the UnicodeData lowercase field: one code point in, one
+    // out. Full lowercase (which would expand İ to i + U+0307) is not available
+    // here on purpose.
+    utf8proc_uint8_t encoded[4];
+    const utf8proc_ssize_t written = utf8proc_encode_char(utf8proc_tolower(codePoint), encoded);
+    if (written <= 0) return LemmaKeyStatus::InvalidUtf8;
+    out.append(reinterpret_cast<const char*>(encoded), static_cast<std::size_t>(written));
+    pos += step;
+  }
+  return LemmaKeyStatus::Ok;
+}
+
+}  // namespace
+
+LemmaKeyStatus normalizeLemmaKey(std::string_view input, std::string& out) {
+  out.clear();
+  if (input.empty()) return LemmaKeyStatus::Ok;
+
+  // UTF8PROC_STABLE | UTF8PROC_COMPOSE is what utf8proc_NFC applies; calling
+  // `map` with an explicit length avoids depending on a NUL terminator the
+  // caller's string_view never promised.
+  utf8proc_uint8_t* composed = nullptr;
+  const utf8proc_ssize_t length = utf8proc_map(
+      reinterpret_cast<const utf8proc_uint8_t*>(input.data()),
+      static_cast<utf8proc_ssize_t>(input.size()),
+      &composed,
+      static_cast<utf8proc_option_t>(UTF8PROC_STABLE | UTF8PROC_COMPOSE));
+
+  if (length == UTF8PROC_ERROR_INVALIDUTF8) {
+    return LemmaKeyStatus::InvalidUtf8;
+  }
+  if (length < 0) {
+    // NOMEM / OVERFLOW / NOTIMPLEMENTED: not a property of the input, so not
+    // something the caller can act on by passing different bytes.
+    throw std::runtime_error("normalizeLemmaKey: utf8proc_map failed");
+  }
+
+  const std::string_view nfc(reinterpret_cast<const char*>(composed), static_cast<std::size_t>(length));
+  const LemmaKeyStatus status = appendSimpleLowercase(nfc, out);
+  std::free(composed);
+  if (status != LemmaKeyStatus::Ok) out.clear();
+  return status;
+}
+
+}  // namespace nitro::onnx::text

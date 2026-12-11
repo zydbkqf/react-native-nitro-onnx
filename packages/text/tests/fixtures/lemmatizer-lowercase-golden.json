@@ -1,0 +1,67 @@
+{
+  "fixtureVersion": 1,
+  "unicodeVersion": "15.1.0",
+  "note": "Lemma lookup key: NFC, then Unicode simple lowercase per code point. One shared file for desktop, iOS and Android - the bindings assert these bytes instead of writing their own expectations. See P2-gaps 9.4.",
+  "cases": [
+    {
+      "input": "İ",
+      "expected": "i",
+      "expectedCodePoints": [105],
+      "note": "simple lowercase gives i with no combining dot; full lowercase would give i + U+0307"
+    },
+    {
+      "input": "ı",
+      "expected": "ı",
+      "expectedCodePoints": [305],
+      "note": "dotless i has no lowercase mapping and must not merge with i"
+    },
+    {
+      "input": "Σ",
+      "expected": "σ",
+      "expectedCodePoints": [963],
+      "note": "capital sigma maps to medial sigma"
+    },
+    {
+      "input": "ς",
+      "expected": "ς",
+      "expectedCodePoints": [962],
+      "note": "final sigma stays itself, so Σ and ς are different keys"
+    },
+    {
+      "input": "ẞ",
+      "expected": "ß",
+      "expectedCodePoints": [223],
+      "note": "capital sharp s maps to ß and never expands to ss"
+    },
+    {
+      "input": "I",
+      "expected": "i",
+      "expectedCodePoints": [105],
+      "note": "ASCII fast path, if used, must agree with the full table"
+    },
+    {
+      "input": "É",
+      "expected": "é",
+      "expectedCodePoints": [233],
+      "note": "already composed; lowercase is one code point"
+    },
+    {
+      "input": "E\u0301",
+      "expected": "é",
+      "expectedCodePoints": [233],
+      "note": "E + U+0301 composes before lowercasing; paired with the previous case so an implementation that skips NFC fails"
+    },
+    {
+      "input": "I\u0307",
+      "expected": "i",
+      "expectedCodePoints": [105],
+      "note": "decomposed İ: composing first gives İ, whose simple lowercase is i. Lowercasing first would leave i + U+0307, so this case pins the order, not just the presence of NFC"
+    },
+    {
+      "input": "Hello ÄÖÜ",
+      "expected": "hello äöü",
+      "expectedCodePoints": [104, 101, 108, 108, 111, 32, 228, 246, 252],
+      "note": "ASCII and non-ASCII in one string: an ASCII-only fast path that skips the table fails here"
+    }
+  ]
+}
