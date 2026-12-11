@@ -220,6 +220,7 @@ Everything under `assets/` that ends in `.json` is derived, never hand-edited. E
 | `npm run verify-packaged-assets -- --platform ios --artifact <app>` | compare a real build artifact with `expected-assets.json` |
 | `npm run gen:asset-volume` / `check:asset-volume` | re-take the size baseline / fail when a packaged asset grew past its threshold |
 | `npm run test:assets` | `node --test` over the generators, the schema validator and the verifier |
+| `npm run check:android-sources` | fail when a `.cpp` under `cpp/` is referenced nowhere in `android/CMakeLists.txt` |
 
 `expected-assets.json` is a **derivation**, not a recording: it is computed from `assets-manifest.json` plus the disabled-unit list in `build-config.json`. A generator that scanned a build and stored what it found would answer "what should be here" with "what is here", which makes every accidental extra megabyte correct by definition.
 
@@ -231,6 +232,8 @@ Size regressions are gated on two independent numbers, both relative to `assets/
 - **2% of the platform container total** — catches several small units each staying just under the per-unit limit.
 
 An asset that was not in the baseline at all fails regardless of size: a new 12 MB dictionary is a decision, not a percentage. Accepting growth means running `gen:asset-volume` and committing the baseline diff, so the change is reviewable.
+
+iOS compiles `cpp/**/*` through the podspec, Android compiles a hand-written list. That asymmetry is why `check:android-sources` exists: a new translation unit builds on iOS for free and disappears from the APK, where it surfaces as an undefined symbol only when someone builds one — `sha256.cpp` and `sentence_spans.cpp` went missing that way for several releases.
 
 The Rust tokenizer archive is prebuilt and committed. `scripts/build-rust-libs.sh` rebuilds all 7 targets (4 Android ABIs, plus iOS device and two simulator slices) into `android/rust/<abi>/*.a` and `ios/NitroTextTokenizers.xcframework`; it needs the Rust toolchain and the corresponding `rustup target`s. Desktop C++ tests build with CMake and run under `ctest`.
 
