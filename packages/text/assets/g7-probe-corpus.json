@@ -1,0 +1,81 @@
+{
+  "probeCorpusVersion": 1,
+  "pairs": [
+    {
+      "id": "en-word",
+      "language": "en",
+      "spelling": "word:en",
+      "ngram": "word:en",
+      "cases": [
+        { "id": "en-punct-sentence", "category": "punctuation", "text": "Hello, world! How are you?", "note": "句末标点：逗号与叹号不应把相邻词粘成一个 token。" },
+        { "id": "en-punct-nested", "category": "punctuation", "text": "He said, \"Stop.\" Then he left.", "note": "引号嵌套：句号在引号内，引号不应成为 token 的一部分。" },
+        { "id": "en-punct-runs", "category": "punctuation", "text": "Wait... what?! Really?!", "note": "连续标点：省略号与 ?! 组合，容易一侧切成一个 token、另一侧切三个。" },
+        { "id": "en-punct-paren", "category": "punctuation", "text": "(See note 3.)", "note": "括号收尾：右括号紧跟在句号后。" },
+
+        { "id": "en-contraction-dont", "category": "contractions", "text": "I don't know.", "note": "撇号缩写：切成 don + 't 还是 don't 必须两侧一致。" },
+        { "id": "en-contraction-chain", "category": "contractions", "text": "It's not mine; can't you see?", "note": "两个缩写加分号。" },
+        { "id": "en-contraction-double", "category": "contractions", "text": "You'd've been there.", "note": "双重缩写 you'd've：最常见的「一侧当两个词、另一侧当一个词」。" },
+        { "id": "en-contraction-wont", "category": "contractions", "text": "We won't and they shouldn't.", "note": "won't 与 shouldn't：词干不是原形的缩写。" },
+
+        { "id": "en-hyphen-compound", "category": "hyphens", "text": "My mother-in-law is well-known.", "note": "多段连字符复合词：两侧必须切出同样数量的 token。" },
+        { "id": "en-hyphen-long", "category": "hyphens", "text": "a state-of-the-art system", "note": "四段连字符：候选本身可能是一个词典条目，运行时逐候选检查会用到。" },
+        { "id": "en-hyphen-number", "category": "hyphens", "text": "twenty-one apples and re-enter", "note": "数字复合与带前缀动词，两类连字符用途不同。" },
+
+        { "id": "en-acronym-us", "category": "acronyms", "text": "The U.S. economy grew.", "note": "两段首字母缩写：U.S. 结尾的句点也是句末标点，两侧都要处理成同一件事。" },
+        { "id": "en-acronym-usa", "category": "acronyms", "text": "Send it to the U.K. office.", "note": "缩写出现在句中：其后没有句界，切分不能依赖句末假设。" },
+        { "id": "en-acronym-latin", "category": "acronyms", "text": "Use e.g. this, not i.e. that.", "note": "e.g. / i.e.：两个缩写相邻出现，且都带内部句点。" },
+
+        { "id": "en-possessive-singular", "category": "possessives", "text": "John's car is here.", "note": "单数所有格：与缩写形式相同，只能靠上下文区分，切分必须一致。" },
+        { "id": "en-possessive-plural", "category": "possessives", "text": "The students' results improved.", "note": "复数所有格：撇号后没有 s。" },
+        { "id": "en-possessive-name", "category": "possessives", "text": "The Joneses' house is blue.", "note": "以 s 结尾的姓名复数所有格：Joneses' 是最容易切错的一类。" },
+
+        { "id": "en-uhyphen-u2010", "category": "unicode-hyphens", "text": "co\u2010operate with us", "note": "U+2010 HYPHEN：不是 ASCII 连字符，按 ASCII 规则切会粘成一个词。" },
+        { "id": "en-uhyphen-u2011", "category": "unicode-hyphens", "text": "a non\u2011breaking space", "note": "U+2011 NON-BREAKING HYPHEN：与换行处理相关，两侧不能给出不同的 token 数。" },
+        { "id": "en-uhyphen-u2013", "category": "unicode-hyphens", "text": "pages 10\u201312", "note": "U+2013 EN DASH：常被当作连字符用，但不是 HYPHEN。" },
+
+        { "id": "en-case-inner", "category": "case-fullwidth", "text": "iPhone and eBay coexist.", "note": "词内大写：不能按大写字母切词。" },
+        { "id": "en-case-fullwidth", "category": "case-fullwidth", "text": "Plug in the \uFF35\uFF33\uFF22 cable.", "note": "全角 ＵＳＢ：全角字母不是空白也不该被当作分隔符。" },
+        { "id": "en-case-mixed-fullwidth", "category": "case-fullwidth", "text": "\uFF2D\uFF49\uFF58\uFF45\uFF44 \uFF23\uFF41\uFF53\uFF45 text", "note": "全角大小写混排：大小写归一与全角归一不能改变 token 边界。" },
+
+        { "id": "en-ws-double", "category": "whitespace", "text": "two  spaces here", "note": "连续两个空格：不能切出一个空 token。" },
+        { "id": "en-ws-tab", "category": "whitespace", "text": "tab\tseparated values", "note": "制表符：与空格同等对待，不能只认 U+0020。" },
+        { "id": "en-ws-nbsp", "category": "whitespace", "text": "nbsp\u00A0separated", "note": "U+00A0 NBSP：排版上不换行，但分词时通常应视为分隔符；两侧必须一致。" },
+        { "id": "en-ws-edges", "category": "whitespace", "text": "  leading and trailing  ", "note": "首尾空白：不得产生空 token，也不能被静默裁掉而改变偏移。" }
+      ]
+    },
+    {
+      "id": "zh-jieba",
+      "language": "zh",
+      "spelling": "jieba-word",
+      "ngram": "jieba-word",
+      "cases": [
+        { "id": "zh-punct-dialog", "category": "punctuation", "text": "他说：“停下。”然后就走了。", "note": "全角引号加句号：引号与句号都不应进入词。" },
+        { "id": "zh-punct-ellipsis", "category": "punctuation", "text": "等等……真的吗？！", "note": "省略号与 ？！ 组合：连续全角标点。" },
+        { "id": "zh-punct-paren", "category": "punctuation", "text": "（见注 3。）", "note": "全角括号包裹，内含半角数字与句号。" },
+
+        { "id": "zh-contraction-embedded", "category": "contractions", "text": "他说 don't 和 can't 都不对。", "note": "中英混排中的英文缩写：中文侧按词切，英文缩写不能被拆开。" },
+        { "id": "zh-contraction-space", "category": "contractions", "text": "别写 won't ，写 will not 。", "note": "缩写前后各有一个空格，再跟全角逗号。" },
+
+        { "id": "zh-hyphen-embedded", "category": "hyphens", "text": "这是 mother-in-law 的说法。", "note": "连字符英文词嵌在中文句子里。" },
+        { "id": "zh-hyphen-long", "category": "hyphens", "text": "用 state-of-the-art 形容它。", "note": "多段连字符在中文上下文中：jieba 不应把它切成三段。" },
+
+        { "id": "zh-acronym-us", "category": "acronyms", "text": "U.S. 和 U.S.A. 都出现了。", "note": "缩写后紧跟空格与中文：缩写内部的句点不是句界。" },
+        { "id": "zh-acronym-latin", "category": "acronyms", "text": "例如 e.g. 这个用法。", "note": "拉丁缩写夹在中文之间。" },
+
+        { "id": "zh-possessive", "category": "possessives", "text": "John's 车停在外面。", "note": "英文所有格与中文混排。" },
+        { "id": "zh-possessive-plural", "category": "possessives", "text": "the students' 结果变好了。", "note": "复数所有格后接中文。" },
+
+        { "id": "zh-uhyphen-u2010", "category": "unicode-hyphens", "text": "co\u2010operate 的写法。", "note": "U+2010 夹在中英混排里。" },
+        { "id": "zh-uhyphen-u2011", "category": "unicode-hyphens", "text": "non\u2011breaking 用 U+2011。", "note": "U+2011 且同一行出现 ASCII 的 U+2011 字面描述。" },
+        { "id": "zh-uhyphen-range", "category": "unicode-hyphens", "text": "第 10\u201312 页。", "note": "U+2013 表示范围：中文排版常见，不能当成词的一部分切进数字。" },
+
+        { "id": "zh-case-fullwidth", "category": "case-fullwidth", "text": "ｉＰｈｏｎｅ 是全角写法。", "note": "全角英文混在中文里：全角字母既不是中文也不是空白。" },
+        { "id": "zh-case-device", "category": "case-fullwidth", "text": "ＵＳＢ 接口，英文写作 USB。", "note": "同一句里全角与半角各出现一次。" },
+
+        { "id": "zh-ws-ideographic", "category": "whitespace", "text": "中文\u3000全角空格", "note": "U+3000 表意空格：中文排版的分隔符，不能粘成一个词。" },
+        { "id": "zh-ws-mixed", "category": "whitespace", "text": "混排 abc\u3000def", "note": "半角字母被全角空格分隔。" },
+        { "id": "zh-ws-double", "category": "whitespace", "text": "多个  空格", "note": "连续两个半角空格夹在中文之间。" }
+      ]
+    }
+  ]
+}
