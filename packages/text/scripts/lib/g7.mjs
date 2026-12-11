@@ -157,7 +157,17 @@ export function coverage(corpus) {
  * @param {any} corpus
  */
 export function missingPairs(corpus) {
-  const present = new Set(corpus.pairs.map((pair) => `${pair.language}/${pair.ngram}`));
-  const expected = ["en/word:en", "zh/jieba-word"];
-  return expected.filter((key) => !present.has(key));
+  // The key covers both sides. Checking only `ngram` would stay green after
+  // someone changed the spelling side of an existing pair, which is exactly the
+  // drift this list exists to catch: a pair is a (language, spelling, ngram)
+  // triple, and two of them can share a language and an ngram.
+  const key = (language, spelling, ngram) => `${language}/${spelling}/${ngram}`;
+  const present = new Set(corpus.pairs.map((pair) => key(pair.language, pair.spelling, pair.ngram)));
+  const expected = [
+    { language: "en", spelling: "word:en", ngram: "word:en" },
+    { language: "zh", spelling: "jieba-word", ngram: "jieba-word" },
+  ];
+  return expected
+    .filter((pair) => !present.has(key(pair.language, pair.spelling, pair.ngram)))
+    .map((pair) => `${pair.language}/${pair.spelling}/${pair.ngram}`);
 }

@@ -46,7 +46,14 @@ test("both expected pairs exist", () => {
 test("removing a pair is reported, not silently accepted", () => {
   const doc = clone(corpus);
   doc.pairs = doc.pairs.filter((pair) => pair.id !== "zh-jieba");
-  assert.deepEqual(missingPairs(doc), ["zh/jieba-word"]);
+  assert.deepEqual(missingPairs(doc), ["zh/jieba-word/jieba-word"]);
+});
+
+test("changing only the spelling side still counts as a missing pair", () => {
+  const doc = clone(corpus);
+  const pair = doc.pairs.find((candidate) => candidate.id === "zh-jieba");
+  pair.spelling = "char";
+  assert.deepEqual(missingPairs(doc), ["zh/jieba-word/jieba-word"]);
 });
 
 test("a case that does not contain its category feature is rejected", () => {

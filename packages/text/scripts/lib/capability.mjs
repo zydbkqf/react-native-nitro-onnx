@@ -109,8 +109,15 @@ export function assertManifestSemantics(manifest) {
           }
         }
       }
+      const seenPendingDimensions = new Set();
       for (const [pendingIndex, pending] of (entry.pending ?? []).entries()) {
         const pendingWhere = `${langWhere}.pending[${pendingIndex}]`;
+        if (seenPendingDimensions.has(pending.dimension)) {
+          throw new CapabilityError(
+            `${pendingWhere}: duplicate pending dimension "${pending.dimension}"`,
+          );
+        }
+        seenPendingDimensions.add(pending.dimension);
         if (!allowed.includes(pending.dimension)) {
           throw new CapabilityError(
             `${pendingWhere}: "${pending.dimension}" is not a ${component.component} dimension`,

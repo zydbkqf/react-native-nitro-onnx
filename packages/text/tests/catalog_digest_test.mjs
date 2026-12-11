@@ -148,6 +148,35 @@ test("tokenizerDigest follows the documented line format", () => {
   assert.equal(tokenizerDigest(tokenizer), expected);
 });
 
+test("tokenizerDigest sorts by path, not by the assembled line", () => {
+  // `a` is a prefix of `a!`, which is the one case where the two orders differ:
+  // comparing whole lines compares ":" (0x3A) against "!" (0x21) at the point
+  // the paths diverge, so a line sort would put "a!:..." first.
+  const tokenizer = {
+    revision: "r",
+    files: [
+      { path: "a!", sha256: hex("2"), bytes: 1 },
+      { path: "a", sha256: hex("1"), bytes: 1 },
+    ],
+  };
+  const byPath = sha256OfText(`a:${hex("1")}\na!:${hex("2")}\n`);
+  assert.equal(tokenizerDigest(tokenizer), byPath);
+
+  const byLine = sha256OfText(`a!:${hex("2")}\na:${hex("1")}\n`);
+  assert.notEqual(tokenizerDigest(tokenizer), byLine);
+});
+
+test("tokenizerDigest ignores the declaration order of files", () => {
+  const files = [
+    { path: "a.json", sha256: hex("1"), bytes: 1 },
+    { path: "b.json", sha256: hex("2"), bytes: 1 },
+  ];
+  assert.equal(
+    tokenizerDigest({ revision: "r", files }),
+    tokenizerDigest({ revision: "r", files: [...files].reverse() }),
+  );
+});
+
 test("tokenizerDigest changes when any file hash changes", () => {
   const tokenizer = { revision: "r", files: [{ path: "tokenizer.json", sha256: hex("1"), bytes: 1 }] };
   const changed = structuredClone(tokenizer);

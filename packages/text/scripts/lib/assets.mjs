@@ -1,4 +1,4 @@
-// Builds `dev/assets-manifest.json` from the hand-written source list.
+// Builds `assets/assets-manifest.json` from the hand-written source list.
 //
 // The generator owns every derived value: sha256, byte counts, ordering and the
 // manifest digest. The source file owns only facts a person must verify -

@@ -104,6 +104,16 @@ test("host-supplied pending entry must not name a unit", () => {
   assert.throws(() => assertManifestSemantics(doc), /must not list any/);
 });
 
+test("the same pending dimension declared twice is rejected", () => {
+  const doc = emptyManifest();
+  doc.components[0].languages[0].dimensions = undefined;
+  doc.components[0].languages[0].pending = [
+    { dimension: "tokenize", kind: "not-implemented", reason: reasons },
+    { dimension: "tokenize", kind: "not-implemented", reason: reasons },
+  ];
+  assert.throws(() => assertManifestSemantics(doc), /duplicate pending dimension "tokenize"/);
+});
+
 test("a reason too short to act on is rejected", () => {
   const doc = emptyManifest();
   doc.components[0].languages[0].dimensions = undefined;
