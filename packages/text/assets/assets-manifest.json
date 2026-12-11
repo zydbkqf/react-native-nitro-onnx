@@ -1,5 +1,5 @@
 {
-  "assetsManifestDigest": "83bac89772f8d638a7fae0e160bd52eea2ba2f5eaecb08d7dff68acc0197864b",
+  "assetsManifestDigest": "7638ebeb4b5c492f8ef19028dbab7a041d0cb32ce13a060d2d61d9f1956c0c36",
   "assetsManifestDigestVersion": 1,
   "schemaVersion": 1,
   "units": [
@@ -30,6 +30,28 @@
       "sourceUrl": "https://github.com/yanyiwu/cppjieba",
       "sourceVersion": "v5.4.1",
       "unit": "dict-jieba"
+    },
+    {
+      "attributes": {},
+      "component": "inflector",
+      "files": [
+        {
+          "bytes": 6420,
+          "path": "dict/en/paradigm.bin",
+          "sha256": "0c9b9b33a7667d7af6f81184ccfe621456572951293cec9cf9ad4dce68025121"
+        }
+      ],
+      "languages": [
+        "en"
+      ],
+      "license": {
+        "name": "MIT (authored in this repository)",
+        "redistribution": "allowed",
+        "textPath": "dict/en/LICENSE-DATA"
+      },
+      "sourceUrl": "https://github.com/canyouplease/react-native-nitro-onnx",
+      "sourceVersion": "n/a (authored)",
+      "unit": "paradigm-en"
     }
   ]
 }

@@ -101,12 +101,22 @@ application supplies.
 
 Shipped: `dict/jieba/{jieba.dict.utf8,hmm_model.utf8}` (5.35 MB) is the JIEBA
 main dictionary and HMM model, taken from the cppjieba v5.4.1 tag and
-redistributed under the same MIT licence as the headers (see section 1). It is
-the only dictionary in the package. `assets/assets-manifest.json` records its
-paths, sizes, SHA-256 values and upstream version; `assets/assets-sources.json`
-is the hand-maintained input that pins the version and licence, and
-`scripts/gen-assets-manifest.mjs --check` fails if the bytes on disk stop
-matching the manifest.
+redistributed under the same MIT licence as the headers (see section 1).
+`assets/assets-manifest.json` records its paths, sizes, SHA-256 values and
+upstream version; `assets/assets-sources.json` is the hand-maintained input that
+pins the version and licence, and `scripts/gen-assets-manifest.mjs --check` fails
+if the bytes on disk stop matching the manifest.
+
+Shipped: `dict/en/paradigm.bin` (6,420 bytes) is the English irregular paradigm
+table — irregular verb forms, irregular and uninflected plurals, irregular
+comparatives — used by the inflector. It is **not** third-party data: the
+contents are authored in this repository under the package's MIT licence, and
+`dict/en/LICENSE-DATA` records that together with how the file is built. It
+holds no regular forms, because those are computed at runtime; nothing else in
+the repository is needed to read it. Every entry was checked once against SCOWL
+en_US (`dictionary-en` 2020.12.07) as a quality gate, but SCOWL is not shipped
+and is not a dependency. AGID was evaluated and rejected as a source: its verb
+section pairs lemmas with another word's forms.
 
 The JIEBA component still accepts `config.jieba.dict` and `config.jieba.hmm` as
 runtime `ModelPath`s, so a host application can point it at its own copy; the

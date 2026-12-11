@@ -5,7 +5,9 @@
     {
       "unit": "dict-jieba",
       "component": "tokenizer",
-      "languages": ["zh"],
+      "languages": [
+        "zh"
+      ],
       "attributes": {},
       "license": {
         "name": "MIT",
@@ -15,7 +17,28 @@
       },
       "sourceUrl": "https://github.com/yanyiwu/cppjieba",
       "sourceVersion": "v5.4.1",
-      "files": ["dict/jieba/jieba.dict.utf8", "dict/jieba/hmm_model.utf8"]
+      "files": [
+        "dict/jieba/jieba.dict.utf8",
+        "dict/jieba/hmm_model.utf8"
+      ]
+    },
+    {
+      "unit": "paradigm-en",
+      "component": "inflector",
+      "languages": [
+        "en"
+      ],
+      "attributes": {},
+      "license": {
+        "name": "MIT (authored in this repository)",
+        "textPath": "dict/en/LICENSE-DATA",
+        "redistribution": "allowed"
+      },
+      "sourceUrl": "https://github.com/canyouplease/react-native-nitro-onnx",
+      "sourceVersion": "n/a (authored)",
+      "files": [
+        "dict/en/paradigm.bin"
+      ]
     }
   ]
 }

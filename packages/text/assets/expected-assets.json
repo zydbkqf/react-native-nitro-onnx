@@ -1,15 +1,20 @@
 {
-  "assetsManifestDigest": "83bac89772f8d638a7fae0e160bd52eea2ba2f5eaecb08d7dff68acc0197864b",
+  "assetsManifestDigest": "7638ebeb4b5c492f8ef19028dbab7a041d0cb32ce13a060d2d61d9f1956c0c36",
   "disabledUnits": [],
   "platforms": {
     "android": {
-      "bytes": 5591996,
+      "bytes": 5599036,
       "container": "assets",
       "files": [
         {
-          "bytes": 1053,
+          "bytes": 1673,
           "path": "assets-manifest.json",
-          "sha256": "130d7c8fe7d869edbb87ce4a82d50f8d40be480c8edf069bdd9e0d507382af32"
+          "sha256": "1cb6938b4a929c07f1f5e19456a6250291a2d8356e7aaa2255115c5006cc20a3"
+        },
+        {
+          "bytes": 6420,
+          "path": "dict/en/paradigm.bin",
+          "sha256": "0c9b9b33a7667d7af6f81184ccfe621456572951293cec9cf9ad4dce68025121"
         },
         {
           "bytes": 519739,
@@ -26,13 +31,18 @@
       "manifestWithinContainer": "assets-manifest.json"
     },
     "ios": {
-      "bytes": 5591996,
+      "bytes": 5599036,
       "container": "NitroOnnxTextAssets.bundle",
       "files": [
         {
-          "bytes": 1053,
+          "bytes": 1673,
           "path": "assets-manifest.json",
-          "sha256": "130d7c8fe7d869edbb87ce4a82d50f8d40be480c8edf069bdd9e0d507382af32"
+          "sha256": "1cb6938b4a929c07f1f5e19456a6250291a2d8356e7aaa2255115c5006cc20a3"
+        },
+        {
+          "bytes": 6420,
+          "path": "dict/en/paradigm.bin",
+          "sha256": "0c9b9b33a7667d7af6f81184ccfe621456572951293cec9cf9ad4dce68025121"
         },
         {
           "bytes": 519739,
@@ -57,6 +67,11 @@
       "bytes": 5590943,
       "files": 2,
       "unit": "dict-jieba"
+    },
+    {
+      "bytes": 6420,
+      "files": 1,
+      "unit": "paradigm-en"
     }
   ],
   "variant": "default"

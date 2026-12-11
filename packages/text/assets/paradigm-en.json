@@ -1,0 +1,2146 @@
+{
+ "version": 1,
+ "source": {
+  "note": "Hand-curated irregular English paradigms. Regular forms are not stored: they are computed by cpp/morph/EnMorphRules.cpp, which scripts/lib/en-morph-rules.mjs mirrors, and scripts/lib/check-paradigm.mjs rejects any entry that merely repeats a rule output.",
+  "rejectedSource": "AGID (via pyinflect infl.csv) was evaluated and dropped: its verb section pairs lemmas with another word's forms (be -> wast/were, wad -> waded, tot -> toted, twin -> twined) and it carries no upstream version to pin. See dev/P2-gaps.md 9 (G6).",
+  "qa": "Every lemma and form was checked once against SCOWL en_US (dictionary-en 2020.12.07). Five standard forms are absent from that word list and are kept deliberately: bureaux, foci, memoranda, syllabi, vortices."
+ },
+ "entries": [
+  {
+   "lemma": "aircraft",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "aircraft"
+    ]
+   }
+  },
+  {
+   "lemma": "alumna",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "alumnae"
+    ]
+   }
+  },
+  {
+   "lemma": "alumnus",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "alumni"
+    ]
+   }
+  },
+  {
+   "lemma": "analysis",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "analyses"
+    ]
+   }
+  },
+  {
+   "lemma": "appendix",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "appendices"
+    ]
+   }
+  },
+  {
+   "lemma": "axis",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "axes"
+    ]
+   }
+  },
+  {
+   "lemma": "bacterium",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "bacteria"
+    ]
+   }
+  },
+  {
+   "lemma": "bad",
+   "pos": "A",
+   "forms": {
+    "Cmp": [
+     "worse"
+    ],
+    "Sup": [
+     "worst"
+    ]
+   }
+  },
+  {
+   "lemma": "basis",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "bases"
+    ]
+   }
+  },
+  {
+   "lemma": "be",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "was",
+     "were"
+    ],
+    "PastPart": [
+     "been"
+    ],
+    "PresPart": [
+     "being"
+    ],
+    "ThirdSg": [
+     "is"
+    ]
+   }
+  },
+  {
+   "lemma": "become",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "became"
+    ],
+    "PastPart": [
+     "become"
+    ]
+   }
+  },
+  {
+   "lemma": "begin",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "began"
+    ],
+    "PastPart": [
+     "begun"
+    ]
+   }
+  },
+  {
+   "lemma": "bite",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "bit"
+    ],
+    "PastPart": [
+     "bitten"
+    ]
+   }
+  },
+  {
+   "lemma": "blow",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "blew"
+    ],
+    "PastPart": [
+     "blown"
+    ]
+   }
+  },
+  {
+   "lemma": "break",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "broke"
+    ],
+    "PastPart": [
+     "broken"
+    ]
+   }
+  },
+  {
+   "lemma": "bring",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "brought"
+    ],
+    "PastPart": [
+     "brought"
+    ]
+   }
+  },
+  {
+   "lemma": "build",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "built"
+    ],
+    "PastPart": [
+     "built"
+    ]
+   }
+  },
+  {
+   "lemma": "bureau",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "bureaux"
+    ]
+   }
+  },
+  {
+   "lemma": "buy",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "bought"
+    ],
+    "PastPart": [
+     "bought"
+    ]
+   }
+  },
+  {
+   "lemma": "cactus",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "cacti"
+    ]
+   }
+  },
+  {
+   "lemma": "catch",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "caught"
+    ],
+    "PastPart": [
+     "caught"
+    ]
+   }
+  },
+  {
+   "lemma": "child",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "children"
+    ]
+   }
+  },
+  {
+   "lemma": "choose",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "chose"
+    ],
+    "PastPart": [
+     "chosen"
+    ]
+   }
+  },
+  {
+   "lemma": "come",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "came"
+    ],
+    "PastPart": [
+     "come"
+    ]
+   }
+  },
+  {
+   "lemma": "crisis",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "crises"
+    ]
+   }
+  },
+  {
+   "lemma": "criterion",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "criteria"
+    ]
+   }
+  },
+  {
+   "lemma": "curriculum",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "curricula"
+    ]
+   }
+  },
+  {
+   "lemma": "datum",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "data"
+    ]
+   }
+  },
+  {
+   "lemma": "deal",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "dealt"
+    ],
+    "PastPart": [
+     "dealt"
+    ]
+   }
+  },
+  {
+   "lemma": "deer",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "deer"
+    ]
+   }
+  },
+  {
+   "lemma": "diagnosis",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "diagnoses"
+    ]
+   }
+  },
+  {
+   "lemma": "die",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "dice"
+    ]
+   }
+  },
+  {
+   "lemma": "dig",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "dug"
+    ],
+    "PastPart": [
+     "dug"
+    ]
+   }
+  },
+  {
+   "lemma": "do",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "did"
+    ],
+    "PastPart": [
+     "done"
+    ]
+   }
+  },
+  {
+   "lemma": "draw",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "drew"
+    ],
+    "PastPart": [
+     "drawn"
+    ]
+   }
+  },
+  {
+   "lemma": "drink",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "drank"
+    ],
+    "PastPart": [
+     "drunk"
+    ]
+   }
+  },
+  {
+   "lemma": "drive",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "drove"
+    ],
+    "PastPart": [
+     "driven"
+    ]
+   }
+  },
+  {
+   "lemma": "eat",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "ate"
+    ],
+    "PastPart": [
+     "eaten"
+    ]
+   }
+  },
+  {
+   "lemma": "emphasis",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "emphases"
+    ]
+   }
+  },
+  {
+   "lemma": "fall",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "fell"
+    ],
+    "PastPart": [
+     "fallen"
+    ]
+   }
+  },
+  {
+   "lemma": "far",
+   "pos": "A",
+   "forms": {
+    "Cmp": [
+     "farther",
+     "further"
+    ],
+    "Sup": [
+     "farthest",
+     "furthest"
+    ]
+   }
+  },
+  {
+   "lemma": "feed",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "fed"
+    ],
+    "PastPart": [
+     "fed"
+    ]
+   }
+  },
+  {
+   "lemma": "feel",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "felt"
+    ],
+    "PastPart": [
+     "felt"
+    ]
+   }
+  },
+  {
+   "lemma": "fez",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "fezzes"
+    ]
+   }
+  },
+  {
+   "lemma": "fight",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "fought"
+    ],
+    "PastPart": [
+     "fought"
+    ]
+   }
+  },
+  {
+   "lemma": "find",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "found"
+    ],
+    "PastPart": [
+     "found"
+    ]
+   }
+  },
+  {
+   "lemma": "fish",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "fish"
+    ]
+   }
+  },
+  {
+   "lemma": "flee",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "fled"
+    ],
+    "PastPart": [
+     "fled"
+    ]
+   }
+  },
+  {
+   "lemma": "fly",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "flew"
+    ],
+    "PastPart": [
+     "flown"
+    ]
+   }
+  },
+  {
+   "lemma": "focus",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "foci"
+    ]
+   }
+  },
+  {
+   "lemma": "foot",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "feet"
+    ]
+   }
+  },
+  {
+   "lemma": "forget",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "forgot"
+    ],
+    "PastPart": [
+     "forgotten"
+    ]
+   }
+  },
+  {
+   "lemma": "forgive",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "forgave"
+    ],
+    "PastPart": [
+     "forgiven"
+    ]
+   }
+  },
+  {
+   "lemma": "freeze",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "froze"
+    ],
+    "PastPart": [
+     "frozen"
+    ]
+   }
+  },
+  {
+   "lemma": "fungus",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "fungi"
+    ]
+   }
+  },
+  {
+   "lemma": "get",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "got"
+    ],
+    "PastPart": [
+     "gotten"
+    ]
+   }
+  },
+  {
+   "lemma": "give",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "gave"
+    ],
+    "PastPart": [
+     "given"
+    ]
+   }
+  },
+  {
+   "lemma": "go",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "went"
+    ],
+    "PastPart": [
+     "gone"
+    ]
+   }
+  },
+  {
+   "lemma": "good",
+   "pos": "A",
+   "forms": {
+    "Cmp": [
+     "better"
+    ],
+    "Sup": [
+     "best"
+    ]
+   }
+  },
+  {
+   "lemma": "goose",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "geese"
+    ]
+   }
+  },
+  {
+   "lemma": "grow",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "grew"
+    ],
+    "PastPart": [
+     "grown"
+    ]
+   }
+  },
+  {
+   "lemma": "hang",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "hung"
+    ],
+    "PastPart": [
+     "hung"
+    ]
+   }
+  },
+  {
+   "lemma": "have",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "had"
+    ],
+    "PastPart": [
+     "had"
+    ],
+    "ThirdSg": [
+     "has"
+    ]
+   }
+  },
+  {
+   "lemma": "headquarters",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "headquarters"
+    ]
+   }
+  },
+  {
+   "lemma": "hear",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "heard"
+    ],
+    "PastPart": [
+     "heard"
+    ]
+   }
+  },
+  {
+   "lemma": "hide",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "hid"
+    ],
+    "PastPart": [
+     "hidden"
+    ]
+   }
+  },
+  {
+   "lemma": "hold",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "held"
+    ],
+    "PastPart": [
+     "held"
+    ]
+   }
+  },
+  {
+   "lemma": "hurt",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "hurt"
+    ],
+    "PastPart": [
+     "hurt"
+    ]
+   }
+  },
+  {
+   "lemma": "hypothesis",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "hypotheses"
+    ]
+   }
+  },
+  {
+   "lemma": "index",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "indices"
+    ]
+   }
+  },
+  {
+   "lemma": "keep",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "kept"
+    ],
+    "PastPart": [
+     "kept"
+    ]
+   }
+  },
+  {
+   "lemma": "kneel",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "knelt"
+    ],
+    "PastPart": [
+     "knelt"
+    ]
+   }
+  },
+  {
+   "lemma": "know",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "knew"
+    ],
+    "PastPart": [
+     "known"
+    ]
+   }
+  },
+  {
+   "lemma": "lay",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "laid"
+    ],
+    "PastPart": [
+     "laid"
+    ]
+   }
+  },
+  {
+   "lemma": "lead",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "led"
+    ],
+    "PastPart": [
+     "led"
+    ]
+   }
+  },
+  {
+   "lemma": "leave",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "left"
+    ],
+    "PastPart": [
+     "left"
+    ]
+   }
+  },
+  {
+   "lemma": "lend",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "lent"
+    ],
+    "PastPart": [
+     "lent"
+    ]
+   }
+  },
+  {
+   "lemma": "lie",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "lay"
+    ],
+    "PastPart": [
+     "lain"
+    ]
+   }
+  },
+  {
+   "lemma": "light",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "lit"
+    ],
+    "PastPart": [
+     "lit"
+    ]
+   }
+  },
+  {
+   "lemma": "little",
+   "pos": "A",
+   "forms": {
+    "Cmp": [
+     "less"
+    ],
+    "Sup": [
+     "least"
+    ]
+   }
+  },
+  {
+   "lemma": "lose",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "lost"
+    ],
+    "PastPart": [
+     "lost"
+    ]
+   }
+  },
+  {
+   "lemma": "louse",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "lice"
+    ]
+   }
+  },
+  {
+   "lemma": "make",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "made"
+    ],
+    "PastPart": [
+     "made"
+    ]
+   }
+  },
+  {
+   "lemma": "man",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "men"
+    ]
+   }
+  },
+  {
+   "lemma": "many",
+   "pos": "A",
+   "forms": {
+    "Cmp": [
+     "more"
+    ],
+    "Sup": [
+     "most"
+    ]
+   }
+  },
+  {
+   "lemma": "matrix",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "matrices"
+    ]
+   }
+  },
+  {
+   "lemma": "mean",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "meant"
+    ],
+    "PastPart": [
+     "meant"
+    ]
+   }
+  },
+  {
+   "lemma": "means",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "means"
+    ]
+   }
+  },
+  {
+   "lemma": "medium",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "media"
+    ]
+   }
+  },
+  {
+   "lemma": "meet",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "met"
+    ],
+    "PastPart": [
+     "met"
+    ]
+   }
+  },
+  {
+   "lemma": "memorandum",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "memoranda"
+    ]
+   }
+  },
+  {
+   "lemma": "mistake",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "mistook"
+    ],
+    "PastPart": [
+     "mistaken"
+    ]
+   }
+  },
+  {
+   "lemma": "moose",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "moose"
+    ]
+   }
+  },
+  {
+   "lemma": "mouse",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "mice"
+    ]
+   }
+  },
+  {
+   "lemma": "much",
+   "pos": "A",
+   "forms": {
+    "Cmp": [
+     "more"
+    ],
+    "Sup": [
+     "most"
+    ]
+   }
+  },
+  {
+   "lemma": "nucleus",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "nuclei"
+    ]
+   }
+  },
+  {
+   "lemma": "oasis",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "oases"
+    ]
+   }
+  },
+  {
+   "lemma": "offspring",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "offspring"
+    ]
+   }
+  },
+  {
+   "lemma": "old",
+   "pos": "A",
+   "forms": {
+    "Cmp": [
+     "elder"
+    ],
+    "Sup": [
+     "eldest"
+    ]
+   }
+  },
+  {
+   "lemma": "overcome",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "overcame"
+    ],
+    "PastPart": [
+     "overcome"
+    ]
+   }
+  },
+  {
+   "lemma": "ox",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "oxen"
+    ]
+   }
+  },
+  {
+   "lemma": "parenthesis",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "parentheses"
+    ]
+   }
+  },
+  {
+   "lemma": "pay",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "paid"
+    ],
+    "PastPart": [
+     "paid"
+    ]
+   }
+  },
+  {
+   "lemma": "person",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "people"
+    ]
+   }
+  },
+  {
+   "lemma": "phenomenon",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "phenomena"
+    ]
+   }
+  },
+  {
+   "lemma": "prove",
+   "pos": "V",
+   "forms": {
+    "PastPart": [
+     "proven"
+    ]
+   }
+  },
+  {
+   "lemma": "quit",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "quit"
+    ],
+    "PastPart": [
+     "quit"
+    ]
+   }
+  },
+  {
+   "lemma": "quiz",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "quizzes"
+    ]
+   }
+  },
+  {
+   "lemma": "radius",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "radii"
+    ]
+   }
+  },
+  {
+   "lemma": "read",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "read"
+    ],
+    "PastPart": [
+     "read"
+    ]
+   }
+  },
+  {
+   "lemma": "rebuild",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "rebuilt"
+    ],
+    "PastPart": [
+     "rebuilt"
+    ]
+   }
+  },
+  {
+   "lemma": "redo",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "redid"
+    ],
+    "PastPart": [
+     "redone"
+    ]
+   }
+  },
+  {
+   "lemma": "rewrite",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "rewrote"
+    ],
+    "PastPart": [
+     "rewritten"
+    ]
+   }
+  },
+  {
+   "lemma": "ride",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "rode"
+    ],
+    "PastPart": [
+     "ridden"
+    ]
+   }
+  },
+  {
+   "lemma": "ring",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "rang"
+    ],
+    "PastPart": [
+     "rung"
+    ]
+   }
+  },
+  {
+   "lemma": "rise",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "rose"
+    ],
+    "PastPart": [
+     "risen"
+    ]
+   }
+  },
+  {
+   "lemma": "run",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "ran"
+    ],
+    "PastPart": [
+     "run"
+    ]
+   }
+  },
+  {
+   "lemma": "salmon",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "salmon"
+    ]
+   }
+  },
+  {
+   "lemma": "say",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "said"
+    ],
+    "PastPart": [
+     "said"
+    ]
+   }
+  },
+  {
+   "lemma": "see",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "saw"
+    ],
+    "PastPart": [
+     "seen"
+    ]
+   }
+  },
+  {
+   "lemma": "seek",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "sought"
+    ],
+    "PastPart": [
+     "sought"
+    ]
+   }
+  },
+  {
+   "lemma": "sell",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "sold"
+    ],
+    "PastPart": [
+     "sold"
+    ]
+   }
+  },
+  {
+   "lemma": "send",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "sent"
+    ],
+    "PastPart": [
+     "sent"
+    ]
+   }
+  },
+  {
+   "lemma": "series",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "series"
+    ]
+   }
+  },
+  {
+   "lemma": "sew",
+   "pos": "V",
+   "forms": {
+    "PastPart": [
+     "sewn"
+    ]
+   }
+  },
+  {
+   "lemma": "shake",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "shook"
+    ],
+    "PastPart": [
+     "shaken"
+    ]
+   }
+  },
+  {
+   "lemma": "shed",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "shed"
+    ],
+    "PastPart": [
+     "shed"
+    ]
+   }
+  },
+  {
+   "lemma": "sheep",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "sheep"
+    ]
+   }
+  },
+  {
+   "lemma": "shine",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "shone"
+    ],
+    "PastPart": [
+     "shone"
+    ]
+   }
+  },
+  {
+   "lemma": "shoot",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "shot"
+    ],
+    "PastPart": [
+     "shot"
+    ]
+   }
+  },
+  {
+   "lemma": "show",
+   "pos": "V",
+   "forms": {
+    "PastPart": [
+     "shown"
+    ]
+   }
+  },
+  {
+   "lemma": "shrink",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "shrank"
+    ],
+    "PastPart": [
+     "shrunk"
+    ]
+   }
+  },
+  {
+   "lemma": "shut",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "shut"
+    ],
+    "PastPart": [
+     "shut"
+    ]
+   }
+  },
+  {
+   "lemma": "sing",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "sang"
+    ],
+    "PastPart": [
+     "sung"
+    ]
+   }
+  },
+  {
+   "lemma": "sink",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "sank"
+    ],
+    "PastPart": [
+     "sunk"
+    ]
+   }
+  },
+  {
+   "lemma": "sit",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "sat"
+    ],
+    "PastPart": [
+     "sat"
+    ]
+   }
+  },
+  {
+   "lemma": "slay",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "slew"
+    ],
+    "PastPart": [
+     "slain"
+    ]
+   }
+  },
+  {
+   "lemma": "sleep",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "slept"
+    ],
+    "PastPart": [
+     "slept"
+    ]
+   }
+  },
+  {
+   "lemma": "slide",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "slid"
+    ],
+    "PastPart": [
+     "slid"
+    ]
+   }
+  },
+  {
+   "lemma": "sow",
+   "pos": "V",
+   "forms": {
+    "PastPart": [
+     "sown"
+    ]
+   }
+  },
+  {
+   "lemma": "speak",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "spoke"
+    ],
+    "PastPart": [
+     "spoken"
+    ]
+   }
+  },
+  {
+   "lemma": "species",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "species"
+    ]
+   }
+  },
+  {
+   "lemma": "spend",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "spent"
+    ],
+    "PastPart": [
+     "spent"
+    ]
+   }
+  },
+  {
+   "lemma": "spin",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "spun"
+    ],
+    "PastPart": [
+     "spun"
+    ]
+   }
+  },
+  {
+   "lemma": "spit",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "spat"
+    ],
+    "PastPart": [
+     "spat"
+    ]
+   }
+  },
+  {
+   "lemma": "split",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "split"
+    ],
+    "PastPart": [
+     "split"
+    ]
+   }
+  },
+  {
+   "lemma": "spread",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "spread"
+    ],
+    "PastPart": [
+     "spread"
+    ]
+   }
+  },
+  {
+   "lemma": "spring",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "sprang"
+    ],
+    "PastPart": [
+     "sprung"
+    ]
+   }
+  },
+  {
+   "lemma": "stand",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "stood"
+    ],
+    "PastPart": [
+     "stood"
+    ]
+   }
+  },
+  {
+   "lemma": "steal",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "stole"
+    ],
+    "PastPart": [
+     "stolen"
+    ]
+   }
+  },
+  {
+   "lemma": "stick",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "stuck"
+    ],
+    "PastPart": [
+     "stuck"
+    ]
+   }
+  },
+  {
+   "lemma": "stimulus",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "stimuli"
+    ]
+   }
+  },
+  {
+   "lemma": "sting",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "stung"
+    ],
+    "PastPart": [
+     "stung"
+    ]
+   }
+  },
+  {
+   "lemma": "stink",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "stank"
+    ],
+    "PastPart": [
+     "stunk"
+    ]
+   }
+  },
+  {
+   "lemma": "stratum",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "strata"
+    ]
+   }
+  },
+  {
+   "lemma": "stride",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "strode"
+    ],
+    "PastPart": [
+     "stridden"
+    ]
+   }
+  },
+  {
+   "lemma": "strike",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "struck"
+    ],
+    "PastPart": [
+     "struck"
+    ]
+   }
+  },
+  {
+   "lemma": "string",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "strung"
+    ],
+    "PastPart": [
+     "strung"
+    ]
+   }
+  },
+  {
+   "lemma": "strive",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "strove"
+    ],
+    "PastPart": [
+     "striven"
+    ]
+   }
+  },
+  {
+   "lemma": "swear",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "swore"
+    ],
+    "PastPart": [
+     "sworn"
+    ]
+   }
+  },
+  {
+   "lemma": "sweep",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "swept"
+    ],
+    "PastPart": [
+     "swept"
+    ]
+   }
+  },
+  {
+   "lemma": "swim",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "swam"
+    ],
+    "PastPart": [
+     "swum"
+    ]
+   }
+  },
+  {
+   "lemma": "swine",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "swine"
+    ]
+   }
+  },
+  {
+   "lemma": "swing",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "swung"
+    ],
+    "PastPart": [
+     "swung"
+    ]
+   }
+  },
+  {
+   "lemma": "syllabus",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "syllabi"
+    ]
+   }
+  },
+  {
+   "lemma": "synopsis",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "synopses"
+    ]
+   }
+  },
+  {
+   "lemma": "take",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "took"
+    ],
+    "PastPart": [
+     "taken"
+    ]
+   }
+  },
+  {
+   "lemma": "teach",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "taught"
+    ],
+    "PastPart": [
+     "taught"
+    ]
+   }
+  },
+  {
+   "lemma": "tear",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "tore"
+    ],
+    "PastPart": [
+     "torn"
+    ]
+   }
+  },
+  {
+   "lemma": "tell",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "told"
+    ],
+    "PastPart": [
+     "told"
+    ]
+   }
+  },
+  {
+   "lemma": "thesis",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "theses"
+    ]
+   }
+  },
+  {
+   "lemma": "think",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "thought"
+    ],
+    "PastPart": [
+     "thought"
+    ]
+   }
+  },
+  {
+   "lemma": "throw",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "threw"
+    ],
+    "PastPart": [
+     "thrown"
+    ]
+   }
+  },
+  {
+   "lemma": "tooth",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "teeth"
+    ]
+   }
+  },
+  {
+   "lemma": "tread",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "trod"
+    ],
+    "PastPart": [
+     "trodden"
+    ]
+   }
+  },
+  {
+   "lemma": "trout",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "trout"
+    ]
+   }
+  },
+  {
+   "lemma": "undergo",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "underwent"
+    ],
+    "PastPart": [
+     "undergone"
+    ]
+   }
+  },
+  {
+   "lemma": "understand",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "understood"
+    ],
+    "PastPart": [
+     "understood"
+    ]
+   }
+  },
+  {
+   "lemma": "undertake",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "undertook"
+    ],
+    "PastPart": [
+     "undertaken"
+    ]
+   }
+  },
+  {
+   "lemma": "upset",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "upset"
+    ],
+    "PastPart": [
+     "upset"
+    ]
+   }
+  },
+  {
+   "lemma": "vertex",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "vertices"
+    ]
+   }
+  },
+  {
+   "lemma": "vortex",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "vortices"
+    ]
+   }
+  },
+  {
+   "lemma": "wake",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "woke"
+    ],
+    "PastPart": [
+     "woken"
+    ]
+   }
+  },
+  {
+   "lemma": "wear",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "wore"
+    ],
+    "PastPart": [
+     "worn"
+    ]
+   }
+  },
+  {
+   "lemma": "weep",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "wept"
+    ],
+    "PastPart": [
+     "wept"
+    ]
+   }
+  },
+  {
+   "lemma": "well",
+   "pos": "A",
+   "forms": {
+    "Cmp": [
+     "better"
+    ],
+    "Sup": [
+     "best"
+    ]
+   }
+  },
+  {
+   "lemma": "win",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "won"
+    ],
+    "PastPart": [
+     "won"
+    ]
+   }
+  },
+  {
+   "lemma": "withdraw",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "withdrew"
+    ],
+    "PastPart": [
+     "withdrawn"
+    ]
+   }
+  },
+  {
+   "lemma": "withhold",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "withheld"
+    ],
+    "PastPart": [
+     "withheld"
+    ]
+   }
+  },
+  {
+   "lemma": "withstand",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "withstood"
+    ],
+    "PastPart": [
+     "withstood"
+    ]
+   }
+  },
+  {
+   "lemma": "woman",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "women"
+    ]
+   }
+  },
+  {
+   "lemma": "wring",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "wrung"
+    ],
+    "PastPart": [
+     "wrung"
+    ]
+   }
+  },
+  {
+   "lemma": "write",
+   "pos": "V",
+   "forms": {
+    "Past": [
+     "wrote"
+    ],
+    "PastPart": [
+     "written"
+    ]
+   }
+  }
+ ]
+}

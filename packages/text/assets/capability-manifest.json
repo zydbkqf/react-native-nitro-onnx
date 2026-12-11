@@ -7,7 +7,9 @@
         {
           "language": "zh",
           "dimensions": {
-            "tokenize": ["dict-jieba"]
+            "tokenize": [
+              "dict-jieba"
+            ]
           }
         }
       ]
@@ -18,7 +20,9 @@
         {
           "language": "zh",
           "dimensions": {
-            "segment": ["dict-jieba"]
+            "segment": [
+              "dict-jieba"
+            ]
           }
         }
       ]
@@ -32,7 +36,9 @@
             {
               "dimension": "extract",
               "kind": "unit-absent",
-              "units": ["dict-zh-aux"],
+              "units": [
+                "dict-zh-aux"
+              ],
               "reason": "停用词表尚未入库。缺该单元时 extract() 仍可运行，但不做停用词过滤，排序结果与最终版本不可比。"
             }
           ]
@@ -45,13 +51,17 @@
         {
           "language": "zh",
           "dimensions": {
-            "check": ["dict-jieba"]
+            "check": [
+              "dict-jieba"
+            ]
           },
           "pending": [
             {
               "dimension": "suggest",
               "kind": "unit-absent",
-              "units": ["dict-zh-aux"],
+              "units": [
+                "dict-zh-aux"
+              ],
               "reason": "CJK 混淆集尚未入库，缺它时给不出替换候选。check() 不依赖混淆集，所以单独声明一个维度。"
             }
           ]
@@ -62,13 +72,17 @@
             {
               "dimension": "check",
               "kind": "data-undecided",
-              "units": ["dict-spell-en"],
+              "units": [
+                "dict-spell-en"
+              ],
               "reason": "Hunspell en_US 的上游仓库与 .aff/.dic 文件级许可证都未定（见 §5.2、§14）；许可证核不清就不进白名单，所以这里只登记缺口。"
             },
             {
               "dimension": "suggest",
               "kind": "data-undecided",
-              "units": ["dict-spell-en"],
+              "units": [
+                "dict-spell-en"
+              ],
               "reason": "候选生成依赖同一份 .aff/.dic；词典缺席时 suggest() 与 check() 一起不可用，不是一个能单独降级的能力。"
             }
           ]
@@ -98,9 +112,8 @@
           "pending": [
             {
               "dimension": "paradigm",
-              "kind": "data-undecided",
-              "units": ["paradigm-en"],
-              "reason": "不规则动词、复数与比较级表来源与许可证未定。规则部分不需要资产，缺表只损失不规则词形。"
+              "kind": "not-implemented",
+              "reason": "不规则表已随包（paradigm-en：193 条 lemma、325 个槽位、6420 字节，只含不规则形式），但词形引擎与 TextInflector 对象尚未实现。单元先记在 unreferencedUnits：它尚未服务于任何维度，等引擎落地后再移进 dimensions。"
             }
           ]
         },
@@ -165,6 +178,12 @@
           ]
         }
       ]
+    }
+  ],
+  "unreferencedUnits": [
+    {
+      "unit": "paradigm-en",
+      "reason": "数据已随包、能力未实现：引擎与 TextInflector 对象还不存在，所以这个单元暂时不服务任何维度。移进 inflector/en/paradigm 的 dimensions 与删掉这条 unreferencedUnits 必须同时发生。"
     }
   ]
 }

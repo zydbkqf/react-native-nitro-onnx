@@ -1,0 +1,18 @@
+dict/en/paradigm.bin
+
+This file is not third-party data. Its contents are authored in this repository
+and distributed under the MIT licence of @react-native-nitro-onnx/text. It holds
+only irregular English forms (go -> went, mouse -> mice, good -> better); regular
+forms are computed at runtime and deliberately not stored here.
+
+Construction: assets/paradigm-en.json (human-readable, reviewable) is packed by
+scripts/gen-paradigm-en.mjs. scripts/lib/check-paradigm.mjs enforces the format
+invariants, including that no stored slot merely repeats a rule output.
+
+Every lemma and form was checked once against SCOWL en_US (dictionary-en
+2020.12.07) as a quality gate. SCOWL is not shipped and is not a runtime
+dependency. Five standard forms are missing from that word list and are kept
+deliberately: bureaux, foci, memoranda, syllabi, vortices.
+
+AGID was evaluated as a candidate source and rejected: its verb section pairs
+lemmas with another word's forms. See dev/P2-gaps.md section 9 (G6).
