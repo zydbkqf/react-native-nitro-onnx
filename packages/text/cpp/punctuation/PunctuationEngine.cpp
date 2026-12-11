@@ -284,7 +284,7 @@ PunctuationOutput PunctuationEngine::restore(std::string_view utf8, JiebaSegment
   while (i < out.edits.size()) {
     const int32_t position = out.edits[i].position;
     const std::string_view before = units.slice(cursor, position);
-    out.text.append(before.data(), before.size());
+    if (!before.empty()) out.text.append(before.data(), before.size());
     while (i < out.edits.size() && out.edits[i].position == position) {
       out.text.append(out.edits[i].text);
       ++i;
@@ -292,7 +292,7 @@ PunctuationOutput PunctuationEngine::restore(std::string_view utf8, JiebaSegment
     cursor = position;
   }
   const std::string_view tail = units.slice(cursor, static_cast<int32_t>(utf16End));
-  out.text.append(tail.data(), tail.size());
+  if (!tail.empty()) out.text.append(tail.data(), tail.size());
   return out;
 }
 

@@ -95,6 +95,12 @@ class Utf16ByteIndex {
    * Byte range of `[start, end)`. Both ends are clamped to the text, and a
    * boundary inside a surrogate pair resolves to the code point edge, matching
    * `utf8SliceUtf16()`; callers validate boundaries before slicing.
+   *
+   * The result is always a view into the text, so `data()` is non-null even when
+   * the range is empty, as long as the indexed text is a real buffer (`std::string`
+   * satisfies this, including when empty). A default-constructed `string_view` is
+   * never returned: its `data()` is null, and `append(data(), 0)` is not a defined
+   * call.
    */
   std::string_view slice(int32_t start, int32_t end) const;
 

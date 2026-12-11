@@ -339,8 +339,10 @@ SpellResult checkCjkSpell(const SpellLexicon& lexicon, const SpellConfusion& con
     // the model order. The right side never participates.
     std::vector<std::string> contextTokens;
     if (ngram != nullptr && ngram->tokenize && ngram->score) {
-      const std::string left(units.slice(0, span.first));
-      contextTokens = ngram->tokenize(left);
+      // No copy: tokenize() takes a view of the prefix. The prefix is still
+      // tokenized once per hit, which is O(H × T) over the document; reusing the
+      // prefix tokens or a windowed tokenizer would be a separate change.
+      contextTokens = ngram->tokenize(units.slice(0, span.first));
       if (ngram->window > 0 && contextTokens.size() > ngram->window) {
         contextTokens.erase(contextTokens.begin(),
                             contextTokens.end() - static_cast<std::ptrdiff_t>(ngram->window));

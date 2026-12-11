@@ -184,11 +184,12 @@ Utf16ByteIndex::Utf16ByteIndex(std::string_view utf8) : utf8_(utf8) {
 
 std::string_view Utf16ByteIndex::slice(int32_t start, int32_t end) const {
   if (start < 0) start = 0;
-  if (end <= start) return std::string_view();
   const size_t totalUnits = bytes_.size() - 1;
   const size_t begin = std::min<size_t>(static_cast<size_t>(start), totalUnits);
-  const size_t finish = std::min<size_t>(static_cast<size_t>(end), totalUnits);
-  if (finish <= begin) return std::string_view();
+  const size_t finish =
+      end <= start ? begin : std::min<size_t>(static_cast<size_t>(end), totalUnits);
+  // An empty range still points into the text: a default-constructed view has a
+  // null data(), and callers do feed data()/size() to std::string::append.
   return utf8_.substr(bytes_[begin], bytes_[finish] - bytes_[begin]);
 }
 

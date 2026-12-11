@@ -184,6 +184,23 @@ std::string referenceSlice(std::string_view utf8, int32_t start, int32_t end) {
   return std::string(utf8.substr(bytes[begin], bytes[finish] - bytes[begin]));
 }
 
+void testEmptySliceHasData() {
+  // An empty slice must still point into the text. A default-constructed view has
+  // a null data(), and std::string::append(data(), 0) is not a defined call - the
+  // punctuation reassembly appends exactly these empty pieces.
+  const std::string s = "abc";
+  const Utf16ByteIndex index(s);
+  EXPECT_EQ(std::string_view().data() == nullptr ? 1 : 0, 1);
+  EXPECT_EQ(index.slice(0, 0).data() == nullptr ? 1 : 0, 0);
+  EXPECT_EQ(index.slice(1, 1).data() == nullptr ? 1 : 0, 0);
+  EXPECT_EQ(index.slice(9, 12).data() == nullptr ? 1 : 0, 0);
+  EXPECT_STR(std::string(index.slice(1, 1)), "");
+  std::string out;
+  const std::string_view empty = index.slice(2, 2);
+  out.append(empty.data(), empty.size());
+  EXPECT_STR(out, "");
+}
+
 void testByteIndexUnitCount() {
   const std::string s = "a" + std::string("\xF0\x9F\x98\x80") + "\xE4\xB8\xAD";  // a + emoji + 中
   const Utf16ByteIndex index(s);
@@ -250,6 +267,7 @@ int main() {
   testNestedSpansFromByteLevelBpe();
   testEmptyInput();
   testSpanAtEnd();
+  testEmptySliceHasData();
   testByteIndexUnitCount();
   testByteIndexMatchesPerCallSlice();
   testByteIndexManySpans();
