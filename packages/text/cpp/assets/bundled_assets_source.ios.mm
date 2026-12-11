@@ -4,9 +4,12 @@
 // immutable for the life of a process), which is the trust boundary documented on
 // RootedFileAssetResolver.
 //
-// The bundle keeps the package layout: `assets/assets-manifest.json` and
-// `dict/...`, which is why the manifest lives one level down here while on
-// Android it sits at the asset root.
+// The bundle root is what the manifest's own paths are relative to:
+// `assets-manifest.json` sits there directly (a single-file resource cannot keep
+// a parent directory), and `dict/jieba/*.utf8` keeps the `dict/` prefix because
+// the podspec ships `dict` as a directory. Android arrives at the same two
+// relative paths through `ExtractedAssetCache`, so the resolver above is
+// unaware of the platform.
 
 #import <Foundation/Foundation.h>
 
@@ -22,7 +25,9 @@ namespace nitro::onnx::text::assets {
 namespace {
 
 constexpr const char* kBundleName = "NitroOnnxTextAssets";
-constexpr const char* kManifestWithinBundle = "assets/assets-manifest.json";
+// A single-file resource lands in the bundle root, while `dict/` keeps the
+// path its manifest entries declare. See the podspec for why.
+constexpr const char* kManifestWithinBundle = "assets-manifest.json";
 
 std::string toStd(NSString* value) {
   return value == nil ? std::string() : std::string(value.UTF8String ?: "");

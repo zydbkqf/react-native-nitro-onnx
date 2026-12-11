@@ -120,8 +120,11 @@ Pod::Spec.new do |s|
   # runtime ModelPath. Only the manifest is bundled, not the whole assets/
   # folder: goldens, schemas and capability data are build inputs, and packaging
   # them would be the "多打" case the asset policy rejects.
+  # `dict` goes in as a directory, not `dict/**/*`: CocoaPods flattens a glob of
+  # single files into the bundle root, which would move `dict/jieba/x.utf8` to
+  # `x.utf8` and break every path the manifest declares.
   s.resource_bundles = {
-    "NitroOnnxTextAssets" => ["assets/assets-manifest.json", "dict/**/*"]
+    "NitroOnnxTextAssets" => ["assets/assets-manifest.json", "dict"]
   }
 
   s.frameworks = "Foundation", "Security"
