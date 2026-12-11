@@ -1,0 +1,62 @@
+{
+  "aggregationGoldenVersion": 1,
+  "_comment": "Hand-written expectations for aggregateDimension(). This file is the spec of the two rules that are easy to get subtly wrong: any disabled unit makes the dimension disabled regardless of verification, and verification picks the most severe state (failed-permanent > failed-retryable > unverified > verified). The C++ runtime must reproduce these cases from the same inputs; when it lands, it reads this table instead of keeping a second copy of the truth.",
+  "cases": [
+    {
+      "name": "all verified",
+      "units": [
+        { "unit": "dict-de", "availability": "enabled", "verification": "verified" },
+        { "unit": "paradigm-de-verb", "availability": "enabled", "verification": "verified" }
+      ],
+      "expect": { "availability": "enabled", "verification": "verified", "errorUnit": null }
+    },
+    {
+      "name": "one failed-permanent names the unit",
+      "units": [
+        { "unit": "dict-de", "availability": "enabled", "verification": "verified" },
+        { "unit": "paradigm-de-verb", "availability": "enabled", "verification": "verified" },
+        { "unit": "paradigm-de-noun", "availability": "enabled", "verification": "failed-permanent" }
+      ],
+      "expect": { "availability": "enabled", "verification": "failed-permanent", "errorUnit": "paradigm-de-noun" }
+    },
+    {
+      "name": "disabled wins availability, verification still aggregates",
+      "units": [
+        { "unit": "dict-de", "availability": "disabled", "verification": "unverified" },
+        { "unit": "paradigm-de-verb", "availability": "enabled", "verification": "verified" }
+      ],
+      "expect": { "availability": "disabled", "verification": "unverified", "errorUnit": null }
+    },
+    {
+      "name": "retryable is more severe than unverified",
+      "units": [
+        { "unit": "dict-ru", "availability": "enabled", "verification": "failed-retryable" },
+        { "unit": "paradigm-ru", "availability": "enabled", "verification": "unverified" }
+      ],
+      "expect": { "availability": "enabled", "verification": "failed-retryable", "errorUnit": "dict-ru" }
+    },
+    {
+      "name": "permanent is more severe than retryable",
+      "units": [
+        { "unit": "dict-ru", "availability": "enabled", "verification": "failed-retryable" },
+        { "unit": "paradigm-ru", "availability": "enabled", "verification": "failed-permanent" }
+      ],
+      "expect": { "availability": "enabled", "verification": "failed-permanent", "errorUnit": "paradigm-ru" }
+    },
+    {
+      "name": "single unverified unit",
+      "units": [
+        { "unit": "dict-jieba", "availability": "enabled", "verification": "unverified" }
+      ],
+      "expect": { "availability": "enabled", "verification": "unverified", "errorUnit": null }
+    },
+    {
+      "name": "disabled and failed-permanent together",
+      "units": [
+        { "unit": "dict-spell-en", "availability": "disabled", "verification": "unverified" },
+        { "unit": "dict-zh-aux", "availability": "enabled", "verification": "failed-permanent" }
+      ],
+      "expect": { "availability": "disabled", "verification": "failed-permanent", "errorUnit": "dict-zh-aux" }
+    }
+  ]
+}

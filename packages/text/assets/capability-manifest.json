@@ -1,0 +1,178 @@
+{
+  "capabilityManifestVersion": 1,
+  "components": [
+    {
+      "component": "tokenizer",
+      "languages": [
+        {
+          "language": "zh",
+          "dimensions": {
+            "tokenize": ["dict-jieba"]
+          }
+        }
+      ]
+    },
+    {
+      "component": "segment",
+      "languages": [
+        {
+          "language": "zh",
+          "dimensions": {
+            "segment": ["dict-jieba"]
+          }
+        }
+      ]
+    },
+    {
+      "component": "keyword",
+      "languages": [
+        {
+          "language": "zh",
+          "pending": [
+            {
+              "dimension": "extract",
+              "kind": "unit-absent",
+              "units": ["dict-zh-aux"],
+              "reason": "停用词表尚未入库。缺该单元时 extract() 仍可运行，但不做停用词过滤，排序结果与最终版本不可比。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "component": "spell",
+      "languages": [
+        {
+          "language": "zh",
+          "dimensions": {
+            "check": ["dict-jieba"]
+          },
+          "pending": [
+            {
+              "dimension": "suggest",
+              "kind": "unit-absent",
+              "units": ["dict-zh-aux"],
+              "reason": "CJK 混淆集尚未入库，缺它时给不出替换候选。check() 不依赖混淆集，所以单独声明一个维度。"
+            }
+          ]
+        },
+        {
+          "language": "en",
+          "pending": [
+            {
+              "dimension": "check",
+              "kind": "data-undecided",
+              "units": ["dict-spell-en"],
+              "reason": "Hunspell en_US 的上游仓库与 .aff/.dic 文件级许可证都未定（见 §5.2、§14）；许可证核不清就不进白名单，所以这里只登记缺口。"
+            },
+            {
+              "dimension": "suggest",
+              "kind": "data-undecided",
+              "units": ["dict-spell-en"],
+              "reason": "候选生成依赖同一份 .aff/.dic；词典缺席时 suggest() 与 check() 一起不可用，不是一个能单独降级的能力。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "component": "lid",
+      "languages": [
+        {
+          "language": "mul",
+          "pending": [
+            {
+              "dimension": "detect",
+              "kind": "host-supplied",
+              "reason": "lid.176.ftz 是 CC BY-SA 3.0 且不随包（§5.1 排除项），由宿主传 ModelPath；没有资产单元可以聚合，状态只能来自调用方是否提供了模型。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "component": "inflector",
+      "languages": [
+        {
+          "language": "en",
+          "pending": [
+            {
+              "dimension": "paradigm",
+              "kind": "data-undecided",
+              "units": ["paradigm-en"],
+              "reason": "不规则动词、复数与比较级表来源与许可证未定。规则部分不需要资产，缺表只损失不规则词形。"
+            }
+          ]
+        },
+        {
+          "language": "es",
+          "pending": [
+            {
+              "dimension": "paradigm",
+              "kind": "data-undecided",
+              "units": ["paradigm-es"],
+              "reason": "三变位与正字法变化的例外表来源与许可证未定（§5.2）。规则部分不依赖资产，缺表只损失不规则词形。"
+            }
+          ]
+        },
+        {
+          "language": "fr",
+          "pending": [
+            {
+              "dimension": "paradigm",
+              "kind": "data-undecided",
+              "units": ["paradigm-fr"],
+              "reason": "三组动词与拼写变化的例外表来源与许可证未定（§5.2）。规则部分不依赖资产，缺表只损失不规则词形。"
+            }
+          ]
+        },
+        {
+          "language": "de",
+          "pending": [
+            {
+              "dimension": "analyze",
+              "kind": "unit-absent",
+              "units": ["dict-de"],
+              "reason": "德语词典尚未列入 §5.1 白名单，缺它时 analyze() 无法确认 lemma 与词类，只能输出规则猜测。"
+            },
+            {
+              "dimension": "generate",
+              "kind": "data-undecided",
+              "units": ["dict-de", "paradigm-de-verb", "paradigm-de-noun"],
+              "reason": "名词性别表来源未定（§14 第 4 项）。单元拆分按词性：名词表缺失时动词生成仍可宣称，名词生成降级为 analyze-only。"
+            },
+            {
+              "dimension": "paradigm",
+              "kind": "data-undecided",
+              "units": ["paradigm-de-verb", "paradigm-de-noun"],
+              "reason": "同上；范式声明按词性分别登记，任一词性表缺失就只声明另一个。"
+            }
+          ]
+        },
+        {
+          "language": "ru",
+          "pending": [
+            {
+              "dimension": "analyze",
+              "kind": "unit-absent",
+              "units": ["dict-ru"],
+              "reason": "俄语词典尚未列入 §5.1 白名单，缺它时 analyze() 无法确认 lemma 与体，只能输出规则猜测。"
+            },
+            {
+              "dimension": "generate",
+              "kind": "data-undecided",
+              "units": ["dict-ru", "paradigm-ru"],
+              "reason": "体对与重音交替表来源未定（§14 第 4 项）。体对无法由规则派生，缺表时相关词类返回 FEATURE_UNAVAILABLE。"
+            },
+            {
+              "dimension": "paradigm",
+              "kind": "data-undecided",
+              "units": ["paradigm-ru"],
+              "reason": "六格范式表来源与许可证未定；缺表时不宣称俄语范式能力，而不是用规则拼一套出来。"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,209 @@
+// The capability manifest is the only place that states which asset unit serves
+// which capability dimension, so these tests concentrate on the ways that
+// mapping can lie: an unknown unit, an orphaned unit, a unit that already landed
+// but is still declared pending, and an aggregation that quietly reports
+// verified while one file is broken.
+
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+
+import {
+  aggregateDimension,
+  assertManifestSemantics,
+  checkAggregationGolden,
+  checkCapabilityManifest,
+  pendingUnits,
+  referencedUnits,
+  summarize,
+} from "../scripts/lib/capability.mjs";
+import { readJsonFile } from "../scripts/lib/jcs.mjs";
+import { validate } from "../scripts/lib/schema.mjs";
+
+const packageDir = path.resolve(import.meta.dirname, "..");
+const schema = readJsonFile(fs, path.join(packageDir, "assets/schema/capability-manifest.schema.json")).value;
+const manifest = readJsonFile(fs, path.join(packageDir, "assets/capability-manifest.json")).value;
+const assetsManifest = readJsonFile(fs, path.join(packageDir, "assets/assets-manifest.json")).value;
+const golden = readJsonFile(fs, path.join(packageDir, "assets/capability-aggregation-golden.json")).value;
+
+const reasons = "许可证或上游来源尚未核实，所以这一条只登记缺口，不宣称能力可用";
+
+function clone(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+/** The real manifest minus every unit reference, so a test can build its own. */
+function emptyManifest() {
+  return {
+    capabilityManifestVersion: 1,
+    components: [{ component: "tokenizer", languages: [{ language: "zh", dimensions: { tokenize: [] } }] }],
+  };
+}
+
+function withUnits(units) {
+  const doc = emptyManifest();
+  doc.components[0].languages[0].dimensions.tokenize = units;
+  return doc;
+}
+
+const assetsWith = (...units) => ({ units: units.map((unit) => ({ unit })) });
+
+test("the real manifest validates against its schema", () => {
+  assert.deepEqual(validate(schema, manifest, "capability-manifest.json"), []);
+});
+
+test("the real manifest passes all four checks", () => {
+  assert.deepEqual(checkCapabilityManifest({ manifest, assetsManifest }), []);
+});
+
+test("the real manifest keeps at least one dimension wired to a unit", () => {
+  assert.ok(referencedUnits(manifest).size > 0);
+  assert.ok(pendingUnits(manifest).size > 0);
+});
+
+test("unknown component is rejected", () => {
+  const doc = clone(manifest);
+  doc.components[0].component = "translator";
+  assert.throws(() => assertManifestSemantics(doc), /unknown component "translator"/);
+});
+
+test("a dimension outside the component's set is rejected", () => {
+  const doc = emptyManifest();
+  doc.components[0].languages[0].dimensions = { generate: ["dict-jieba"] };
+  assert.throws(() => assertManifestSemantics(doc), /is not a tokenizer dimension/);
+});
+
+test("duplicate languages are rejected", () => {
+  const doc = clone(manifest);
+  doc.components[0].languages.push({ language: "zh", dimensions: { tokenize: ["dict-jieba"] } });
+  assert.throws(() => assertManifestSemantics(doc), /duplicate language "zh"/);
+});
+
+test("a dimension declared both as available and as pending is rejected", () => {
+  const doc = emptyManifest();
+  doc.components[0].languages[0].pending = [
+    { dimension: "tokenize", kind: "unit-absent", units: ["dict-zh-aux"], reason: reasons },
+  ];
+  assert.throws(() => assertManifestSemantics(doc), /declared both in dimensions and in pending/);
+});
+
+test("pending unit-absent without a unit id is rejected", () => {
+  const doc = emptyManifest();
+  doc.components[0].languages[0].dimensions = undefined;
+  doc.components[0].languages[0].pending = [{ dimension: "tokenize", kind: "unit-absent", reason: reasons }];
+  assert.throws(() => assertManifestSemantics(doc), /must name the units it waits for/);
+});
+
+test("host-supplied pending entry must not name a unit", () => {
+  const doc = emptyManifest();
+  doc.components[0].languages[0].dimensions = undefined;
+  doc.components[0].languages[0].pending = [
+    { dimension: "tokenize", kind: "host-supplied", units: ["lid"], reason: reasons },
+  ];
+  assert.throws(() => assertManifestSemantics(doc), /must not list any/);
+});
+
+test("a reason too short to act on is rejected", () => {
+  const doc = emptyManifest();
+  doc.components[0].languages[0].dimensions = undefined;
+  doc.components[0].languages[0].pending = [{ dimension: "tokenize", kind: "not-implemented", reason: "todo" }];
+  assert.throws(() => assertManifestSemantics(doc), /at least 24 characters/);
+});
+
+test("forward check: a unit nobody ships is reported", () => {
+  const problems = checkCapabilityManifest({
+    manifest: withUnits(["dict-ghost"]),
+    assetsManifest: assetsWith("dict-jieba"),
+  });
+  assert.ok(problems.some((line) => line.includes('references "dict-ghost"')));
+});
+
+test("reverse check: an orphan asset is reported", () => {
+  const problems = checkCapabilityManifest({
+    manifest: withUnits(["dict-jieba"]),
+    assetsManifest: assetsWith("dict-jieba", "dict-orphan"),
+  });
+  assert.ok(problems.some((line) => line.includes('"dict-orphan" serves no dimension')));
+});
+
+test("reverse check: the whitelist silences an orphan, and needs a reason", () => {
+  const doc = withUnits(["dict-jieba"]);
+  doc.unreferencedUnits = [{ unit: "dict-orphan", reason: reasons }];
+  const problems = checkCapabilityManifest({ manifest: doc, assetsManifest: assetsWith("dict-jieba", "dict-orphan") });
+  assert.deepEqual(problems, []);
+
+  doc.unreferencedUnits[0].reason = "short";
+  const again = checkCapabilityManifest({ manifest: doc, assetsManifest: assetsWith("dict-jieba", "dict-orphan") });
+  assert.ok(again.some((line) => line.includes("needs a reason")));
+});
+
+test("reverse check: whitelisting a unit that does not exist is reported", () => {
+  const doc = withUnits(["dict-jieba"]);
+  doc.unreferencedUnits = [{ unit: "dict-ghost", reason: reasons }];
+  const problems = checkCapabilityManifest({ manifest: doc, assetsManifest: assetsWith("dict-jieba") });
+  assert.ok(problems.some((line) => line.includes('names "dict-ghost"')));
+});
+
+test("pending check: a unit that already landed must be promoted", () => {
+  const doc = withUnits(["dict-jieba"]);
+  doc.components.push({
+    component: "keyword",
+    languages: [
+      {
+        language: "zh",
+        pending: [{ dimension: "extract", kind: "unit-absent", units: ["dict-zh-aux"], reason: reasons }],
+      },
+    ],
+  });
+  const problems = checkCapabilityManifest({
+    manifest: doc,
+    assetsManifest: assetsWith("dict-jieba", "dict-zh-aux"),
+  });
+  assert.ok(problems.some((line) => line.includes('"dict-zh-aux" is declared as pending but already exists')));
+});
+
+test("degrade check: an empty unit list cannot hide behind the schema", () => {
+  const doc = emptyManifest();
+  doc.components[0].languages[0].dimensions = { tokenize: [] };
+  const errors = validate(schema, doc, "capability-manifest.json");
+  assert.ok(errors.some((line) => line.includes("needs at least 1 item")));
+});
+
+test("aggregation: disabled wins over any verification state", () => {
+  const result = aggregateDimension([
+    { unit: "a", availability: "disabled", verification: "verified" },
+    { unit: "b", availability: "enabled", verification: "failed-permanent" },
+  ]);
+  assert.deepEqual(result, { availability: "disabled", verification: "failed-permanent", errorUnit: "b" });
+});
+
+test("aggregation: only failed states name a unit", () => {
+  const result = aggregateDimension([
+    { unit: "a", availability: "enabled", verification: "unverified" },
+    { unit: "b", availability: "enabled", verification: "verified" },
+  ]);
+  assert.deepEqual(result, { availability: "enabled", verification: "unverified", errorUnit: null });
+});
+
+test("aggregation: no units is an error, not a vacuous verified", () => {
+  assert.throws(() => aggregateDimension([]), /at least one unit/);
+});
+
+test("aggregation: the golden table matches the reference implementation", () => {
+  assert.deepEqual(checkAggregationGolden(golden), []);
+});
+
+test("aggregation: a stale golden expectation is caught", () => {
+  const broken = clone(golden);
+  broken.cases[0].expect.availability = "disabled";
+  const problems = checkAggregationGolden(broken);
+  assert.ok(problems.some((line) => line.includes("expects availability=disabled")));
+});
+
+test("summary counts what the CI log claims", () => {
+  const summary = summarize(manifest);
+  assert.equal(summary.components, manifest.components.length);
+  assert.equal(summary.units, referencedUnits(manifest).size);
+  assert.equal(summary.digest.length, 64);
+});

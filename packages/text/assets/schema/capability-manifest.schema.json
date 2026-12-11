@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "capability-manifest.schema.json",
+  "title": "Text capability manifest (L1 design declaration)",
+  "description": "L1 scope plus the asset-unit -> capability-dimension mapping that every aggregation rule in the runtime depends on. Only capabilities that need a data file appear here: availability of a purely rule-based path is a build switch, not a unit state. Structural violations fail here; semantic ones (unit ids must exist, pending entries must not) are enforced by scripts/lib/capability.mjs, because they need the asset manifest as a second input.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["capabilityManifestVersion", "components"],
+  "properties": {
+    "capabilityManifestVersion": { "const": 1 },
+    "components": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/component" }
+    },
+    "unreferencedUnits": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/unreferencedUnit" }
+    }
+  },
+  "$defs": {
+    "unitId": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "component": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["component", "languages"],
+      "properties": {
+        "component": {
+          "enum": ["tokenizer", "segment", "keyword", "spell", "lid", "inflector"]
+        },
+        "languages": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/language" }
+        }
+      }
+    },
+    "language": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["language"],
+      "properties": {
+        "language": {
+          "type": "string",
+          "pattern": "^[a-z]{2,3}$"
+        },
+        "dimensions": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": { "$ref": "#/$defs/unitId" }
+          }
+        },
+        "pending": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/pending" }
+        }
+      }
+    },
+    "pending": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dimension", "kind", "reason"],
+      "properties": {
+        "dimension": {
+          "type": "string",
+          "pattern": "^[a-z][a-z-]*$"
+        },
+        "kind": {
+          "enum": ["unit-absent", "data-undecided", "not-implemented", "host-supplied"]
+        },
+        "units": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/unitId" }
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 24
+        }
+      }
+    },
+    "unreferencedUnit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["unit", "reason"],
+      "properties": {
+        "unit": { "$ref": "#/$defs/unitId" },
+        "reason": {
+          "type": "string",
+          "minLength": 24
+        }
+      }
+    }
+  }
+}
