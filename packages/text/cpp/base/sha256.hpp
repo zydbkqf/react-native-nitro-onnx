@@ -23,6 +23,10 @@ class Sha256 {
  public:
   Sha256();
 
+  // Throws std::overflow_error once the total would pass the 2^64-1 *bit* limit
+  // SHA-256 is defined for. No real dictionary comes close, but a hasher used as
+  // a building block should not silently wrap its length counter: the digest it
+  // would then produce is a valid-looking hash of a message nobody hashed.
   void update(std::string_view bytes);
   // Finalises and returns lowercase hex. The object is spent afterwards: a
   // second call would hash the padding twice, so it returns the same result

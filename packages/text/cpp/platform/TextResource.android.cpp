@@ -26,20 +26,27 @@ std::string gCacheDir;
 
 // Calls into Java once: ActivityThread#currentApplication() gives the
 // Application, whose getAssets()/getCacheDir() are the only handles the native
-// layer needs. Runs on whichever thread asks first; JNIEnv is attached here and
-// left attached, because every later read happens on the same Nitro workers.
+// layer needs.
+//
+// Thread model, because it decides whether the attachment below leaks: the first
+// caller is a Nitro worker (a JS-thread hop from a HybridObject method), and those
+// live for the whole process. The attachment is therefore left in place - paying
+// Attach/Detach on every read would be a per-call cost for nothing. It is done
+// with AttachCurrentThreadAsDaemon rather than AttachCurrentThread so a worker
+// cannot keep the JVM from shutting down; a caller arriving from a short-lived
+// native thread instead gets an attachment that lives until that thread exits,
+// which ART cleans up (with a warning) at thread exit. Anything that starts
+// resolving from throwaway threads should call this from a long-lived one.
 bool resolveEnvironment() {
   std::unique_lock lock(gEnvironmentMutex);
   if (gEnvironmentReady) return true;
   if (gJavaVm == nullptr) return false;
 
   JNIEnv* env = nullptr;
-  bool attached = false;
   if (gJavaVm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
-    if (gJavaVm->AttachCurrentThread(&env, nullptr) != JNI_OK) return false;
-    attached = true;
+    // Daemon attachment: the thread is never the reason the JVM stays alive.
+    if (gJavaVm->AttachCurrentThreadAsDaemon(&env, nullptr) != JNI_OK) return false;
   }
-  (void)attached;  // keep the thread attached: reads happen from Nitro workers
 
   jclass activityThread = env->FindClass("android/app/ActivityThread");
   if (activityThread == nullptr) return false;

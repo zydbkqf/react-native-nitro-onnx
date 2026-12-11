@@ -195,6 +195,32 @@ int main() {
     check(source->opens == 1, "corruption costs one source open");
   }
 
+  // The blocks above all build a *fresh* cache object, which is why they never
+  // exercised the in-process "already verified" shortcut. These two do: the same
+  // object must notice that its own extracted file left the directory it wrote to.
+  // A second resolve() that returned the remembered path here would hand a caller
+  // a path to nothing.
+  {
+    // Its own cache root: the shared one above already holds a good extraction, so
+    // "first resolve extracts once" would be a statement about the wrong thing.
+    const fs::path ownRoot = base / "cache-inprocess";
+    auto source = std::make_shared<CountingSource>(sourceRoot.string());
+    ExtractedAssetCache cache(manifest, ownRoot.string(), source);
+    const std::string target = cache.resolve(kJieba).filePath();
+    check(source->opens == 1, "first resolve extracts once");
+
+    fs::remove(target);
+    AssetHandle handle = cache.resolve(kJieba);
+    check(fs::is_regular_file(handle.filePath()), "deleting the extracted file makes resolve re-extract");
+    check(readFile(handle.filePath()) == content, "re-extracted bytes are complete");
+    check(source->opens == 2, "the re-extraction opened the source again");
+
+    // Same size, different bytes, same process: only a stat that notices the
+    // change can catch this, since the digest is not recomputed per call.
+    writeFile(target, std::string(content.size(), 'z'));
+    check(readFile(cache.resolve(kJieba).filePath()) == content, "in-process same-size corruption is re-extracted");
+  }
+
   // Truncation is the common interrupted-write shape.
   {
     auto source = std::make_shared<CountingSource>(sourceRoot.string());

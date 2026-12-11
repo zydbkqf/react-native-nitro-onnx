@@ -6,7 +6,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
-#include <set>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -82,8 +82,18 @@ class ExtractedAssetCache final : public AssetResolver {
   void extractIfNeeded(const AssetUnit& unit, const AssetFile& file);
   void writeExtracted(const AssetUnit& unit, const AssetFile& file, const std::string& target);
   bool matchesOnDisk(const AssetFile& file, const std::string& target) const;
-  bool alreadyVerified(const std::string& target);
+
+  // What "already verified" remembers: the size and modification time the file
+  // had when it passed. A hit still stats the file, so a deleted or replaced
+  // target is noticed instead of being served from the cache forever.
+  struct Stamp {
+    std::uint64_t bytes = 0;
+    std::int64_t written = 0;
+  };
+  std::optional<Stamp> stampOnDisk(const std::string& target) const;
+  bool isStillVerified(const std::string& target, const AssetFile& file);
   void markVerified(const std::string& target);
+  void forgetVerified(const std::string& target);
 
   AssetManifest manifest_;
   std::string root_;
@@ -94,7 +104,13 @@ class ExtractedAssetCache final : public AssetResolver {
   // One mutex per target: two threads meeting the same dictionary must not both
   // write, while different units still extract in parallel.
   std::map<std::string, std::shared_ptr<std::mutex>, std::less<>> locks_;
-  std::set<std::string, std::less<>> verified_;
+  // Trust model: this cache owns <root>, so a file that still has the size and
+  // mtime we wrote is assumed to still hold our bytes. That assumption is only
+  // valid for a directory nobody else writes to. An outside change that also
+  // restores the mtime is not detectable here - the digest is only recomputed
+  // when either of those two values moves, and callers that need a stronger
+  // guarantee must call invalidate() (or not share the root).
+  std::map<std::string, Stamp, std::less<>> verified_;
   // Built once per unit: the directory name depends only on the manifest, which
   // cannot change under this object.
   std::map<std::string, std::string, std::less<>> directories_;

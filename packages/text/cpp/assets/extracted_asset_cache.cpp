@@ -79,15 +79,46 @@ std::shared_ptr<std::mutex> ExtractedAssetCache::lockFor(const std::string& targ
   return slot;
 }
 
-bool ExtractedAssetCache::alreadyVerified(const std::string& target) {
+std::optional<ExtractedAssetCache::Stamp> ExtractedAssetCache::stampOnDisk(const std::string& target) const {
+  std::error_code ec;
+  if (!fs::is_regular_file(target, ec) || ec) return std::nullopt;
+  const std::uint64_t bytes = fs::file_size(target, ec);
+  if (ec) return std::nullopt;
+  const auto written = fs::last_write_time(target, ec);
+  if (ec) return std::nullopt;
+  // rep is __int128 on Android libc++; the value is nanoseconds since the epoch,
+  // so narrowing to int64 keeps every representable file time and makes the
+  // comparison below an ordinary integer one.
+  return Stamp{bytes, static_cast<std::int64_t>(written.time_since_epoch().count())};
+}
+
+bool ExtractedAssetCache::isStillVerified(const std::string& target, const AssetFile& file) {
   if (!verify_) return false;
-  const std::lock_guard<std::mutex> lock(mutex_);
-  return verified_.count(target) != 0;
+  Stamp expected;
+  {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = verified_.find(target);
+    if (it == verified_.end()) return false;
+    expected = it->second;
+  }
+  if (expected.bytes != file.bytes) return false;
+  // The file must still be there and unchanged. A hit is a cheap stat, not an
+  // unconditional "true": otherwise a deleted or overwritten dictionary would be
+  // handed out for the rest of the process.
+  const std::optional<Stamp> actual = stampOnDisk(target);
+  return actual.has_value() && actual->bytes == expected.bytes && actual->written == expected.written;
 }
 
 void ExtractedAssetCache::markVerified(const std::string& target) {
+  const std::optional<Stamp> stamp = stampOnDisk(target);
+  if (!stamp.has_value()) return;
   const std::lock_guard<std::mutex> lock(mutex_);
-  verified_.insert(target);
+  verified_[target] = *stamp;
+}
+
+void ExtractedAssetCache::forgetVerified(const std::string& target) {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  verified_.erase(target);
 }
 
 bool ExtractedAssetCache::matchesOnDisk(const AssetFile& file, const std::string& target) const {
@@ -158,7 +189,11 @@ void ExtractedAssetCache::extractIfNeeded(const AssetUnit& unit, const AssetFile
   const std::shared_ptr<std::mutex> lock = lockFor(target);
   const std::lock_guard<std::mutex> guard(*lock);
 
-  if (alreadyVerified(target)) return;
+  if (isStillVerified(target, file)) return;
+  // Either never verified in this process, or the target moved under us (deleted,
+  // truncated, rewritten). Drop the stale stamp before deciding what to do, so a
+  // failed re-extraction cannot leave the path looking verified.
+  forgetVerified(target);
   if (matchesOnDisk(file, target)) {
     markVerified(target);
     return;

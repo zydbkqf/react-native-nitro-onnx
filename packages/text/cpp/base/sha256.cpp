@@ -2,6 +2,8 @@
 
 #include <array>
 #include <cstdint>
+#include <limits>
+#include <stdexcept>
 #include <utility>
 
 namespace nitro::onnx::text {
@@ -96,8 +98,20 @@ Sha256::Sha256() {
 
 void Sha256::update(std::string_view bytes) {
   if (finalised_) return;
-  const auto* data = reinterpret_cast<const unsigned char*>(bytes.data());
+
+  // Checked addition, then the spec's own bound. The length field is 64 bits of
+  // *bits*, so the message must stay under 2^64 bits; past that the digest would
+  // describe something SHA-256 never accepts.
+  constexpr std::uint64_t kMaxLength = std::numeric_limits<std::uint64_t>::max();
+  if (bytes.size() > kMaxLength - totalBytes_) {
+    throw std::overflow_error("Sha256: total length would overflow 2^64-1 bytes");
+  }
   totalBytes_ += static_cast<std::uint64_t>(bytes.size());
+  if (totalBytes_ > kMaxLength / 8) {
+    throw std::overflow_error("Sha256: total length exceeds the 2^64-1 bit limit");
+  }
+
+  const auto* data = reinterpret_cast<const unsigned char*>(bytes.data());
 
   size_t index = 0;
   if (buffered_ != 0) {

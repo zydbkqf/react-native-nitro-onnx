@@ -78,6 +78,8 @@ std::string MaterializedAssets::pathFor(const std::string& logicalPath) {
   return target;
 }
 
+// Startup-only by contract (see the header): a directory that is merely old is
+// indistinguishable from one whose path is still held by a caller.
 std::size_t MaterializedAssets::purge(std::chrono::seconds minAge) {
   std::error_code ec;
   if (!fs::is_directory(root_, ec)) return 0;

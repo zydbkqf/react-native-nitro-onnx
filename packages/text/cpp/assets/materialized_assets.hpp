@@ -39,6 +39,14 @@ class MaterializedAssets {
   // Removes directories that have not been touched for `minAge`. Separate from the
   // manifest purge because the keep-set here is "whatever a caller asked for",
   // which nothing can enumerate.
+  //
+  // Age is the *only* guard, so this is not safe to call at an arbitrary moment:
+  // there is no lease and no record of which paths a consumer is still holding,
+  // and a path that was handed out seconds ago is exactly what age cannot
+  // distinguish from a path nobody wants. Call it at startup, before the first
+  // pathFor() of the process, or during controlled maintenance when no component
+  // is being wired up. Returning a path and then purging it out from under the
+  // reader is the failure this paragraph exists to prevent.
   std::size_t purge(std::chrono::seconds minAge = std::chrono::hours(24 * 7));
 
  private:
