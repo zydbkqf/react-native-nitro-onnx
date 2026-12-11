@@ -122,6 +122,7 @@ set(NITRO_TEXT_SOURCES
   ${NITRO_ONNX_TEXT_ROOT}/cpp/punctuation/PunctuationEngine.cpp
   # Model tasks: contract validation, pooling, batch building and the engines.
   # These consume core's session, which ships separately as a prefab module.
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/model/MatchDecision.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/model/ModelContract.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/model/ConfigConversion.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/model/PoolingEngine.cpp

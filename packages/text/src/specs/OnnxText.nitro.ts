@@ -417,7 +417,9 @@ export interface TextCompleter extends HybridObject<TextPlatforms> {
 // (design §6.4) and rejects a mismatching combination instead of guessing.
 // ------------------------------------------------------------------------------
 
-export type TextTask = "embedding" | "classification" | "ner" | "pos" | "rerank";
+export type TextTask = "embedding" | "classification" | "ner" | "pos" | "rerank" | "nli";
+
+export type PremiseSide = "first" | "second";
 
 export type PoolingKind = "cls" | "mean" | "max" | "none";
 
@@ -509,6 +511,15 @@ export interface TextModelConfig {
 
   /** Required for `task: "rerank"`, illegal for every other task (§3.4). */
   scoreMode?: ScoreMode;
+
+  /**
+   * `task: "nli"` only, illegal elsewhere: which side of the pair the reference
+   * (the premise) goes on. Defaults to `first`. The direction matters because
+   * the answer is judged in both orders, and a policy that protects "the
+   * second slot" would protect the answer in one direction and the reference
+   * in the other (§8.6).
+   */
+  premiseSide?: PremiseSide;
 
   /** Required when `dynamicSequence` is true (design §6.2.1). */
   maxSequenceLength?: number;

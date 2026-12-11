@@ -14,7 +14,7 @@ namespace nitro::onnx::text {
 // Plain description of one loaded model task. The nitro-generated config type
 // lives in the object layer; the engines and the pure tests only see this, so
 // the contract checks can run without NitroModules or ONNX Runtime.
-enum class TaskKind { Embedding, Classification, Ner, Pos, Punctuation, Rerank };
+enum class TaskKind { Embedding, Classification, Ner, Pos, Punctuation, Rerank, Nli };
 
 /** §3.1: `auto` passes the tokenizer's ids through, `zeros` synthesises all 0. */
 enum class TypeIdsMode { None, Zeros, Auto };
@@ -25,6 +25,11 @@ enum class ScoreMode { Logit, Sigmoid, Softmax1 };
 enum class Pooling { Cls, Mean, Max, None };
 
 enum class Activation { None, Softmax, Sigmoid };
+
+/** §8.6: which side of the pair carries the reference. The answer side has to
+ * be the droppable one, so a policy stated as "truncate the second slot" would
+ * protect the wrong text in one of the two directions. */
+enum class PremiseSide { First, Second };
 
 /** NER tag scheme; `bio` tolerates BIOES tags as well (design §8.11). */
 enum class NerLabelScheme { Bio, Bioes };
@@ -77,6 +82,9 @@ struct ModelConfig {
   // config rather than from the tokenizer object.
   bool hasPadToken = false;
   std::int32_t padTokenId = 0;
+
+  /** `task: nli` only; absent means First. */
+  std::optional<PremiseSide> premiseSide;
 };
 
 // What the metadata and the config agreed on. Every run uses this and never
@@ -109,6 +117,15 @@ struct ModelContract {
   NerLabelScheme labelScheme = NerLabelScheme::Bio;
   PosScheme tagset = PosScheme::Ud;
   std::vector<std::string> id2label;
+
+  /** Resolved from ModelConfig; First when the config said nothing. */
+  PremiseSide premiseSide = PremiseSide::First;
+
+  // §8.3: the three NLI columns, resolved by name at load. A model that does
+  // not declare all three is rejected rather than guessed at.
+  int nliEntailment = -1;
+  int nliNeutral = -1;
+  int nliContradiction = -1;
 
   // Input dtypes ONNX Runtime declared for the tensors this task feeds.
   ::nitro_onnx::core::DType inputIdsDtype = ::nitro_onnx::core::DType::Int64;

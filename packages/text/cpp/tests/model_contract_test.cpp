@@ -281,6 +281,102 @@ void testPaddingTokenId() {
   check(validatePasses(encoderConfig(), 0), "an unknown vocabulary size skips the check");
 }
 
+// §8.3 / §8.6: nli reads three named columns and needs to know which side of
+// the pair holds the reference. Everything here is about refusing a head that
+// looks right by shape but cannot be read unambiguously.
+void testNliContract() {
+  auto metadata = dynamicMetadata({"logits"});
+  metadata.outputs[0].shape = {-1, 3};
+  metadata.inputs.push_back(tensor("token_type_ids", core::DType::Int64, {-1, -1}));
+
+  ModelConfig config;
+  config.task = TaskKind::Nli;
+  config.inputIds = "input_ids";
+  config.attentionMask = "attention_mask";
+  config.typeIds = "token_type_ids";
+  config.typeIdsMode = TypeIdsMode::Auto;
+  config.logits = "logits";
+  config.maxSequenceLength = 512;
+  config.maxBatchSize = 8;
+  config.hasPadToken = true;
+  config.padTokenId = 0;
+
+  // MNLI order: the columns are not entailment-first, so position must not be
+  // trusted. This is the case that silently inverts a positional implementation.
+  config.id2label = {"contradiction", "neutral", "entailment"};
+  const auto contract = resolveContract(config, metadata);
+  check(contract.nliEntailment == 2 && contract.nliNeutral == 1 && contract.nliContradiction == 0,
+        "nli columns resolve by name, not by position");
+  check(contract.premiseSide == PremiseSide::First, "premiseSide defaults to first");
+
+  auto second = config;
+  second.premiseSide = PremiseSide::Second;
+  check(resolveContract(second, metadata).premiseSide == PremiseSide::Second,
+        "premiseSide second survives conversion");
+
+  auto reordered = config;
+  reordered.id2label = {"entailment", "neutral", "contradiction"};
+  const auto reorderedContract = resolveContract(reordered, metadata);
+  check(reorderedContract.nliEntailment == 0 && reorderedContract.nliContradiction == 2,
+        "a differently ordered checkpoint resolves differently");
+  check(reorderedContract.nliEntailment == 0,
+        "a positional reader would have been right here and wrong above");
+
+  auto caseInsensitive = config;
+  caseInsensitive.id2label = {"CONTRADICTION", "Neutral", "ENTAILMENT"};
+  check(reject(caseInsensitive, metadata) == "", "label case does not matter");
+
+  auto missing = config;
+  missing.id2label = {"contradiction", "neutral", "unknown"};
+  check(reject(missing, metadata) == "CONFIG_INVALID",
+        "a head without an entailment column is refused");
+
+  auto duplicated = config;
+  duplicated.id2label = {"entailment", "entailment", "contradiction"};
+  check(reject(duplicated, metadata) == "CONFIG_INVALID", "a duplicated label is ambiguous");
+
+  auto noLabels = config;
+  noLabels.id2label.clear();
+  check(reject(noLabels, metadata) == "CONFIG_INVALID", "nli without id2label is refused");
+
+  auto fourClasses = config;
+  auto fourMetadata = metadata;
+  fourMetadata.outputs[0].shape = {-1, 4};
+  fourClasses.id2label = {"entailment", "neutral", "contradiction", "other"};
+  check(reject(fourClasses, fourMetadata) == "MODEL_CONTRACT_MISMATCH", "C == 4 is not this task");
+
+  auto twoClasses = config;
+  auto twoMetadata = metadata;
+  twoMetadata.outputs[0].shape = {-1, 2};
+  // Labels stay three-wide on purpose: with only two names the missing-label
+  // error would fire first and this assertion would stop testing C at all.
+  twoClasses.id2label = {"entailment", "neutral", "contradiction"};
+  check(reject(twoClasses, twoMetadata) == "MODEL_CONTRACT_MISMATCH", "C == 2 is not this task");
+
+  auto zeros = config;
+  zeros.typeIdsMode = TypeIdsMode::Zeros;
+  check(reject(zeros, metadata) == "CONFIG_INVALID", "typeIds zeros is forbidden for pairs");
+
+  auto pooled = config;
+  pooled.pooling = Pooling::Mean;
+  check(reject(pooled, metadata) == "CONFIG_INVALID", "nli takes no pooling");
+
+  auto scoreMode = config;
+  scoreMode.hasScoreMode = true;
+  scoreMode.scoreMode = ScoreMode::Softmax1;
+  check(reject(scoreMode, metadata) == "CONFIG_INVALID", "scoreMode belongs to rerank");
+
+  // premiseSide is meaningless outside nli; accepting it would let a caller
+  // believe the orientation was honoured when nothing reads it.
+  auto misplaced = encoderConfig();
+  misplaced.premiseSide = PremiseSide::Second;
+  check(reject(misplaced, dynamicMetadata({"token_embeddings"})) == "CONFIG_INVALID",
+        "premiseSide outside nli is refused");
+
+  check(resolveContract(config, metadata).premiseSide == PremiseSide::First,
+        "an embedding contract always reports first");
+}
+
 }  // namespace
 
 int main() {
@@ -289,6 +385,7 @@ int main() {
   testMetadataMismatches();
   testBatch();
   testRerankContract();
+  testNliContract();
   testTypeIdsMode();
   testPaddingTokenId();
   if (g_failures != 0) {

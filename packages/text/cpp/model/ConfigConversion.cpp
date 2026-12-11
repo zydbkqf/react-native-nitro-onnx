@@ -30,6 +30,7 @@ TaskKind taskFromSpec(spec::TextTask task) {
     case spec::TextTask::NER: return TaskKind::Ner;
     case spec::TextTask::POS: return TaskKind::Pos;
     case spec::TextTask::RERANK: return TaskKind::Rerank;
+    case spec::TextTask::NLI: return TaskKind::Nli;
   }
   invalid("unknown task");
 }
@@ -123,6 +124,10 @@ ModelConfig modelConfigFromSpec(const spec::TextModelConfig& source) {
   }
   if (source.tagset.has_value()) {
     config.tagset = source.tagset.value() == spec::PosScheme::PENN ? PosScheme::Penn : PosScheme::Ud;
+  }
+  if (source.premiseSide.has_value()) {
+    config.premiseSide = source.premiseSide.value() == spec::PremiseSide::SECOND ? PremiseSide::Second
+                                                                                : PremiseSide::First;
   }
   if (source.truncation.has_value()) {
     config.truncate = source.truncation.value() == spec::Truncation::LONGEST;

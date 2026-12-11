@@ -107,6 +107,33 @@ void validateSequenceAgreement(const core::TensorInfo& inputIds, const std::vect
   }
 }
 
+std::string lowerAscii(const std::string& text) {
+  std::string lowered = text;
+  for (char& c : lowered) {
+    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+  }
+  return lowered;
+}
+
+// Exactly one entry may carry the name, whatever its position. Zero means the
+// model does not declare it; two means a duplicate, which makes the column
+// ambiguous - both are config errors rather than something to average over.
+int labelIndex(const std::vector<std::string>& labels, const char* wanted) {
+  int found = -1;
+  int count = 0;
+  for (size_t i = 0; i < labels.size(); ++i) {
+    if (lowerAscii(labels[i]) == wanted) {
+      found = static_cast<int>(i);
+      ++count;
+    }
+  }
+  if (count != 1) {
+    configInvalid(std::string("task 'nli' needs exactly one id2label entry named '") + wanted +
+                  "', found " + std::to_string(count));
+  }
+  return found;
+}
+
 void validateAttentionMask(const core::TensorInfo& mask, const core::TensorInfo& inputIds) {
   if (mask.shape.size() != 2) {
     contractMismatch("input '" + mask.name + "' must be rank 2 [batch, sequence]");
@@ -147,6 +174,33 @@ ModelContract resolveContract(const ModelConfig& config, const core::ModelMetada
   } else if (config.hasScoreMode) {
     configInvalid("scoreMode belongs to task 'rerank' only");
   }
+
+  // §8.6: NLI is a pair task, so the same two rules apply, and the reference
+  // side has to be explicit about which slot it occupies.
+  if (config.task == TaskKind::Nli) {
+    if (config.typeIdsMode == TypeIdsMode::Zeros) {
+      configInvalid("typeIds 'zeros' is not allowed for pair tasks; use 'auto' or 'none' (§3.1)");
+    }
+    if (config.pooling != Pooling::None) {
+      configInvalid("pooling does not apply to task 'nli'");
+    }
+    if (!config.tokenEmbeddings.empty() || !config.pooledEmbedding.empty()) {
+      configInvalid("tokenEmbeddings / pooledEmbedding belong to task 'embedding' only");
+    }
+    if (!config.id2label.empty()) {
+      // Resolved by name, not position: an MNLI checkpoint orders its columns
+      // contradiction / neutral / entailment, a DeBERTa one does not. Reading
+      // column 0 as entailment would silently invert every judgement.
+      out.nliEntailment = labelIndex(config.id2label, "entailment");
+      out.nliNeutral = labelIndex(config.id2label, "neutral");
+      out.nliContradiction = labelIndex(config.id2label, "contradiction");
+    }
+  } else if (config.premiseSide.has_value()) {
+    configInvalid("premiseSide belongs to task 'nli' only");
+  }
+
+  out.premiseSide = config.task == TaskKind::Nli ? config.premiseSide.value_or(PremiseSide::First)
+                                                 : PremiseSide::First;
 
   if (config.maxBatchSize < 1) {
     configInvalid("maxBatchSize must be at least 1");
@@ -298,7 +352,8 @@ ModelContract resolveContract(const ModelConfig& config, const core::ModelMetada
     }
     const core::TensorInfo* info = findTensor(metadata.outputs, config.logits, "output");
     requireFloat32(*info, "output");
-    if (config.task == TaskKind::Classification || config.task == TaskKind::Rerank) {
+    if (config.task == TaskKind::Classification || config.task == TaskKind::Rerank ||
+        config.task == TaskKind::Nli) {
       if (info->shape.size() != 2) {
         contractMismatch("classification output '" + info->name + "' must be rank 2 [batch, classes]");
       }
@@ -320,6 +375,19 @@ ModelContract resolveContract(const ModelConfig& config, const core::ModelMetada
           if (classes != 1 && classes != 2) {
             contractMismatch("task 'rerank' needs C ∈ {1, 2}, the model has C = " + std::to_string(classes));
           }
+        }
+      }
+      if (config.task == TaskKind::Nli) {
+        // §8.3 reads exactly three columns - entailment, neutral, contradiction.
+        // A 2- or 4-class head is a different task wearing the same name, so it
+        // is rejected rather than reduced.
+        const std::int64_t classes = info->shape[1];
+        if (classes > 0 && classes != 3) {
+          contractMismatch("task 'nli' needs C == 3 (entailment / neutral / contradiction), the model has C = " +
+                           std::to_string(classes));
+        }
+        if (config.id2label.empty()) {
+          configInvalid("task 'nli' needs id2label naming the three columns; their order differs between checkpoints");
         }
       }
       if (!config.id2label.empty() && fixedExtent(info->shape[1]) != config.id2label.size()) {

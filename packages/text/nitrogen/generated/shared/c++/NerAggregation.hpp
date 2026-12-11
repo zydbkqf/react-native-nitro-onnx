@@ -30,8 +30,8 @@ namespace margelo::nitro::onnx::text {
    */
   enum class NerAggregation {
     MAX      SWIFT_NAME(max) = 0,
-    SIMPLE      SWIFT_NAME(simple) = 1,
-    FIRST      SWIFT_NAME(first) = 2,
+    FIRST      SWIFT_NAME(first) = 1,
+    SIMPLE      SWIFT_NAME(simple) = 2,
   } CLOSED_ENUM;
 
 } // namespace margelo::nitro::onnx::text
@@ -45,8 +45,8 @@ namespace margelo::nitro {
       std::string unionValue = JSIConverter<std::string>::fromJSI(runtime, arg);
       switch (hashString(unionValue.c_str(), unionValue.size())) {
         case hashString("max"): return margelo::nitro::onnx::text::NerAggregation::MAX;
-        case hashString("simple"): return margelo::nitro::onnx::text::NerAggregation::SIMPLE;
         case hashString("first"): return margelo::nitro::onnx::text::NerAggregation::FIRST;
+        case hashString("simple"): return margelo::nitro::onnx::text::NerAggregation::SIMPLE;
         default: [[unlikely]]
           throw std::invalid_argument("Cannot convert \"" + unionValue + "\" to enum NerAggregation - invalid value!");
       }
@@ -54,8 +54,8 @@ namespace margelo::nitro {
     static inline jsi::Value toJSI(jsi::Runtime& runtime, margelo::nitro::onnx::text::NerAggregation arg) {
       switch (arg) {
         case margelo::nitro::onnx::text::NerAggregation::MAX: return JSIConverter<std::string>::toJSI(runtime, "max");
-        case margelo::nitro::onnx::text::NerAggregation::SIMPLE: return JSIConverter<std::string>::toJSI(runtime, "simple");
         case margelo::nitro::onnx::text::NerAggregation::FIRST: return JSIConverter<std::string>::toJSI(runtime, "first");
+        case margelo::nitro::onnx::text::NerAggregation::SIMPLE: return JSIConverter<std::string>::toJSI(runtime, "simple");
         default: [[unlikely]]
           throw std::invalid_argument("Cannot convert NerAggregation to JS - invalid value: "
                                     + std::to_string(static_cast<int>(arg)) + "!");
@@ -68,8 +68,8 @@ namespace margelo::nitro {
       std::string unionValue = JSIConverter<std::string>::fromJSI(runtime, value);
       switch (hashString(unionValue.c_str(), unionValue.size())) {
         case hashString("max"):
-        case hashString("simple"):
         case hashString("first"):
+        case hashString("simple"):
           return true;
         default:
           return false;
