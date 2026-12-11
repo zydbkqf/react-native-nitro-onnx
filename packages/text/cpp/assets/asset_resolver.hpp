@@ -61,6 +61,7 @@ class AssetHandle {
 
  private:
   friend class RootedFileAssetResolver;
+  friend class ExtractedAssetCache;
   AssetHandle() = default;
 
   AssetStorage storage_ = AssetStorage::FilePath;

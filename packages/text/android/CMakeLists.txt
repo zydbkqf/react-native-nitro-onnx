@@ -39,6 +39,9 @@ set(NITRO_TEXT_SOURCES
   ${NITRO_ONNX_TEXT_ROOT}/cpp/assets/json.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/assets/asset_manifest.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/assets/asset_resolver.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/assets/asset_source.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/assets/extracted_asset_cache.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/assets/android_asset_resolver.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/completion/trie_completer.cpp
   ${NITRO_ONNX_TEXT_ROOT}/thirdparty/utf8proc/utf8proc.c
   ${NITRO_ONNX_TEXT_ROOT}/cpp/jieba/jieba_adapter.cpp
