@@ -95,6 +95,71 @@ export function catalogEntryDigest(entry, declaration) {
 }
 
 /**
+ * Path uniqueness, checked per namespace. Three namespaces exist because the
+ * three are resolved differently: tokenizer files against the model directory,
+ * artifacts from the caller's `ModelPath`, external data against the graph's own
+ * directory. The same string in two namespaces denotes two different files, so
+ * comparing across namespaces would report conflicts that do not exist; that is
+ * why the rule is "unique inside a namespace" rather than "unique everywhere".
+ *
+ * External data is the one place a repeated path is legitimate: an encoder and a
+ * decoder can share one weights blob. Sharing is allowed only when the bytes are
+ * the same, since otherwise the resolver has two answers for one path and no way
+ * to choose.
+ *
+ * Without this check the digest is order-dependent in a way nothing notices:
+ * duplicate paths tie under the path comparator, so declaration order leaks into
+ * the digest, and the same file list produces different digests.
+ * @param {any} catalog
+ */
+export function assertCatalogSemantics(catalog) {
+  if (!Array.isArray(catalog?.entries) || catalog.entries.length === 0) {
+    throw new CatalogError("model-catalog.json: entries must be a non-empty array");
+  }
+
+  const seenIds = new Set();
+  for (const [index, entry] of catalog.entries.entries()) {
+    const where = `entries[${index}] (${entry.id})`;
+    if (seenIds.has(entry.id)) throw new CatalogError(`${where}: duplicate entry id "${entry.id}"`);
+    seenIds.add(entry.id);
+
+    assertUniquePaths(entry.tokenizer.files, `${where}.tokenizer.files`);
+    assertUniquePaths(entry.artifacts, `${where}.artifacts`);
+
+    const externals = new Map();
+    for (const [artifactIndex, artifact] of entry.artifacts.entries()) {
+      for (const [fileIndex, file] of (artifact.externalData ?? []).entries()) {
+        const fileWhere = `${where}.artifacts[${artifactIndex}].externalData[${fileIndex}]`;
+        const previous = externals.get(file.path);
+        if (!previous) {
+          externals.set(file.path, { ...file, where: fileWhere });
+          continue;
+        }
+        if (previous.sha256 !== file.sha256 || previous.bytes !== file.bytes) {
+          throw new CatalogError(
+            `${fileWhere}: "${file.path}" is declared twice with different bytes ` +
+              `(${previous.sha256.slice(0, 8)}…/${previous.bytes}B at ${previous.where}, ` +
+              `${file.sha256.slice(0, 8)}…/${file.bytes}B here)`,
+          );
+        }
+        // Same path, same bytes: a shared blob. Both references stay, the hash
+        // appears twice in the digest, and the resolver reads one file.
+      }
+    }
+  }
+  return catalog;
+}
+
+/** @param {{ path: string }[]} files @param {string} where */
+function assertUniquePaths(files, where) {
+  const seen = new Set();
+  for (const file of files) {
+    if (seen.has(file.path)) throw new CatalogError(`${where}: "${file.path}" appears twice`);
+    seen.add(file.path);
+  }
+}
+
+/**
  * sha256 over sorted "path:sha256\n" lines, exactly as `TokenizerDigest` is
  * specified in the design. Not a substitute for per-file checks at load time:
  * comparing only the digest misses an added or removed file.

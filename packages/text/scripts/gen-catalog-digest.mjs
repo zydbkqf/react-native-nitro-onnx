@@ -17,6 +17,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
+  assertCatalogSemantics,
   assertDeclarationShape,
   checkDeclarationAgainstSchema,
   digestsForCatalog,
@@ -52,21 +53,18 @@ const catalog = readJsonFile(fs, catalogFile).value;
 const declaration = assertDeclarationShape(readJsonFile(fs, fieldsFile).value);
 
 assertValid(schema, catalog, "assets/model-catalog.json");
+try {
+  assertCatalogSemantics(catalog);
+} catch (error) {
+  console.error(`gen:catalog-digest: ${error.message}`);
+  process.exit(1);
+}
 
 const completeness = checkDeclarationAgainstSchema(schema, declaration);
 if (completeness.length > 0) {
   console.error("catalog-semantic-fields.json is out of sync with the schema:");
   for (const problem of completeness) console.error(`  - ${problem}`);
   process.exit(1);
-}
-
-const ids = new Set();
-for (const entry of catalog.entries) {
-  if (ids.has(entry.id)) {
-    console.error(`assets/model-catalog.json: duplicate entry id "${entry.id}"`);
-    process.exit(1);
-  }
-  ids.add(entry.id);
 }
 
 const digests = digestsForCatalog(catalog, declaration);

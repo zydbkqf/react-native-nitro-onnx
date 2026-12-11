@@ -9,6 +9,7 @@ import test from "node:test";
 
 import {
   artifactsDigest,
+  assertCatalogSemantics,
   assertDeclarationShape,
   catalogEntryDigest,
   checkDeclarationAgainstSchema,
@@ -203,4 +204,47 @@ test("artifactsDigest ignores artifact declaration order", () => {
   const shuffled = structuredClone(base);
   shuffled.artifacts.reverse();
   assert.equal(artifactsDigest(shuffled), artifactsDigest(base));
+});
+test("path uniqueness: the sample entry passes", () => {
+  assert.doesNotThrow(() => assertCatalogSemantics({ entries: [entry()] }));
+});
+
+test("path uniqueness: duplicate tokenizer file paths are rejected", () => {
+  const catalog = { entries: [entry()] };
+  catalog.entries[0].tokenizer.files.push({
+    path: catalog.entries[0].tokenizer.files[0].path,
+    sha256: hex("d"),
+    bytes: 7,
+  });
+  assert.throws(() => assertCatalogSemantics(catalog), /tokenizer\.files: ".*" appears twice/);
+});
+
+test("path uniqueness: duplicate artifact paths are rejected", () => {
+  const catalog = { entries: [entry()] };
+  catalog.entries[0].artifacts[1].path = catalog.entries[0].artifacts[0].path;
+  assert.throws(() => assertCatalogSemantics(catalog), /artifacts: ".*" appears twice/);
+});
+
+test("path uniqueness: external data shared with identical bytes is allowed", () => {
+  const catalog = { entries: [entry()] };
+  const artifact = catalog.entries[0].artifacts[1];
+  catalog.entries[0].artifacts[0].externalData = structuredClone(artifact.externalData);
+  assert.doesNotThrow(() => assertCatalogSemantics(catalog));
+});
+
+test("path uniqueness: the same external path with different bytes is rejected", () => {
+  const catalog = { entries: [entry()] };
+  const artifact = catalog.entries[0].artifacts[1];
+  catalog.entries[0].artifacts[0].externalData = structuredClone(artifact.externalData);
+  catalog.entries[0].artifacts[0].externalData[0].sha256 = hex("9");
+  assert.throws(() => assertCatalogSemantics(catalog), /declared twice with different bytes/);
+});
+
+test("path uniqueness: duplicate entry ids are rejected", () => {
+  const catalog = { entries: [entry(), entry()] };
+  assert.throws(() => assertCatalogSemantics(catalog), /duplicate entry id/);
+});
+
+test("path uniqueness: an empty catalog is rejected, not silently accepted", () => {
+  assert.throws(() => assertCatalogSemantics({ entries: [] }), /entries must be a non-empty array/);
 });
