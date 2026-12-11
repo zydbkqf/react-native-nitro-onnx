@@ -1,6 +1,6 @@
 # @react-native-nitro-onnx/text
 
-On-device text processing: tokenizer + word segmentation, embeddings, classification, NER / POS, language detection, spelling, autocomplete, and extractive summarization. Every model and dictionary is supplied by the host at runtime — the package ships **no data assets**.
+On-device text processing: tokenizer + word segmentation, embeddings, classification, NER / POS, language detection, spelling, autocomplete, and extractive summarization. The package ships one data asset: the jieba dictionaries used by `segment()`, listed with sizes and hashes in `assets/assets-manifest.json`. Every model and every other dictionary (Hunspell `.aff`/`.dic`, `lid.176.ftz`, word lists) is supplied by the host at runtime as a `ModelPath`.
 
 Built on Nitro Modules; inference goes through the ONNX Runtime (CPU EP) provided by `@react-native-nitro-onnx/runtime-ios` / `runtime-android`.
 
@@ -8,7 +8,7 @@ Built on Nitro Modules; inference goes through the ONNX Runtime (CPU EP) provide
 
 | Object | Capability | Requires |
 |---|---|---|
-| `TextTokenizer` | `encode` / `decode` / `segment`, UTF-16 offsets + `wordIds` | `tokenizer.json`, jieba dictionaries (`segment`) |
+| `TextTokenizer` | `encode` / `decode` / `segment`, UTF-16 offsets + `wordIds` | `tokenizer.json`; jieba dictionaries for `segment` (bundled, overridable) |
 | `TextEncoder` | `encode` / `similarity` / `encodeIds` | an ONNX embedding model |
 | `TextClassifier` | `classify` / `classifyIds` | an ONNX classification model |
 | `TextNer` | `extractEntities` / `extractEntitiesIds` | an ONNX token-classification model |
