@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "_comment": "Hand-maintained input for scripts/gen-assets-manifest.mjs. Paths are package-relative (packages/text). Only units whose bytes are actually in the tree belong here: a unit with no files cannot be hashed, and emptying the list to make the generator pass would hide the missing data. Licence facts are the one thing no script can verify, so every unit states URL, pinned version and licence text explicitly.",
+  "units": [
+    {
+      "unit": "dict-jieba",
+      "component": "tokenizer",
+      "languages": ["zh"],
+      "attributes": {},
+      "license": {
+        "name": "MIT",
+        "textPath": "thirdparty/cppjieba/LICENSE",
+        "redistribution": "allowed-with-notice",
+        "notice": "cppjieba (https://github.com/yanyiwu/cppjieba), MIT. Dictionary data derived from jieba."
+      },
+      "sourceUrl": "https://github.com/yanyiwu/cppjieba",
+      "sourceVersion": "v5.4.1",
+      "files": ["dict/jieba/jieba.dict.utf8", "dict/jieba/hmm_model.utf8"]
+    }
+  ]
+}

@@ -1,0 +1,136 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://react-native-nitro-onnx.dev/schema/assets-manifest.schema.json",
+  "title": "react-native-nitro-onnx Text asset manifest",
+  "description": "Bundled local data: one unit per independently switchable bundle. Model weights are never listed here.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "assetsManifestDigestVersion", "assetsManifestDigest", "units"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "assetsManifestDigestVersion": { "const": 1 },
+    "assetsManifestDigest": {
+      "description": "sha256 over the canonical form of this file without this field.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "units": {
+      "type": "array",
+      "description": "Sorted by unit id in UTF-16 code unit order; the generator owns the order.",
+      "items": { "$ref": "#/$defs/unit" }
+    }
+  },
+  "$defs": {
+    "unit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "component",
+        "languages",
+        "attributes",
+        "files",
+        "license",
+        "sourceUrl",
+        "sourceVersion"
+      ],
+      "properties": {
+        "unit": {
+          "description": "Bundle id, matching the packaging switch and the capability manifest.",
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "component": {
+          "description": "Which component owns the unit; a unit can be shared, but ownership is single.",
+          "enum": ["tokenizer", "spell", "cjk-spell", "textrank", "inflector", "lemma"]
+        },
+        "languages": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "pattern": "^[a-z]{2,3}$" }
+        },
+        "attributes": {
+          "description": "Behaviour switches that change results, so they take part in the digest. Always present, even when empty.",
+          "type": "object",
+          "additionalProperties": { "type": ["boolean", "string", "number"] }
+        },
+        "files": {
+          "type": "array",
+          "minItems": 1,
+          "description": "Sorted by path in UTF-16 code unit order; the generator owns the order.",
+          "items": { "$ref": "#/$defs/file" }
+        },
+        "license": { "$ref": "#/$defs/license" },
+        "sourceUrl": {
+          "description": "Where the bytes came from. Must be re-fetchable to the same bytes.",
+          "type": "string",
+          "pattern": "^https://"
+        },
+        "sourceVersion": {
+          "description": "Upstream tag, release or commit. Not \"latest\".",
+          "type": "string",
+          "minLength": 1
+        },
+        "derivation": { "$ref": "#/$defs/derivation" }
+      }
+    },
+    "file": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256", "bytes"],
+      "properties": {
+        "path": {
+          "description": "Package-relative POSIX path; the platform layer resolves it against the bundle.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._/-]+$"
+        },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "bytes": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "license": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "textPath", "redistribution"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "textPath": {
+          "description": "License text shipped with the package; must exist on disk.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._/-]+$"
+        },
+        "redistribution": {
+          "enum": ["allowed", "allowed-with-notice"],
+          "description": "Both mean the bytes may ship. \"allowed-with-notice\" additionally requires the NOTICE entry."
+        },
+        "notice": {
+          "description": "Attribution copied into NOTICE when redistribution is allowed-with-notice.",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "derivation": {
+      "description": "Required for tables we generated or edited ourselves; inherited licences do not cover our edits.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sourceUrls", "sourceVersion", "sourceLicense", "generator", "manualEdits"],
+      "properties": {
+        "sourceUrls": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "pattern": "^https://" }
+        },
+        "sourceVersion": { "type": "string", "minLength": 1 },
+        "sourceLicense": { "type": "string", "minLength": 1 },
+        "generator": {
+          "description": "Script path plus version or commit that produced the file.",
+          "type": "string",
+          "minLength": 1
+        },
+        "manualEdits": { "type": "boolean" },
+        "manualEditsNote": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "fields": [
+    "task",
+    "architecture",
+    "pooling",
+    "normalize",
+    "maxLength",
+    "paddingSide",
+    "truncationSide",
+    "prefixes",
+    "activation",
+    "outputKind",
+    "outputs",
+    "id2label",
+    "labelMapping",
+    "premiseSide",
+    "postprocess",
+    "scoreMode",
+    "specialTokens",
+    "tokenizer",
+    "chunkAggregation"
+  ],
+  "excluded": [
+    "id",
+    "revision",
+    "artifacts",
+    "languages",
+    "notes",
+    "license",
+    "sourceUrl",
+    "addedAt"
+  ],
+  "reasons": {
+    "id": "a name, not semantics; results cite id and digest side by side",
+    "revision": "upstream repo state; the shipped bytes are covered by artifactsDigest",
+    "artifacts": "file identity has its own digest (artifactsDigest); including it here would make one change move two digests",
+    "languages": "descriptive claim about coverage; it does not change what the model outputs for a given input",
+    "notes": "prose for people",
+    "license": "legal statement about the weights, not execution semantics",
+    "sourceUrl": "where the weights came from; covered by artifactsDigest at file level",
+    "addedAt": "bookkeeping"
+  }
+}

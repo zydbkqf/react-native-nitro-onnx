@@ -86,19 +86,28 @@ stays in the repository and is excluded from the npm tarball.
 local virtualenv. Neither the script nor `tools/` is a runtime dependency or
 part of the published package (`package.json` `files` lists only `scripts/`).
 
-## 5. Dictionaries (not shipped)
+## 5. Dictionary data
 
-No dictionary ships in the package or in the built artifacts. The JIEBA
-component takes `config.jieba.dict` and `config.jieba.hmm` as runtime
-`ModelPath`s, spell takes an `.aff` / `.dic` pair, completion takes a plain-text
-word list and LID takes `lid.176.ftz`; all of them are data supplied by the host
-application, never bundled here.
+Two classes of data are involved: what the package ships, and what the host
+application supplies.
 
-`tests/fixtures/jieba/{jieba.dict.utf8,hmm_model.utf8}` exist only inside the
-repository for `jieba_adapter_test` and are cut from cppjieba v5.4.1 (MIT, same
-upstream as the headers). They are excluded from the npm tarball via
-`package.json` `files` and from pod / Gradle resources, so no third-party
-dictionary reaches a consumer.
+Shipped: `dict/jieba/{jieba.dict.utf8,hmm_model.utf8}` (5.35 MB) is the JIEBA
+main dictionary and HMM model, taken from the cppjieba v5.4.1 tag and
+redistributed under the same MIT licence as the headers (see section 1). It is
+the only dictionary in the package. `assets/assets-manifest.json` records its
+paths, sizes, SHA-256 values and upstream version; `assets/assets-sources.json`
+is the hand-maintained input that pins the version and licence, and
+`scripts/gen-assets-manifest.mjs --check` fails if the bytes on disk stop
+matching the manifest.
+
+The JIEBA component still accepts `config.jieba.dict` and `config.jieba.hmm` as
+runtime `ModelPath`s, so a host application can point it at its own copy; the
+bundled files exist so that the default configuration works without the host
+vendoring anything.
+
+Not shipped: `lid.176.ftz` (LID), Hunspell `.aff`/`.dic` pairs (spell),
+completion word lists and every ONNX model weight. Those are supplied by the
+host application as runtime `ModelPath`s.
 
 ## 6. ONNX Runtime
 

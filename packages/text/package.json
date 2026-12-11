@@ -50,6 +50,8 @@
     "thirdparty/cppjieba",
     "thirdparty/fasttext",
     "thirdparty/hunspell",
+    "assets",
+    "dict",
     "scripts",
     "nitrogen",
     "react-native.config.cjs",
@@ -62,10 +64,15 @@
   "scripts": {
     "build": "tsc",
     "gen:incb": "node scripts/gen-incb-tables.mjs",
+    "gen:assets-manifest": "node scripts/gen-assets-manifest.mjs",
+    "check:assets-manifest": "node scripts/gen-assets-manifest.mjs --check",
+    "gen:catalog-digest": "node scripts/gen-catalog-digest.mjs",
+    "check:catalog-digest": "node scripts/gen-catalog-digest.mjs --check",
     "specs": "nitrogen",
     "typecheck": "tsc --noEmit",
     "test:punctuation": "npm run build && node --test tests/punctuation_edits_test.mjs",
-    "test:errors": "npm run build && node --test tests/error_codes_test.mjs"
+    "test:errors": "npm run build && node --test tests/error_codes_test.mjs",
+    "test:assets": "node --test tests/jcs_test.mjs tests/assets_manifest_test.mjs tests/catalog_digest_test.mjs"
   },
   "peerDependencies": {
     "react": "*",

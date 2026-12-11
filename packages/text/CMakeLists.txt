@@ -331,7 +331,7 @@ if(NITRO_ONNX_TEXT_BUILD_TESTS)
     if(test_name STREQUAL "jieba_adapter_test")
       target_link_libraries(${test_name} PRIVATE nitro_onnx_text_jieba)
       target_compile_definitions(${test_name} PRIVATE
-        NITRO_ONNX_TEXT_JIEBA_DICT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/jieba"
+        NITRO_ONNX_TEXT_JIEBA_DICT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/dict/jieba"
       )
     elseif(test_name STREQUAL "lid_adapter_test")
       target_link_libraries(${test_name} PRIVATE nitro_onnx_text_fasttext)

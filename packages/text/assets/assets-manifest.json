@@ -1,0 +1,35 @@
+{
+  "assetsManifestDigest": "83bac89772f8d638a7fae0e160bd52eea2ba2f5eaecb08d7dff68acc0197864b",
+  "assetsManifestDigestVersion": 1,
+  "schemaVersion": 1,
+  "units": [
+    {
+      "attributes": {},
+      "component": "tokenizer",
+      "files": [
+        {
+          "bytes": 519739,
+          "path": "dict/jieba/hmm_model.utf8",
+          "sha256": "f17790586ac86dd048c8adffed052c4bd2b28ed0682972c1275e59040c0589a7"
+        },
+        {
+          "bytes": 5071204,
+          "path": "dict/jieba/jieba.dict.utf8",
+          "sha256": "3043b77068e09c9904f27cad82f12b6ebe9dbdb5aeff3b25e45ab7f9c1122b55"
+        }
+      ],
+      "languages": [
+        "zh"
+      ],
+      "license": {
+        "name": "MIT",
+        "notice": "cppjieba (https://github.com/yanyiwu/cppjieba), MIT. Dictionary data derived from jieba.",
+        "redistribution": "allowed-with-notice",
+        "textPath": "thirdparty/cppjieba/LICENSE"
+      },
+      "sourceUrl": "https://github.com/yanyiwu/cppjieba",
+      "sourceVersion": "v5.4.1",
+      "unit": "dict-jieba"
+    }
+  ]
+}
