@@ -131,11 +131,8 @@ std::optional<LemmaIndexInfo> describeLemmaIndex(const LemmaDictionary& dictiona
   info.unicodeVersion = std::string(kLemmaUnicodeVersion);
   info.lowercaseMappingDigest = kLowercaseMappingDigest;
   info.dictionaryDigest = dictionary.digest();
-  const std::string joined = info.normalizationOrder + "\n" + info.unicodeVersion + "\n" +
-                             info.lowercaseMappingDigest + "\n" + info.dictionaryDigest;
-  // 16 characters is enough to tell two builds apart and short enough to print
-  // in a log line next to the lemmas it explains.
-  info.indexRevision = sha256Hex(joined).substr(0, 16);
+  info.indexRevision = deriveIndexRevision(info.normalizationOrder, info.unicodeVersion,
+                                          info.lowercaseMappingDigest, info.dictionaryDigest);
   return info;
 }
 

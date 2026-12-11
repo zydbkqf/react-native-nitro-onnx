@@ -48,4 +48,13 @@ LemmaKeyStatus normalizeLemmaKey(std::string_view input, std::string& out);
 inline constexpr const char* kLowercaseMappingDigest =
     "fe1114e9f5bdbed13dd3a3ebd16f22e2705cd6c5be35ca19b585b33af12fa650";
 
+// Index revision shared by every component that keys a lexicon through
+// `normalizeLemmaKey` (lemmatizer dictionary, inflector paradigm table). One
+// function because it is one contract: the fields change together or not at all,
+// and two copies of the join would eventually disagree about a separator.
+// `dataDigest` is the digest of the bytes that were loaded, not of the parsed
+// table: reordering equivalent entries changes the artifact, not the answers.
+std::string deriveIndexRevision(std::string_view normalizationOrder, std::string_view unicodeVersion,
+                                std::string_view lowercaseMappingDigest, std::string_view dataDigest);
+
 }  // namespace nitro::onnx::text

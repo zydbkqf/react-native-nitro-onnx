@@ -23,6 +23,7 @@
 #include "NitroTextPunctuator.hpp"
 #include "NitroTextReranker.hpp"
 #include "NitroTextLemmatizer.hpp"
+#include "NitroTextInflector.hpp"
 #include "NitroTextCjkSpellChecker.hpp"
 #include "NitroTextDependencyParser.hpp"
 
@@ -150,6 +151,15 @@
                     "The HybridObject \"NitroTextLemmatizer\" is not default-constructible! "
                     "Create a public constructor that takes zero arguments to be able to autolink this HybridObject.");
       return std::make_shared<NitroTextLemmatizer>();
+    }
+  );
+  HybridObjectRegistry::registerHybridObjectConstructor(
+    "TextInflector",
+    []() -> std::shared_ptr<HybridObject> {
+      static_assert(std::is_default_constructible_v<NitroTextInflector>,
+                    "The HybridObject \"NitroTextInflector\" is not default-constructible! "
+                    "Create a public constructor that takes zero arguments to be able to autolink this HybridObject.");
+      return std::make_shared<NitroTextInflector>();
     }
   );
   HybridObjectRegistry::registerHybridObjectConstructor(

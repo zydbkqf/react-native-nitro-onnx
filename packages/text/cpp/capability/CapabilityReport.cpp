@@ -198,7 +198,22 @@ std::vector<ComponentCapability> describeCapabilities() {
       component = std::prev(components.end());
     }
     auto builder = builders.find(entry);
-    if (builder != builders.end()) component->languages.push_back(std::move(builder->second.language));
+    if (builder == builders.end()) continue;
+    LanguageCapability& language = builder->second.language;
+    // Feature lists come from their own table: they describe the language, not
+    // one dimension, so they are attached once here rather than per row.
+    for (std::size_t index = 0; index < kCapabilityFeatureRowCount; ++index) {
+      const CapabilityFeatureRow& row = kCapabilityFeatureRows[index];
+      if (componentName != row.component || language.language != row.language) continue;
+      const auto assign = [](std::vector<std::string>& into, std::string_view list) {
+        for (std::string_view item : splitUnits(list)) into.emplace_back(item);
+      };
+      assign(language.analyzeFeatures, row.analyze);
+      assign(language.generateFeatures, row.generate);
+      assign(language.paradigmFeatures, row.paradigm);
+      break;
+    }
+    component->languages.push_back(std::move(language));
   }
 
   return components;

@@ -403,6 +403,7 @@ export interface OnnxText {
     createSemanticMatcher(): TextSemanticMatcher;
     createDependencyParser(): TextDependencyParser;
     createLemmatizer(): TextLemmatizer;
+    createInflector(): TextInflector;
     createCjkSpellChecker(): TextCjkSpellChecker;
     createGrammarChecker(): TextGrammarChecker;
 }
@@ -527,6 +528,80 @@ export interface TextLemmatizer {
      */
     indexInfo(): LexiconIndexInfo | null;
     lemmatize(text: string): Promise<LemmaToken[]>;
+    unload(): Promise<void>;
+}
+/** Which path produced a reading: provenance, not a confidence ranking. */
+export type { MorphSource, UdUpos } from "./specs/OnnxText.nitro";
+/**
+ * The UdFeature subset this package speaks: the common features, not the full UD
+ * FEATS inventory. A key that is absent means "does not apply"; a key present with
+ * `""` means "applies with no value" - the two are different statements, which is
+ * why this is a struct rather than a `Record` with optional lookups.
+ */
+export interface UdFeatures {
+    Animacy?: string;
+    Aspect?: string;
+    Case?: string;
+    Definite?: string;
+    Degree?: string;
+    Gender?: string;
+    Mood?: string;
+    Number?: string;
+    NumType?: string;
+    Person?: string;
+    Polarity?: string;
+    Poss?: string;
+    PronType?: string;
+    Reflex?: string;
+    Tense?: string;
+    Variant?: string;
+    VerbForm?: string;
+    Voice?: string;
+}
+export interface MorphAnalysis {
+    lemma: string;
+    upos: import("./specs/OnnxText.nitro").UdUpos;
+    /** Only what this reading fixes; `{}` for an uninflected base form. */
+    features: UdFeatures;
+    source: import("./specs/OnnxText.nitro").MorphSource;
+}
+export interface MorphToken {
+    /** Word-splitter token; punctuation and whitespace never produce one. */
+    text: string;
+    /** UTF-16 half-open span; `text.slice(start, end)` equals `text`. */
+    start: number;
+    end: number;
+    /**
+     * Zero or more readings. Empty is "not recognised", not "no inflection": a
+     * synthetic `upos: "X"` would turn "I do not know" into an assertion.
+     */
+    analyses: MorphAnalysis[];
+}
+export interface InflectorConfig {
+    /**
+     * v1 ships a paradigm table for `"en"` only. Any other value fails with
+     * LANGUAGE_UNAVAILABLE: the string is well-formed, the package declares no
+     * data for that language.
+     */
+    language?: string;
+    /** Defaults to the packaged `dict/en/paradigm.bin`. */
+    paradigm?: ModelPath;
+}
+export interface TextInflector {
+    load(config: InflectorConfig): Promise<void>;
+    isLoaded(): boolean;
+    /** Index identity, or `null` until a paradigm table loads successfully. */
+    indexInfo(): LexiconIndexInfo | null;
+    analyze(text: string): Promise<MorphToken[]>;
+    /**
+     * Forms for one lemma. The feature combination names the slot; combinations
+     * that name no English slot throw FEATURE_UNAVAILABLE rather than guessing.
+     *
+     * English ships no lexicon, so a lemma's existence cannot be checked and
+     * LEMMA_NOT_FOUND is never raised: an unknown ASCII word is inflected by the
+     * regular rules. Input that is not a word at all is CONFIG_INVALID.
+     */
+    generate(lemma: string, features: UdFeatures): Promise<string[]>;
     unload(): Promise<void>;
 }
 export type CjkErrorType = "homophone" | "shape" | "word";

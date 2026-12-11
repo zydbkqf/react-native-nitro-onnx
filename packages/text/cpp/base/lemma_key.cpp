@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include <stdexcept>
 
+#include "base/sha256.hpp"
 #include "utf8proc.h"
 
 namespace nitro::onnx::text {
@@ -85,6 +86,23 @@ LemmaKeyStatus normalizeLemmaKey(std::string_view input, std::string& out) {
   std::free(composed);
   if (status != LemmaKeyStatus::Ok) out.clear();
   return status;
+}
+
+std::string deriveIndexRevision(std::string_view normalizationOrder, std::string_view unicodeVersion,
+                                std::string_view lowercaseMappingDigest, std::string_view dataDigest) {
+  std::string joined;
+  joined.reserve(normalizationOrder.size() + unicodeVersion.size() +
+                 lowercaseMappingDigest.size() + dataDigest.size() + 3);
+  joined.append(normalizationOrder);
+  joined.push_back('\n');
+  joined.append(unicodeVersion);
+  joined.push_back('\n');
+  joined.append(lowercaseMappingDigest);
+  joined.push_back('\n');
+  joined.append(dataDigest);
+  // 16 characters is enough to tell two builds apart and short enough to print in
+  // a log line next to the analyses it explains.
+  return sha256Hex(joined).substr(0, 16);
 }
 
 }  // namespace nitro::onnx::text

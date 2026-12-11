@@ -256,3 +256,41 @@ test("packaging: a language we do not ship is not-implemented, never host-suppli
     }
   }
 });
+
+// Feature lists were added when the inflector landed. The dangerous cases are
+// all "claims a path that does not exist", so each rejection below is a way a
+// caller could be told to try something that throws.
+test("features outside the inflector are rejected", () => {
+  const doc = emptyManifest();
+  doc.components[0].languages[0].features = { tokenize: ["Number"] };
+  assert.throws(() => assertManifestSemantics(doc), /only the inflector declares morphological features/);
+});
+
+test("features for a dimension the language does not declare are rejected", () => {
+  const doc = clone(manifest);
+  const inflector = doc.components.find((component) => component.component === "inflector");
+  const en = inflector.languages.find((language) => language.language === "en");
+  en.features.paradigm = ["Number"];
+  assert.throws(() => assertManifestSemantics(doc), /claimed for a dimension this language does not declare/);
+});
+
+test("a feature name outside UdFeatures is rejected", () => {
+  const doc = clone(manifest);
+  const inflector = doc.components.find((component) => component.component === "inflector");
+  inflector.languages.find((language) => language.language === "en").features.analyze.push("Tensee");
+  assert.throws(() => assertManifestSemantics(doc), /"Tensee" is not a UdFeature/);
+});
+
+test("a duplicated feature is rejected", () => {
+  const doc = clone(manifest);
+  const inflector = doc.components.find((component) => component.component === "inflector");
+  inflector.languages.find((language) => language.language === "en").features.analyze.push("Degree");
+  assert.throws(() => assertManifestSemantics(doc), /duplicate feature "Degree"/);
+});
+
+test("the schema rejects a feature name that is not capitalised like a UD feature", () => {
+  const doc = clone(manifest);
+  const inflector = doc.components.find((component) => component.component === "inflector");
+  inflector.languages.find((language) => language.language === "en").features.analyze = ["number"];
+  assert.notDeepEqual(validate(schema, doc, "capability-manifest.json"), []);
+});

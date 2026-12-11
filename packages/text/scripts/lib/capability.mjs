@@ -33,6 +33,15 @@ export const DIMENSIONS_BY_COMPONENT = {
   inflector: ["analyze", "generate", "paradigm"],
 };
 
+/** The UdFeature names the inflector speaks (P2-gaps §9.2). Kept in step with
+ * `interface UdFeatures` by tests/capability_features_test.mjs, which parses the
+ * spec; a name that exists on one side only would be declared and unreachable. */
+export const UD_FEATURES = [
+  "Animacy", "Aspect", "Case", "Definite", "Degree", "Gender", "Mood", "Number",
+  "NumType", "Person", "Polarity", "Poss", "PronType", "Reflex", "Tense",
+  "Variant", "VerbForm", "Voice",
+];
+
 export const PENDING_KINDS = [
   // the unit will be added to the tree later; absence is expected today
   "unit-absent",
@@ -109,6 +118,36 @@ export function assertManifestSemantics(manifest) {
           }
         }
       }
+      // `features` is only meaningful for the inflector: it answers "which
+      // grammatical features participate in a working path". Declaring features
+      // for a dimension the language does not ship would promise a path that does
+      // not exist, so the check runs against `dimensions`, not against the enum.
+      if (entry.features !== undefined) {
+        if (component.component !== "inflector") {
+          throw new CapabilityError(`${langWhere}.features: only the inflector declares morphological features`);
+        }
+        for (const [dimension, features] of Object.entries(entry.features)) {
+          if (!allowed.includes(dimension)) {
+            throw new CapabilityError(`${langWhere}.features: "${dimension}" is not a dimension`);
+          }
+          if (!(entry.dimensions ?? {})[dimension]) {
+            throw new CapabilityError(
+              `${langWhere}.features.${dimension}: claimed for a dimension this language does not declare`,
+            );
+          }
+          const seenFeatures = new Set();
+          for (const feature of features) {
+            if (!UD_FEATURES.includes(feature)) {
+              throw new CapabilityError(`${langWhere}.features.${dimension}: "${feature}" is not a UdFeature`);
+            }
+            if (seenFeatures.has(feature)) {
+              throw new CapabilityError(`${langWhere}.features.${dimension}: duplicate feature "${feature}"`);
+            }
+            seenFeatures.add(feature);
+          }
+        }
+      }
+
       const seenPendingDimensions = new Set();
       for (const [pendingIndex, pending] of (entry.pending ?? []).entries()) {
         const pendingWhere = `${langWhere}.pending[${pendingIndex}]`;

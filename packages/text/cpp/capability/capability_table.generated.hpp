@@ -31,7 +31,9 @@ inline constexpr CapabilityRow kCapabilityRows[] = {
     {"spell", "en", "check", "dict-spell-en", "data-undecided", "Hunspell en_US 的上游仓库与 .aff/.dic 文件级许可证都未定（见 §5.2、§14）；许可证核不清就不进白名单，所以这里只登记缺口。"},
     {"spell", "en", "suggest", "dict-spell-en", "data-undecided", "候选生成依赖同一份 .aff/.dic；词典缺席时 suggest() 与 check() 一起不可用，不是一个能单独降级的能力。"},
     {"lid", "mul", "detect", "", "host-supplied", "lid.176.ftz 是 CC BY-SA 3.0 且不随包（§5.1 排除项），由宿主传 ModelPath；没有资产单元可以聚合，状态只能来自调用方是否提供了模型。"},
-    {"inflector", "en", "paradigm", "", "not-implemented", "不规则表已随包（paradigm-en：193 条 lemma、325 个槽位、6420 字节，只含不规则形式），但词形引擎与 TextInflector 对象尚未实现。单元先记在 unreferencedUnits：它尚未服务于任何维度，等引擎落地后再移进 dimensions。"},
+    {"inflector", "en", "analyze", "paradigm-en", "", ""},
+    {"inflector", "en", "generate", "paradigm-en", "", ""},
+    {"inflector", "en", "paradigm", "", "not-implemented", "不规则表已随包并已服务 analyze / generate（paradigm-en：201 条 lemma、333 个槽位、6656 字节），但“列出整张词形表”的 paradigm() 接口还没设计：它要决定不规则形式与规则形式的合并顺序、是否包含不变词，属于契约问题而不是数据问题。"},
     {"inflector", "es", "paradigm", "", "not-implemented", "西班牙语范式表不随包（v0.21：随包的只有中文分词、中文辅助表、英文拼写与英文不规则表），也没有宿主导入入口；规则路径单独跑只能给出猜测，所以不宣称。等 AssetResolver 的宿主资产入口落地后，再决定这一条要不要改成 host-supplied。"},
     {"inflector", "fr", "paradigm", "", "not-implemented", "法语范式表不随包（v0.21：随包的只有中文分词、中文辅助表、英文拼写与英文不规则表），也没有宿主导入入口；规则路径单独跑只能给出猜测，所以不宣称。同上，宿主入口落地后再定。"},
     {"inflector", "de", "analyze", "", "not-implemented", "德语词典不随包（v0.21），也没有宿主导入入口；缺词典时 analyze() 只能输出规则猜测，猜出来的 lemma 与词类不可当结果用。宿主入口落地后再考虑 host-supplied。"},
@@ -43,5 +45,26 @@ inline constexpr CapabilityRow kCapabilityRows[] = {
 };
 
 inline constexpr std::size_t kCapabilityRowCount = sizeof(kCapabilityRows) / sizeof(kCapabilityRows[0]);
+
+// Morphological features per (component, language), comma-joined. Empty strings
+// mean "no feature participates", which is different from "not declared": a
+// language with no row here has never made a claim, and the report then has
+// nothing to fill.
+struct CapabilityFeatureRow {
+  const char* component;
+  const char* language;
+  const char* analyze;
+  const char* generate;
+  const char* paradigm;
+};
+
+inline constexpr CapabilityFeatureRow kCapabilityFeatureRows[] = {
+    {"inflector", "en", "Degree,Number,Person,Tense,VerbForm", "Degree,Number,Person,Tense,VerbForm", ""},
+};
+
+inline constexpr std::size_t kCapabilityFeatureRowCount =
+    sizeof(kCapabilityFeatureRows) / sizeof(kCapabilityFeatureRows[0]);
+
+inline constexpr bool kCapabilityHasFeatureRows = kCapabilityFeatureRowCount > 0;
 
 }  // namespace nitro::onnx::text::capability

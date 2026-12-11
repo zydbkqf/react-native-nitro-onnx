@@ -14,6 +14,7 @@
 #include "NitroTextCjkSpellChecker.hpp"
 #include "NitroTextEncoder.hpp"
 #include "NitroTextKeywordExtractor.hpp"
+#include "NitroTextInflector.hpp"
 #include "NitroTextLemmatizer.hpp"
 #include "NitroTextPunctuator.hpp"
 #include "NitroTextReranker.hpp"
@@ -257,6 +258,10 @@ std::shared_ptr<HybridTextGrammarCheckerSpec> NitroOnnxText::createGrammarChecke
 
 std::shared_ptr<HybridTextLemmatizerSpec> NitroOnnxText::createLemmatizer() {
   return std::make_shared<NitroTextLemmatizer>();
+}
+
+std::shared_ptr<HybridTextInflectorSpec> NitroOnnxText::createInflector() {
+  return std::make_shared<NitroTextInflector>();
 }
 
 std::shared_ptr<HybridTextCjkSpellCheckerSpec> NitroOnnxText::createCjkSpellChecker() {

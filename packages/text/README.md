@@ -52,10 +52,10 @@ Dimension semantics are per call, not per pipeline: `spell/zh` declares `check` 
 
 Two things the report deliberately does not claim:
 
-- **`analyzeFeatures` / `generateFeatures` / `paradigmFeatures` are declarations, not a combination validator.** A feature appears in the list when the dimension participates in at least one working path; it does not mean that any two listed features compose. `inflector/en` currently declares none at all, because the irregular table is `data-undecided`.
+- **`analyzeFeatures` / `generateFeatures` / `paradigmFeatures` are declarations, not a combination validator.** A feature appears in the list when the dimension participates in at least one working path; it does not mean that any two listed features compose: `inflector/en` lists `Degree`, `Number`, `Person`, `Tense` and `VerbForm`, and asking for `{Number: "Sing", Tense: "Past"}` still fails, because no slot has both. The lists come from the manifest (`features` per dimension) into their own compiled table, so a feature cannot be listed for a dimension the language does not ship, and a language with no working path lists nothing.
 - **`verified` is a per-process observation, not an integrity guarantee.** On Android the bytes are extracted into the app cache and re-verified against the manifest hash by `ExtractedAssetCache`; on iOS they are read from the bundle. Either way, a file can still change after this report is taken. Use it to decide what to call, not as an audit record.
 
-`indexRevision` is `null` for every component today: the lemmatizer's dictionary identity is still reported by `TextLemmatizer.indexInfo()`.
+`indexRevision` is `null` for every component today: the lemmatizer's dictionary identity is still reported by `TextLemmatizer.indexInfo()`, and the inflector's by `TextInflector.indexInfo()`.
 
 ## Installation
 

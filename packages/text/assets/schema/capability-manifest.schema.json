@@ -5,17 +5,26 @@
   "description": "L1 scope plus the asset-unit -> capability-dimension mapping that every aggregation rule in the runtime depends on. Only capabilities that need a data file appear here: availability of a purely rule-based path is a build switch, not a unit state. Structural violations fail here; semantic ones (unit ids must exist, pending entries must not) are enforced by scripts/lib/capability.mjs, because they need the asset manifest as a second input.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["capabilityManifestVersion", "components"],
+  "required": [
+    "capabilityManifestVersion",
+    "components"
+  ],
   "properties": {
-    "capabilityManifestVersion": { "const": 1 },
+    "capabilityManifestVersion": {
+      "const": 1
+    },
     "components": {
       "type": "array",
       "minItems": 1,
-      "items": { "$ref": "#/$defs/component" }
+      "items": {
+        "$ref": "#/$defs/component"
+      }
     },
     "unreferencedUnits": {
       "type": "array",
-      "items": { "$ref": "#/$defs/unreferencedUnit" }
+      "items": {
+        "$ref": "#/$defs/unreferencedUnit"
+      }
     }
   },
   "$defs": {
@@ -26,22 +35,36 @@
     "component": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["component", "languages"],
+      "required": [
+        "component",
+        "languages"
+      ],
       "properties": {
         "component": {
-          "enum": ["tokenizer", "segment", "keyword", "spell", "lid", "inflector"]
+          "enum": [
+            "tokenizer",
+            "segment",
+            "keyword",
+            "spell",
+            "lid",
+            "inflector"
+          ]
         },
         "languages": {
           "type": "array",
           "minItems": 1,
-          "items": { "$ref": "#/$defs/language" }
+          "items": {
+            "$ref": "#/$defs/language"
+          }
         }
       }
     },
     "language": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["language"],
+      "required": [
+        "language"
+      ],
       "properties": {
         "language": {
           "type": "string",
@@ -53,32 +76,60 @@
             "type": "array",
             "minItems": 1,
             "uniqueItems": true,
-            "items": { "$ref": "#/$defs/unitId" }
+            "items": {
+              "$ref": "#/$defs/unitId"
+            }
           }
         },
         "pending": {
           "type": "array",
           "minItems": 1,
-          "items": { "$ref": "#/$defs/pending" }
+          "items": {
+            "$ref": "#/$defs/pending"
+          }
+        },
+        "features": {
+          "description": "Grammatical features that participate in a working path, keyed by dimension. Only the inflector declares these; a feature listed for a dimension the language does not ship is rejected by scripts/lib/capability.mjs.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Z][A-Za-z]+$"
+            }
+          }
         }
       }
     },
     "pending": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["dimension", "kind", "reason"],
+      "required": [
+        "dimension",
+        "kind",
+        "reason"
+      ],
       "properties": {
         "dimension": {
           "type": "string",
           "pattern": "^[a-z][a-z-]*$"
         },
         "kind": {
-          "enum": ["unit-absent", "data-undecided", "not-implemented", "host-supplied"]
+          "enum": [
+            "unit-absent",
+            "data-undecided",
+            "not-implemented",
+            "host-supplied"
+          ]
         },
         "units": {
           "type": "array",
           "uniqueItems": true,
-          "items": { "$ref": "#/$defs/unitId" }
+          "items": {
+            "$ref": "#/$defs/unitId"
+          }
         },
         "reason": {
           "type": "string",
@@ -89,9 +140,14 @@
     "unreferencedUnit": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["unit", "reason"],
+      "required": [
+        "unit",
+        "reason"
+      ],
       "properties": {
-        "unit": { "$ref": "#/$defs/unitId" },
+        "unit": {
+          "$ref": "#/$defs/unitId"
+        },
         "reason": {
           "type": "string",
           "minLength": 24

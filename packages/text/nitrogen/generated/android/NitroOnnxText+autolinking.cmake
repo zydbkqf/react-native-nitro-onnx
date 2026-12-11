@@ -50,6 +50,7 @@ target_sources(
   ../nitrogen/generated/shared/c++/HybridTextSemanticMatcherSpec.cpp
   ../nitrogen/generated/shared/c++/HybridTextDependencyParserSpec.cpp
   ../nitrogen/generated/shared/c++/HybridTextLemmatizerSpec.cpp
+  ../nitrogen/generated/shared/c++/HybridTextInflectorSpec.cpp
   ../nitrogen/generated/shared/c++/HybridTextCjkSpellCheckerSpec.cpp
   ../nitrogen/generated/shared/c++/HybridTextGrammarCheckerSpec.cpp
   ../nitrogen/generated/shared/c++/HybridOnnxTextSpec.cpp

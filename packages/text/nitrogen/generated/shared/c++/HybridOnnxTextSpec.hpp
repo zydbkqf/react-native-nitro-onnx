@@ -53,6 +53,8 @@ namespace margelo::nitro::onnx::text { class HybridTextSemanticMatcherSpec; }
 namespace margelo::nitro::onnx::text { class HybridTextDependencyParserSpec; }
 // Forward declaration of `HybridTextLemmatizerSpec` to properly resolve imports.
 namespace margelo::nitro::onnx::text { class HybridTextLemmatizerSpec; }
+// Forward declaration of `HybridTextInflectorSpec` to properly resolve imports.
+namespace margelo::nitro::onnx::text { class HybridTextInflectorSpec; }
 // Forward declaration of `HybridTextCjkSpellCheckerSpec` to properly resolve imports.
 namespace margelo::nitro::onnx::text { class HybridTextCjkSpellCheckerSpec; }
 
@@ -78,6 +80,7 @@ namespace margelo::nitro::onnx::text { class HybridTextCjkSpellCheckerSpec; }
 #include "HybridTextSemanticMatcherSpec.hpp"
 #include "HybridTextDependencyParserSpec.hpp"
 #include "HybridTextLemmatizerSpec.hpp"
+#include "HybridTextInflectorSpec.hpp"
 #include "HybridTextCjkSpellCheckerSpec.hpp"
 
 namespace margelo::nitro::onnx::text {
@@ -131,6 +134,7 @@ namespace margelo::nitro::onnx::text {
       virtual std::shared_ptr<HybridTextSemanticMatcherSpec> createSemanticMatcher() = 0;
       virtual std::shared_ptr<HybridTextDependencyParserSpec> createDependencyParser() = 0;
       virtual std::shared_ptr<HybridTextLemmatizerSpec> createLemmatizer() = 0;
+      virtual std::shared_ptr<HybridTextInflectorSpec> createInflector() = 0;
       virtual std::shared_ptr<HybridTextCjkSpellCheckerSpec> createCjkSpellChecker() = 0;
 
     protected:

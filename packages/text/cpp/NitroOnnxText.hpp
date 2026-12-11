@@ -32,6 +32,7 @@ class NitroOnnxText final : public HybridOnnxTextSpec {
   std::shared_ptr<HybridTextSemanticMatcherSpec> createSemanticMatcher() override;
   std::shared_ptr<HybridTextDependencyParserSpec> createDependencyParser() override;
   std::shared_ptr<HybridTextLemmatizerSpec> createLemmatizer() override;
+  std::shared_ptr<HybridTextInflectorSpec> createInflector() override;
   std::shared_ptr<HybridTextCjkSpellCheckerSpec> createCjkSpellChecker() override;
   std::shared_ptr<HybridTextGrammarCheckerSpec> createGrammarChecker() override;
 };

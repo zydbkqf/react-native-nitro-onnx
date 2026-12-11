@@ -49,6 +49,12 @@ inline constexpr std::string_view kBundledJiebaUnit = "dict-jieba";
 inline constexpr std::string_view kBundledJiebaDictPath = "dict/jieba/jieba.dict.utf8";
 inline constexpr std::string_view kBundledJiebaHmmPath = "dict/jieba/hmm_model.utf8";
 
+// The English irregular paradigm. Named here, not derived from the manifest, for
+// the same reason as the jieba paths: a rename must break a test rather than load
+// the wrong unit silently.
+inline constexpr std::string_view kBundledParadigmUnit = "paradigm-en";
+inline constexpr std::string_view kBundledParadigmPath = "dict/en/paradigm.bin";
+
 // The packaged asset tree, as one process-wide object.
 //
 // Process-wide because the extraction cache only serialises concurrent first

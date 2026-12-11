@@ -334,6 +334,46 @@ void testPendingOnlyLanguage() {
   }
 }
 
+// The feature lists answer "which grammatical features take part in a path that
+// works", not "which combinations are accepted". Two things must hold: a live
+// dimension's features are listed, and a pending dimension's are not - otherwise
+// the field would be advertising the very capability the row just called
+// not-implemented.
+void testMorphFeatures() {
+  BundledAssets::resetForTesting();
+  nitro::onnx::text::assets::resetUnitVerificationForTesting();
+  const std::vector<ComponentCapability> report = describeCapabilities();
+
+  const LanguageCapability* inflectorEn = languageOf(report, "inflector", "en");
+  check(inflectorEn != nullptr, "inflector/en is declared");
+  if (inflectorEn != nullptr) {
+    const std::vector<std::string> expected{"Degree", "Number", "Person", "Tense", "VerbForm"};
+    check(inflectorEn->analyzeFeatures == expected, "analyze lists the features it can report");
+    check(inflectorEn->generateFeatures == expected, "generate lists the features its slots consume");
+    check(inflectorEn->paradigmFeatures.empty(), "a pending paradigm() claims no features");
+  }
+
+  for (const char* code : {"es", "de", "ru"}) {
+    const LanguageCapability* other = languageOf(report, "inflector", code);
+    check(other != nullptr, "the pending language is declared");
+    if (other != nullptr) {
+      check(other->analyzeFeatures.empty() && other->generateFeatures.empty(),
+            "a language with no working path lists no features");
+    }
+  }
+
+  // Only the inflector has morphological features at all; the field must stay
+  // empty elsewhere instead of picking up the one row that exists.
+  for (const ComponentCapability& component : report) {
+    if (component.component == "inflector") continue;
+    for (const LanguageCapability& language : component.languages) {
+      check(language.analyzeFeatures.empty() && language.generateFeatures.empty() &&
+                language.paradigmFeatures.empty(),
+            "no other component claims morphological features");
+    }
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -342,6 +382,7 @@ int main() {
   testVerifiedBundle();
   testFailureStates();
   testPendingOnlyLanguage();
+  testMorphFeatures();
 
   std::printf("%d checks, %d failures\n", checks, failures);
   return failures == 0 ? 0 : 1;

@@ -53,6 +53,11 @@ import type {
   TextLemmatizer as TextLemmatizerSpec,
   LemmaToken as LemmaTokenSpec,
   LexiconIndexInfo as LexiconIndexInfoSpec,
+  InflectorConfig as InflectorConfigSpec,
+  TextInflector as TextInflectorSpec,
+  MorphToken as MorphTokenSpec,
+  MorphAnalysis as MorphAnalysisSpec,
+  UdFeatures as UdFeaturesSpec,
   CjkSpellConfig as CjkSpellConfigSpec,
   TextCjkSpellChecker as TextCjkSpellCheckerSpec,
   CjkSuggestion as CjkSuggestionSpec,
@@ -616,6 +621,7 @@ export interface OnnxText {
   createSemanticMatcher(): TextSemanticMatcher;
   createDependencyParser(): TextDependencyParser;
   createLemmatizer(): TextLemmatizer;
+  createInflector(): TextInflector;
   createCjkSpellChecker(): TextCjkSpellChecker;
   createGrammarChecker(): TextGrammarChecker;
 }
@@ -759,6 +765,145 @@ export interface TextLemmatizer {
   indexInfo(): LexiconIndexInfo | null;
   lemmatize(text: string): Promise<LemmaToken[]>;
   unload(): Promise<void>;
+}
+
+/** Which path produced a reading: provenance, not a confidence ranking. */
+export type { MorphSource, UdUpos } from "./specs/OnnxText.nitro";
+
+/** Feature names this package speaks; anything else is a caller mistake. */
+const UD_FEATURE_NAMES = [
+  "Animacy",
+  "Aspect",
+  "Case",
+  "Definite",
+  "Degree",
+  "Gender",
+  "Mood",
+  "Number",
+  "NumType",
+  "Person",
+  "Polarity",
+  "Poss",
+  "PronType",
+  "Reflex",
+  "Tense",
+  "Variant",
+  "VerbForm",
+  "Voice",
+] as const;
+
+/**
+ * The UdFeature subset this package speaks: the common features, not the full UD
+ * FEATS inventory. A key that is absent means "does not apply"; a key present with
+ * `""` means "applies with no value" - the two are different statements, which is
+ * why this is a struct rather than a `Record` with optional lookups.
+ */
+export interface UdFeatures {
+  Animacy?: string;
+  Aspect?: string;
+  Case?: string;
+  Definite?: string;
+  Degree?: string;
+  Gender?: string;
+  Mood?: string;
+  Number?: string;
+  NumType?: string;
+  Person?: string;
+  Polarity?: string;
+  Poss?: string;
+  PronType?: string;
+  Reflex?: string;
+  Tense?: string;
+  Variant?: string;
+  VerbForm?: string;
+  Voice?: string;
+}
+
+export interface MorphAnalysis {
+  lemma: string;
+  upos: import("./specs/OnnxText.nitro").UdUpos;
+  /** Only what this reading fixes; `{}` for an uninflected base form. */
+  features: UdFeatures;
+  source: import("./specs/OnnxText.nitro").MorphSource;
+}
+
+export interface MorphToken {
+  /** Word-splitter token; punctuation and whitespace never produce one. */
+  text: string;
+  /** UTF-16 half-open span; `text.slice(start, end)` equals `text`. */
+  start: number;
+  end: number;
+  /**
+   * Zero or more readings. Empty is "not recognised", not "no inflection": a
+   * synthetic `upos: "X"` would turn "I do not know" into an assertion.
+   */
+  analyses: MorphAnalysis[];
+}
+
+export interface InflectorConfig {
+  /**
+   * v1 ships a paradigm table for `"en"` only. Any other value fails with
+   * LANGUAGE_UNAVAILABLE: the string is well-formed, the package declares no
+   * data for that language.
+   */
+  language?: string;
+  /** Defaults to the packaged `dict/en/paradigm.bin`. */
+  paradigm?: ModelPath;
+}
+
+export interface TextInflector {
+  load(config: InflectorConfig): Promise<void>;
+  isLoaded(): boolean;
+  /** Index identity, or `null` until a paradigm table loads successfully. */
+  indexInfo(): LexiconIndexInfo | null;
+  analyze(text: string): Promise<MorphToken[]>;
+  /**
+   * Forms for one lemma. The feature combination names the slot; combinations
+   * that name no English slot throw FEATURE_UNAVAILABLE rather than guessing.
+   *
+   * English ships no lexicon, so a lemma's existence cannot be checked and
+   * LEMMA_NOT_FOUND is never raised: an unknown ASCII word is inflected by the
+   * regular rules. Input that is not a word at all is CONFIG_INVALID.
+   */
+  generate(lemma: string, features: UdFeatures): Promise<string[]>;
+  unload(): Promise<void>;
+}
+
+/** Canonical UD value: first letter upper, rest lower, multi-values sorted. */
+function canonicalFeatureValue(value: string): string {
+  return value
+    .split(",")
+    .map((part) => {
+      const trimmed = part.trim();
+      if (trimmed === "") return "";
+      const lower = trimmed.toLowerCase();
+      return lower.charAt(0).toUpperCase() + lower.slice(1);
+    })
+    .filter((part, index, all) => all.indexOf(part) === index)
+    .sort()
+    .join(",");
+}
+
+/**
+ * Validates and normalises the feature object. Unknown keys are rejected instead
+ * of dropped: silently ignoring `{Tense: "Past", tense: "Pres"}` would answer a
+ * question nobody asked.
+ */
+function toSpecFeatures(features: UdFeatures): UdFeaturesSpec {
+  if (features == null || typeof features !== "object" || Array.isArray(features)) {
+    throw new TextError("CONFIG_INVALID", "features must be an object");
+  }
+  const out: Record<string, string> = {};
+  for (const [name, value] of Object.entries(features)) {
+    if (!(UD_FEATURE_NAMES as readonly string[]).includes(name)) {
+      throw new TextError("CONFIG_INVALID", `unknown UD feature: ${name}`);
+    }
+    if (typeof value !== "string") {
+      throw new TextError("CONFIG_INVALID", `${name} must be a string`);
+    }
+    out[name] = canonicalFeatureValue(value);
+  }
+  return out as UdFeaturesSpec;
 }
 
 export type CjkErrorType = "homophone" | "shape" | "word";
@@ -2077,6 +2222,120 @@ class LemmatizerHandle implements TextLemmatizer {
   }
 }
 
+class InflectorHandle implements TextInflector {
+  readonly #native: TextInflectorSpec;
+
+  constructor(native: TextInflectorSpec) {
+    this.#native = native;
+  }
+
+  async load(config: InflectorConfig): Promise<void> {
+    if (config == null || typeof config !== "object") {
+      throw new TextError("CONFIG_INVALID", "config is required");
+    }
+    const language = config.language ?? "en";
+    if (language !== "en") {
+      // Not a typo: the value is well-formed and the package simply ships no
+      // data for it, which is what LANGUAGE_UNAVAILABLE says.
+      throw new TextError("LANGUAGE_UNAVAILABLE", `v1 ships a paradigm table for 'en' only, got '${language}'`);
+    }
+    if (config.paradigm != null) {
+      assertModelPath(config.paradigm, "paradigm");
+    }
+    const nativeConfig: InflectorConfigSpec = { language, paradigm: config.paradigm };
+    try {
+      await this.#native.load(nativeConfig);
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  isLoaded(): boolean {
+    return this.#native.isLoaded();
+  }
+
+  indexInfo(): LexiconIndexInfo | null {
+    const info: LexiconIndexInfoSpec | null = this.#native.indexInfo();
+    if (info == null) return null;
+    return {
+      normalizationOrder: info.normalizationOrder,
+      unicodeVersion: info.unicodeVersion,
+      lowercaseMappingDigest: info.lowercaseMappingDigest,
+      dictionaryDigest: info.dictionaryDigest,
+      indexRevision: info.indexRevision,
+    };
+  }
+
+  async analyze(text: string): Promise<MorphToken[]> {
+    assertWellFormed(text, "text");
+    let tokens: MorphTokenSpec[];
+    try {
+      tokens = await this.#native.analyze(text);
+    } catch (error) {
+      throw toTextError(error);
+    }
+    return tokens.map((token) => ({
+      text: token.text,
+      start: token.start,
+      end: token.end,
+      analyses: token.analyses.map((analysis) => this.#toAnalysis(analysis)),
+    }));
+  }
+
+  #toAnalysis(analysis: MorphAnalysisSpec): MorphAnalysis {
+    // Rebuild the struct field by field instead of spreading: absent stays
+    // absent (the native side omits it), while `""` must survive as a value.
+    const features: UdFeatures = {};
+    const names: [keyof UdFeatures, string | undefined][] = [
+      ["Animacy", analysis.features.Animacy],
+      ["Aspect", analysis.features.Aspect],
+      ["Case", analysis.features.Case],
+      ["Definite", analysis.features.Definite],
+      ["Degree", analysis.features.Degree],
+      ["Gender", analysis.features.Gender],
+      ["Mood", analysis.features.Mood],
+      ["Number", analysis.features.Number],
+      ["NumType", analysis.features.NumType],
+      ["Person", analysis.features.Person],
+      ["Polarity", analysis.features.Polarity],
+      ["Poss", analysis.features.Poss],
+      ["PronType", analysis.features.PronType],
+      ["Reflex", analysis.features.Reflex],
+      ["Tense", analysis.features.Tense],
+      ["Variant", analysis.features.Variant],
+      ["VerbForm", analysis.features.VerbForm],
+      ["Voice", analysis.features.Voice],
+    ];
+    for (const [name, value] of names) {
+      if (value !== undefined) features[name] = value;
+    }
+    return {
+      lemma: analysis.lemma,
+      upos: analysis.upos,
+      features,
+      source: analysis.source,
+    };
+  }
+
+  async generate(lemma: string, features: UdFeatures): Promise<string[]> {
+    assertWellFormed(lemma, "lemma");
+    const nativeFeatures = toSpecFeatures(features);
+    try {
+      return await this.#native.generate(lemma, nativeFeatures);
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  async unload(): Promise<void> {
+    try {
+      await this.#native.unload();
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+}
+
 class CjkSpellHandle implements TextCjkSpellChecker {
   readonly #native: TextCjkSpellCheckerSpec;
 
@@ -2476,6 +2735,10 @@ class OnnxTextFacade implements OnnxText {
 
   createLemmatizer(): TextLemmatizer {
     return new LemmatizerHandle(this.#native.createLemmatizer());
+  }
+
+  createInflector(): TextInflector {
+    return new InflectorHandle(this.#native.createInflector());
   }
 
   createCjkSpellChecker(): TextCjkSpellChecker {

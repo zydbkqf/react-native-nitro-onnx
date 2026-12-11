@@ -1,0 +1,326 @@
+#include "NitroTextInflector.hpp"
+
+#include <optional>
+#include <string>
+#include <utility>
+
+#include <NitroModules/Promise.hpp>
+
+#include "RunAdmission.hpp"
+#include "TextErrors.hpp"
+#include "assets/bundled_assets.hpp"
+#include "base/lemma_key.hpp"
+#include "base/sha256.hpp"
+#include "base/utf8_offset.hpp"
+#include "base/word_splitter.hpp"
+#include "morph/EnMorphRules.hpp"
+#include "morph/MorphEngine.hpp"
+#include "morph/UdFeatures.hpp"
+#include "platform/ModelBytes.hpp"
+
+namespace margelo::nitro::onnx::text {
+
+namespace {
+
+using ::nitro::onnx::text::OffsetMapStatus;
+using ::nitro::onnx::text::TextErrorCode;
+using ::nitro::onnx::text::TextException;
+using ::nitro::onnx::text::morph::MorphEngine;
+using ::nitro::onnx::text::morph::ParadigmTable;
+using ::nitro::onnx::text::morph::UdFeatureSet;
+using ::nitro::onnx::text::platform::readModelBytes;
+
+// `paradigm.bin` from the bundle, or the caller's path when one was passed. The
+// bundled route goes through BundledAssets::resolve, which is also what records
+// the unit as verified for capabilities(); reading the file directly would make
+// the L3 state disagree with reality.
+std::string readParadigmBytes(const std::optional<ModelPath>& overridePath) {
+  if (overridePath.has_value()) return readModelBytes(*overridePath);
+
+  ModelPath absolute;
+  absolute.path = ::nitro::onnx::text::assets::BundledAssets::resolve(
+      std::string(::nitro::onnx::text::assets::kBundledParadigmPath));
+  absolute.base = ModelPathBase::ABSOLUTE;
+  return readModelBytes(absolute);
+}
+
+UdFeatureSet toFeatureSet(const UdFeatures& features) {
+  UdFeatureSet set;
+  const auto add = [&set](const char* name, const std::optional<std::string>& value) {
+    if (!value.has_value()) return;
+    set.emplace_back(name, ::nitro::onnx::text::morph::canonicalFeatureValue(*value));
+  };
+  add("Animacy", features.Animacy);
+  add("Aspect", features.Aspect);
+  add("Case", features.Case);
+  add("Definite", features.Definite);
+  add("Degree", features.Degree);
+  add("Gender", features.Gender);
+  add("Mood", features.Mood);
+  add("Number", features.Number);
+  add("NumType", features.NumType);
+  add("Person", features.Person);
+  add("Polarity", features.Polarity);
+  add("Poss", features.Poss);
+  add("PronType", features.PronType);
+  add("Reflex", features.Reflex);
+  add("Tense", features.Tense);
+  add("Variant", features.Variant);
+  add("VerbForm", features.VerbForm);
+  add("Voice", features.Voice);
+  return set;
+}
+
+// The struct has no keyed map, so every feature name needs a field. A name with
+// no field would be dropped silently - that is a contract break, not a caller
+// error, so it throws rather than returning an analysis that hides a feature.
+void setFeature(UdFeatures& out, const std::string& name, const std::string& value) {
+  if (name == "Animacy") {
+    out.Animacy = value;
+  } else if (name == "Aspect") {
+    out.Aspect = value;
+  } else if (name == "Case") {
+    out.Case = value;
+  } else if (name == "Definite") {
+    out.Definite = value;
+  } else if (name == "Degree") {
+    out.Degree = value;
+  } else if (name == "Gender") {
+    out.Gender = value;
+  } else if (name == "Mood") {
+    out.Mood = value;
+  } else if (name == "Number") {
+    out.Number = value;
+  } else if (name == "NumType") {
+    out.NumType = value;
+  } else if (name == "Person") {
+    out.Person = value;
+  } else if (name == "Polarity") {
+    out.Polarity = value;
+  } else if (name == "Poss") {
+    out.Poss = value;
+  } else if (name == "PronType") {
+    out.PronType = value;
+  } else if (name == "Reflex") {
+    out.Reflex = value;
+  } else if (name == "Tense") {
+    out.Tense = value;
+  } else if (name == "Variant") {
+    out.Variant = value;
+  } else if (name == "VerbForm") {
+    out.VerbForm = value;
+  } else if (name == "Voice") {
+    out.Voice = value;
+  } else {
+    throw TextException(TextErrorCode::FeatureUnavailable,
+                        "the analysis carries a feature this build cannot represent: " + name);
+  }
+}
+
+UdFeatures toUdFeatures(const std::vector<std::pair<std::string, std::string>>& features) {
+  UdFeatures out;
+  for (const auto& [name, value] : features) setFeature(out, name, value);
+  return out;
+}
+
+// The engine speaks UD UPOS as text (it has no enum); the wire type is an enum.
+// The three values it can produce are all it may produce, so anything else is a
+// contract break and throws instead of being mapped to a plausible-looking tag.
+UdUpos toUdUpos(const std::string& upos) {
+  if (upos == "NOUN") return UdUpos::NOUN;
+  if (upos == "VERB") return UdUpos::VERB;
+  if (upos == "ADJ") return UdUpos::ADJ;
+  throw TextException(TextErrorCode::FeatureUnavailable,
+                      "the analysis carries a UPOS this build cannot represent: " + upos);
+}
+
+MorphAnalysis convertAnalysis(const ::nitro::onnx::text::morph::MorphAnalysis& analysis) {
+  MorphAnalysis out;
+  out.lemma = analysis.lemma;
+  out.upos = toUdUpos(analysis.upos);
+  out.features = toUdFeatures(analysis.features);
+  out.source = analysis.fromDictionary ? MorphSource::DICT : MorphSource::RULE;
+  return out;
+}
+
+}  // namespace
+
+NitroTextInflector::NitroTextInflector() : HybridObject(TAG) {}
+NitroTextInflector::~NitroTextInflector() = default;
+
+std::shared_ptr<Promise<void>> NitroTextInflector::load(const InflectorConfig& config) {
+  // §9.4: `en` is the only language with a shipped paradigm table. The value is
+  // well-formed, so this is LANGUAGE_UNAVAILABLE, not a config typo.
+  const std::string language = config.language.value_or("en");
+  if (language != "en") {
+    throw TextException(TextErrorCode::LanguageUnavailable,
+                        "v1 ships a paradigm table for 'en' only, got '" + language + "'");
+  }
+
+  std::string bytes = readParadigmBytes(config.paradigm);
+
+  {
+    std::unique_lock lock(mutex_);
+    if (state_ == State::Loading) {
+      throw TextException(TextErrorCode::LoadInProgress, "a load is still in progress");
+    }
+    if (state_ == State::Loaded) {
+      throw TextException(TextErrorCode::AlreadyLoaded, "already loaded");
+    }
+    if (state_ == State::Unloading) {
+      throw TextException(TextErrorCode::LoadInProgress, "an unload is still in progress");
+    }
+    state_ = State::Loading;
+  }
+
+  return Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextInflector>(shared_from_this()),
+                               bytes = std::move(bytes)]() mutable {
+    const std::string digest = ::nitro::onnx::text::sha256Hex(bytes);
+    std::shared_ptr<const MorphEngine> engine;
+    try {
+      engine = std::make_shared<const MorphEngine>(ParadigmTable::parse(bytes, "dict/en/paradigm.bin"));
+    } catch (...) {
+      std::unique_lock lock(self->mutex_);
+      self->state_ = State::Idle;
+      throw;
+    }
+
+    LexiconIndexInfo index;
+    index.normalizationOrder = "nfc-then-lower";
+    index.unicodeVersion = std::string(::nitro::onnx::text::kLemmaUnicodeVersion);
+    index.lowercaseMappingDigest = ::nitro::onnx::text::kLowercaseMappingDigest;
+    index.dictionaryDigest = digest;
+    index.indexRevision = ::nitro::onnx::text::deriveIndexRevision(
+        index.normalizationOrder, index.unicodeVersion, index.lowercaseMappingDigest,
+        index.dictionaryDigest);
+
+    std::unique_lock lock(self->mutex_);
+    self->engine_ = std::move(engine);
+    self->index_ = std::move(index);
+    self->state_ = State::Loaded;
+  });
+}
+
+bool NitroTextInflector::isLoaded() {
+  std::unique_lock lock(mutex_);
+  return state_ == State::Loaded;
+}
+
+std::variant<nitro::NullType, LexiconIndexInfo> NitroTextInflector::indexInfo() {
+  std::unique_lock lock(mutex_);
+  if (state_ != State::Loaded) return nitro::null;
+  return index_;
+}
+
+std::shared_ptr<Promise<std::vector<MorphToken>>> NitroTextInflector::analyze(const std::string& text) {
+  if (::nitro::onnx::text::validateUtf8(text) != OffsetMapStatus::Ok) {
+    throw TextException(TextErrorCode::InvalidUnicodeInput, "text is not well-formed UTF-8");
+  }
+  if (::nitro::onnx::text::isBlankText(text)) {
+    throw TextException(TextErrorCode::EmptyText, "analyze() needs some text");
+  }
+
+  ::nitro::onnx::text::admitRun(mutex_, state_, inFlight_);
+  ::nitro::onnx::text::SyncRunGuard sync{inFlight_};
+  return ::nitro::onnx::text::spawnAdmitted<Promise<std::vector<MorphToken>>>(
+      sync, [self = std::dynamic_pointer_cast<NitroTextInflector>(shared_from_this()), text]() {
+        ::nitro::onnx::text::SyncRunGuard guard{self->inFlight_};
+
+        std::shared_ptr<const MorphEngine> engine;
+        {
+          std::unique_lock lock(self->mutex_);
+          engine = self->engine_;
+        }
+        if (engine == nullptr) {
+          throw TextException(TextErrorCode::NotLoaded, "load() has not completed");
+        }
+
+        const auto split = ::nitro::onnx::text::splitWords(text);
+        if (split.status == ::nitro::onnx::text::WordSplitStatus::InvalidUtf8) {
+          throw TextException(TextErrorCode::InvalidUnicodeInput, "text is not well-formed UTF-8");
+        }
+        if (split.status == ::nitro::onnx::text::WordSplitStatus::OffsetOverflow) {
+          throw TextException(TextErrorCode::InvalidInput, "the text is too long");
+        }
+
+        std::vector<MorphToken> tokens;
+        tokens.reserve(split.tokens.size());
+        for (const auto& token : split.tokens) {
+          MorphToken out;
+          out.text = token.text;
+          out.start = static_cast<double>(token.start);
+          out.end = static_cast<double>(token.end);
+          // Zero analyses stay zero analyses: a token nobody can read is not the
+          // same fact as a token with no inflection, and the caller decides.
+          const auto analyses = engine->analyzeWord(token.text);
+          out.analyses.reserve(analyses.size());
+          for (const auto& analysis : analyses) out.analyses.push_back(convertAnalysis(analysis));
+          tokens.push_back(std::move(out));
+        }
+        return tokens;
+      });
+}
+
+std::shared_ptr<Promise<std::vector<std::string>>> NitroTextInflector::generate(
+    const std::string& lemma, const UdFeatures& features) {
+  if (::nitro::onnx::text::validateUtf8(lemma) != OffsetMapStatus::Ok) {
+    throw TextException(TextErrorCode::InvalidUnicodeInput, "lemma is not well-formed UTF-8");
+  }
+
+  const UdFeatureSet requested = toFeatureSet(features);
+  const auto request = ::nitro::onnx::text::morph::requestForFeatures(requested);
+  if (!request.has_value()) {
+    throw TextException(TextErrorCode::FeatureUnavailable,
+                        requested.empty()
+                            ? "generate() needs a feature set that names an English slot"
+                            : "the feature combination names no English slot");
+  }
+
+  ::nitro::onnx::text::admitRun(mutex_, state_, inFlight_);
+  ::nitro::onnx::text::SyncRunGuard sync{inFlight_};
+  return ::nitro::onnx::text::spawnAdmitted<Promise<std::vector<std::string>>>(
+      sync, [self = std::dynamic_pointer_cast<NitroTextInflector>(shared_from_this()), lemma,
+             request = *request]() {
+        ::nitro::onnx::text::SyncRunGuard guard{self->inFlight_};
+
+        std::shared_ptr<const MorphEngine> engine;
+        {
+          std::unique_lock lock(self->mutex_);
+          engine = self->engine_;
+        }
+        if (engine == nullptr) {
+          throw TextException(TextErrorCode::NotLoaded, "load() has not completed");
+        }
+
+        // The citation form is not a stored slot. Echo the spelling the caller
+        // used rather than the table's: returning a normalised form here would
+        // make `generate('go', {VerbForm: 'Inf'})` a silent lowercasing API.
+        if (request.identity) {
+          if (!::nitro::onnx::text::morph::isRegularAlphabet(
+                  ::nitro::onnx::text::morph::asciiLower(lemma))) {
+            throw TextException(TextErrorCode::ConfigInvalid,
+                                "lemma must be ASCII letters with optional internal hyphens, got \"" +
+                                    lemma + "\"");
+          }
+          return std::vector<std::string>{lemma};
+        }
+        return engine->generate(lemma, request.pos, request.slot);
+      });
+}
+
+std::shared_ptr<Promise<void>> NitroTextInflector::unload() {
+  if (!::nitro::onnx::text::beginUnload(mutex_, state_, inFlight_)) {
+    return Promise<void>::async([]() {});
+  }
+  return Promise<void>::async(
+      [self = std::dynamic_pointer_cast<NitroTextInflector>(shared_from_this())]() {
+        {
+          std::unique_lock lock(self->mutex_);
+          self->engine_.reset();
+          self->index_ = LexiconIndexInfo{};
+        }
+        ::nitro::onnx::text::finishUnload(self->mutex_, self->state_);
+      });
+}
+
+}  // namespace margelo::nitro::onnx::text

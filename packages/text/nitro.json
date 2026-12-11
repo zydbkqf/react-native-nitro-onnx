@@ -92,6 +92,12 @@
         "implementationClassName": "NitroTextLemmatizer"
       }
     },
+    "TextInflector": {
+      "all": {
+        "language": "c++",
+        "implementationClassName": "NitroTextInflector"
+      }
+    },
     "TextCjkSpellChecker": {
       "all": {
         "language": "c++",

@@ -13,6 +13,63 @@ import { assertWellFormed, assertWellFormedList } from "./internal/unicode";
 export { TextError } from "./internal/errors";
 import { applyPunctuationEdits } from "./internal/punctuationEdits";
 export { applyPunctuationEdits };
+/** Feature names this package speaks; anything else is a caller mistake. */
+const UD_FEATURE_NAMES = [
+    "Animacy",
+    "Aspect",
+    "Case",
+    "Definite",
+    "Degree",
+    "Gender",
+    "Mood",
+    "Number",
+    "NumType",
+    "Person",
+    "Polarity",
+    "Poss",
+    "PronType",
+    "Reflex",
+    "Tense",
+    "Variant",
+    "VerbForm",
+    "Voice",
+];
+/** Canonical UD value: first letter upper, rest lower, multi-values sorted. */
+function canonicalFeatureValue(value) {
+    return value
+        .split(",")
+        .map((part) => {
+        const trimmed = part.trim();
+        if (trimmed === "")
+            return "";
+        const lower = trimmed.toLowerCase();
+        return lower.charAt(0).toUpperCase() + lower.slice(1);
+    })
+        .filter((part, index, all) => all.indexOf(part) === index)
+        .sort()
+        .join(",");
+}
+/**
+ * Validates and normalises the feature object. Unknown keys are rejected instead
+ * of dropped: silently ignoring `{Tense: "Past", tense: "Pres"}` would answer a
+ * question nobody asked.
+ */
+function toSpecFeatures(features) {
+    if (features == null || typeof features !== "object" || Array.isArray(features)) {
+        throw new TextError("CONFIG_INVALID", "features must be an object");
+    }
+    const out = {};
+    for (const [name, value] of Object.entries(features)) {
+        if (!UD_FEATURE_NAMES.includes(name)) {
+            throw new TextError("CONFIG_INVALID", `unknown UD feature: ${name}`);
+        }
+        if (typeof value !== "string") {
+            throw new TextError("CONFIG_INVALID", `${name} must be a string`);
+        }
+        out[name] = canonicalFeatureValue(value);
+    }
+    return out;
+}
 // ------------------------------------------------------------------------------
 // Wrapper around the native tokenizer
 // ------------------------------------------------------------------------------
@@ -1185,6 +1242,117 @@ class LemmatizerHandle {
         }
     }
 }
+class InflectorHandle {
+    #native;
+    constructor(native) {
+        this.#native = native;
+    }
+    async load(config) {
+        if (config == null || typeof config !== "object") {
+            throw new TextError("CONFIG_INVALID", "config is required");
+        }
+        const language = config.language ?? "en";
+        if (language !== "en") {
+            // Not a typo: the value is well-formed and the package simply ships no
+            // data for it, which is what LANGUAGE_UNAVAILABLE says.
+            throw new TextError("LANGUAGE_UNAVAILABLE", `v1 ships a paradigm table for 'en' only, got '${language}'`);
+        }
+        if (config.paradigm != null) {
+            assertModelPath(config.paradigm, "paradigm");
+        }
+        const nativeConfig = { language, paradigm: config.paradigm };
+        try {
+            await this.#native.load(nativeConfig);
+        }
+        catch (error) {
+            throw toTextError(error);
+        }
+    }
+    isLoaded() {
+        return this.#native.isLoaded();
+    }
+    indexInfo() {
+        const info = this.#native.indexInfo();
+        if (info == null)
+            return null;
+        return {
+            normalizationOrder: info.normalizationOrder,
+            unicodeVersion: info.unicodeVersion,
+            lowercaseMappingDigest: info.lowercaseMappingDigest,
+            dictionaryDigest: info.dictionaryDigest,
+            indexRevision: info.indexRevision,
+        };
+    }
+    async analyze(text) {
+        assertWellFormed(text, "text");
+        let tokens;
+        try {
+            tokens = await this.#native.analyze(text);
+        }
+        catch (error) {
+            throw toTextError(error);
+        }
+        return tokens.map((token) => ({
+            text: token.text,
+            start: token.start,
+            end: token.end,
+            analyses: token.analyses.map((analysis) => this.#toAnalysis(analysis)),
+        }));
+    }
+    #toAnalysis(analysis) {
+        // Rebuild the struct field by field instead of spreading: absent stays
+        // absent (the native side omits it), while `""` must survive as a value.
+        const features = {};
+        const names = [
+            ["Animacy", analysis.features.Animacy],
+            ["Aspect", analysis.features.Aspect],
+            ["Case", analysis.features.Case],
+            ["Definite", analysis.features.Definite],
+            ["Degree", analysis.features.Degree],
+            ["Gender", analysis.features.Gender],
+            ["Mood", analysis.features.Mood],
+            ["Number", analysis.features.Number],
+            ["NumType", analysis.features.NumType],
+            ["Person", analysis.features.Person],
+            ["Polarity", analysis.features.Polarity],
+            ["Poss", analysis.features.Poss],
+            ["PronType", analysis.features.PronType],
+            ["Reflex", analysis.features.Reflex],
+            ["Tense", analysis.features.Tense],
+            ["Variant", analysis.features.Variant],
+            ["VerbForm", analysis.features.VerbForm],
+            ["Voice", analysis.features.Voice],
+        ];
+        for (const [name, value] of names) {
+            if (value !== undefined)
+                features[name] = value;
+        }
+        return {
+            lemma: analysis.lemma,
+            upos: analysis.upos,
+            features,
+            source: analysis.source,
+        };
+    }
+    async generate(lemma, features) {
+        assertWellFormed(lemma, "lemma");
+        const nativeFeatures = toSpecFeatures(features);
+        try {
+            return await this.#native.generate(lemma, nativeFeatures);
+        }
+        catch (error) {
+            throw toTextError(error);
+        }
+    }
+    async unload() {
+        try {
+            await this.#native.unload();
+        }
+        catch (error) {
+            throw toTextError(error);
+        }
+    }
+}
 class CjkSpellHandle {
     #native;
     constructor(native) {
@@ -1546,6 +1714,9 @@ class OnnxTextFacade {
     }
     createLemmatizer() {
         return new LemmatizerHandle(this.#native.createLemmatizer());
+    }
+    createInflector() {
+        return new InflectorHandle(this.#native.createInflector());
     }
     createCjkSpellChecker() {
         return new CjkSpellHandle(this.#native.createCjkSpellChecker());

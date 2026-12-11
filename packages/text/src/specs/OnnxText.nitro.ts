@@ -1031,6 +1031,121 @@ export interface TextLemmatizer extends HybridObject<TextPlatforms> {
 }
 
 // ------------------------------------------------------------------------------
+// Morphology (P2-gaps §9, G6)
+// ------------------------------------------------------------------------------
+
+/** Which path produced a reading: provenance, not a confidence ranking (§9.1). */
+export type MorphSource = "dict" | "rule";
+
+/**
+ * UD v2 UPOS. No `_` and no catch-all beyond `X`: an unanalysable word returns
+ * zero analyses, so "I could not decide" never has to masquerade as a label.
+ */
+export type UdUpos =
+  | "ADJ"
+  | "ADP"
+  | "ADV"
+  | "AUX"
+  | "CCONJ"
+  | "DET"
+  | "INTJ"
+  | "NOUN"
+  | "NUM"
+  | "PART"
+  | "PRON"
+  | "PROPN"
+  | "PUNCT"
+  | "SCONJ"
+  | "SYM"
+  | "VERB"
+  | "X";
+
+/**
+ * The UdFeature subset this package speaks (§9.2): the common features, not the
+ * full UD FEATS inventory. An explicit struct rather than `Record<UdFeature,
+ * string>` because a keyed map with a union key loses the "absent vs present but
+ * empty" distinction: absent means the feature does not apply, `""` means it
+ * applies with no value. Values are canonical UD spellings (`"Past"`,
+ * `"Nom,Acc"`); the JS wrapper normalises input casing and multi-value order.
+ */
+export interface UdFeatures {
+  Animacy?: string;
+  Aspect?: string;
+  Case?: string;
+  Definite?: string;
+  Degree?: string;
+  Gender?: string;
+  Mood?: string;
+  Number?: string;
+  NumType?: string;
+  Person?: string;
+  Polarity?: string;
+  Poss?: string;
+  PronType?: string;
+  Reflex?: string;
+  Tense?: string;
+  Variant?: string;
+  VerbForm?: string;
+  Voice?: string;
+}
+
+export interface MorphAnalysis {
+  lemma: string;
+  upos: UdUpos;
+  /** Only what this reading fixes; `{}` for an uninflected base form. */
+  features: UdFeatures;
+  source: MorphSource;
+}
+
+export interface MorphToken {
+  /** Word-splitter token; punctuation and whitespace never produce one. */
+  text: string;
+  /** UTF-16 half-open span in the original string; slicing yields `text`. */
+  start: number;
+  end: number;
+  /**
+   * Zero or more readings. Empty means "not recognised", not "no inflection":
+   * a synthetic `upos: "X"` would turn "I do not know" into an assertion, and
+   * downstream grading is worse for it (§9.1).
+   */
+  analyses: MorphAnalysis[];
+}
+
+export interface InflectorConfig {
+  /**
+   * v1 only supports `en`. An unsupported language fails with
+   * LANGUAGE_UNAVAILABLE, not CONFIG_INVALID: the value is well-formed, the
+   * package simply declares no data for it.
+   */
+  language?: string;
+  /** Defaults to the packaged `dict/en/paradigm.bin`. */
+  paradigm?: ModelPath;
+}
+
+export interface TextInflector extends HybridObject<TextPlatforms> {
+  load(config: InflectorConfig): Promise<void>;
+  isLoaded(): boolean;
+  /**
+   * Identity of the paradigm table and of the normalisation that produced its
+   * keys; `null` until a table loads. Same shape as the lemmatizer's, because
+   * two devices must compare the same four fields before comparing lemmas.
+   */
+  indexInfo(): LexiconIndexInfo | null;
+  analyze(text: string): Promise<MorphToken[]>;
+  /**
+   * Forms for one lemma. Requests name a slot through a feature combination;
+   * combinations that name no English slot throw FEATURE_UNAVAILABLE.
+   *
+   * English ships no lexicon, so a lemma cannot be checked for existence:
+   * LEMMA_NOT_FOUND is never raised here - an unknown ASCII word is inflected by
+   * the regular rules. Input that is not a word at all (empty, digits, non-ASCII,
+   * a leading or trailing hyphen) is CONFIG_INVALID.
+   */
+  generate(lemma: string, features: UdFeatures): Promise<string[]>;
+  unload(): Promise<void>;
+}
+
+// ------------------------------------------------------------------------------
 // CJK spell correction (P1 §5.7)
 // ------------------------------------------------------------------------------
 
@@ -1290,5 +1405,6 @@ export interface OnnxText extends HybridObject<TextPlatforms> {
   createSemanticMatcher(): TextSemanticMatcher;
   createDependencyParser(): TextDependencyParser;
   createLemmatizer(): TextLemmatizer;
+  createInflector(): TextInflector;
   createCjkSpellChecker(): TextCjkSpellChecker;
 }
