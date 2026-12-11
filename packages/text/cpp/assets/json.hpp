@@ -31,6 +31,7 @@ class JsonValue {
   bool isNull() const { return type_ == Type::Null; }
   bool isObject() const { return type_ == Type::Object; }
   bool isArray() const { return type_ == Type::Array; }
+  bool isBool() const { return type_ == Type::Bool; }
   bool isString() const { return type_ == Type::String; }
   bool isNumber() const { return type_ == Type::Number; }
 

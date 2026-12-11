@@ -5,6 +5,7 @@
 
 #include <cstdio>
 #include <string>
+#include <string_view>
 
 #include "base/sha256.hpp"
 
@@ -37,6 +38,36 @@ int main() {
               "one full block");
   checkDigest(std::string(1000000, 'a'), "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0",
               "millon a");
+
+  // The incremental form has to agree with the one-shot form at every split,
+  // including the boundaries where the block buffer wraps (63/64/65) and where
+  // the tail becomes two blocks (55/56).
+  {
+    const std::string payload = std::string(300, 'a') + "tail";
+    const std::string expected = sha256Hex(payload);
+    for (const std::size_t split : {std::size_t(0), std::size_t(1), std::size_t(55), std::size_t(56),
+                                    std::size_t(63), std::size_t(64), std::size_t(65), payload.size()}) {
+      Sha256 hasher;
+      hasher.update(std::string_view(payload).substr(0, split));
+      hasher.update(std::string_view(payload).substr(split));
+      if (hasher.hexDigest() != expected) {
+        std::fprintf(stderr, "FAIL: incremental sha256 differs at split %zu\n", split);
+        ++g_failures;
+      }
+    }
+    // Many small updates: the block buffer must accumulate across calls.
+    Sha256 bytewise;
+    for (const char c : payload) bytewise.update(std::string_view(&c, 1));
+    if (bytewise.hexDigest() != expected) {
+      std::fprintf(stderr, "FAIL: byte-wise incremental sha256 differs\n");
+      ++g_failures;
+    }
+    // Finalising twice returns the first result instead of hashing the padding again.
+    if (bytewise.hexDigest() != expected) {
+      std::fprintf(stderr, "FAIL: second hexDigest() changed the result\n");
+      ++g_failures;
+    }
+  }
 
   if (g_failures == 0) {
     std::printf("sha256_test: all checks passed\n");

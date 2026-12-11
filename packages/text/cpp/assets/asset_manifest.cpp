@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <limits>
 #include <set>
 #include <utility>
 
@@ -14,6 +15,15 @@ namespace {
 
 constexpr std::uint64_t kSchemaVersion = 1;
 constexpr std::uint64_t kDigestVersion = 1;
+
+// Same set as assets-manifest.schema.json's `enum`, and the same set
+// capability-manifest.json uses. A unit whose component is not one of these
+// cannot be mapped onto a capability, so accepting it would only move the
+// failure to the first `capabilities()` call.
+constexpr const char* kComponents[] = {"tokenizer", "spell", "cjk-spell", "textrank", "inflector", "lemma"};
+
+// Same set as the schema's `enum` for `license.redistribution`.
+constexpr const char* kRedistributions[] = {"allowed", "allowed-with-notice"};
 
 [[noreturn]] void invalid(const std::string& what, const std::string& message) {
   throw TextException(TextErrorCode::ConfigInvalid, what + ": " + message);
@@ -47,6 +57,12 @@ const JsonValue& requireArray(const JsonValue& object, std::string_view key, con
   return value;
 }
 
+const JsonValue& requireObject(const JsonValue& object, std::string_view key, const std::string& where) {
+  const JsonValue& value = requireMember(object, key, where);
+  if (!value.isObject()) invalid(where, "\"" + std::string(key) + "\" must be an object");
+  return value;
+}
+
 // Unknown keys are rejected rather than ignored: the manifest is generated, so
 // an unknown key means the runtime and the generator disagree about the schema,
 // and the field the runtime needs may have been renamed rather than added.
@@ -59,12 +75,113 @@ void rejectUnknownKeys(const JsonValue& object, std::initializer_list<std::strin
   }
 }
 
+bool inSet(std::string_view value, const auto& set) {
+  return std::any_of(std::begin(set), std::end(set), [&](const char* candidate) { return value == candidate; });
+}
+
+// ^[a-z0-9]+(-[a-z0-9]+)*$
+bool isKebabUnitId(std::string_view value) {
+  if (value.empty()) return false;
+  bool previousDash = true;  // starts "after a dash", so a leading dash is rejected
+  for (const char c : value) {
+    if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
+      previousDash = false;
+    } else if (c == '-' && !previousDash) {
+      previousDash = true;
+    } else {
+      return false;
+    }
+  }
+  return !previousDash;
+}
+
+// ^[a-z]{2,3}$
+bool isLanguageTag(std::string_view value) {
+  if (value.size() < 2 || value.size() > 3) return false;
+  return std::all_of(value.begin(), value.end(), [](char c) { return c >= 'a' && c <= 'z'; });
+}
+
+bool hasHttpsScheme(std::string_view value) { return value.size() > 8 && value.substr(0, 8) == "https://"; }
+
+// The schema's file-path/charset rule. It is deliberately narrower than "any
+// string": a path with a space, a quote or a non-ASCII byte resolves differently
+// on the three platforms, and the generator rejects it too.
+bool hasManifestPathChars(std::string_view value) {
+  return std::all_of(value.begin(), value.end(), [](char c) {
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' ||
+           c == '-' || c == '/';
+  });
+}
+
+void validateAttributes(const JsonValue& attributes, const std::string& where) {
+  for (const auto& member : attributes.members()) {
+    const JsonValue& value = member.second;
+    if (!value.isBool() && !value.isString() && !value.isNumber()) {
+      invalid(where, "attribute \"" + member.first + "\" must be a boolean, string or number");
+    }
+  }
+}
+
+void validateLicense(const JsonValue& unitJson, const std::string& where) {
+  const JsonValue& license = requireObject(unitJson, "license", where);
+  rejectUnknownKeys(license, {"name", "textPath", "redistribution", "notice"}, where + " license");
+  if (requireString(license, "name", where + " license").empty()) {
+    invalid(where + " license", "\"name\" must not be empty");
+  }
+  const std::string textPath = requireString(license, "textPath", where + " license");
+  if (!hasManifestPathChars(textPath) || !isSafeAssetPath(textPath)) {
+    invalid(where + " license", "\"textPath\" is not a package-relative POSIX path");
+  }
+  const std::string redistribution = requireString(license, "redistribution", where + " license");
+  if (!inSet(redistribution, kRedistributions)) {
+    invalid(where + " license", "\"redistribution\" must be \"allowed\" or \"allowed-with-notice\"");
+  }
+  if (const JsonValue* notice = license.find("notice"); notice != nullptr) {
+    if (!notice->isString() || notice->string().empty()) {
+      invalid(where + " license", "\"notice\" must be a non-empty string");
+    }
+  }
+}
+
+// The runtime never reads these fields, but a manifest missing them is not the
+// manifest the generator produces, and the first symptom would be an unrelated
+// failure much later. Checking shape here keeps one contract instead of two.
+void validateDerivation(const JsonValue& unitJson, const std::string& where) {
+  const JsonValue* derivation = unitJson.find("derivation");
+  if (derivation == nullptr) return;
+  const std::string derivationWhere = where + " derivation";
+  if (!derivation->isObject()) invalid(derivationWhere, "must be an object");
+  rejectUnknownKeys(*derivation,
+                    {"sourceUrls", "sourceVersion", "sourceLicense", "generator", "manualEdits", "manualEditsNote"},
+                    derivationWhere);
+  const JsonValue& urls = requireArray(*derivation, "sourceUrls", derivationWhere);
+  if (urls.items().empty()) invalid(derivationWhere, "\"sourceUrls\" must not be empty");
+  for (const JsonValue& url : urls.items()) {
+    if (!url.isString() || !hasHttpsScheme(url.string())) {
+      invalid(derivationWhere, "\"sourceUrls\" entries must be https URLs");
+    }
+  }
+  for (const std::string_view key : {"sourceVersion", "sourceLicense", "generator"}) {
+    if (requireString(*derivation, key, derivationWhere).empty()) {
+      invalid(derivationWhere, "\"" + std::string(key) + "\" must not be empty");
+    }
+  }
+  const JsonValue& manualEdits = requireMember(*derivation, "manualEdits", derivationWhere);
+  if (!manualEdits.isBool()) invalid(derivationWhere, "\"manualEdits\" must be a boolean");
+  if (const JsonValue* note = derivation->find("manualEditsNote"); note != nullptr) {
+    if (!note->isString() || note->string().empty()) {
+      invalid(derivationWhere, "\"manualEditsNote\" must be a non-empty string");
+    }
+  }
+}
+
 }  // namespace
 
 bool isSafeAssetPath(std::string_view path) {
   if (path.empty()) return false;
   if (path.front() == '/') return false;
   if (path.find('\\') != std::string_view::npos) return false;
+  if (!hasManifestPathChars(path)) return false;
   if (path.size() >= 2 && std::isalpha(static_cast<unsigned char>(path[0])) && path[1] == ':') return false;
   std::size_t start = 0;
   while (true) {
@@ -119,10 +236,25 @@ AssetManifest AssetManifest::parse(std::string_view json, std::string_view what)
     unit.unit = unitId;
     unit.component = requireString(unitJson, "component", unitWhere);
 
-    for (const JsonValue& languageJson : requireArray(unitJson, "languages", unitWhere).items()) {
+    const JsonValue& languagesJson = requireArray(unitJson, "languages", unitWhere);
+    for (const JsonValue& languageJson : languagesJson.items()) {
       if (!languageJson.isString()) invalid(unitWhere, "\"languages\" must hold strings");
       unit.languages.push_back(languageJson.string());
     }
+
+    // Metadata the runtime does not read. Validated here so there is one
+    // contract, then dropped: keeping untrusted copies of licence text would
+    // invite someone to display them without the NOTICE rules applying.
+    requireObject(unitJson, "attributes", unitWhere);
+    validateAttributes(*unitJson.find("attributes"), unitWhere);
+    validateLicense(unitJson, unitWhere);
+    if (!hasHttpsScheme(requireString(unitJson, "sourceUrl", unitWhere))) {
+      invalid(unitWhere, "\"sourceUrl\" must be an https URL");
+    }
+    if (requireString(unitJson, "sourceVersion", unitWhere).empty()) {
+      invalid(unitWhere, "\"sourceVersion\" must not be empty");
+    }
+    validateDerivation(unitJson, unitWhere);
 
     const JsonValue& filesJson = requireArray(unitJson, "files", unitWhere);
     if (filesJson.items().empty()) invalid(unitWhere, "\"files\" must not be empty");
@@ -146,13 +278,30 @@ AssetManifest AssetManifest::fromUnits(std::vector<AssetUnit> units, std::string
   manifest.digest_ = std::move(digest);
   manifest.units_ = std::move(units);
 
-  if (!isLowercaseSha256(manifest.digest_)) invalid("assets-manifest.json", "\"assetsManifestDigest\" is not a lowercase sha256");
+  if (!isLowercaseSha256(manifest.digest_)) {
+    invalid("assets-manifest.json", "\"assetsManifestDigest\" is not a lowercase sha256");
+  }
   if (manifest.units_.empty()) invalid("assets-manifest.json", "\"units\" must not be empty");
 
-  for (const AssetUnit& unit : manifest.units_) {
+  // Index-based, because the map values are positions in `units_`: taking
+  // `units_.size() - 1` here would point every entry at the last unit, and the
+  // symptom is a wrong unit returned for every id except the last one.
+  for (std::size_t unitIndex = 0; unitIndex < manifest.units_.size(); ++unitIndex) {
+    const AssetUnit& unit = manifest.units_[unitIndex];
     const std::string where = "assets-manifest.json unit \"" + unit.unit + "\"";
-    if (unit.unit.empty()) invalid("assets-manifest.json", "a unit has an empty id");
-    if (unit.component.empty()) invalid(where, "\"component\" must not be empty");
+
+    if (!isKebabUnitId(unit.unit)) {
+      invalid("assets-manifest.json", "unit id \"" + unit.unit + "\" is not lowercase kebab-case");
+    }
+    if (!inSet(unit.component, kComponents)) {
+      invalid(where, "unknown component \"" + unit.component + "\"");
+    }
+    if (unit.languages.empty()) invalid(where, "\"languages\" must not be empty");
+    std::set<std::string> seenLanguages;
+    for (const std::string& language : unit.languages) {
+      if (!isLanguageTag(language)) invalid(where, "\"" + language + "\" is not a lowercase 2-3 letter language tag");
+      if (!seenLanguages.insert(language).second) invalid(where, "\"" + language + "\" is listed twice");
+    }
     if (unit.files.empty()) invalid(where, "\"files\" must not be empty");
     if (manifest.unitIndex_.count(unit.unit) != 0) invalid(where, "duplicate unit id");
 
@@ -167,12 +316,12 @@ AssetManifest AssetManifest::fromUnits(std::vector<AssetUnit> units, std::string
 
       const auto existing = manifest.fileToUnit_.find(file.path);
       if (existing != manifest.fileToUnit_.end()) {
-        invalid(where, "\"" + file.path + "\" is also listed by unit \"" +
-                           manifest.units_[existing->second].unit + "\"");
+        invalid(where, "\"" + file.path + "\" is also listed by unit \"" + manifest.units_[existing->second].unit +
+                           "\"");
       }
-      manifest.fileToUnit_.emplace(file.path, manifest.units_.size() - 1);
+      manifest.fileToUnit_.emplace(file.path, unitIndex);
     }
-    manifest.unitIndex_.emplace(unit.unit, manifest.units_.size() - 1);
+    manifest.unitIndex_.emplace(unit.unit, unitIndex);
   }
 
   // A file that differs between two units is one path with two expected hashes:
@@ -204,7 +353,14 @@ const AssetUnit* AssetManifest::ownerOf(std::string_view logicalPath) const {
 std::uint64_t AssetManifest::totalBytes() const {
   std::uint64_t total = 0;
   for (const AssetUnit& unit : units_) {
-    for (const AssetFile& file : unit.files) total += file.bytes;
+    for (const AssetFile& file : unit.files) {
+      if (total > std::numeric_limits<std::uint64_t>::max() - file.bytes) {
+        // Wrapping here would under-report the packaged size, and the number is
+        // used for size-budget checks.
+        invalid("assets-manifest.json", "total asset bytes overflow 64 bits");
+      }
+      total += file.bytes;
+    }
   }
   return total;
 }

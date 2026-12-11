@@ -68,6 +68,7 @@ AssetManifest manifestFor(const std::string& content) {
   AssetUnit unit;
   unit.unit = "dict-jieba";
   unit.component = "tokenizer";
+  unit.languages = {"zh"};
   unit.files.push_back(AssetFile{kLogical, sha256Hex(content), static_cast<std::uint64_t>(content.size())});
   return AssetManifest::fromUnits({unit}, kDigest);
 }

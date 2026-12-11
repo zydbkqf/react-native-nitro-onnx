@@ -1,9 +1,9 @@
 #include "assets/asset_resolver.hpp"
 
+#include <array>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
-#include <iterator>
 #include <sstream>
 #include <utility>
 
@@ -74,8 +74,7 @@ void checkSize(const AssetFile& file, std::uint64_t actual) {
   }
 }
 
-void checkDigest(const AssetFile& file, std::string_view bytes) {
-  const std::string actual = sha256Hex(bytes);
+void checkDigest(const AssetFile& file, const std::string& actual) {
   if (actual != file.sha256) {
     throw TextException(TextErrorCode::AssetIntegrityMismatch,
                         "sha256 mismatch for \"" + file.path + "\": expected " + file.sha256 + ", got " + actual);
@@ -189,12 +188,31 @@ void RootedFileAssetResolver::verifyOrThrow(const AssetFile& file, const std::st
   if (!stream) {
     throw TextException(TextErrorCode::AssetNotFound, "missing file for \"" + file.path + "\" at " + absolutePath);
   }
-  const std::string bytes((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
+
+  // Streamed, not slurped: a 5MB dictionary reads fine either way, but the same
+  // code path will hash model weights later, and holding a whole asset in memory
+  // to compute a digest is a peak-memory cost with no upside.
+  std::array<char, 64 * 1024> buffer{};
+  Sha256 hasher;
+  std::uint64_t total = 0;
+  while (true) {
+    stream.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+    const auto read = static_cast<std::size_t>(stream.gcount());
+    if (read != 0) {
+      total += static_cast<std::uint64_t>(read);
+      // Stop early on a file that is already too large: hashing the rest only
+      // spends time to reach the same verdict.
+      if (total > file.bytes) checkSize(file, total);
+      hasher.update(std::string_view(buffer.data(), read));
+    }
+    if (read < buffer.size()) break;
+  }
   if (stream.bad()) {
     throw TextException(TextErrorCode::AssetNotFound, "read failed for \"" + file.path + "\" at " + absolutePath);
   }
-  checkSize(file, static_cast<std::uint64_t>(bytes.size()));
-  checkDigest(file, bytes);
+
+  checkSize(file, total);
+  checkDigest(file, hasher.hexDigest());
 }
 
 }  // namespace nitro::onnx::text::assets

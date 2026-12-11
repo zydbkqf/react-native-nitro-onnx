@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <utility>
 
 namespace nitro::onnx::text {
 namespace {
@@ -89,36 +90,61 @@ void appendHex(std::string& out, uint32_t value) {
 
 }  // namespace
 
-std::string sha256Hex(std::string_view bytes) {
-  uint32_t state[8];
-  for (size_t i = 0; i < 8; i++) state[i] = initialState[i];
+Sha256::Sha256() {
+  for (size_t i = 0; i < 8; i++) state_[i] = initialState[i];
+}
 
+void Sha256::update(std::string_view bytes) {
+  if (finalised_) return;
   const auto* data = reinterpret_cast<const unsigned char*>(bytes.data());
-  const size_t fullBlocks = bytes.size() / 64;
-  for (size_t i = 0; i < fullBlocks; i++) {
-    compress(state, data + i * 64);
+  totalBytes_ += static_cast<std::uint64_t>(bytes.size());
+
+  size_t index = 0;
+  if (buffered_ != 0) {
+    // Fill the partial block first, so every later block starts aligned.
+    while (buffered_ < 64 && index < bytes.size()) buffer_[buffered_++] = data[index++];
+    if (buffered_ == 64) {
+      compress(state_.data(), buffer_.data());
+      buffered_ = 0;
+    }
   }
+  while (index + 64 <= bytes.size()) {
+    compress(state_.data(), data + index);
+    index += 64;
+  }
+  while (index < bytes.size()) buffer_[buffered_++] = data[index++];
+}
+
+std::string Sha256::hexDigest() {
+  if (finalised_) return digest_;
+  finalised_ = true;
 
   // Tail: remaining bytes, 0x80, zero padding, then the 64-bit big-endian bit
   // length. Always between one and two blocks, so one buffer covers both.
   std::array<unsigned char, 128> tail{};
-  const size_t remaining = bytes.size() - fullBlocks * 64;
-  for (size_t i = 0; i < remaining; i++) tail[i] = data[fullBlocks * 64 + i];
-  tail[remaining] = 0x80;
-  const size_t tailBytes = remaining + 1 + 8 <= 64 ? 64 : 128;
-  const uint64_t bitLength = static_cast<uint64_t>(bytes.size()) * 8;
+  for (size_t i = 0; i < buffered_; i++) tail[i] = buffer_[i];
+  tail[buffered_] = 0x80;
+  const size_t tailBytes = buffered_ + 1 + 8 <= 64 ? 64 : 128;
+  const uint64_t bitLength = totalBytes_ * 8;
   for (size_t i = 0; i < 8; i++) {
     tail[tailBytes - 1 - i] = static_cast<unsigned char>((bitLength >> (8 * i)) & 0xFFu);
   }
-  compress(state, tail.data());
+  compress(state_.data(), tail.data());
   if (tailBytes == 128) {
-    compress(state, tail.data() + 64);
+    compress(state_.data(), tail.data() + 64);
   }
 
   std::string out;
   out.reserve(64);
-  for (const uint32_t word : state) appendHex(out, word);
-  return out;
+  for (const uint32_t word : state_) appendHex(out, word);
+  digest_ = std::move(out);
+  return digest_;
+}
+
+std::string sha256Hex(std::string_view bytes) {
+  Sha256 hasher;
+  hasher.update(bytes);
+  return hasher.hexDigest();
 }
 
 }  // namespace nitro::onnx::text

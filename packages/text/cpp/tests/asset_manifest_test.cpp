@@ -1,11 +1,20 @@
 // Manifest parsing has to reject the same shapes the generator cannot produce,
 // because the runtime has no other way to notice that the file it loaded is from
-// a different schema generation. Each case here is one field the resolver reads.
+// a different schema generation. Each case here is one field the resolver reads,
+// or one field whose absence would otherwise first show up as an unrelated
+// failure much later.
+//
+// The multi-unit cases exist because the first version of the index pointed
+// every entry at the last unit: with a single-unit manifest that bug is
+// invisible, which is exactly the coverage gap a happy-path test leaves behind.
 
+#include <cstdint>
 #include <cstdio>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "TextErrors.hpp"
@@ -38,7 +47,7 @@ void checkRejected(Function&& function, const std::string& fragment, const std::
   } catch (const TextException& error) {
     const std::string message(error.what());
     if (message.find(fragment) == std::string::npos) {
-      std::fprintf(stderr, "FAIL %s: message \"%s\" lacks \"%s\"\n", what.c_str(), error.what(), fragment.c_str());
+      std::fprintf(stderr, "FAIL %s: message \"%s\" lacks \"%s\"\n", what.c_str(), message.c_str(), fragment.c_str());
       ++failures;
     }
     return;
@@ -47,118 +56,238 @@ void checkRejected(Function&& function, const std::string& fragment, const std::
   ++failures;
 }
 
+std::string fileEntry(const std::string& path, const std::string& sha = kHash, const std::string& bytes = "12") {
+  return R"({"path":")" + path + R"(","sha256":")" + sha + R"(","bytes":)" + bytes + "}";
+}
+
+/** A complete unit: every required field the schema names is present. */
+std::string unitJson(const std::string& id, const std::string& files, const std::string& component = "tokenizer",
+                     const std::string& languages = R"(["zh"])") {
+  return R"({"unit":")" + id + R"(","component":")" + component + R"(","languages":)" + languages +
+         R"(,"attributes":{},"files":[)" + files +
+         R"(],"license":{"name":"MIT","textPath":"thirdparty/x/LICENSE","redistribution":"allowed-with-notice"},)" +
+         R"("sourceUrl":"https://example.test/x","sourceVersion":"v1"})";
+}
+
 std::string document(const std::string& units) {
   return R"({"schemaVersion":1,"assetsManifestDigestVersion":1,"assetsManifestDigest":")" + kDigest +
          R"(","units":[)" + units + "]}";
 }
 
-std::string oneUnit(const std::string& id, const std::string& files) {
-  return R"({"unit":")" + id + R"(","component":"tokenizer","languages":["zh"],)" +
-         R"("files":[)" + files + "]}";
-}
+AssetFile file(const std::string& path, std::uint64_t bytes) { return AssetFile{path, kHash, bytes}; }
 
-std::string fileEntry(const std::string& path, const std::string& sha = kHash, const std::string& bytes = "12") {
-  return R"({"path":")" + path + R"(","sha256":")" + sha + R"(","bytes":)" + bytes + "}";
+AssetUnit unit(const std::string& id, std::vector<AssetFile> files, std::string component = "tokenizer") {
+  AssetUnit result;
+  result.unit = id;
+  result.component = std::move(component);
+  result.languages = {"zh"};
+  result.files = std::move(files);
+  return result;
 }
 
 }  // namespace
 
 int main() {
   {
+    // Three units, because one unit cannot tell a working index from one that
+    // points everything at the last element.
     const AssetManifest manifest = AssetManifest::parse(
-        document(oneUnit("dict-jieba", fileEntry("dict/jieba/a.utf8") + "," + fileEntry("dict/jieba/b.utf8"))));
-    check(manifest.digest() == kDigest, "digest is copied verbatim");
-    check(manifest.units().size() == 1, "one unit");
-    check(manifest.unit("dict-jieba") != nullptr, "unit lookup");
+        document(unitJson("dict-jieba", fileEntry("dict/jieba/a.utf8")) + "," +
+                 unitJson("dict-spell-en", fileEntry("dict/en/en_US.dic"), "spell", R"(["en"])") + "," +
+                 unitJson("paradigm-en", fileEntry("paradigm/en/verbs.json"), "inflector", R"(["en"])")));
+    check(manifest.units().size() == 3, "three units");
+    check(manifest.unit("dict-jieba")->unit == "dict-jieba", "first unit by id");
+    check(manifest.unit("dict-spell-en")->unit == "dict-spell-en", "middle unit by id");
+    check(manifest.unit("paradigm-en")->unit == "paradigm-en", "last unit by id");
+    check(manifest.unit("dict-spell-en")->component == "spell", "middle unit keeps its component");
     check(manifest.unit("dict-de") == nullptr, "absent unit is nullptr");
-    check(manifest.file("dict/jieba/b.utf8") != nullptr, "file lookup");
-    check(manifest.ownerOf("dict/jieba/b.utf8")->unit == "dict-jieba", "file owner");
-    check(manifest.totalBytes() == 24, "total bytes");
+
+    check(manifest.file("dict/jieba/a.utf8") != nullptr, "first file by path");
+    check(manifest.file("dict/en/en_US.dic") != nullptr, "middle file by path");
+    check(manifest.file("paradigm/en/verbs.json") != nullptr, "last file by path");
+    check(manifest.file("paradigm/en/missing.json") == nullptr, "absent file is nullptr");
+
+    check(manifest.ownerOf("dict/jieba/a.utf8")->unit == "dict-jieba", "first file owner");
+    check(manifest.ownerOf("dict/en/en_US.dic")->unit == "dict-spell-en", "middle file owner");
+    check(manifest.ownerOf("paradigm/en/verbs.json")->unit == "paradigm-en", "last file owner");
+    check(manifest.ownerOf("nowhere") == nullptr, "absent owner is nullptr");
+    check(manifest.totalBytes() == 36, "total bytes sums every unit");
   }
   {
     // Two units declaring one path: the resolver would answer with two expected
     // hashes for the same file and quietly trust whichever it saw first.
     checkRejected(
-        [] {
-          AssetManifest::parse(document(oneUnit("u1", fileEntry("shared/x")) + "," + oneUnit("u2", fileEntry("shared/x"))));
+        [&] {
+          AssetManifest::parse(document(unitJson("u1", fileEntry("shared/x")) + "," + unitJson("u2", fileEntry("shared/x"))));
         },
         "also listed by unit", "same path in two units");
   }
   {
-    checkRejected([&] { AssetManifest::parse(document(oneUnit("u1", fileEntry("a") + "," + fileEntry("a")))); },
+    checkRejected([&] { AssetManifest::parse(document(unitJson("u1", fileEntry("a") + "," + fileEntry("a")))); },
                   "appears twice", "duplicate path inside a unit");
   }
   {
-    checkRejected([&] { AssetManifest::parse(document(oneUnit("u1", fileEntry("a")) + "," + oneUnit("u1", fileEntry("b")))); },
-                  "duplicate unit id", "duplicate unit id");
+    checkRejected(
+        [&] { AssetManifest::parse(document(unitJson("u1", fileEntry("a")) + "," + unitJson("u1", fileEntry("b")))); },
+        "duplicate unit id", "duplicate unit id");
   }
   {
-    checkRejected([&] { AssetManifest::parse(document(oneUnit("u1", fileEntry("../escape")))); }, "package-relative",
+    // Unit ids are matched against the capability manifest and the packaging
+    // switch; a typo that is merely "non-empty" produces a unit nobody can select.
+    checkRejected([&] { AssetManifest::parse(document(unitJson("Dict-Jieba", fileEntry("a")))); }, "kebab-case",
+                  "uppercase unit id");
+    checkRejected([&] { AssetManifest::parse(document(unitJson("dict_jieba", fileEntry("a")))); }, "kebab-case",
+                  "underscore unit id");
+    checkRejected([&] { AssetManifest::parse(document(unitJson("dict-", fileEntry("a")))); }, "kebab-case",
+                  "trailing dash");
+    checkRejected([&] { AssetManifest::parse(document(unitJson("-dict", fileEntry("a")))); }, "kebab-case",
+                  "leading dash");
+  }
+  {
+    checkRejected([&] { AssetManifest::parse(document(unitJson("u1", fileEntry("a"), "Tokenizer"))); },
+                  "unknown component", "component case mismatch");
+  }
+  {
+    checkRejected([&] { AssetManifest::parse(document(unitJson("u1", fileEntry("a"), "tokenizer", "[]"))); },
+                  "must not be empty", "empty languages");
+    checkRejected([&] { AssetManifest::parse(document(unitJson("u1", fileEntry("a"), "tokenizer", R"(["zh-cn"])"))); },
+                  "2-3 letter", "three-letter tag is not the form we accept");
+    checkRejected([&] { AssetManifest::parse(document(unitJson("u1", fileEntry("a"), "tokenizer", R"(["ZH"])"))); },
+                  "2-3 letter", "uppercase language");
+    checkRejected(
+        [&] { AssetManifest::parse(document(unitJson("u1", fileEntry("a"), "tokenizer", R"(["zh","zh"])"))); },
+        "listed twice", "duplicate language");
+  }
+  {
+    // The metadata fields are never read at runtime, but a manifest missing them
+    // is not the manifest the generator produces.
+    checkRejected(
+        [&] {
+          AssetManifest::parse(document(std::string(R"({"unit":"u1","component":"tokenizer","languages":["zh"],)") +
+                                       R"("attributes":{},"files":[)" + fileEntry("a") +
+                                       R"(],"sourceUrl":"https://e.test","sourceVersion":"v1"})"));
+        },
+        "missing \"license\"", "missing license");
+    checkRejected(
+        [&] {
+          AssetManifest::parse(document(std::string(R"({"unit":"u1","component":"tokenizer","languages":["zh"],)") +
+                                       R"("files":[)" + fileEntry("a") +
+                                       R"(],"license":{"name":"MIT","textPath":"L","redistribution":"allowed"},)" +
+                                       R"("sourceUrl":"https://e.test","sourceVersion":"v1"})"));
+        },
+        "missing \"attributes\"", "missing attributes");
+    checkRejected(
+        [&] {
+          AssetManifest::parse(document(std::string(R"({"unit":"u1","component":"tokenizer","languages":["zh"],)") +
+                                       R"("attributes":{},"files":[)" + fileEntry("a") +
+                                       R"(],"license":{"name":"MIT","textPath":"L","redistribution":"allowed"},)" +
+                                       R"("sourceVersion":"v1"})"));
+        },
+        "missing \"sourceUrl\"", "missing sourceUrl");
+    checkRejected(
+        [&] {
+          AssetManifest::parse(document(std::string(R"({"unit":"u1","component":"tokenizer","languages":["zh"],)") +
+                                       R"("attributes":{},"files":[)" + fileEntry("a") +
+                                       R"(],"license":{"name":"MIT","textPath":"L","redistribution":"allowed"},)" +
+                                       R"("sourceUrl":"https://e.test"})"));
+        },
+        "missing \"sourceVersion\"", "missing sourceVersion");
+  }
+  {
+    // http, not https: the schema pins the scheme, and a source that cannot be
+    // re-fetched over TLS is not the re-fetchable provenance §5.2 asks for.
+    checkRejected(
+        [&] {
+          AssetManifest::parse(document(std::string(R"({"unit":"u1","component":"tokenizer","languages":["zh"],"attributes":{},)") +
+                                       R"("files":[)" + fileEntry("a") +
+                                       R"(],"license":{"name":"MIT","textPath":"L","redistribution":"allowed"},)" +
+                                       R"("sourceUrl":"http://e.test","sourceVersion":"v1"})"));
+        },
+        "https URL", "http sourceUrl");
+    checkRejected(
+        [&] {
+          AssetManifest::parse(document(std::string(R"({"unit":"u1","component":"tokenizer","languages":["zh"],"attributes":{},)") +
+                                       R"("files":[)" + fileEntry("a") +
+                                       R"(],"license":{"name":"MIT","textPath":"L","redistribution":"permitted"},)" +
+                                       R"("sourceUrl":"https://e.test","sourceVersion":"v1"})"));
+        },
+        "redistribution", "unknown redistribution value");
+    checkRejected(
+        [&] {
+          AssetManifest::parse(document(std::string(R"({"unit":"u1","component":"tokenizer","languages":["zh"],)") +
+                                       R"("attributes":{"nested":{"x":1}},"files":[)" + fileEntry("a") +
+                                       R"(],"license":{"name":"MIT","textPath":"L","redistribution":"allowed"},)" +
+                                       R"("sourceUrl":"https://e.test","sourceVersion":"v1"})"));
+        },
+        "boolean, string or number", "nested attribute value");
+    checkRejected(
+        [&] {
+          AssetManifest::parse(document(std::string(R"({"unit":"u1","component":"tokenizer","languages":["zh"],)") +
+                                       R"("attributes":{},"files":[)" + fileEntry("a") +
+                                       R"(],"license":{"name":"MIT","textPath":"L","redistribution":"allowed"},)" +
+                                       R"("sourceUrl":"https://e.test","sourceVersion":"v1",)" +
+                                       R"("derivation":{"sourceUrls":["https://e.test"],"sourceVersion":"v1",)" +
+                                       R"("sourceLicense":"MIT","generator":"gen.mjs"}})"));
+        },
+        "manualEdits", "derivation without manualEdits");
+  }
+  {
+    checkRejected([&] { AssetManifest::parse(document(unitJson("u1", fileEntry("../escape")))); }, "package-relative",
                   "escaping path");
-  }
-  {
-    checkRejected([&] { AssetManifest::parse(document(oneUnit("u1", fileEntry("/abs")))); }, "package-relative",
+    checkRejected([&] { AssetManifest::parse(document(unitJson("u1", fileEntry("/abs")))); }, "package-relative",
                   "absolute path");
-  }
-  {
-    checkRejected([&] { AssetManifest::parse(document(oneUnit("u1", fileEntry("a", "ABCDEF")))); }, "lowercase hex",
+    checkRejected([&] { AssetManifest::parse(document(unitJson("u1", fileEntry("a b")))); }, "package-relative",
+                  "path with a space");
+    checkRejected([&] { AssetManifest::parse(document(unitJson("u1", fileEntry("dict/\u8bcd\u5178.utf8")))); },
+                  "package-relative", "non-ASCII path");
+    checkRejected([&] { AssetManifest::parse(document(unitJson("u1", fileEntry("a", "ABCDEF")))); }, "lowercase hex",
                   "non-lowercase digest");
-  }
-  {
-    checkRejected([&] { AssetManifest::parse(document(oneUnit("u1", fileEntry("a", kHash, "0")))); }, "positive",
+    checkRejected([&] { AssetManifest::parse(document(unitJson("u1", fileEntry("a", kHash, "0")))); }, "positive",
                   "zero bytes");
-  }
-  {
-    checkRejected([&] { AssetManifest::parse(document(oneUnit("u1", fileEntry("a", kHash, "1.5")))); }, "integer",
+    checkRejected([&] { AssetManifest::parse(document(unitJson("u1", fileEntry("a", kHash, "1.5")))); }, "integer",
                   "fractional byte count");
-  }
-  {
-    checkRejected([&] { AssetManifest::parse(R"({"schemaVersion":2,"assetsManifestDigestVersion":1,"assetsManifestDigest":")" +
-                                             kDigest + R"(","units":[]})"); },
-                  "unsupported schemaVersion", "future schemaVersion");
-  }
-  {
-    // An unknown field means the generator and the runtime disagree; ignoring it
-    // would let a renamed required field pass as "absent, so old behaviour".
-    checkRejected([&] {
-                    AssetManifest::parse(R"({"schemaVersion":1,"assetsManifestDigestVersion":1,)" +
-                                         std::string(R"("assetsManifestDigest":")") + kDigest +
-                                         R"(","units":[],"extra":1})");
-                  },
-                  "unknown field", "unknown top-level key");
+    checkRejected([&] { AssetManifest::parse(document(unitJson("u1", ""))); }, "must not be empty", "empty files");
   }
   {
     checkRejected([&] {
-                    AssetManifest::parse(R"({"schemaVersion":1,"assetsManifestDigestVersion":1,"assetsManifestDigest":")" +
-                                         kDigest + R"("})");
-                  },
-                  "missing \"units\"", "missing units");
-  }
-  {
+      AssetManifest::parse(R"({"schemaVersion":2,"assetsManifestDigestVersion":1,"assetsManifestDigest":")" + kDigest +
+                           R"(","units":[]})");
+    }, "unsupported schemaVersion", "future schemaVersion");
+    checkRejected([&] {
+      AssetManifest::parse(R"({"schemaVersion":1,"assetsManifestDigestVersion":1,)" +
+                           std::string(R"("assetsManifestDigest":")") + kDigest + R"(","units":[],"extra":1})");
+    }, "unknown field", "unknown top-level key");
+    checkRejected([&] {
+      AssetManifest::parse(R"({"schemaVersion":1,"assetsManifestDigestVersion":1,"assetsManifestDigest":")" + kDigest +
+                           R"("})");
+    }, "missing \"units\"", "missing units");
     checkRejected([&] { AssetManifest::parse(document("")); }, "must not be empty", "empty units");
-  }
-  {
     checkRejected([&] { AssetManifest::parse("not json"); }, "expected", "not JSON at all");
   }
-
   {
-    AssetUnit unit;
-    unit.unit = "u1";
-    unit.component = "tokenizer";
-    unit.files.push_back(AssetFile{"a/b", kHash, 3});
-    const AssetManifest manifest = AssetManifest::fromUnits({unit}, kDigest);
-    check(manifest.file("a/b")->bytes == 3, "fromUnits builds the index");
-    checkRejected([&] { AssetManifest::fromUnits({unit}, "short"); }, "lowercase sha256", "bad digest in fromUnits");
+    // fromUnits is the entry synthetic manifests and tests use, so the structural
+    // rules hold there too rather than only on the JSON path.
+    const AssetManifest manifest = AssetManifest::fromUnits({unit("u1", {file("a/b", 3), file("a/c", 4)})}, kDigest);
+    check(manifest.file("a/b")->bytes == 3, "fromUnits builds the file index");
+    check(manifest.ownerOf("a/c")->unit == "u1", "fromUnits builds the owner index");
+    checkRejected([&] { AssetManifest::fromUnits({unit("u1", {file("a", 1)})}, "short"); }, "lowercase sha256",
+                  "bad digest in fromUnits");
+    checkRejected([&] { AssetManifest::fromUnits({unit("U1", {file("a", 1)})}, kDigest); }, "kebab-case",
+                  "fromUnits unit id rules");
+    checkRejected([&] { AssetManifest::fromUnits({unit("u1", {file("a", 1)}, "unknown")}, kDigest); },
+                  "unknown component", "fromUnits component rules");
   }
-
-  check(isSafeAssetPath("dict/jieba/x.utf8"), "safe path");
-  check(!isSafeAssetPath(""), "empty path");
-  check(!isSafeAssetPath("a//b"), "empty segment");
-  check(!isSafeAssetPath("./a"), "dot segment");
-  check(!isSafeAssetPath("a/../b"), "parent segment");
-  check(!isSafeAssetPath("C:/x"), "drive letter");
-  check(!isSafeAssetPath("a\\b"), "backslash");
-  check(!isSafeAssetPath("/a"), "leading slash");
+  {
+    // Summing byte counts wraps silently in the obvious implementation, and the
+    // total drives size-budget checks.
+    checkRejected(
+        [&] {
+          AssetUnit big = unit("u1", {file("a", std::numeric_limits<std::uint64_t>::max() / 2 + 1),
+                                      file("b", std::numeric_limits<std::uint64_t>::max() / 2 + 1)});
+          AssetManifest::fromUnits({big}, kDigest).totalBytes();
+        },
+        "overflow", "totalBytes overflow");
+  }
   {
     // The committed manifest is what the app will read. Parsing the real file
     // catches the case where the generator and this parser drift apart without
@@ -175,6 +304,17 @@ int main() {
     check(manifest.totalBytes() == 5590943, "committed total bytes");
   }
 
+  check(isSafeAssetPath("dict/jieba/x.utf8"), "safe path");
+  check(!isSafeAssetPath(""), "empty path");
+  check(!isSafeAssetPath("a//b"), "empty segment");
+  check(!isSafeAssetPath("./a"), "dot segment");
+  check(!isSafeAssetPath("a/../b"), "parent segment");
+  check(!isSafeAssetPath("C:/x"), "drive letter");
+  check(!isSafeAssetPath("a\\b"), "backslash");
+  check(!isSafeAssetPath("/a"), "leading slash");
+  check(!isSafeAssetPath("a b"), "space");
+  check(!isSafeAssetPath("a:b"), "colon");
+  check(!isSafeAssetPath("a\u00e9"), "non-ASCII byte");
   check(isLowercaseSha256(kHash), "lowercase sha");
   check(!isLowercaseSha256("ABCDEF" + std::string(58, 'a')), "uppercase sha");
 
