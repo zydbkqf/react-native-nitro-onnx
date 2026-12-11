@@ -207,6 +207,32 @@ How the files reach the loader differs by platform, and the difference is the re
 
 Override the defaults by passing `config.jieba`; supply your own dictionary when the build ships none. Nothing else in the package is bundled: spell dictionaries, the LID model and every model weight stay runtime `ModelPath`s.
 
+## Development
+
+Everything under `assets/` that ends in `.json` is derived, never hand-edited. Each generator has a check mode, so CI verifies the committed artifact instead of regenerating it and hoping:
+
+| Command | Effect |
+|---|---|
+| `npm run gen:assets-manifest` / `check:assets-manifest` | rewrite / verify `assets/assets-manifest.json` (size + SHA-256 per file) against the files on disk |
+| `npm run gen:catalog-digest` / `check:catalog-digest` | rewrite / verify `assets/catalog-digest.json` |
+| `npm run gen:expected-assets` / `check:expected-assets` | derive `assets/expected-assets.json` from the manifest and `assets/build-config.json` |
+| `npm run verify-packaged-assets -- --platform ios --artifact <app>` | compare a real build artifact with `expected-assets.json` |
+| `npm run gen:asset-volume` / `check:asset-volume` | re-take the size baseline / fail when a packaged asset grew past its threshold |
+| `npm run test:assets` | `node --test` over the generators, the schema validator and the verifier |
+
+`expected-assets.json` is a **derivation**, not a recording: it is computed from `assets-manifest.json` plus the disabled-unit list in `build-config.json`. A generator that scanned a build and stored what it found would answer "what should be here" with "what is here", which makes every accidental extra megabyte correct by definition.
+
+`--artifact` takes what the build produced — `.app`, `.ipa`, `.apk`, `.aab` — and looks for the container inside it (`NitroOnnxTextAssets.bundle` on iOS, `assets/` on Android, both from `build-config.json`); archives are extracted selectively to a temp directory rather than unpacked whole. Passing an already-unpacked container with `--path` works too. Files the toolchain adds inside the container (`Info.plist`) are reported as generated and not judged; anything else that is present but not expected fails, and so does an expected file that is missing or has the wrong bytes.
+
+Size regressions are gated on two independent numbers, both relative to `assets/volume-baseline.json`:
+
+- **5% per unit** — compression, alignment and a dictionary re-export move a few hundred kilobytes without anyone adding a file.
+- **2% of the platform container total** — catches several small units each staying just under the per-unit limit.
+
+An asset that was not in the baseline at all fails regardless of size: a new 12 MB dictionary is a decision, not a percentage. Accepting growth means running `gen:asset-volume` and committing the baseline diff, so the change is reviewable.
+
+The Rust tokenizer archive is prebuilt and committed. `scripts/build-rust-libs.sh` rebuilds all 7 targets (4 Android ABIs, plus iOS device and two simulator slices) into `android/rust/<abi>/*.a` and `ios/NitroTextTokenizers.xcframework`; it needs the Rust toolchain and the corresponding `rustup target`s. Desktop C++ tests build with CMake and run under `ctest`.
+
 ## Errors
 
 All async methods reject with `TextError`, carrying `code` and `message` (the native side returns a `CODE: detail` prefix and JS splits it back into fields). Common codes:
@@ -225,4 +251,5 @@ One object runs one task at a time; re-entry rejects with `RUN_IN_PROGRESS`, and
 - `minLength` is measured in extended grapheme clusters, not code points or UTF-16 units: `é` written as `e` + combining accent counts once, and a ZWJ emoji family counts once. The default is 10 (`0` disables the gate). Before 0.3.19 the native side counted code points with a default of 0, so a `< 10` cluster input now yields `lowConfidence: true` (`detect`) or `language: null` (`detectSentences`); pass `minLength: 0` to restore the old gate-free behavior.
 - Text longer than the window is re-encoded with the §4.3 two-pass rule that drops **whole words**, so no entity can end up half a word; the ids entry points do not truncate — padding is the caller's job.
 - Inference is fixed to the CPU EP; the tokenizer's Rust archive is a prebuilt artifact distributed with the package.
+- The tokenizer's regex backend is `fancy-regex` (pure Rust). The `onig` backend was dropped in 0.3.18: Oniguruma stopped development in April 2025, and the engine compiles the pattern found in whatever `tokenizer.json` the host loads, so a frozen C parser was the one component taking untrusted input. The archive no longer contains Oniguruma code and the Rust build no longer invokes a C compiler.
 - Third-party licenses: see [NOTICE](./NOTICE).

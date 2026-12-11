@@ -1,0 +1,15 @@
+{
+  "baselineVersion": 1,
+  "platforms": {
+    "android": 5591996,
+    "ios": 5591996
+  },
+  "thresholds": {
+    "containerPercent": 2,
+    "unitPercent": 5
+  },
+  "units": {
+    "dict-jieba": 5590943
+  },
+  "version": "0.3.18"
+}

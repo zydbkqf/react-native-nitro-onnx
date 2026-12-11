@@ -70,6 +70,8 @@
     "check:catalog-digest": "node scripts/gen-catalog-digest.mjs --check",
     "gen:expected-assets": "node scripts/gen-expected-assets.mjs",
     "check:expected-assets": "node scripts/gen-expected-assets.mjs --check",
+    "gen:asset-volume": "node scripts/asset-volume.mjs --write",
+    "check:asset-volume": "node scripts/asset-volume.mjs",
     "verify-packaged-assets": "node scripts/verify-packaged-assets.mjs",
     "check:capability-manifest": "node scripts/check-capability-manifest.mjs",
     "check:g7-probe-corpus": "node scripts/check-g7-probe-corpus.mjs",
@@ -77,7 +79,7 @@
     "typecheck": "tsc --noEmit",
     "test:punctuation": "npm run build && node --test tests/punctuation_edits_test.mjs",
     "test:errors": "npm run build && node --test tests/error_codes_test.mjs",
-    "test:assets": "node --test tests/jcs_test.mjs tests/assets_manifest_test.mjs tests/catalog_digest_test.mjs tests/capability_manifest_test.mjs tests/g7_probe_corpus_test.mjs tests/expected_assets_test.mjs"
+    "test:assets": "node --test tests/jcs_test.mjs tests/assets_manifest_test.mjs tests/catalog_digest_test.mjs tests/capability_manifest_test.mjs tests/g7_probe_corpus_test.mjs tests/expected_assets_test.mjs tests/asset_volume_test.mjs"
   },
   "peerDependencies": {
     "react": "*",

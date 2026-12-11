@@ -1,8 +1,13 @@
 #!/usr/bin/env node
-// Verifies an unpacked build artifact against assets/expected-assets.json.
+// Verifies a build artifact against assets/expected-assets.json.
 //
+//   npm run verify-packaged-assets -- --platform ios     --artifact <path>/test.app
+//   npm run verify-packaged-assets -- --platform android --artifact <path>/app-debug.apk
 //   npm run verify-packaged-assets -- --platform ios     --path <app>/NitroOnnxTextAssets.bundle
-//   npm run verify-packaged-assets -- --platform android --path <unpacked apk>/assets
+//
+// `--artifact` takes the thing the build produced (.app, .ipa, .apk, .aab) and
+// finds the container inside it; `--path` takes the container itself, for when
+// something else already unpacked it.
 //
 // This is a verifier, not a generator: it never rewrites the expectation. A tool
 // that scanned the artifact and updated expected-assets.json would answer "what
@@ -12,7 +17,9 @@
 // Exit codes: 0 when the artifact matches, 1 when it does not, 2 on usage errors.
 
 import crypto from "node:crypto";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -32,19 +39,13 @@ const argValue = (name) => {
 };
 
 const platform = argValue("platform");
-const target = argValue("path");
+const artifact = argValue("artifact");
+const containerPath = argValue("path");
 
-if (platform === undefined || target === undefined) {
-  console.error("verify-packaged-assets: --platform <ios|android> and --path <directory> are required");
-  process.exit(2);
-}
-
-// The container is a directory inside the artifact, not the artifact. Saying so
-// costs two lines and saves the "is not a directory" round trip.
-if (fs.existsSync(target) && fs.statSync(target).isFile()) {
-  const suffix = path.extname(target);
-  const hint = suffix === ".apk" || suffix === ".aab" ? `unzip -o ${target} 'assets/*' -d <dir>` : `pass the directory, not ${path.basename(target)}`;
-  console.error(`verify-packaged-assets: --path must be a directory; ${hint}`);
+if (platform === undefined || (artifact === undefined && containerPath === undefined)) {
+  console.error(
+    "verify-packaged-assets: --platform <ios|android> plus either --artifact <.app|.ipa|.apk|.aab> or --path <container dir>",
+  );
   process.exit(2);
 }
 
@@ -72,6 +73,70 @@ if (expected.platforms[platform] === undefined) {
   process.exit(2);
 }
 
+const containerName = expected.platforms[platform].container;
+
+/** Finds the first directory called `name` anywhere under `root`. */
+function findDirectoryNamed(root, name) {
+  const queue = [root];
+  while (queue.length > 0) {
+    const directory = queue.shift();
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const absolute = path.join(directory, entry.name);
+      if (entry.name === name) return absolute;
+      queue.push(absolute);
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Resolves the container directory for the artifact as produced by the build:
+ * a .app or an already-unpacked tree is searched in place, an archive is
+ * extracted selectively (only the container's entries, not the whole bundle).
+ */
+function resolveContainer(target) {
+  if (fs.statSync(target).isDirectory()) {
+    if (path.basename(target) === containerName) return { dir: target };
+    const found = findDirectoryNamed(target, containerName);
+    if (found !== undefined) return { dir: found };
+    const entries = fs.readdirSync(target).slice(0, 8).join(", ");
+    throw new Error(`${target} contains no ${containerName}/ (top level: ${entries})`);
+  }
+
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "nni-verify-"));
+  const cleanup = () => fs.rmSync(workDir, { recursive: true, force: true });
+  // Two patterns cover both layouts: APK/AAB keep the container at the archive
+  // root, an IPA nests it inside Payload/<App>.app. They are separate calls
+  // because unzip treats an unmatched pattern as a warning, and the pattern that
+  // does not apply here would otherwise mask a real failure.
+  const patterns = [`${containerName}/*`, `*/${containerName}/*`];
+  let lastError;
+  for (const pattern of patterns) {
+    try {
+      execFileSync("unzip", ["-q", "-o", target, pattern, "-d", workDir], { stdio: ["ignore", "pipe", "pipe"] });
+    } catch (error) {
+      lastError = error;
+    }
+  }
+
+  const found = findDirectoryNamed(workDir, containerName);
+  if (found === undefined) {
+    cleanup();
+    const detail = lastError === undefined ? "" : ` (${`${lastError.stderr ?? ""}`.trim() || lastError.message})`;
+    throw new Error(`${path.basename(target)} contains no ${containerName}/${detail}`);
+  }
+  return { dir: found, cleanup };
+}
+
+let resolved;
+try {
+  resolved = artifact !== undefined ? resolveContainer(artifact) : { dir: path.resolve(containerPath) };
+} catch (error) {
+  console.error(`verify-packaged-assets: ${error.message}`);
+  process.exit(2);
+}
+
 // Disabled units are checked by their file paths, not by their ids: the artifact
 // has no idea which unit a stray dictionary belonged to.
 const disabledFiles = new Map();
@@ -84,15 +149,14 @@ try {
   result = verifyPackaged({
     expected,
     platform,
-    containerDir: path.resolve(target),
+    containerDir: resolved.dir,
     disabledFiles,
     fs,
     path,
     crypto,
   });
-} catch (error) {
-  console.error(`verify-packaged-assets: ${error.message}`);
-  process.exit(2);
+} finally {
+  resolved.cleanup?.();
 }
 
 const spec = expected.platforms[platform];
