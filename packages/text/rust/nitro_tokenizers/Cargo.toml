@@ -8,7 +8,11 @@ name = "nitro_tokenizers"
 crate-type = ["staticlib"]
 
 [dependencies]
-tokenizers = { version = "0.21", default-features = false, features = ["onig"] }
+# fancy-regex, not onig: oniguruma upstream was archived in April 2025, and the
+# regex engine here parses patterns out of caller-supplied tokenizer.json, so a
+# frozen C parser is the wrong thing to hand untrusted input to. fancy-regex is
+# pure Rust and bounded. See dev/P2-gaps.md.
+tokenizers = { version = "0.21", default-features = false, features = ["fancy-regex"] }
 
 [profile.release]
 panic = "abort"

@@ -328,7 +328,7 @@ if(NITRO_ONNX_TEXT_BUILD_TESTS)
     list(APPEND NITRO_TEXT_TESTS jieba_adapter_test)
   endif()
   if(NITRO_ONNX_TEXT_TOKENIZERS_ENABLED)
-    list(APPEND NITRO_TEXT_TESTS tokenizer_adapter_test)
+    list(APPEND NITRO_TEXT_TESTS tokenizer_adapter_test regex_backend_test)
   endif()
   if(NITRO_ONNX_TEXT_WITH_FASTTEXT)
     list(APPEND NITRO_TEXT_TESTS lid_adapter_test)
@@ -405,6 +405,10 @@ if(NITRO_ONNX_TEXT_BUILD_TESTS)
   if(NITRO_ONNX_TEXT_TOKENIZERS_ENABLED)
     target_link_libraries(tokenizer_adapter_test PRIVATE nitro_onnx_text_tokenizer)
     target_compile_definitions(tokenizer_adapter_test PRIVATE
+      NITRO_ONNX_TEXT_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+    )
+    target_link_libraries(regex_backend_test PRIVATE nitro_onnx_text_tokenizer)
+    target_compile_definitions(regex_backend_test PRIVATE
       NITRO_ONNX_TEXT_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
     )
   endif()
