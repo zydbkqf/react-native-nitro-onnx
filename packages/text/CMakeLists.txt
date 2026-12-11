@@ -82,6 +82,17 @@ if(NITRO_ONNX_TEXT_TOKENIZERS_ENABLED)
 endif()
 set_target_properties(nitro_onnx_text_base PROPERTIES CXX_EXTENSIONS OFF)
 
+# Assets: manifest parsing, integrity checks and the resolver interface. Pure C++
+# (no platform API), so every platform build includes it and the three platform
+# resolvers only supply the storage half.
+add_library(nitro_onnx_text_assets STATIC
+  cpp/assets/json.cpp
+  cpp/assets/asset_manifest.cpp
+  cpp/assets/asset_resolver.cpp
+)
+target_link_libraries(nitro_onnx_text_assets PUBLIC nitro_onnx_text_base)
+set_target_properties(nitro_onnx_text_assets PROPERTIES CXX_EXTENSIONS OFF)
+
 # Lemma is word-level and pure: the splitter plus a dictionary, no tokenizer.
 add_library(nitro_onnx_text_lemma STATIC cpp/lemma/LemmaEngine.cpp)
 target_link_libraries(nitro_onnx_text_lemma PUBLIC nitro_onnx_text_base)
@@ -267,6 +278,7 @@ set_target_properties(nitro_onnx_text_summarize PROPERTIES CXX_EXTENSIONS OFF)
 
 if(NITRO_ONNX_TEXT_BUILD_TESTS)
   enable_testing()
+  find_package(Threads REQUIRED)
 
   # The model contract and the maths around it are deliberately free of ORT and
   # Nitro, so they are tested straight from sources. TextBatchBuilder is left
@@ -299,7 +311,7 @@ if(NITRO_ONNX_TEXT_BUILD_TESTS)
       punctuation_vocab_test
       run_admission_test rerank_scoring_test lemma_engine_test cjk_spell_test
       dependency_test grammar_rules_test sha256_test sentence_spans_test
-      error_codes_test)
+      error_codes_test assets_json_test asset_manifest_test asset_resolver_test)
   if(NITRO_ONNX_TEXT_WITH_NGRAM)
     list(APPEND NITRO_TEXT_TESTS ngram_test)
   endif()
@@ -360,6 +372,13 @@ if(NITRO_ONNX_TEXT_BUILD_TESTS)
       target_link_libraries(${test_name} PRIVATE nitro_onnx_text_dependency)
     elseif(test_name STREQUAL "grammar_rules_test")
       target_link_libraries(${test_name} PRIVATE nitro_onnx_text_grammar)
+    elseif(test_name STREQUAL "assets_json_test" OR test_name STREQUAL "asset_manifest_test" OR
+           test_name STREQUAL "asset_resolver_test")
+      target_link_libraries(${test_name} PRIVATE nitro_onnx_text_assets Threads::Threads)
+      target_compile_definitions(${test_name} PRIVATE
+        NITRO_ONNX_TEXT_TEST_TMP="${CMAKE_CURRENT_BINARY_DIR}"
+        NITRO_ONNX_TEXT_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets"
+      )
     elseif(test_name STREQUAL "ngram_test")
       target_link_libraries(${test_name} PRIVATE nitro_onnx_text_ngram)
     elseif(test_name STREQUAL "punctuation_chunk_test" OR test_name STREQUAL "punctuation_vocab_test")

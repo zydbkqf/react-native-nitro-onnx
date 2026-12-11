@@ -36,6 +36,9 @@ Pod::Spec.new do |s|
     # reader. TextErrors.hpp travels with them because both throw through it.
     "cpp/*.{h,hpp,cpp}",
     "cpp/platform/*.{h,hpp,mm,cpp}",
+    # Asset manifest parsing plus the resolver interface. No platform API here;
+    # each platform adds only its storage half (bundle file, APK asset, extracted).
+    "cpp/assets/*.{h,hpp,cpp}",
     # cppjieba is header-only; its adapter is the only translation unit.
     "cpp/jieba/*.{h,hpp,cpp}",
     # Model tasks: contract validation, pooling, batch building and the two
