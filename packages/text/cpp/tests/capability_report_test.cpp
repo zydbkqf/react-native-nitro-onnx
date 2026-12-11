@@ -30,6 +30,7 @@
 #include "assets/bundled_assets.hpp"
 #include "assets/json.hpp"
 #include "assets/unit_verification.hpp"
+#include "base/lemma_key.hpp"
 #include "base/sha256.hpp"
 #include "capability/CapabilityReport.hpp"
 
@@ -374,6 +375,75 @@ void testMorphFeatures() {
   }
 }
 
+// `attributes` and `indexRevision` used to be structurally present and always
+// empty, which is worse than absent: a caller reading a field that can only ever
+// be null learns to skip the whole report. These two checks pin the fields to
+// their data source so they cannot silently go back.
+void testUnitAttributesAndIndexRevision() {
+  const fs::path root = fs::temp_directory_path() / "nitro_capability_attributes";
+  fs::remove_all(root);
+  const std::string bytes = "NPD1\x00paradigm";
+  writeFile(root / "dict/en/paradigm.bin", bytes);
+
+  AssetUnit paradigm;
+  paradigm.unit = "paradigm-en";
+  paradigm.component = "inflector";
+  paradigm.languages = {"en"};
+  AssetFile file;
+  file.path = "dict/en/paradigm.bin";
+  file.bytes = bytes.size();
+  file.sha256 = nitro::onnx::text::sha256Hex(bytes);
+  paradigm.files = {file};
+  paradigm.attributes = {{"paddingSide", "left"}, {"yoFolding", "false"}};
+
+  BundledAssets::resetForTesting();
+  nitro::onnx::text::assets::resetUnitVerificationForTesting();
+  install(AssetManifest::fromUnits({paradigm}, kFakeDigest), root);
+
+  const std::vector<ComponentCapability> report = describeCapabilities();
+  const LanguageCapability* en = languageOf(report, "inflector", "en");
+  check(en != nullptr, "inflector/en is declared");
+  if (en != nullptr) {
+    const UnitCapability* unit = unitOf(*en, "paradigm-en");
+    check(unit != nullptr, "the packaged paradigm unit is listed");
+    if (unit != nullptr) {
+      const std::vector<std::string> expected{"paddingSide=left", "yoFolding=false"};
+      check(unit->attributes == expected, "unit attributes are reported in manifest order");
+    }
+  }
+
+  const auto componentOf = [](const std::vector<ComponentCapability>& entries,
+                              const std::string& name) -> const ComponentCapability* {
+    for (const ComponentCapability& entry : entries) {
+      if (entry.component == name) return &entry;
+    }
+    return nullptr;
+  };
+
+  const ComponentCapability* inflector = componentOf(report, "inflector");
+  check(inflector != nullptr && inflector->indexRevision.has_value(),
+        "a component with a packaged index reports a revision");
+  if (inflector != nullptr && inflector->indexRevision.has_value()) {
+    const std::string expected = nitro::onnx::text::deriveIndexRevision(
+        "nfc-then-lower", std::string(nitro::onnx::text::kLemmaUnicodeVersion),
+        nitro::onnx::text::kLowercaseMappingDigest, file.sha256);
+    check(*inflector->indexRevision == expected, "the revision derives from the packaged bytes");
+  }
+
+  // No index table means no identity, and inventing one would let two different
+  // builds claim the same index.
+  const ComponentCapability* tokenizer = componentOf(report, "tokenizer");
+  check(tokenizer != nullptr && !tokenizer->indexRevision.has_value(),
+        "a component without an index stays null");
+
+  BundledAssets::resetForTesting();
+  nitro::onnx::text::assets::resetUnitVerificationForTesting();
+  for (const ComponentCapability& component : describeCapabilities()) {
+    check(!component.indexRevision.has_value(), "no bundle means no revision: " + component.component);
+  }
+  fs::remove_all(root);
+}
+
 }  // namespace
 
 int main() {
@@ -383,6 +453,7 @@ int main() {
   testFailureStates();
   testPendingOnlyLanguage();
   testMorphFeatures();
+  testUnitAttributesAndIndexRevision();
 
   std::printf("%d checks, %d failures\n", checks, failures);
   return failures == 0 ? 0 : 1;

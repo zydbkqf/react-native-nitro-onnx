@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "assets/bundled_assets.hpp"
+#include "base/lemma_key.hpp"
 #include "assets/unit_verification.hpp"
 #include "capability/capability_table.generated.hpp"
 
@@ -74,9 +75,17 @@ struct LanguageBuilder {
       // L2: a declared unit that the shipped manifest does not carry was left out
       // of this build on purpose (or the declaration is ahead of the packaging).
       // Either way it is not available here and it is not a verification failure.
-      state.availability = (manifest != nullptr && manifest->unit(unit) != nullptr)
-                               ? BuildAvailability::Enabled
-                               : BuildAvailability::Disabled;
+      const assets::AssetUnit* declared = manifest != nullptr ? manifest->unit(unit) : nullptr;
+      state.availability = declared != nullptr ? BuildAvailability::Enabled : BuildAvailability::Disabled;
+      if (declared != nullptr) {
+        // The switch is frozen by the manifest and covered by its digest, so
+        // reporting it is the only way a caller can tell two builds apart when
+        // the bytes are identical.
+        state.attributes.reserve(declared->attributes.size());
+        for (const auto& attribute : declared->attributes) {
+          state.attributes.push_back(attribute.first + "=" + attribute.second);
+        }
+      }
       if (state.availability == BuildAvailability::Enabled) {
         const assets::UnitVerification observed = assets::unitVerification(unit);
         state.verification = verificationOf(observed.state);
@@ -214,6 +223,22 @@ std::vector<ComponentCapability> describeCapabilities() {
       break;
     }
     component->languages.push_back(std::move(language));
+  }
+
+  // Index identity, derived from the packaged bytes rather than from whatever a
+  // caller has loaded: this report describes the build, and `indexInfo()` on the
+  // object describes the instance. Components without an index table
+  // (tokenizer, spell, cjk-spell, textrank) stay null, which is the truthful
+  // answer and not a placeholder.
+  if (manifest != nullptr) {
+    for (ComponentCapability& component : components) {
+      const char* unit = component.component == "inflector" ? "paradigm-en" : nullptr;
+      if (unit == nullptr) continue;
+      const assets::AssetUnit* declared = manifest->unit(unit);
+      if (declared == nullptr || declared->files.empty()) continue;
+      component.indexRevision = deriveIndexRevision("nfc-then-lower", kLemmaUnicodeVersion,
+                                                    kLowercaseMappingDigest, declared->files.front().sha256);
+    }
   }
 
   return components;

@@ -51,6 +51,12 @@ jobs:
       - name: both mobile builds compile every translation unit
         run: node scripts/check-native-sources.mjs
 
+      # A code declared on both sides but raised by nothing is a promise to
+      # callers; the registry in tests/fixtures/error-code-status.json is the
+      # list of promises, and this step keeps it from growing quietly.
+      - name: every declared error code is raised or registered as reserved
+        run: node scripts/check-error-paths.mjs
+
       - name: generator and verifier tests
         run: npm run test:assets
 

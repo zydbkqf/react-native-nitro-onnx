@@ -113,13 +113,30 @@ bool hasManifestPathChars(std::string_view value) {
   });
 }
 
-void validateAttributes(const JsonValue& attributes, const std::string& where) {
+// Flattens `attributes` to `name=value`, sorted by name. Booleans become
+// `true`/`false`, numbers keep their literal, strings are taken as-is: the
+// report is `string[]` because a mixed-type map has no faithful Nitro shape,
+// and reformatting numbers through a double would make the same manifest print
+// differently on two platforms.
+std::vector<std::pair<std::string, std::string>> flattenAttributes(const JsonValue& attributes,
+                                                                  const std::string& where) {
+  std::vector<std::pair<std::string, std::string>> flattened;
+  flattened.reserve(attributes.members().size());
   for (const auto& member : attributes.members()) {
     const JsonValue& value = member.second;
-    if (!value.isBool() && !value.isString() && !value.isNumber()) {
+    if (value.isBool()) {
+      flattened.emplace_back(member.first, value.boolean() ? "true" : "false");
+    } else if (value.isString()) {
+      flattened.emplace_back(member.first, value.string());
+    } else if (value.isNumber()) {
+      flattened.emplace_back(member.first, value.numberText());
+    } else {
       invalid(where, "attribute \"" + member.first + "\" must be a boolean, string or number");
     }
   }
+  std::sort(flattened.begin(), flattened.end(),
+            [](const auto& left, const auto& right) { return left.first < right.first; });
+  return flattened;
 }
 
 void validateLicense(const JsonValue& unitJson, const std::string& where) {
@@ -245,8 +262,7 @@ AssetManifest AssetManifest::parse(std::string_view json, std::string_view what)
     // Metadata the runtime does not read. Validated here so there is one
     // contract, then dropped: keeping untrusted copies of licence text would
     // invite someone to display them without the NOTICE rules applying.
-    requireObject(unitJson, "attributes", unitWhere);
-    validateAttributes(*unitJson.find("attributes"), unitWhere);
+    unit.attributes = flattenAttributes(requireObject(unitJson, "attributes", unitWhere), unitWhere);
     validateLicense(unitJson, unitWhere);
     if (!hasHttpsScheme(requireString(unitJson, "sourceUrl", unitWhere))) {
       invalid(unitWhere, "\"sourceUrl\" must be an https URL");

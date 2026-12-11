@@ -21,6 +21,12 @@ struct AssetUnit {
   std::string unit;
   std::string component;
   std::vector<std::string> languages;
+  // Behaviour switches that change results (`yoFolding`, `paddingSide`, ...),
+  // already flattened to `name=value` and sorted by name. They are part of the
+  // manifest digest, so the runtime has to be able to report them rather than
+  // validate and drop them: a switch nobody can see is worse than no switch.
+  // Numbers keep their JSON literal instead of going through a double.
+  std::vector<std::pair<std::string, std::string>> attributes;
   std::vector<AssetFile> files;
 };
 

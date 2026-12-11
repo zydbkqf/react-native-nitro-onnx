@@ -89,7 +89,7 @@ struct LanguageCapability {
 
 struct ComponentCapability {
   std::string component;
-  std::optional<std::string> indexRevision;  // lemmatizer/inflector only, for now unset
+  std::optional<std::string> indexRevision;  // inflector only; null means no index table
   std::vector<LanguageCapability> languages;
 
   bool full() const;

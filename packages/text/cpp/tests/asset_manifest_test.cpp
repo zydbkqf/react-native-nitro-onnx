@@ -89,6 +89,25 @@ AssetUnit unit(const std::string& id, std::vector<AssetFile> files, std::string 
 
 int main() {
   {
+    // Attributes are reported, not merely validated: flattening keeps the JSON
+    // literal for numbers (a double round-trip would print 1.5 where the
+    // manifest says 1.50) and sorts by name, so the array order is stable no
+    // matter what order the object was written in.
+    const std::string attributes = R"("attributes":{"yoFolding":false,"paddingSide":"left","ratio":1.50,"threshold":3},)";
+    const AssetManifest manifest = AssetManifest::parse(document(
+        std::string(R"({"unit":"paradigm-en","component":"inflector","languages":["en"],)") + attributes +
+        R"("files":[)" + fileEntry("dict/en/paradigm.bin") +
+        R"(],"license":{"name":"MIT","textPath":"thirdparty/x/LICENSE","redistribution":"allowed-with-notice"},)" +
+        R"("sourceUrl":"https://example.test/x","sourceVersion":"v1"})"));
+    const AssetUnit* parsed = manifest.unit("paradigm-en");
+    check(parsed != nullptr, "attribute unit exists");
+    if (parsed != nullptr) {
+      const std::vector<std::pair<std::string, std::string>> expected{
+          {"paddingSide", "left"}, {"ratio", "1.50"}, {"threshold", "3"}, {"yoFolding", "false"}};
+      check(parsed->attributes == expected, "attributes flatten to name=value, sorted, numbers literal");
+    }
+  }
+  {
     // Three units, because one unit cannot tell a working index from one that
     // points everything at the last element.
     const AssetManifest manifest = AssetManifest::parse(

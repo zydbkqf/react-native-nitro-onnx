@@ -1402,7 +1402,12 @@ export interface ComponentCapability {
    * `unverified` counts as partial: "not looked yet" is not "works".
    */
   status: ComponentStatus;
-  /** Lexicon index identity, where the component has one; `null` otherwise. */
+  /**
+   * Revision of the index table this build ships, derived from its bytes;
+   * `null` when the component ships no index table (everything except
+   * `inflector` today). This is the build's identity - `TextInflector.indexInfo()`
+   * reports the instance's, which can differ once a caller loads its own table.
+   */
   indexRevision: string | null;
   languages: LanguageCapability[];
 }

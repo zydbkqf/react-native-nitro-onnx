@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "//": "Codes declared in cpp/TextErrors.def that nothing raises yet. `npm run check:error-paths` fails if an unlisted code has no throw site, and fails if a listed one gains one - a registry that only grows stops describing reality.",
+  "reserved": {
+    "PrefixBoundaryUnresolved": {
+      "reason": "Prefix handling belongs to the embedder's token budget; no shipped object takes a prefix, so there is no span to fail to resolve."
+    },
+    "PrefixUnsupported": {
+      "reason": "Same surface as PrefixBoundaryUnresolved: no model here accepts a prefix/query-passage pair yet."
+    },
+    "ComponentUnavailable": {
+      "reason": "Nothing is left for it: absence at compile time is FEATURE_UNAVAILABLE, missing bytes are ASSET_NOT_FOUND, and a declared language is LANGUAGE_UNAVAILABLE. A third code for the same condition would be a fourth answer to one question."
+    },
+    "ModelSemanticMismatch": {
+      "reason": "Reserved for the decoder/GEC contract (P2.3): output that is well-formed but does not match the model's declared semantics. No decoder is shipped."
+    },
+    "TokenizerLayoutUnsupported": {
+      "reason": "The v1 adapter reads one layout (byte-level BPE with offsets). There is no second layout to reject until a model asks for one."
+    },
+    "LemmaNotFound": {
+      "reason": "English generation always answers from the rules, so the code cannot fire there; dictionary-only languages (es/de/ru) are not declared yet."
+    },
+    "RequestCancelled": {
+      "reason": "No call is cancellable: every task runs to completion or rejects with RUN_IN_PROGRESS."
+    },
+    "MemoryLimitExceeded": {
+      "reason": "No per-object memory budget is enforced; INPUT_TOO_LONG and BATCH_TOO_LARGE bound the work instead."
+    }
+  }
+}

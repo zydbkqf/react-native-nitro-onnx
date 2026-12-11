@@ -356,6 +356,11 @@ bool JsonValue::boolean() const {
   return bool_;
 }
 
+const std::string& JsonValue::numberText() const {
+  if (type_ != Type::Number) throw TextException(TextErrorCode::ConfigInvalid, "json: not a number");
+  return text_;
+}
+
 std::uint64_t JsonValue::uint64() const {
   if (type_ != Type::Number) throw TextException(TextErrorCode::ConfigInvalid, "json: not a number");
   if (text_.empty() || text_.size() > 20) {

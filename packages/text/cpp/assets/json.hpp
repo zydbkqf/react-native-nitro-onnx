@@ -44,6 +44,11 @@ class JsonValue {
   const std::vector<JsonValue>& items() const { return items_; }
   const std::string& string() const;
   bool boolean() const;
+  // A number's source text, unparsed. Callers that only need to reproduce the
+  // literal (unit attributes are flattened to `name=value`) must not go through
+  // a double, which would reformat `512` as `512.0` on one platform and `512`
+  // on another.
+  const std::string& numberText() const;
 
   // Integers only: the manifest stores byte counts, and a double that happens to
   // print as an integer is not the same thing. Rejects fractions, exponents,
