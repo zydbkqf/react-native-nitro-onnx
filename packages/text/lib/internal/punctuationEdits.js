@@ -127,6 +127,8 @@ function isGraphemeExtend(codePoint) {
         codePoint === 0xff9e ||
         codePoint === 0xff9f);
 }
+// Unicode 17.0.0 GraphemeBreakProperty.txt, GCB=Control. CR/LF are handled
+// separately by GB3/GB4/GB5 and are intentionally absent here.
 const CONTROL_RANGES = [
     [0x0000, 0x0009],
     [0x000b, 0x000c],
@@ -162,6 +164,9 @@ function inRanges(codePoint, ranges) {
 function isControl(codePoint) {
     return inRanges(codePoint, CONTROL_RANGES);
 }
+// Unicode 17.0.0 DerivedCoreProperties.txt, InCB=Consonant. This covers the
+// scripts that Unicode assigns InCB=Consonant; other Indic scripts fall
+// through to the normal grapheme rules.
 const INCB_CONSONANT_RANGES = [
     [0x0915, 0x0939],
     [0x0958, 0x095f],
@@ -188,7 +193,57 @@ const INCB_CONSONANT_RANGES = [
     [0x0c15, 0x0c28],
     [0x0c2a, 0x0c39],
     [0x0c58, 0x0c5a],
-    [0x0d15, 0x0d3a]
+    [0x0d15, 0x0d3a],
+    [0x1000, 0x102a],
+    [0x103f, 0x103f],
+    [0x1050, 0x1055],
+    [0x105a, 0x105d],
+    [0x1061, 0x1061],
+    [0x1065, 0x1066],
+    [0x106e, 0x1070],
+    [0x1075, 0x1081],
+    [0x108e, 0x108e],
+    [0x1780, 0x17b3],
+    [0x1a20, 0x1a54],
+    [0x1b0b, 0x1b0c],
+    [0x1b13, 0x1b33],
+    [0x1b45, 0x1b4c],
+    [0x1b83, 0x1ba0],
+    [0x1bae, 0x1baf],
+    [0x1bbb, 0x1bbd],
+    [0xa989, 0xa98b],
+    [0xa98f, 0xa9b2],
+    [0xa9e0, 0xa9e4],
+    [0xa9e7, 0xa9ef],
+    [0xa9fa, 0xa9fe],
+    [0xaa60, 0xaa6f],
+    [0xaa71, 0xaa73],
+    [0xaa7a, 0xaa7a],
+    [0xaa7e, 0xaa7f],
+    [0xaae0, 0xaaea],
+    [0xabc0, 0xabda],
+    [0x10a00, 0x10a00],
+    [0x10a10, 0x10a13],
+    [0x10a15, 0x10a17],
+    [0x10a19, 0x10a35],
+    [0x11103, 0x11126],
+    [0x11144, 0x11144],
+    [0x11147, 0x11147],
+    [0x11380, 0x11389],
+    [0x1138b, 0x1138b],
+    [0x1138e, 0x1138e],
+    [0x11390, 0x113b5],
+    [0x11900, 0x11906],
+    [0x11909, 0x11909],
+    [0x1190c, 0x11913],
+    [0x11915, 0x11916],
+    [0x11918, 0x1192f],
+    [0x11a00, 0x11a00],
+    [0x11a0b, 0x11a32],
+    [0x11a50, 0x11a50],
+    [0x11a5c, 0x11a83],
+    [0x11f04, 0x11f10],
+    [0x11f12, 0x11f33]
 ];
 function isInCBConsonant(codePoint) {
     return inRanges(codePoint, INCB_CONSONANT_RANGES);
@@ -199,7 +254,32 @@ function isInCBLinker(codePoint) {
         codePoint === 0x0acd ||
         codePoint === 0x0b4d ||
         codePoint === 0x0c4d ||
-        codePoint === 0x0d4d);
+        codePoint === 0x0d4d ||
+        codePoint === 0x1039 ||
+        codePoint === 0x17d2 ||
+        codePoint === 0x1a60 ||
+        codePoint === 0x1b44 ||
+        codePoint === 0x1bab ||
+        codePoint === 0xa9c0 ||
+        codePoint === 0xaaf6 ||
+        codePoint === 0x10a3f ||
+        codePoint === 0x11133 ||
+        codePoint === 0x113d0 ||
+        codePoint === 0x1193e ||
+        codePoint === 0x11a47 ||
+        codePoint === 0x11a99 ||
+        codePoint === 0x11f42);
+}
+function isInCBExtend(codePoint) {
+    // Conservative superset of InCB=Extend: all marks plus the non-mark
+    // extenders that Unicode assigns to Indic conjunct sequences.
+    return (isMark(codePoint) ||
+        isVariationSelector(codePoint) ||
+        isEmojiModifier(codePoint) ||
+        isZwnjOrZwj(codePoint) ||
+        isTag(codePoint) ||
+        codePoint === 0xff9e ||
+        codePoint === 0xff9f);
 }
 function hasIndicConjunctBefore(text, position) {
     let cursor = position;
@@ -209,7 +289,7 @@ function hasIndicConjunctBefore(text, position) {
         if (isInCBLinker(codePoint)) {
             sawLinker = true;
         }
-        else if (!isGraphemeExtend(codePoint)) {
+        else if (!isInCBExtend(codePoint)) {
             return sawLinker && isInCBConsonant(codePoint);
         }
         cursor -= codePoint > 0xffff ? 2 : 1;

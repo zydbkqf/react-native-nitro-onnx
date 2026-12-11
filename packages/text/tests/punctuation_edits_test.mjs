@@ -11,15 +11,16 @@ function loadFallbackModule() {
   return import(`${moduleUrl}?force-fallback`);
 }
 
-function withoutSegmenter(callback) {
+async function withoutSegmenter(callback) {
   const descriptor = Object.getOwnPropertyDescriptor(Intl, "Segmenter");
   Object.defineProperty(Intl, "Segmenter", {
     value: undefined,
     configurable: true,
     writable: true
   });
+  assert.equal(Intl.Segmenter, undefined);
   try {
-    return callback();
+    return await callback();
   } finally {
     if (descriptor == null) {
       delete Intl.Segmenter;
@@ -90,6 +91,8 @@ test("forced fallback rejects Indic conjunct interior", async () => {
     const { applyPunctuationEdits } = await loadFallbackModule();
     const conjunct = "\u0915\u094d\u0937";
     const zwjConjunct = "\u0915\u094d\u200d\u0937";
+    const myanmarConjunct = "\u1000\u1039\u1001";
+    const khmerConjunct = "\u1780\u17d2\u1781";
 
     assert.throws(
       () => applyPunctuationEdits(conjunct, [{ position: 2, text: "," }]),
@@ -97,6 +100,14 @@ test("forced fallback rejects Indic conjunct interior", async () => {
     );
     assert.throws(
       () => applyPunctuationEdits(zwjConjunct, [{ position: 3, text: "," }]),
+      /not a grapheme cluster boundary/
+    );
+    assert.throws(
+      () => applyPunctuationEdits(myanmarConjunct, [{ position: 2, text: "," }]),
+      /not a grapheme cluster boundary/
+    );
+    assert.throws(
+      () => applyPunctuationEdits(khmerConjunct, [{ position: 2, text: "," }]),
       /not a grapheme cluster boundary/
     );
     assert.equal(
@@ -136,6 +147,8 @@ test("forced fallback agrees with Intl.Segmenter on curated boundaries", async (
     "\u0000\u0301",
     "\u0915\u094d\u0937",
     "\u0915\u094d\u200d\u0937",
+    "\u1000\u1039\u1001",
+    "\u1780\u17d2\u1781",
     "\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67",
     "\ud83c\uddfa\ud83c\uddf8",
     "\u1100\u1161\u11a8",
