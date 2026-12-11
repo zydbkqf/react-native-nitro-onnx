@@ -281,6 +281,24 @@ std::vector<std::string_view> ParadigmTable::forms(std::string_view lemma, Morph
   return views;
 }
 
+bool ParadigmTable::hasLemma(std::string_view lemma) const {
+  std::size_t low = 0;
+  std::size_t high = records_.size();
+  while (low < high) {
+    const std::size_t mid = low + (high - low) / 2;
+    const Record& record = records_[mid];
+    const std::string_view midLemma = std::string_view(bytes_).substr(record.lemmaOffset, record.lemmaLength);
+    if (midLemma < lemma) {
+      low = mid + 1;
+    } else {
+      high = mid;
+    }
+  }
+  if (low >= records_.size()) return false;
+  const Record& record = records_[low];
+  return std::string_view(bytes_).substr(record.lemmaOffset, record.lemmaLength) == lemma;
+}
+
 std::vector<std::pair<std::string, MorphPos>> ParadigmTable::lemmasOf(std::string_view form) const {
   std::vector<std::pair<std::string, MorphPos>> out;
   auto found = std::lower_bound(reverse_.begin(), reverse_.end(), form,

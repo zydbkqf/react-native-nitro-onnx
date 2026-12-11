@@ -62,6 +62,10 @@ class ParadigmTable {
   // make two calls in one expression alias the same buffer.
   std::vector<std::string_view> forms(std::string_view lemma, MorphPos pos, MorphSlot slot) const;
 
+  // True when some entry has this lemma, whatever its pos. Used by analyze() to
+  // decide whether the surface form is a base form we know about.
+  bool hasLemma(std::string_view lemma) const;
+
   // Reverse lookup: every (lemma, pos, slot) whose stored forms equal `form`.
   // "left" is Past of leave and Plural-independent; "better" is Cmp of good.
   // Sorting is by (lemma, pos, slot) so callers get a stable order without

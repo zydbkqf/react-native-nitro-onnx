@@ -107,7 +107,7 @@ upstream version; `assets/assets-sources.json` is the hand-maintained input that
 pins the version and licence, and `scripts/gen-assets-manifest.mjs --check` fails
 if the bytes on disk stop matching the manifest.
 
-Shipped: `dict/en/paradigm.bin` (6,420 bytes) is the English irregular paradigm
+Shipped: `dict/en/paradigm.bin` (6,656 bytes) is the English irregular paradigm
 table — irregular verb forms, irregular and uninflected plurals, irregular
 comparatives — used by the inflector. It is **not** third-party data: the
 contents are authored in this repository under the package's MIT licence, and

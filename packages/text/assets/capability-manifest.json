@@ -113,7 +113,7 @@
             {
               "dimension": "paradigm",
               "kind": "not-implemented",
-              "reason": "不规则表已随包（paradigm-en：193 条 lemma、325 个槽位、6420 字节，只含不规则形式），但词形引擎与 TextInflector 对象尚未实现。单元先记在 unreferencedUnits：它尚未服务于任何维度，等引擎落地后再移进 dimensions。"
+              "reason": "不规则表已随包（paradigm-en：201 条 lemma、333 个槽位、6656 字节，只含不规则形式），但词形引擎与 TextInflector 对象尚未实现。单元先记在 unreferencedUnits：它尚未服务于任何维度，等引擎落地后再移进 dimensions。"
             }
           ]
         },

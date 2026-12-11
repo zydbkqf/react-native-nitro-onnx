@@ -416,6 +416,15 @@
    }
   },
   {
+   "lemma": "echo",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "echoes"
+    ]
+   }
+  },
+  {
    "lemma": "emphasis",
    "pos": "N",
    "forms": {
@@ -717,6 +726,15 @@
     ],
     "PastPart": [
      "heard"
+    ]
+   }
+  },
+  {
+   "lemma": "hero",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "heroes"
     ]
    }
   },
@@ -1030,6 +1048,15 @@
    }
   },
   {
+   "lemma": "mosquito",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "mosquitoes"
+    ]
+   }
+  },
+  {
    "lemma": "mouse",
    "pos": "N",
    "forms": {
@@ -1146,6 +1173,15 @@
    "forms": {
     "Plural": [
      "phenomena"
+    ]
+   }
+  },
+  {
+   "lemma": "potato",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "potatoes"
     ]
    }
   },
@@ -1918,11 +1954,29 @@
    }
   },
   {
+   "lemma": "tomato",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "tomatoes"
+    ]
+   }
+  },
+  {
    "lemma": "tooth",
    "pos": "N",
    "forms": {
     "Plural": [
      "teeth"
+    ]
+   }
+  },
+  {
+   "lemma": "torpedo",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "torpedoes"
     ]
    }
   },
@@ -2001,6 +2055,24 @@
    "forms": {
     "Plural": [
      "vertices"
+    ]
+   }
+  },
+  {
+   "lemma": "veto",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "vetoes"
+    ]
+   }
+  },
+  {
+   "lemma": "volcano",
+   "pos": "N",
+   "forms": {
+    "Plural": [
+     "volcanoes"
     ]
    }
   },
