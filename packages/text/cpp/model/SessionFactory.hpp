@@ -18,25 +18,21 @@ struct LoadedModelSession {
   ::nitro_onnx::core::ModelMetadata metadata;
 };
 
-// Reads the model through a `ModelPath` and builds a CPU session, serialized so
-// two runs on one object follow ONNX Runtime's per-session thread-safety
-// contract without the object having to queue. Throws
-// TextException(MODEL_LOAD_FAILED) with the runtime's own message.
+// The two entry points, split by one question: does the object publish a digest
+// of the bytes it parsed? That question admits no third answer, so there is no
+// convenience overload that hides it - an object either hands over the buffer it
+// hashed or says out loud that nothing was hashed.
 //
-// The artifact must be a single file. Weights kept in external data cannot be
-// resolved from bytes - there is no directory for their `location` entries - so
-// such a model is refused with that sentence instead of the runtime's path
-// wording. Anything that reports a digest depends on this: the bytes hashed and
-// the bytes parsed must be the same buffer.
-LoadedModelSession loadTextModelSession(const ::margelo::nitro::onnx::text::ModelPath& path);
-
-// Same, from bytes the caller already holds. A caller that publishes a digest of
-// the model it loaded must use this overload: hashing a second read of the same
-// path proves nothing about the file the session actually parsed, and provenance
-// exists precisely to answer "which bytes produced this inference".
+// From bytes the caller already holds. Required by anything that reports a
+// digest: hashing a second read of the same path proves nothing about the file
+// the session actually parsed, and provenance exists precisely to answer "which
+// bytes produced this inference". The cost is that the artifact must be a single
+// file - weights in external data cannot be resolved from bytes, because there
+// is no directory for their `location` entries - so such a model is refused with
+// that sentence instead of the runtime's path wording.
 LoadedModelSession loadTextModelSession(const std::string& bytes);
 
-// Opens the model by path, so ONNX Runtime reads the file (and any external-data
+// From a `ModelPath`, so ONNX Runtime reads the file (and any external-data
 // shards next to it) itself. Only for objects that publish no digest: the buffer
 // the session parsed is then not the buffer anyone hashed, which is exactly what
 // the bytes overload exists to prevent. What it buys is sharded artifacts and no

@@ -96,7 +96,9 @@ std::shared_ptr<Promise<void>> NitroTextEncoder::load(const TextModelConfig& con
       prefixDefault = nativeConfig.prefixDefault;
       prefixQuery = nativeConfig.prefixQuery;
       prefixPassage = nativeConfig.prefixPassage;
-      const auto loaded = ::nitro::onnx::text::loadTextModelSession(config.model);
+      // By path: nothing here publishes a weight digest, so ONNX Runtime can open
+      // the graph itself and resolve an external-data shard next to it.
+      const auto loaded = ::nitro::onnx::text::loadTextModelSessionFromFile(config.model);
       const auto contract = ::nitro::onnx::text::resolveContract(nativeConfig, loaded.metadata);
 
       // Kept outside the guard: the engine constructor takes it in both builds.

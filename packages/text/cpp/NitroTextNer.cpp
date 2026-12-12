@@ -94,7 +94,10 @@ std::shared_ptr<Promise<void>> NitroTextNer::load(const TextModelConfig& config)
       auto nativeConfig = ::nitro::onnx::text::modelConfigFromSpec(config);
       labels = nativeConfig.id2label;
       scheme = nativeConfig.labelScheme;
-      const auto loaded = ::nitro::onnx::text::loadTextModelSession(config.model);
+      // By path: no result from this object carries a weight digest, so nothing
+      // has to be the buffer that was hashed; ONNX Runtime then resolves an
+      // external-data shard next to the `.onnx` itself.
+      const auto loaded = ::nitro::onnx::text::loadTextModelSessionFromFile(config.model);
       const auto contract = ::nitro::onnx::text::resolveContract(nativeConfig, loaded.metadata);
 
       // Kept outside the guard: the engine constructor takes it in both builds.

@@ -506,17 +506,18 @@ Reserved (`PREFIX_BOUNDARY_UNRESOLVED`, `PREFIX_UNSUPPORTED`, `COMPONENT_UNAVAIL
 
 ## One artifact, one file — or a path, if nothing hashes it
 
-Two loaders, split by one question: does this object publish a digest of the bytes it parsed?
+Every graph goes through one of two loaders, split by a single question: does this object publish a digest of the bytes it parsed?
 
 - **Objects that do** — `TextSemanticMatcher.provenance.nliArtifactDigest` — get the bytes, hash them, and hand *the same buffer* to ONNX Runtime. That single buffer is the only way the field can mean "which bytes produced this inference", and it is why such an artifact must be one file: a digest of one file cannot identify a model whose initializers sit in another.
-- **Objects that do not** — `TextRewriter`, where no result carries a weight digest — have ONNX Runtime open the `.onnx` by path. Sharded artifacts work (weights in a sibling `encoder.data` resolve against the file's directory), and a 374 MB fp32 graph never enters the app's heap as a second copy.
+- **Objects that do not** — `TextRewriter`, `TextClassifier`, `TextPos`, `TextNer`, `TextReranker`, `TextPunctuator`, `TextEncoder`, `TextDependencyParser`, `TextGrammarChecker` — have ONNX Runtime open the `.onnx` by path. External-data shards work (weights in a sibling `encoder.data` resolve against the file's directory), and a 374 MB fp32 graph never enters the app's heap as a second copy.
 
-The split is per object, not per option: there is no switch to make the matcher load by path, and none to make the rewriter hash.
+Table files read for a digest (`dict/en/paradigm.bin`, the lemma table, the fastText LID model) are a third case: they are bytes because the digest is over them, not because a session parses them.
 
-What a caller sees when it gets this wrong is a sentence it can act on. Handing an external-data model to a bytes loader fails with `MODEL_LOAD_FAILED` and *this loader builds the session from bytes, so the model must be a single file: the artifact keeps initializers in external data (…)` — not ONNX Runtime's *External data path validation failed … escapes working directory*, which reads like a path bug the caller could fix. Re-export with `save_as_external_data=False`, or fold the shard back with `onnx.external_data_helper.convert_model_to_data`.
+The split is per object, not per option: there is no switch to make the matcher load by path, and none to make a path-loaded object hash.
+
+What a caller sees when it gets this wrong is a sentence it can act on. Handing an external-data model to the one bytes loader fails with `MODEL_LOAD_FAILED` and *this loader builds the session from bytes, so the model must be a single file: the artifact keeps initializers in external data (…)` — not ONNX Runtime's *External data path validation failed … escapes working directory*, which reads like a path bug the caller could fix. Re-export with `save_as_external_data=False`, or fold the shard back with `onnx.external_data_helper.convert_model_to_data`.
 
 Costs are stated where they apply: a single-file artifact is capped by memory and by protobuf's 2 GB limit, and a path-loaded graph is not covered by a digest at all. Measured on an iPhone simulator, the int8 `gec-t5_small` pair loads in 391–403 ms either way; the difference is peak memory, not speed.
-
 
 ## Notes
 

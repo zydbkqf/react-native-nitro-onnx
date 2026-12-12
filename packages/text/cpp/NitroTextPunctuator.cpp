@@ -114,7 +114,10 @@ std::shared_ptr<Promise<void>> NitroTextPunctuator::load(const PunctuatorConfig&
         throw TextException(TextErrorCode::ModelLoadFailed, "jieba dictionaries could not be loaded");
       }
 
-      auto loaded = ::nitro::onnx::text::loadTextModelSession(config.model);
+      // By path: no result from this object carries a weight digest, so nothing
+      // has to be the buffer that was hashed; ONNX Runtime then resolves an
+      // external-data shard next to the `.onnx` itself.
+      auto loaded = ::nitro::onnx::text::loadTextModelSessionFromFile(config.model);
       ModelConfig native;
       native.task = TaskKind::Punctuation;
       native.inputIds = config.inputs.inputIds;

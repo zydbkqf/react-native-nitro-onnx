@@ -128,7 +128,9 @@ std::shared_ptr<Promise<void>> NitroTextDependencyParser::load(const DependencyP
           ::nitro::onnx::text::parseDependencyLabels(readModelBytes(config.labels), labels);
       throwLabelFailure(status);
 
-      const auto loaded = ::nitro::onnx::text::loadTextModelSession(config.model);
+      // By path: nothing here publishes a weight digest, so ONNX Runtime can open
+      // the graph itself and resolve an external-data shard next to it.
+      const auto loaded = ::nitro::onnx::text::loadTextModelSessionFromFile(config.model);
       ::nitro::onnx::text::TokenizerError tokenizerError = ::nitro::onnx::text::TokenizerError::None;
       auto adapter = ::nitro::onnx::text::TokenizerAdapter::fromJson(
           readModelBytes(config.tokenizer), &tokenizerError);

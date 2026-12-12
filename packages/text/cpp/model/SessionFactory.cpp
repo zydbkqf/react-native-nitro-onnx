@@ -44,12 +44,6 @@ std::string resolveShippedPath(const std::string& path) {
 
 }  // namespace
 
-LoadedModelSession loadTextModelSession(const ::margelo::nitro::onnx::text::ModelPath& path) {
-  // Bytes, not a file path: core parses them and never keeps the buffer, and
-  // this is the only source form every `ModelPath.base` can produce.
-  return loadTextModelSession(platform::readModelBytes(path));
-}
-
 LoadedModelSession loadTextModelSessionFromFile(
     const ::margelo::nitro::onnx::text::ModelPath& path) {
   std::string resolved;
