@@ -24,7 +24,8 @@ struct KeywordOptions {
 };
 
 // P1 §5.5 v1: candidates are single word-splitter tokens (CJK ideographs are
-// split one per candidate), stopwords are matched case-insensitively, and the
+// split one per candidate, except that a stopword covering several ideographs
+// removes the whole span), stopwords are matched case-insensitively, and the
 // graph connects two terms when they occur in the same sentence.
 std::vector<KeywordCandidate> extractKeywords(const std::string& text,
                                               const KeywordOptions& options);

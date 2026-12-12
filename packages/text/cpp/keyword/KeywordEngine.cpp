@@ -42,20 +42,21 @@ std::string lowerAscii(std::string_view text) {
   return lower;
 }
 
-// Splits one word-splitter token further: CJK ideographs become single
-// candidates, everything else stays one candidate.
-void appendTokenTerms(const WordToken& token, std::vector<TermOccurrence>& terms) {
+// One decoded code point of a token: where it starts in bytes and in UTF-16, so a
+// term can be cut on a code-point boundary and still reported in the caller's
+// offsets.
+struct CodePoint {
+  size_t byte = 0;
+  size_t bytes = 0;
+  int32_t utf16 = 0;
+  int32_t width = 1;
+  bool cjk = false;
+};
+
+std::vector<CodePoint> decodeToken(const WordToken& token) {
+  std::vector<CodePoint> units;
   size_t byte = 0;
   int32_t utf16 = token.start;
-  size_t runStart = 0;
-  int32_t runUtf16Start = token.start;
-  auto flushRun = [&](size_t endByte, int32_t endUtf16) {
-    if (endByte > runStart) {
-      terms.push_back(TermOccurrence{token.text.substr(runStart, endByte - runStart),
-                                     runUtf16Start, endUtf16});
-    }
-  };
-
   while (byte < token.text.size()) {
     utf8proc_int32_t cp = 0;
     const auto read = utf8proc_iterate(
@@ -63,20 +64,78 @@ void appendTokenTerms(const WordToken& token, std::vector<TermOccurrence>& terms
         static_cast<utf8proc_ssize_t>(token.text.size() - byte), &cp);
     if (read < 0) break;
     const int32_t width = cp > 0xFFFF ? 2 : 1;
-    if (isCjkIdeograph(cp)) {
-      flushRun(byte, utf16);
-      terms.push_back(TermOccurrence{token.text.substr(byte, static_cast<size_t>(read)), utf16,
-                                     utf16 + width});
-      byte += static_cast<size_t>(read);
-      utf16 += width;
-      runStart = byte;
-      runUtf16Start = utf16;
-      continue;
-    }
+    units.push_back(CodePoint{byte, static_cast<size_t>(read), utf16, width, isCjkIdeograph(cp)});
     byte += static_cast<size_t>(read);
     utf16 += width;
   }
-  flushRun(token.text.size(), utf16);
+  return units;
+}
+
+// Code points, not bytes: a stopword match is counted in ideographs, and one
+// ideograph outside the BMP is two UTF-16 units but still one candidate.
+size_t countCodePoints(std::string_view text) {
+  size_t units = 0;
+  for (unsigned char c : text) {
+    if ((c & 0xC0) != 0x80) ++units;
+  }
+  return units;
+}
+
+// The longest stopword, in code points, bounds the lookahead per position.
+size_t longestStopword(const std::unordered_set<std::string>& stopwords) {
+  size_t longest = 1;
+  for (const auto& word : stopwords) longest = std::max(longest, countCodePoints(word));
+  return longest;
+}
+
+// Splits one word-splitter token further. A CJK ideograph on its own would be a
+// candidate, and that is what happens to every ideograph no stopword covers -
+// but a stopword is tried first over the run, longest match first, and the span
+// it covers produces no candidate at all. The packaged table carries 我们 / 但是 /
+// 因为 / 为什么 alongside 的 / 是, and a per-ideograph candidate could only ever hit
+// the single-ideograph half. Skipping a span rather than merging one leaves the
+// remaining candidates on their own offsets, so nothing downstream shifts.
+void appendTokenTerms(const WordToken& token, const std::unordered_set<std::string>& stopwords,
+                      size_t maxStopwordUnits, std::vector<TermOccurrence>& terms) {
+  const auto units = decodeToken(token);
+  size_t i = 0;
+  while (i < units.size()) {
+    const bool cjk = units[i].cjk;
+    size_t j = i;
+    while (j < units.size() && units[j].cjk == cjk) ++j;
+    if (!cjk) {
+      // One candidate per non-ideograph run, as before: "don't", "2024".
+      const auto& first = units[i];
+      const auto& last = units[j - 1];
+      terms.push_back(TermOccurrence{token.text.substr(first.byte, last.byte + last.bytes - first.byte),
+                                     first.utf16, last.utf16 + last.width});
+      i = j;
+      continue;
+    }
+    size_t position = i;
+    while (position < j) {
+      size_t matched = 0;
+      const size_t longest = std::min(maxStopwordUnits, j - position);
+      for (size_t k = longest; k > 0; --k) {
+        const auto& last = units[position + k - 1];
+        const auto span =
+            token.text.substr(units[position].byte, last.byte + last.bytes - units[position].byte);
+        if (stopwords.count(span) != 0) {
+          matched = k;
+          break;
+        }
+      }
+      if (matched != 0) {
+        position += matched;
+        continue;
+      }
+      const auto& unit = units[position];
+      terms.push_back(TermOccurrence{token.text.substr(unit.byte, unit.bytes), unit.utf16,
+                                     unit.utf16 + unit.width});
+      ++position;
+    }
+    i = j;
+  }
 }
 
 std::vector<TermOccurrence> termsOf(const std::string& text,
@@ -84,9 +143,10 @@ std::vector<TermOccurrence> termsOf(const std::string& text,
   const auto words = splitWords(text);
   std::vector<TermOccurrence> terms;
   if (words.status == WordSplitStatus::Ok) {
+    const size_t maxStopwordUnits = longestStopword(stopwords);
     for (const auto& token : words.tokens) {
       std::vector<TermOccurrence> tokenTerms;
-      appendTokenTerms(token, tokenTerms);
+      appendTokenTerms(token, stopwords, maxStopwordUnits, tokenTerms);
       for (auto& term : tokenTerms) {
         if (isAsciiDigitOnly(term.text)) continue;
         if (stopwords.count(lowerAscii(term.text)) != 0) continue;
@@ -96,8 +156,6 @@ std::vector<TermOccurrence> termsOf(const std::string& text,
   }
   return terms;
 }
-
-
 
 std::vector<KeywordCandidate> rankTextRank(const std::string& text,
                                            const std::unordered_set<std::string>& stopwords,

@@ -7,9 +7,9 @@
 
 namespace nitro::onnx::text {
 
-// Minimal builtin table shared by the English and Chinese branches. CJK
-// candidates are single ideographs, so the Chinese half only holds single
-// characters. Two things consume it differently:
+// Minimal builtin table shared by the English and Chinese branches. The Chinese
+// half holds single ideographs; multi-ideograph terms are matched as spans over
+// the CJK run, so a table may carry both. Two things consume it differently:
 //   - a caller-supplied file (KeywordConfig.stopwords) fully replaces it (P1 §5.5);
 //   - the packaged dict-zh-stopwords table is merged into it, because the English
 //     half exists nowhere else and replacing would change English behaviour

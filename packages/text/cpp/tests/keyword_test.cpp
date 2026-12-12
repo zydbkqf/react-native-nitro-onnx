@@ -164,6 +164,80 @@ void testPackagedZhStopwords() {
   check(terms.count("#") == 0, "comment markers never become terms");
 }
 
+// A stopword covering several ideographs removes the whole span, and the
+// candidates around it keep their own UTF-16 offsets. That second half is the
+// point: extraction reports offsets into the original text, so a removed span
+// must not shift its neighbours.
+void testCjkStopwordSpans() {
+  std::unordered_set<std::string> spans;
+  check(parseStopwords("我们\n但是\n", spans), "span table parses");
+  KeywordOptions options;
+  options.topK = 10;
+  options.stopwords = &spans;
+
+  // 我0 们1 研2 究3 但4 是5 发6 展7
+  const std::string text = "我们研究但是发展";
+  const auto keywords = extractKeywords(text, options);
+  check(keywords.size() == 4, "two two-ideograph spans remove four ideographs");
+  for (const char* gone : {"我", "们", "但", "是"}) {
+    check(find(keywords, gone) == nullptr, "both ideographs of a span are gone");
+  }
+  const auto* yan = find(keywords, "研");
+  const auto* jiu = find(keywords, "究");
+  const auto* fa = find(keywords, "发");
+  const auto* zhan = find(keywords, "展");
+  check(yan != nullptr && yan->start == 2 && yan->end == 3, "the ideograph after a span keeps its offset");
+  check(jiu != nullptr && jiu->start == 3 && jiu->end == 4, "and its neighbour");
+  check(fa != nullptr && fa->start == 6 && fa->end == 7, "the ideograph after two spans");
+  check(zhan != nullptr && zhan->start == 7 && zhan->end == 8, "and its neighbour");
+
+  // Longest match first: 因为 wins over 为, so neither ideograph becomes a term.
+  std::unordered_set<std::string> overlapping;
+  check(parseStopwords("因为\n为\n", overlapping), "overlapping table parses");
+  options.stopwords = &overlapping;
+  check(extractKeywords("因为", options).empty(), "the longest entry wins over its suffix");
+  const auto single = extractKeywords("认为", options);
+  check(single.size() == 1 && single[0].keyword == "认",
+        "a single-ideograph entry still filters on its own");
+
+  // A span never covers punctuation, and an ASCII table leaves CJK alone.
+  std::unordered_set<std::string> english;
+  check(parseStopwords("the\n", english), "ASCII table parses");
+  options.stopwords = &english;
+  check(extractKeywords("我们研究", options).size() == 4, "an English stopword does not touch CJK");
+}
+
+// The packaged table, merged the way the Nitro layer merges it: without the
+// builtin half, English function words stop being filtered on a device that has
+// the bundle. This is the test the earlier one was missing - it asserted that
+// 我们 was in the file, not that it filtered anything.
+void testPackagedZhStopwordsFilter() {
+  const std::string path = std::string(NITRO_ONNX_TEXT_TEXT_ROOT) + "/dict/zh/stopwords.txt";
+  std::ifstream input(path, std::ios::binary);
+  check(input.good(), "packaged table is readable for the extraction test");
+  if (!input.good()) return;
+  std::ostringstream buffer;
+  buffer << input.rdbuf();
+
+  std::unordered_set<std::string> parsed;
+  check(parseStopwords(buffer.str(), parsed), "packaged table parses");
+  std::unordered_set<std::string> merged = builtinStopwords();
+  merged.insert(parsed.begin(), parsed.end());
+
+  KeywordOptions options;
+  options.topK = 10;
+  options.stopwords = &merged;
+  const auto keywords = extractKeywords("我们今天研究天气，但是我们不知道结果。", options);
+  for (const char* gone : {"我", "们", "但", "是"}) {
+    check(find(keywords, gone) == nullptr, "a packaged multi-ideograph entry filters its ideographs");
+  }
+  check(find(keywords, "研") != nullptr, "a content ideograph survives the packaged table");
+  check(find(keywords, "究") != nullptr, "a content ideograph survives the packaged table");
+  const auto english = extractKeywords("the weather forecast", options);
+  check(find(english, "the") == nullptr && find(english, "weather") != nullptr,
+        "the merged table still filters English function words");
+}
+
 }  // namespace
 
 int main() {
@@ -173,6 +247,8 @@ int main() {
   testCjkAndStopwords();
   testParseStopwordsReplaces();
   testPackagedZhStopwords();
+  testCjkStopwordSpans();
+  testPackagedZhStopwordsFilter();
   if (g_failures != 0) {
     std::fprintf(stderr, "%d failure(s)\n", g_failures);
     return 1;
