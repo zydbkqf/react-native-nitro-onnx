@@ -56,9 +56,10 @@ inline std::vector<std::vector<std::int32_t>> wordIdRowsFromSpec(const std::vect
     std::vector<std::int32_t> converted;
     converted.reserve(row.size());
     for (double value : row) {
-      if (!std::isfinite(value) || value < 0.0 || value > static_cast<double>(std::numeric_limits<std::int32_t>::max()) ||
-          value != std::trunc(value)) {
-        throw TextException(TextErrorCode::InvalidInput, "wordIds must be non-negative integers (0 means no word)");
+      if (!std::isfinite(value) || value < -1.0 ||
+          value > static_cast<double>(std::numeric_limits<std::int32_t>::max()) || value != std::trunc(value)) {
+        throw TextException(TextErrorCode::InvalidInput,
+                            "wordIds must be integers, -1 meaning no word, otherwise numbered from 0");
       }
       converted.push_back(static_cast<std::int32_t>(value));
     }

@@ -98,12 +98,11 @@ export interface EncodedBatch {
     /**
      * int32, [batchSize, sequenceLength]; -1 for specials, padding and prefixes.
      *
-     * Real words are numbered from 0 on each row (dev/P1-extend.md §4.2). That is
-     * NOT the convention `TokenIdBatch.wordIds` uses, where 0 means "no word"
-     * because a padded slot has to be expressible as a number. The two disagree on
-     * purpose - one describes a packed sequence, the other describes a sparse one -
-     * so feeding this buffer straight into `extractEntitiesIds` / `tagIds` drops
-     * the first word of every row. Convert first: -1 -> 0, anything else -> +1.
+     * Real words are numbered from 0 on each row (dev/P1-extend.md §4.2), the same
+     * convention `TokenIdBatch.wordIds` uses: the sentinel is -1, so 0 stays
+     * available for the first word and this buffer feeds `extractEntitiesIds` /
+     * `tagIds` without conversion. A 32-bit signed array holds -1, which is what
+     * makes "no word" expressible without stealing a real index.
      */
     wordIds: ArrayBuffer;
     /** uint8, [batchSize, sequenceLength] */
@@ -443,15 +442,16 @@ export interface EmbeddingResult {
  * or for a host that wants to keep tokenisation outside the module.
  * `ids` rows must all be the same length: the caller pads, not the module.
  * `wordIds` is required for ner / pos: subwords of one word share its index,
- * `0` means "no word" (specials, padding), so the first word is 1 - not the 0
- * that `TextTokenizer.encode()` reports. See the note on `encode().wordIds`.
+ * `-1` means "no word" (specials, padding), real words are numbered from 0 -
+ * the same convention `TextTokenizer.encode().wordIds` reports. See the note
+ * there for why the sentinel is not 0.
  */
 export interface TokenIdBatch {
     /** int32 [batch, sequence] */
     ids: number[][];
     /** 0/1 [batch, sequence]; absent means all ones */
     attentionMask?: number[][];
-    /** [batch, sequence]; ner / pos only, `0` marks a special or padding position */
+    /** [batch, sequence]; ner / pos only, `-1` marks a special or padding position */
     wordIds?: number[][];
     /** int32 [batch, sequence, 2] UTF-16 offsets; ner / pos only */
     offsets?: ArrayBuffer;

@@ -9,6 +9,7 @@
 #include "base/utf8_offset.hpp"
 #include "SessionFeeder.hpp"
 #include "TextBatchBuilder.hpp"
+#include "WordId.hpp"
 #include "tokenizer/tokenizer_adapter.hpp"
 #include "TextErrors.hpp"
 
@@ -411,22 +412,10 @@ std::vector<std::vector<WordPrediction>> TextTokenEngine::predict(const std::vec
     window.push_back(encodeWindow(text));
   }
 
-  // The engine has one rule: word id 0 means "no word", the same rule a
-  // caller-supplied `TokenIdBatch` follows. The adapter numbers real words from
-  // 0 (dev/P1-extend.md §4.2), so a word that starts at the first token used to
-  // look like "no word" and was dropped - `The cat sat` tagged only two words.
-  // Shift here, at the one place adapter rows enter, instead of teaching the
-  // engine two numbering schemes.
-  for (auto& sequence : full) {
-    for (auto& wordId : sequence.wordIds) {
-      if (wordId >= 0) ++wordId;
-    }
-  }
-  for (auto& sequence : window) {
-    for (auto& wordId : sequence.wordIds) {
-      if (wordId >= 0) ++wordId;
-    }
-  }
+  // One rule, both entry points: -1 means "no word", real words are numbered
+  // from 0 (dev/P1-extend.md §4.2). 0 cannot double as the sentinel because 0
+  // is a legal first word - when it did, `The cat sat` lost its first word.
+  // The adapter already reports -1 for specials, so nothing is shifted here.
 
   const TextBatch batch = buildTextBatchFromSequences(contract_, window, config_.padTokenId, config_.hasPadToken,
                                                      !contract_.typeIds.empty());
@@ -491,8 +480,9 @@ std::vector<std::vector<WordPrediction>> TextTokenEngine::predictFromIds(
 
   std::vector<RowTokens> rows;
   rows.reserve(ids.size());
-  // Specials are identified by wordId 0 (the tokenizer convention): they are
-  // skipped, exactly like a special token in the text path.
+  // Specials are identified by wordId -1 (the tokenizer convention): they are
+  // skipped, exactly like a special token in the text path. A caller that pads
+  // wordIds with 0 instead invents a word that spans the padding.
   std::vector<std::uint8_t> specialMask;
   for (size_t row = 0; row < ids.size(); ++row) {
     RowTokens view;
@@ -575,9 +565,9 @@ std::vector<std::vector<WordPrediction>> TextTokenEngine::runRows(const TextBatc
       const std::int32_t wordId = (*tokens.wordIds)[position];
       const Utf16Span& span = (*tokens.offsets)[position];
       const bool special = tokens.specialMask != nullptr && (*tokens.specialMask)[position] != 0;
-      const bool valid = wordId > 0 && !special && span.start >= 0 && span.end > span.start &&
-                         std::find(tokens.incompleteIds.begin(), tokens.incompleteIds.end(), wordId) ==
-                             tokens.incompleteIds.end();
+      const bool incomplete =
+          std::find(tokens.incompleteIds.begin(), tokens.incompleteIds.end(), wordId) != tokens.incompleteIds.end();
+      const bool valid = isWordPosition(wordId, special, span, incomplete);
       if (!valid) {
         flushRun();
         continue;

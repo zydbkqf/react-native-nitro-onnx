@@ -429,13 +429,15 @@ await classifier.classifyIds({ ids: [[5, 200, 3, 102]] }, { all: true });
 // word boundaries, and UTF-16 offsets
 const spans = new Int32Array([0, 5, 6, 11]); // [batch, seq, 2], UTF-16 units
 await ner.extractEntitiesIds(
-  { ids: [[5, 200]], wordIds: [[1, 2]], texts: ["Alice Smith"], offsets: spans.buffer },
+  { ids: [[5, 200]], wordIds: [[0, 1]], texts: ["Alice Smith"], offsets: spans.buffer },
   { aggregation: "first" },
 );
-await pos.tagIds({ ids: [[5, 200]], wordIds: [[1, 2]], texts: ["Alice Smith"], offsets: spans.buffer });
+await pos.tagIds({ ids: [[5, 200]], wordIds: [[0, 1]], texts: ["Alice Smith"], offsets: spans.buffer });
 ```
 
-`0` in `wordIds` marks a special or padding position and is skipped wholesale; consecutive positions sharing a `wordId` are aggregated into one word according to `aggregation`.
+`-1` in `wordIds` marks a special or padding position and is skipped wholesale; real words are numbered from 0, so the same buffer `TextTokenizer.encode()` produced can be passed in unchanged. Consecutive positions sharing a `wordId` are aggregated into one word according to `aggregation`.
+
+The sentinel is `-1` rather than `0` because `0` is a legal first word: while the two shared a value, every row silently lost its first word. An `Int32Array` holds `-1`, so "no word" never has to borrow a real index.
 
 When the tokenizer is compiled in, these methods reject instead, and `availableComponents()` no longer reports `tokenizers`. `extractEntitiesIds` / `tagIds` additionally require `texts`, `wordIds`, and `offsets`, otherwise they reject with `INVALID_INPUT`.
 
