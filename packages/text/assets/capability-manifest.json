@@ -68,24 +68,14 @@
         },
         {
           "language": "en",
-          "pending": [
-            {
-              "dimension": "check",
-              "kind": "data-undecided",
-              "units": [
-                "dict-spell-en"
-              ],
-              "reason": "Hunspell en_US 的上游仓库与 .aff/.dic 文件级许可证都未定（见 §5.2、§14）；许可证核不清就不进白名单，所以这里只登记缺口。"
-            },
-            {
-              "dimension": "suggest",
-              "kind": "data-undecided",
-              "units": [
-                "dict-spell-en"
-              ],
-              "reason": "候选生成依赖同一份 .aff/.dic；词典缺席时 suggest() 与 check() 一起不可用，不是一个能单独降级的能力。"
-            }
-          ]
+          "dimensions": {
+            "check": [
+              "dict-spell-en"
+            ],
+            "suggest": [
+              "dict-spell-en"
+            ]
+          }
         }
       ]
     },

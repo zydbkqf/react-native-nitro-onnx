@@ -55,6 +55,14 @@ inline constexpr std::string_view kBundledJiebaHmmPath = "dict/jieba/hmm_model.u
 inline constexpr std::string_view kBundledParadigmUnit = "paradigm-en";
 inline constexpr std::string_view kBundledParadigmPath = "dict/en/paradigm.bin";
 
+// The packaged Hunspell pair. en_US is the only dictionary that ships; a caller
+// that passes its own `dictionaries` never touches these, and a caller that
+// passes none gets exactly this pair, so the default has one name in the code and
+// one unit in the manifest.
+inline constexpr std::string_view kBundledSpellEnUnit = "dict-spell-en";
+inline constexpr std::string_view kBundledSpellEnAffPath = "dict/en/en_US.aff";
+inline constexpr std::string_view kBundledSpellEnDicPath = "dict/en/en_US.dic";
+
 // The packaged asset tree, as one process-wide object.
 //
 // Process-wide because the extraction cache only serialises concurrent first

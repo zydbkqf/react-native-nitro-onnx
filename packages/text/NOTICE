@@ -77,9 +77,9 @@ the lockfile records them: `js-sys` / `wasm-bindgen` (WebAssembly targets) and
 fastText 0.9.2 (MIT) and Hunspell 1.7.2 (MPL 1.1 / GPL 2.0 / LGPL 2.1) are
 compiled from source into the LID and spell components. One local patch marks
 `FastText::checkModel` public so the adapter can consume the file signature for
-an in-memory model; nothing else is modified. Models and dictionaries are data,
-not code: `lid.176.ftz` and `.aff`/`.dic` pairs are passed as runtime
-`ModelPath`s and never ship in the binary.
+an in-memory model; nothing else is modified. The library ships no model weights
+and no dictionary of its own; the en_US pair in section 5 is data that this
+package redistributes, not something Hunspell brings along.
 
 ## 3. Golden fixtures
 
@@ -118,14 +118,34 @@ en_US (`dictionary-en` 2020.12.07) as a quality gate, but SCOWL is not shipped
 and is not a dependency. AGID was evaluated and rejected as a source: its verb
 section pairs lemmas with another word's forms.
 
-The JIEBA component still accepts `config.jieba.dict` and `config.jieba.hmm` as
-runtime `ModelPath`s, so a host application can point it at its own copy; the
-bundled files exist so that the default configuration works without the host
-vendoring anything.
+Shipped: `dict/en/{en_US.aff,en_US.dic}` (3,205 + 551,762 bytes) is the English
+Hunspell pair used by `TextSpellChecker` when the caller passes no
+`dictionaries`. It comes from the LibreOffice dictionaries repository at commit
+`79195b017e6d70151337856c59e7d13d311d6630` (`en/`, SCOWL 2020.12.07 build
+`5ef55f9`). Two upstream notices apply and both are reproduced in
+`dict/en/README-en_US.txt`:
 
-Not shipped: `lid.176.ftz` (LID), Hunspell `.aff`/`.dic` pairs (spell),
-completion word lists and every ONNX model weight. Those are supplied by the
-host application as runtime `ModelPath`s.
+- The word list is SCOWL/ESDB (Copyright 2000–2020 Kevin Atkinson): *"Permission
+  to use, copy, modify, distribute, and sell any part of SCOWLv2, or word lists
+  created from it, is hereby granted without fee, provided that the above
+  copyright notice appears in all copies and that both the above copyright
+  notice and this notice appear in supporting documentation."*
+- The affix file derives from Geoff Kuenning's Ispell `english.aff` and carries
+  his BSD terms; the LibreOffice copy is a heavily modified version of it.
+
+One consequence worth stating rather than discovering later: COCA trigram data
+was used in building the upstream list under an NDA, but the upstream README
+states it needs no separate licence as long as that notice is kept, which is why
+`README-en_US.txt` ships inside `dict/en/` and not only in this file.
+
+The JIEBA component still accepts `config.jieba.dict` and `config.jieba.hmm` as
+runtime `ModelPath`s, and `TextSpellChecker` still accepts `dictionaries`, so a
+host application can point either at its own copy; the bundled files exist so
+that the default configuration works without the host vendoring anything.
+
+Not shipped: `lid.176.ftz` (LID), completion word lists, Chinese confusion-set
+data for `suggest()` and every ONNX model weight. Those are supplied by the host
+application as runtime `ModelPath`s.
 
 ## 6. ONNX Runtime
 

@@ -362,7 +362,7 @@ if(NITRO_ONNX_TEXT_BUILD_TESTS)
     list(APPEND NITRO_TEXT_TESTS lid_adapter_test)
   endif()
   if(NITRO_ONNX_TEXT_WITH_HUNSPELL)
-    list(APPEND NITRO_TEXT_TESTS hunspell_adapter_test)
+    list(APPEND NITRO_TEXT_TESTS hunspell_adapter_test spell_bundled_test)
   endif()
   # TextBatchBuilder needs the tokenizer archive, so it cannot live in the pure
   # library above; it gets its own executable instead.
@@ -388,6 +388,13 @@ if(NITRO_ONNX_TEXT_BUILD_TESTS)
       target_link_libraries(${test_name} PRIVATE nitro_onnx_text_hunspell)
       target_compile_definitions(${test_name} PRIVATE
         NITRO_ONNX_TEXT_SPELL_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/hunspell"
+      )
+    elseif(test_name STREQUAL "spell_bundled_test")
+      # Reads the shipped pair rather than a fixture: a corrupted or wrongly
+      # pinned en_US.dic has to fail here, not on a phone.
+      target_link_libraries(${test_name} PRIVATE nitro_onnx_text_hunspell)
+      target_compile_definitions(${test_name} PRIVATE
+        NITRO_ONNX_TEXT_SPELL_REAL_DIR="${CMAKE_CURRENT_SOURCE_DIR}/dict/en"
       )
     elseif(test_name STREQUAL "textrank_test")
       target_link_libraries(${test_name} PRIVATE nitro_onnx_text_summarize)

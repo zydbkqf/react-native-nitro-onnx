@@ -339,7 +339,12 @@ export interface HunspellDictionary {
 }
 
 export interface SpellCheckerConfig {
-  dictionaries: HunspellDictionary[];
+  /**
+   * Omit to use the packaged `en_US` pair (`dict-spell-en`). Pass one or more
+   * pairs to override it; an empty array is CONFIG_INVALID rather than "none",
+   * because a filter that produces zero pairs is a bug the caller should see.
+   */
+  dictionaries?: HunspellDictionary[];
   /** BCP-47 primary tag used only to label results. */
   language: string;
   maxCandidates?: number;

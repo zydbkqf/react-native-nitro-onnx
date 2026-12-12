@@ -8,6 +8,7 @@
 #include <NitroModules/Promise.hpp>
 
 #include "TextErrors.hpp"
+#include "assets/bundled_assets.hpp"
 #include "base/utf8_offset.hpp"
 #include "hunspell/hunspell_adapter.hpp"
 #include "platform/ModelBytes.hpp"
@@ -17,6 +18,9 @@ namespace margelo::nitro::onnx::text {
 namespace {
 
 using ::nitro::onnx::text::HunspellAdapter;
+using ::nitro::onnx::text::assets::BundledAssets;
+using ::nitro::onnx::text::assets::kBundledSpellEnAffPath;
+using ::nitro::onnx::text::assets::kBundledSpellEnDicPath;
 using ::nitro::onnx::text::SpellHit;
 using ::nitro::onnx::text::TextErrorCode;
 using ::nitro::onnx::text::TextException;
@@ -61,8 +65,11 @@ std::shared_ptr<Promise<void>> NitroTextSpellChecker::load(const SpellCheckerCon
     if (state_ == State::Unloading) {
       throw TextException(TextErrorCode::LoadInProgress, "an unload is still in progress");
     }
-    if (config.dictionaries.empty()) {
-      throw TextException(TextErrorCode::ConfigInvalid, "dictionaries must hold at least one pair");
+    // Omitted means "the packaged pair"; an explicit empty array is still a
+    // config error, since it is what a filter that selected nothing looks like.
+    if (config.dictionaries.has_value() && config.dictionaries->empty()) {
+      throw TextException(TextErrorCode::ConfigInvalid,
+                          "dictionaries was passed but is empty; omit it to use the packaged en_US pair");
     }
     if (config.maxCandidates.has_value()) {
       const double value = config.maxCandidates.value();
@@ -78,10 +85,19 @@ std::shared_ptr<Promise<void>> NitroTextSpellChecker::load(const SpellCheckerCon
   // config error the caller should see immediately.
   std::vector<std::pair<std::string, std::string>> paths;
   try {
-    paths.reserve(config.dictionaries.size());
-    for (const HunspellDictionary& dictionary : config.dictionaries) {
-      // dic and aff are an explicit pair; no filename inference (design §6.3).
-      paths.emplace_back(resolveModelPath(dictionary.aff, "aff"), resolveModelPath(dictionary.dic, "dic"));
+    if (!config.dictionaries.has_value()) {
+      // Bundled route: resolving through BundledAssets is what makes the pair a
+      // verified unit for capabilities(), and it throws ConfigInvalid (not
+      // AssetNotFound) when this build ships nothing, which is the honest message
+      // for "pass dictionaries yourself".
+      paths.emplace_back(BundledAssets::resolve(std::string(kBundledSpellEnAffPath)),
+                         BundledAssets::resolve(std::string(kBundledSpellEnDicPath)));
+    } else {
+      paths.reserve(config.dictionaries->size());
+      for (const HunspellDictionary& dictionary : config.dictionaries.value()) {
+        // dic and aff are an explicit pair; no filename inference (design §6.3).
+        paths.emplace_back(resolveModelPath(dictionary.aff, "aff"), resolveModelPath(dictionary.dic, "dic"));
+      }
     }
   } catch (...) {
     std::unique_lock lock(mutex_);

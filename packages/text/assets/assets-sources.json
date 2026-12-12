@@ -40,6 +40,27 @@
         "dict/en/paradigm.bin",
         "dict/en/LICENSE-DATA"
       ]
+    },
+    {
+      "unit": "dict-spell-en",
+      "component": "spell",
+      "languages": [
+        "en"
+      ],
+      "attributes": {},
+      "license": {
+        "name": "SCOWL/ESDB (permissive, notice) + Ispell BSD (affix)",
+        "textPath": "dict/en/README-en_US.txt",
+        "redistribution": "allowed-with-notice",
+        "notice": "English dictionaries derived from SCOWL/ESDB (Copyright 2000-2020 Kevin Atkinson); the affix file derives from Geoff Kuenning's Ispell and carries his BSD terms. Full text ships in dict/en/README-en_US.txt and is reproduced in NOTICE."
+      },
+      "sourceUrl": "https://github.com/LibreOffice/dictionaries",
+      "sourceVersion": "79195b017e6d70151337856c59e7d13d311d6630 (en_US 2020.12.07)",
+      "files": [
+        "dict/en/en_US.aff",
+        "dict/en/en_US.dic",
+        "dict/en/README-en_US.txt"
+      ]
     }
   ]
 }

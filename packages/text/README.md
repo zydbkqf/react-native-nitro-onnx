@@ -1,6 +1,6 @@
 # @react-native-nitro-onnx/text
 
-On-device text processing: tokenizer + word segmentation, embeddings, classification, NER / POS, language detection, spelling, autocomplete, and extractive summarization. The package ships the Chinese core: the jieba dictionaries used by `segment()`, listed with sizes and hashes in `assets/assets-manifest.json`. English spelling and inflection data join that list once their file-level licences are settled; every model, `lid.176.ftz`, and every remaining word list is supplied by the host at runtime as a `ModelPath`. Word-form data for Spanish, French, German and Russian is **not** shipped and not planned — `capabilities()` reports those dimensions as unavailable rather than shipping megabytes nobody asked for.
+On-device text processing: tokenizer + word segmentation, embeddings, classification, NER / POS, language detection, spelling, autocomplete, and extractive summarization. The package ships the Chinese core (the jieba dictionaries used by `segment()`), the English irregular paradigm table, and an `en_US` Hunspell pair, all listed with sizes and hashes in `assets/assets-manifest.json` and all overridable. Every model, `lid.176.ftz`, and every remaining word list is supplied by the host at runtime as a `ModelPath`. Word-form data for Spanish, French, German and Russian is **not** shipped and not planned — `capabilities()` reports those dimensions as unavailable rather than shipping megabytes nobody asked for.
 
 Built on Nitro Modules; inference goes through the ONNX Runtime (CPU EP) provided by `@react-native-nitro-onnx/runtime-ios` / `runtime-android`.
 
@@ -14,7 +14,7 @@ Built on Nitro Modules; inference goes through the ONNX Runtime (CPU EP) provide
 | `TextNer` | `extractEntities` / `extractEntitiesIds` | an ONNX token-classification model |
 | `TextPos` | `tag` / `tagIds` | an ONNX token-classification model |
 | `TextLanguageDetector` | `detect` / `detectSentences` | fastText `lid.176.ftz` |
-| `TextSpellChecker` | `check` | Hunspell `.aff` / `.dic` |
+| `TextSpellChecker` | `check` | Hunspell `.aff` / `.dic`; `en_US` bundled, overridable |
 | `TextCompleter` | `complete` | a plain-text word list |
 | `TextSummarizer` | `summarize` | nothing (TextRank, pure computation) |
 | `TextLemmatizer` | `lemmatize` / `indexInfo` | a UTF-8 `word<TAB>lemma` dictionary; `indexInfo()` is `null` until one loads, and identifies the dictionary plus the normalization that built its keys |
@@ -157,10 +157,9 @@ const perSentence = await lid.detectSentences("Hello there. ¿Cómo estás?", sp
 // .status tells you why a row has no language: "below-min-length" or "no-prediction"
 
 const spell = text.createSpellChecker();
-await spell.load({
-  dictionaries: [{ aff: { path: "/data/en.aff", base: "absolute" }, dic: { path: "/data/en.dic", base: "absolute" } }],
-  language: "en",
-});
+// No paths: the packaged en_US pair is the default. Pass `dictionaries` to use
+// your own .aff/.dic instead; an empty array is CONFIG_INVALID, not "none".
+await spell.load({ language: "en" });
 const suggestions = await spell.check("speling");
 
 const completer = text.createCompleter();
@@ -463,7 +462,21 @@ How the files reach the loader differs by platform, and the difference is the re
 - **iOS** — `NitroOnnxTextAssets.bundle` is copied into the app, so a bundle resource already is a file. Files are used in place; the first access verifies size and SHA-256, later accesses reuse that verdict (the bundle is immutable for the life of the process).
 - **Android** — an APK asset has no filesystem path, and cppjieba opens dictionaries with `ifstream`. The bundle is extracted once into `<cacheDir>/nni-text-assets/<unit>-<key>/…`, written through a temp file, `fsync` and `rename`, and reused afterwards; a truncated copy is detected by size and re-extracted.
 
-Override the defaults by passing `config.jieba`; supply your own dictionary when the build ships none. Nothing else in the package is bundled: spell dictionaries, the LID model and every model weight stay runtime `ModelPath`s.
+Override the defaults by passing `config.jieba`. The English spell pair travels the same way: `dict/en/en_US.aff` and `dict/en/en_US.dic` are resolved through the bundle and used in place, so `spell.load({ language: "en" })` works with no paths and `spell.load({ language: "en", dictionaries: [...] })` uses yours instead. Nothing else in the package is bundled: the LID model, completion word lists, Chinese confusion-set data and every model weight stay runtime `ModelPath`s.
+
+### English spelling
+
+`en_US` ships because the alternative — every app re-vendoring the same 555 KB — is worse than one reviewed copy. The pair comes from LibreOffice's dictionaries repository at a pinned commit (SCOWL 2020.12.07 build), with both upstream notices reproduced in `dict/en/README-en_US.txt` and in this package's `NOTICE`.
+
+It is a spell checker, not a grammar checker, and its ranking has a documented edge:
+
+| input | candidates at `maxCandidates: 5` | first correct candidate |
+|---|---|---|
+| `recieve` | `receive`, `relieve`, … | 1st |
+| `adress` | `address`, `dress`, … | 1st |
+| `teh` | `tech`, `eh`, `meh`, `tea`, `ted` | `the`, 9th of 20 |
+
+Hunspell's suggestion ranking favours phonetic neighbours, so for a transposition like `teh` the right word is outside the default five. Ask for more candidates (`maxCandidates: 20`) or put your own ranking in front; do not treat the first five as a UI-ready list. `cpp/tests/spell_bundled_test.cpp` pins all three rows, so the advice stays tied to the exact bytes that ship rather than to how Hunspell usually behaves.
 
 ## Development
 
@@ -476,6 +489,7 @@ Everything under `assets/` that ends in `.json` is derived, never hand-edited. E
 | `npm run gen:expected-assets` / `check:expected-assets` | derive `assets/expected-assets.json` from the manifest and `assets/build-config.json` |
 | `npm run verify-packaged-assets -- --platform ios --artifact <app>` | compare a real build artifact with `expected-assets.json` |
 | `npm run gen:asset-volume` / `check:asset-volume` | re-take the size baseline / fail when a packaged asset grew past its threshold |
+| `npm run package-size -- --app <dir>` / `--apk <file>` | print an artifact's bytes, with `--exclude` for subtrees that are not this package's (measurement only, no threshold) |
 | `npm run test:assets` | `node --test` over the generators, the schema validator and the verifier |
 | `npm run check:android-sources` | fail when a `.cpp` under `cpp/` is referenced nowhere in `android/CMakeLists.txt` |
 
@@ -494,19 +508,24 @@ Size regressions are gated on two independent numbers, both relative to `assets/
 
 An asset that was not in the baseline at all fails regardless of size: a new 12 MB dictionary is a decision, not a percentage. Accepting growth means running `gen:asset-volume` and committing the baseline diff, so the change is reviewable.
 
-Measured once on the probe app (Release, arm64 only, RN 0.89, speech and vision installed as well):
+Measured on the probe app (Release, arm64 only, RN 0.89, speech and vision installed as well):
 
 | what | bytes |
 |---|---|
-| APK total | 61,238,206 |
-| `lib/` (all native code, incl. `libonnxruntime.so` 21,892,256) | 52,729,816 |
-| `assets/dict/**` — the whole text payload | 5,599,237 |
+| APK total | 61,639,347 |
+| `lib/` (all native code, incl. `libonnxruntime.so` 21,892,256) | 52,870,928 |
+| `assets/dict/**` — the whole text payload | 6,169,936 |
 | ↳ `dict/jieba/jieba.dict.utf8` | 5,071,204 |
 | ↳ `dict/jieba/hmm_model.utf8` | 519,739 |
+| ↳ `dict/en/en_US.dic` | 551,762 |
+| ↳ `dict/en/README-en_US.txt` | 15,732 |
 | ↳ `dict/en/paradigm.bin` | 7,301 |
+| ↳ `dict/en/en_US.aff` | 3,205 |
 | ↳ `dict/en/LICENSE-DATA` | 993 |
 
-So the text payload is 9.1% of this APK and two files are 99.9% of it; the paradigm table is 8,294 bytes, which is why P2.2 could afford to ship it without a size conversation. The container number in `volume-baseline.json` is this payload (`5,601,084` with the manifest), not the APK: 2% of 61 MB would be 1.2 MB of headroom, and no per-unit gate would ever fire.
+Two jieba files are 90.6% of that payload; the `en_US` pair adds 570,699 bytes before compression and about 204 KB to the APK, because an APK deflates the dictionary. The container number in `volume-baseline.json` is this payload (`6,173,076` with the manifest), not the APK: 2% of 61 MB would be 1.2 MB of headroom, and no per-unit gate would ever fire.
+
+`npm run package-size -- --app <path>.app` / `--apk <path>.apk` prints the same kind of number for any artifact, with `--exclude <top-level-name>` for subtrees that are not this package's. It is a measurement, not a gate: the probe app carries 135.8 MB of toy graphs and screening weights under `dep/`, so a threshold measured here would describe the fixture, not the library. The gate that does exist is `check:asset-volume`, which compares the payload against the baseline.
 
 iOS compiles `cpp/**/*` through the podspec, Android compiles a hand-written list. That asymmetry is why `check:android-sources` exists: a new translation unit builds on iOS for free and disappears from the APK, where it surfaces as an undefined symbol only when someone builds one — `sha256.cpp` and `sentence_spans.cpp` went missing that way for several releases.
 

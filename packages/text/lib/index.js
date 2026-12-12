@@ -357,18 +357,23 @@ class SpellCheckerHandle {
         if (config == null || typeof config !== "object") {
             throw new TextError("CONFIG_INVALID", "config is required");
         }
-        if (!Array.isArray(config.dictionaries) || config.dictionaries.length === 0) {
-            throw new TextError("CONFIG_INVALID", "dictionaries must hold at least one pair");
-        }
-        // dic and aff are an explicit pair; a missing half is a config error rather
-        // than a guess about the filename (design §6.3).
-        config.dictionaries.forEach((dictionary, index) => {
-            if (dictionary == null || typeof dictionary !== "object") {
-                throw new TextError("CONFIG_INVALID", `dictionaries[${index}] is required`);
+        // Omitted means the packaged en_US pair. An explicit empty array is still a
+        // config error: it is what a filter that selected nothing produces, and
+        // silently loading the default would hide the bug.
+        if (config.dictionaries != null) {
+            if (!Array.isArray(config.dictionaries) || config.dictionaries.length === 0) {
+                throw new TextError("CONFIG_INVALID", "dictionaries was passed but is empty; omit it to use the packaged en_US pair");
             }
-            assertModelPath(dictionary.dic, `dictionaries[${index}].dic`);
-            assertModelPath(dictionary.aff, `dictionaries[${index}].aff`);
-        });
+            // dic and aff are an explicit pair; a missing half is a config error rather
+            // than a guess about the filename (design §6.3).
+            config.dictionaries.forEach((dictionary, index) => {
+                if (dictionary == null || typeof dictionary !== "object") {
+                    throw new TextError("CONFIG_INVALID", `dictionaries[${index}] is required`);
+                }
+                assertModelPath(dictionary.dic, `dictionaries[${index}].dic`);
+                assertModelPath(dictionary.aff, `dictionaries[${index}].aff`);
+            });
+        }
         if (typeof config.language !== "string" || config.language.length === 0) {
             throw new TextError("CONFIG_INVALID", "language is required");
         }

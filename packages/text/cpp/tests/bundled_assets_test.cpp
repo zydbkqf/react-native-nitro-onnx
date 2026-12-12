@@ -204,6 +204,28 @@ int main() {
     }
   }
 
+  // 6. The packaged English dictionary pair. Same rule as jieba: the names live
+  //    in the header, and a rename has to fail here rather than at spell load
+  //    time on a device.
+  {
+    const fs::path assets = fs::path(NITRO_ONNX_TEXT_ASSETS_DIR);
+    const AssetManifest manifest = AssetManifest::parse(readWholeFile(assets / "assets-manifest.json"));
+
+    check(manifest.unit(nitro::onnx::text::assets::kBundledSpellEnUnit) != nullptr,
+          "the shipped manifest has the dict-spell-en unit");
+    for (const std::string_view path : {nitro::onnx::text::assets::kBundledSpellEnAffPath,
+                                        nitro::onnx::text::assets::kBundledSpellEnDicPath}) {
+      const AssetUnit* owner = manifest.ownerOf(path);
+      check(owner != nullptr && owner->unit == nitro::onnx::text::assets::kBundledSpellEnUnit,
+            "the shipped manifest lists " + std::string(path) + " under dict-spell-en");
+      check(fs::exists(fs::path(NITRO_ONNX_TEXT_TEXT_ROOT) / std::string(path)),
+            "the repository contains " + std::string(path));
+    }
+    // The licence text has to travel with the bytes it licenses.
+    check(fs::exists(fs::path(NITRO_ONNX_TEXT_TEXT_ROOT) / "dict/en/README-en_US.txt"),
+          "the repository contains the en_US notice");
+  }
+
   BundledAssets::resetForTesting();
   if (failures != 0) {
     std::fprintf(stderr, "bundled_assets_test: %d failure(s)\n", failures);

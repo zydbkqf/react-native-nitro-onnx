@@ -33,8 +33,8 @@ namespace margelo::nitro::onnx::text { struct HunspellDictionary; }
 
 #include "HunspellDictionary.hpp"
 #include <vector>
-#include <string>
 #include <optional>
+#include <string>
 
 namespace margelo::nitro::onnx::text {
 
@@ -43,13 +43,13 @@ namespace margelo::nitro::onnx::text {
    */
   struct SpellCheckerConfig final {
   public:
-    std::vector<HunspellDictionary> dictionaries     SWIFT_PRIVATE;
+    std::optional<std::vector<HunspellDictionary>> dictionaries     SWIFT_PRIVATE;
     std::string language     SWIFT_PRIVATE;
     std::optional<double> maxCandidates     SWIFT_PRIVATE;
 
   public:
     SpellCheckerConfig() = default;
-    explicit SpellCheckerConfig(std::vector<HunspellDictionary> dictionaries, std::string language, std::optional<double> maxCandidates): dictionaries(dictionaries), language(language), maxCandidates(maxCandidates) {}
+    explicit SpellCheckerConfig(std::optional<std::vector<HunspellDictionary>> dictionaries, std::string language, std::optional<double> maxCandidates): dictionaries(dictionaries), language(language), maxCandidates(maxCandidates) {}
 
   public:
     friend bool operator==(const SpellCheckerConfig& lhs, const SpellCheckerConfig& rhs) = default;
@@ -65,14 +65,14 @@ namespace margelo::nitro {
     static inline margelo::nitro::onnx::text::SpellCheckerConfig fromJSI(jsi::Runtime& runtime, const jsi::Value& arg) {
       jsi::Object obj = arg.asObject(runtime);
       return margelo::nitro::onnx::text::SpellCheckerConfig(
-        JSIConverter<std::vector<margelo::nitro::onnx::text::HunspellDictionary>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "dictionaries"))),
+        JSIConverter<std::optional<std::vector<margelo::nitro::onnx::text::HunspellDictionary>>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "dictionaries"))),
         JSIConverter<std::string>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "language"))),
         JSIConverter<std::optional<double>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "maxCandidates")))
       );
     }
     static inline jsi::Value toJSI(jsi::Runtime& runtime, const margelo::nitro::onnx::text::SpellCheckerConfig& arg) {
       jsi::Object obj(runtime);
-      obj.setProperty(runtime, PropNameIDCache::get(runtime, "dictionaries"), JSIConverter<std::vector<margelo::nitro::onnx::text::HunspellDictionary>>::toJSI(runtime, arg.dictionaries));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "dictionaries"), JSIConverter<std::optional<std::vector<margelo::nitro::onnx::text::HunspellDictionary>>>::toJSI(runtime, arg.dictionaries));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "language"), JSIConverter<std::string>::toJSI(runtime, arg.language));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "maxCandidates"), JSIConverter<std::optional<double>>::toJSI(runtime, arg.maxCandidates));
       return obj;
@@ -85,7 +85,7 @@ namespace margelo::nitro {
       if (!nitro::isPlainObject(runtime, obj)) {
         return false;
       }
-      if (!JSIConverter<std::vector<margelo::nitro::onnx::text::HunspellDictionary>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "dictionaries")))) return false;
+      if (!JSIConverter<std::optional<std::vector<margelo::nitro::onnx::text::HunspellDictionary>>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "dictionaries")))) return false;
       if (!JSIConverter<std::string>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "language")))) return false;
       if (!JSIConverter<std::optional<double>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "maxCandidates")))) return false;
       return true;

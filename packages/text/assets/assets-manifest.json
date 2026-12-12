@@ -1,5 +1,5 @@
 {
-  "assetsManifestDigest": "7a76c5b4933625338c827e12e1c327213a7e867e787356038b358e1513292ae2",
+  "assetsManifestDigest": "f7838926218a056e04543ef464aee5cf8a1371c65c337f1ab1f1224b16442c91",
   "assetsManifestDigestVersion": 1,
   "schemaVersion": 1,
   "units": [
@@ -30,6 +30,39 @@
       "sourceUrl": "https://github.com/yanyiwu/cppjieba",
       "sourceVersion": "v5.4.1",
       "unit": "dict-jieba"
+    },
+    {
+      "attributes": {},
+      "component": "spell",
+      "files": [
+        {
+          "bytes": 15732,
+          "path": "dict/en/README-en_US.txt",
+          "sha256": "168b4c01cb841f766a72f310b065c04d09cff46376c37a81d799593ce751c371"
+        },
+        {
+          "bytes": 3205,
+          "path": "dict/en/en_US.aff",
+          "sha256": "e746c882dd6f303c2c46e7452804b9201115a6942cfeb15f18f8edf774d2e24e"
+        },
+        {
+          "bytes": 551762,
+          "path": "dict/en/en_US.dic",
+          "sha256": "f0b1a234bd178bdd01875b2a392a9647f888b8fe879f79c52aae62c2759b3647"
+        }
+      ],
+      "languages": [
+        "en"
+      ],
+      "license": {
+        "name": "SCOWL/ESDB (permissive, notice) + Ispell BSD (affix)",
+        "notice": "English dictionaries derived from SCOWL/ESDB (Copyright 2000-2020 Kevin Atkinson); the affix file derives from Geoff Kuenning's Ispell and carries his BSD terms. Full text ships in dict/en/README-en_US.txt and is reproduced in NOTICE.",
+        "redistribution": "allowed-with-notice",
+        "textPath": "dict/en/README-en_US.txt"
+      },
+      "sourceUrl": "https://github.com/LibreOffice/dictionaries",
+      "sourceVersion": "79195b017e6d70151337856c59e7d13d311d6630 (en_US 2020.12.07)",
+      "unit": "dict-spell-en"
     },
     {
       "attributes": {},
