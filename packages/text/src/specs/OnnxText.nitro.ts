@@ -130,7 +130,16 @@ export interface EncodedBatch {
 
   /** int32, [batchSize, sequenceLength, 2]; specials and padding are [-1, -1] */
   offsets: ArrayBuffer;
-  /** int32, [batchSize, sequenceLength]; -1 for specials, padding and prefixes */
+  /**
+   * int32, [batchSize, sequenceLength]; -1 for specials, padding and prefixes.
+   *
+   * Real words are numbered from 0 on each row (dev/P1-extend.md §4.2). That is
+   * NOT the convention `TokenIdBatch.wordIds` uses, where 0 means "no word"
+   * because a padded slot has to be expressible as a number. The two disagree on
+   * purpose - one describes a packed sequence, the other describes a sparse one -
+   * so feeding this buffer straight into `extractEntitiesIds` / `tagIds` drops
+   * the first word of every row. Convert first: -1 -> 0, anything else -> +1.
+   */
   wordIds: ArrayBuffer;
   /** uint8, [batchSize, sequenceLength] */
   specialTokensMask: ArrayBuffer;
@@ -558,7 +567,8 @@ export interface EmbeddingResult {
  * or for a host that wants to keep tokenisation outside the module.
  * `ids` rows must all be the same length: the caller pads, not the module.
  * `wordIds` is required for ner / pos: subwords of one word share its index,
- * `0` means "no word" (specials, padding).
+ * `0` means "no word" (specials, padding), so the first word is 1 - not the 0
+ * that `TextTokenizer.encode()` reports. See the note on `encode().wordIds`.
  */
 export interface TokenIdBatch {
   /** int32 [batch, sequence] */

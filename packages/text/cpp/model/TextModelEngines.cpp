@@ -411,6 +411,23 @@ std::vector<std::vector<WordPrediction>> TextTokenEngine::predict(const std::vec
     window.push_back(encodeWindow(text));
   }
 
+  // The engine has one rule: word id 0 means "no word", the same rule a
+  // caller-supplied `TokenIdBatch` follows. The adapter numbers real words from
+  // 0 (dev/P1-extend.md §4.2), so a word that starts at the first token used to
+  // look like "no word" and was dropped - `The cat sat` tagged only two words.
+  // Shift here, at the one place adapter rows enter, instead of teaching the
+  // engine two numbering schemes.
+  for (auto& sequence : full) {
+    for (auto& wordId : sequence.wordIds) {
+      if (wordId >= 0) ++wordId;
+    }
+  }
+  for (auto& sequence : window) {
+    for (auto& wordId : sequence.wordIds) {
+      if (wordId >= 0) ++wordId;
+    }
+  }
+
   const TextBatch batch = buildTextBatchFromSequences(contract_, window, config_.padTokenId, config_.hasPadToken,
                                                      !contract_.typeIds.empty());
 

@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""Builds the two toy graphs the on-device P24 probe uses.
+
+The probe needs a classifier and a pos model that are *deterministic*: an
+assertion is only worth writing if it can name the answer. Both graphs are
+therefore constant-producing on purpose.
+
+- classifier: `logits = [2.0, 1.0]` for every input, so softmax gives
+  0.7310586 / 0.2689414. It depends on both inputs by a zero-weighted sum, so
+  neither gets folded away and dropped from the graph.
+- pos: token id % 4 selects one of four UD tags, so a tag is reproducible
+  without reimplementing the tokenizer in the probe.
+
+The classifier is exported with `save_as_external_data=True`: that is the whole
+point of P24 - `TextClassifier` loads by path, so the shard has to resolve.
+
+    python3 build_toy_models.py --out dist/     # writes dist/toy-cls, dist/toy-pos
+
+Copy `dist/toy-cls` and `dist/toy-pos` into the probe's `dep/` directory, and
+`tokenizer.json` (any tokenizer whose vocab covers the ids you feed) next to it.
+Requires torch + onnx; the probe environment already has both in /tmp/mtenv.
+"""
+import argparse
+import os
+import shutil
+
+import onnx
+import torch
+import torch.nn as nn
+
+VOCAB = 32128
+
+
+class Classifier(nn.Module):
+    def __init__(self) -> None:
+        super().__init__()
+        # 1024 floats is enough to make the shard a real file rather than an
+        # empty one; the value is irrelevant because it is multiplied by zero.
+        self.w = nn.Parameter(torch.full((1024,), 0.5))
+
+    def forward(self, input_ids, attention_mask):
+        batch = input_ids.shape[0]
+        zero = self.w.sum() * 0.0
+        mask_zero = attention_mask.to(torch.float32).sum(dim=1, keepdim=True) * 0.0
+        ids_zero = input_ids.to(torch.float32).sum(dim=1, keepdim=True) * 0.0
+        best = (zero + 2.0) + mask_zero + ids_zero
+        other = (zero + 1.0) + mask_zero + ids_zero
+        return torch.cat([best, other], dim=1)
+
+
+class PosTagger(nn.Module):
+    def __init__(self, table: torch.Tensor) -> None:
+        super().__init__()
+        self.table = table
+
+    def forward(self, input_ids, attention_mask):
+        zero = attention_mask.to(torch.float32).sum() * 0.0
+        return torch.nn.functional.embedding(input_ids, self.table) * 10.0 + zero
+
+
+def export(model: nn.Module, path: str, dynamic_logits: dict) -> None:
+    ids = torch.ones((2, 8), dtype=torch.int64)
+    mask = torch.ones((2, 8), dtype=torch.int64)
+    torch.onnx.export(
+        model,
+        (ids, mask),
+        path,
+        opset_version=17,
+        input_names=["input_ids", "attention_mask"],
+        output_names=["logits"],
+        dynamic_axes={
+            "input_ids": {0: "batch", 1: "sequence"},
+            "attention_mask": {0: "batch", 1: "sequence"},
+            "logits": dynamic_logits,
+        },
+        # onnxscript is not installed in the probe environment; the legacy
+        # exporter produces the same graph for these two trivial models.
+        dynamo=False,
+    )
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--out", default="dist")
+    args = parser.parse_args()
+
+    src = os.path.join(args.out, "src")
+    os.makedirs(src, exist_ok=True)
+    cls_plain = os.path.join(src, "cls.onnx")
+    export(Classifier(), cls_plain, {0: "batch"})
+
+    table = torch.zeros((VOCAB, 4), dtype=torch.float32)
+    for i in range(VOCAB):
+        table[i, i % 4] = 1.0
+    pos_plain = os.path.join(src, "pos.onnx")
+    export(PosTagger(table), pos_plain, {0: "batch", 1: "sequence"})
+
+    cls_dir = os.path.join(args.out, "toy-cls")
+    os.makedirs(cls_dir, exist_ok=True)
+    onnx.save_model(
+        onnx.load(cls_plain),
+        os.path.join(cls_dir, "cls.onnx"),
+        save_as_external_data=True,
+        all_tensors_to_one_file=True,
+        location="cls.data",
+        size_threshold=0,
+    )
+
+    pos_dir = os.path.join(args.out, "toy-pos")
+    os.makedirs(pos_dir, exist_ok=True)
+    shutil.copy(pos_plain, os.path.join(pos_dir, "pos.onnx"))
+
+    for directory in (cls_dir, pos_dir):
+        print(directory, sorted(os.listdir(directory)))
+
+
+if __name__ == "__main__":
+    main()
