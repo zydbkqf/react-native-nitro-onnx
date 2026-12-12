@@ -265,6 +265,16 @@ int main() {
     expectAnalyses("coding", listed.analyzeWord("coding"), {"rule VERB code VerbForm=Ger"});
     expectAnalyses("belled", listed.analyzeWord("belled"),
                    {"rule VERB belle Tense=Past;VerbForm=Fin", "rule VERB belle Tense=Past;VerbForm=Part"});
+    // A list that deliberately omits a real spelling must not remove it: en_US has
+    // "ax" and no "axe", and "axes" keeps both because the shape test kept both.
+    const MorphEngine american(ParadigmTable::parse(readFile(NITRO_ONNX_TEXT_PARADIGM_BIN)),
+                               std::make_shared<const WordSet>(
+                                   std::initializer_list<std::string_view>{"axis", "ax"}));
+    expectAnalyses("axes", american.analyzeWord("axes"),
+                   {"dict NOUN axis Number=Plur", "rule NOUN ax Number=Plur",
+                    "rule NOUN axe Number=Plur",
+                    "rule VERB ax Number=Sing;Person=3;Tense=Pres;VerbForm=Fin",
+                    "rule VERB axe Number=Sing;Person=3;Tense=Pres;VerbForm=Fin"});
     // The list only breaks ties; it never produces a reading of its own. "walk" is
     // a word now and still has no analysis, because a headword says nothing about
     // part of speech.

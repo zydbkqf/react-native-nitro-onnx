@@ -278,27 +278,29 @@ void addRuleAnalyses(const ParadigmTable& table, const WordLexicon* lexicon, std
     const std::string trimmed = restored.lemma.substr(0, restored.lemma.size() - 1);
     const long twin = findSame(restored, trimmed, true);
     if (twin < 0) continue;
-    // The suffixes cannot answer this one: "focus" and "focuse" both regenerate
-    // "focusing", and only the spelling tells them apart. With the shipped headword
-    // list loaded, the spelling that is not a word loses - one lookup, and the
-    // shape heuristic stays for the cases a list cannot split ("code"/"cod" are
-    // both words, and so are "bell"/"belle").
-    if (lexicon != nullptr) {
-      const bool restoredKnown = lexicon->contains(restored.lemma);
-      const bool trimmedKnown = lexicon->contains(trimmed);
-      if (restoredKnown != trimmedKnown) {
-        dropped[restoredKnown ? twin : index] = true;
-        continue;
-      }
-    }
     switch (resolveTrimmedPair(restored.slot, restored.lemma, trimmed)) {
       case TrimmedPair::KeepRestored:
-        dropped[twin] = true;
+        // The shape test restores too eagerly ("focus" ends like a dropped "e").
+        // The list may overturn a decision, but only with positive evidence about
+        // both spellings: "focus" is a word and "focuse" is not.
+        if (lexicon != nullptr && lexicon->contains(trimmed) && !lexicon->contains(restored.lemma)) {
+          dropped[index] = true;
+        } else {
+          dropped[twin] = true;
+        }
         break;
       case TrimmedPair::KeepTrimmed:
-        dropped[index] = true;
+        // The mirror case: "abat" regenerates "abating" but is not a word.
+        if (lexicon != nullptr && lexicon->contains(restored.lemma) && !lexicon->contains(trimmed)) {
+          dropped[twin] = true;
+        } else {
+          dropped[index] = true;
+        }
         break;
       case TrimmedPair::KeepBoth:
+        // Never overturned. "ax"/"axe" are both words and en_US lists only "ax";
+        // a single American list cannot be the authority that removes a spelling
+        // the rules deliberately kept.
         break;
     }
   }
