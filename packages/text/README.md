@@ -549,24 +549,48 @@ Size regressions are gated on two independent numbers, both relative to `assets/
 
 An asset that was not in the baseline at all fails regardless of size: a new 12 MB dictionary is a decision, not a percentage. Accepting growth means running `gen:asset-volume` and committing the baseline diff, so the change is reviewable.
 
-Measured on the probe app (Release, arm64 only, RN 0.89, speech and vision installed as well):
+Measured on the probe app (Release, arm64 only, RN 0.89, speech and vision installed as well). Both platforms built from the same commit, so the two tables describe one tree rather than two releases:
+
+**Android — `app-release.apk`, 61,634,102 bytes compressed (73,140,392 uncompressed):**
 
 | what | bytes |
 |---|---|
-| APK total | 61,639,347 |
-| `lib/` (all native code, incl. `libonnxruntime.so` 21,892,256) | 52,870,928 |
-| `assets/dict/**` — the whole text payload | 6,169,936 |
+| `lib/arm64-v8a/` — all native code, incl. `libonnxruntime.so` | 52,864,256 |
+| `classes*.dex` | 11,912,024 |
+| `assets/dict/**` — the whole text payload | 6,173,461 uncompressed, 2,325,220 deflated |
 | ↳ `dict/jieba/jieba.dict.utf8` | 5,071,204 |
 | ↳ `dict/jieba/hmm_model.utf8` | 519,739 |
 | ↳ `dict/en/en_US.dic` | 551,762 |
 | ↳ `dict/en/README-en_US.txt` | 15,732 |
 | ↳ `dict/en/paradigm.bin` | 7,301 |
 | ↳ `dict/en/en_US.aff` | 3,205 |
-| ↳ `dict/en/LICENSE-DATA` | 993 |
+| ↳ `dict/zh/stopwords.txt` | 2,196 |
+| ↳ `dict/en/LICENSE-DATA` + `dict/zh/LICENSE-DATA` | 993 + 1,329 |
 
-Two jieba files are 90.6% of that payload; the `en_US` pair adds 570,699 bytes before compression and about 204 KB to the APK, because an APK deflates the dictionary. The container number in `volume-baseline.json` is this payload (`6,173,076` with the manifest), not the APK: 2% of 61 MB would be 1.2 MB of headroom, and no per-unit gate would ever fire.
+**iOS — `test.app` for `iphoneos`, arm64, unsigned, 81,680,566 bytes:**
 
-`npm run package-size -- --app <path>.app` / `--apk <path>.apk` prints the same kind of number for any artifact, with `--exclude <top-level-name>` for subtrees that are not this package's. It is a measurement, not a gate: the probe app carries 135.8 MB of toy graphs and screening weights under `dep/`, so a threshold measured here would describe the fixture, not the library. The gate that does exist is `check:asset-volume`, which compares the payload against the baseline.
+| what | bytes |
+|---|---|
+| main binary `test` (all modules linked statically) | 57,006,688 |
+| `Frameworks/` | 16,818,177 |
+| `NitroOnnxTextAssets.bundle` | 6,178,184 |
+| ↳ `dict/` | 6,173,461 |
+| ↳ `assets-manifest.json` | 3,936 |
+| ↳ `Info.plist` (added by the toolchain, not by this package) | 787 |
+| `main.jsbundle` | 1,451,664 |
+| unsigned IPA (`ditto -c -k` of the `.app`) | 23,013,537 |
+
+Three things about these numbers are worth stating rather than leaving to arithmetic:
+
+- **The container adds up exactly.** On both platforms the text payload is `6,173,461` bytes — the manifest's own `totalBytes` — plus the manifest itself. iOS also carries 787 bytes of `Info.plist` that CocoaPods generates, which is the only byte in `NitroOnnxTextAssets.bundle` this package does not own. A container that is a different size is either a stale `dict/` or a manifest that does not describe it.
+- **The asset side is 7.6% of the app.** The iOS total is dominated by native code (57.0 MB binary + 16.8 MB frameworks) because the probe links speech and vision as well; none of that is attributable to the text package alone, which is why the table stops instead of guessing.
+- **The IPA number is not an App Store download size.** No thinning, no LZFSE, no code signature; it is the zip of the unsigned bundle and exists to compare two builds of the same thing.
+
+Two jieba files are 90.6% of the text payload; the `en_US` pair adds 570,699 bytes before compression and 198,183 bytes to the APK, because an APK deflates a word list. The Chinese stopword table is the smallest unit in the package at 3,525 bytes, 2,169 of them after deflate. The container number in `volume-baseline.json` is this payload (`6,177,397` with the manifest), not the APK: 2% of 61 MB would be 1.2 MB of headroom, and no per-unit gate would ever fire.
+
+`npm run package-size -- --app <path>.app` / `--apk <path>.apk` prints the same kind of number for any artifact, with `--exclude <top-level-name>` for subtrees that are not this package's. It is a measurement, not a gate, and the number only means something next to its configuration: the simulator build of this same probe carries 135.8 MB of toy graphs and screening checkpoints under `dep/`, while the device build above carries no `dep/` at all. A threshold measured on either would describe the fixture, not the library. The gate that does exist is `check:asset-volume`, which compares the payload against the baseline.
+
+To reproduce: `xcodebuild -workspace ios/test.xcworkspace -scheme test -configuration Release -sdk iphoneos ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build` then `ditto -c -k --sequesterRsrc --keepParent Payload/test.app out.ipa`; on Android `./gradlew :app:assembleRelease --offline`.
 
 iOS compiles `cpp/**/*` through the podspec, Android compiles a hand-written list. That asymmetry is why `check:android-sources` exists: a new translation unit builds on iOS for free and disappears from the APK, where it surfaces as an undefined symbol only when someone builds one — `sha256.cpp` and `sentence_spans.cpp` went missing that way for several releases.
 
