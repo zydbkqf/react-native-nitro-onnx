@@ -48,6 +48,39 @@ class Classifier(nn.Module):
         return torch.cat([best, other], dim=1)
 
 
+class NerTagger(nn.Module):
+    """Token id % 3 -> O / B-PER / O, so no entity ever spans two words.
+
+    An I- tag would need the graph to know where words begin, which a table
+    cannot express; keeping the middle class as B- means every entity the probe
+    sees is one word, and a wrong span shows up as a span mismatch rather than as
+    a plausible-looking merge.
+    """
+
+    def __init__(self, table: torch.Tensor) -> None:
+        super().__init__()
+        self.table = table
+
+    def forward(self, input_ids, attention_mask):
+        zero = attention_mask.to(torch.float32).sum() * 0.0
+        return torch.nn.functional.embedding(input_ids, self.table) * 10.0 + zero
+
+
+class Reranker(nn.Module):
+    """One logit per pair, constant, so sigmoid(2.0) is a number to assert."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.w = nn.Parameter(torch.full((1024,), 0.5))
+
+    def forward(self, input_ids, attention_mask):
+        batch = input_ids.shape[0]
+        zero = self.w.sum() * 0.0
+        mask_zero = attention_mask.to(torch.float32).sum(dim=1, keepdim=True) * 0.0
+        ids_zero = input_ids.to(torch.float32).sum(dim=1, keepdim=True) * 0.0
+        return (zero + 2.0) + mask_zero + ids_zero
+
+
 class PosTagger(nn.Module):
     def __init__(self, table: torch.Tensor) -> None:
         super().__init__()
@@ -110,7 +143,18 @@ def main() -> None:
     os.makedirs(pos_dir, exist_ok=True)
     shutil.copy(pos_plain, os.path.join(pos_dir, "pos.onnx"))
 
-    for directory in (cls_dir, pos_dir):
+    ner_table = torch.zeros((VOCAB, 3), dtype=torch.float32)
+    for i in range(VOCAB):
+        ner_table[i, [0, 1, 0][i % 3]] = 1.0
+    ner_dir = os.path.join(args.out, "toy-ner")
+    os.makedirs(ner_dir, exist_ok=True)
+    export(NerTagger(ner_table), os.path.join(ner_dir, "ner.onnx"), {0: "batch", 1: "sequence"})
+
+    rerank_dir = os.path.join(args.out, "toy-rerank")
+    os.makedirs(rerank_dir, exist_ok=True)
+    export(Reranker(), os.path.join(rerank_dir, "rerank.onnx"), {0: "batch"})
+
+    for directory in (cls_dir, pos_dir, ner_dir, rerank_dir):
         print(directory, sorted(os.listdir(directory)))
 
 

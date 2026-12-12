@@ -509,7 +509,11 @@ export interface TextNer extends HybridObject<TextPlatforms> {
     load(config: TextModelConfig): Promise<void>;
     isLoaded(): boolean;
     extractEntities(texts: string[], options?: NerOptions): Promise<EntityResult[][]>;
-    /** Ids entry point; rejects UNSUPPORTED_TASK when the tokenizer is compiled in. */
+    /**
+     * Ids entry point; rejects UNSUPPORTED_TASK when the tokenizer is compiled in.
+     * The JS layer validates the batch first, so a malformed batch still answers
+     * INVALID_INPUT about fields the call would never reach.
+     */
     extractEntitiesIds(batch: TokenIdBatch, options?: NerOptions): Promise<EntityResult[][]>;
     unload(): Promise<void>;
 }
@@ -546,7 +550,11 @@ export interface TextPos extends HybridObject<TextPlatforms> {
     isLoaded(): boolean;
     /** Word-level only: subword results are never returned (design §8.6). */
     tag(texts: string[]): Promise<PosToken[][]>;
-    /** Ids entry point; rejects UNSUPPORTED_TASK when the tokenizer is compiled in. */
+    /**
+     * Ids entry point; rejects UNSUPPORTED_TASK when the tokenizer is compiled in.
+     * The JS layer validates the batch first, so a malformed batch still answers
+     * INVALID_INPUT about fields the call would never reach.
+     */
     tagIds(batch: TokenIdBatch): Promise<PosToken[][]>;
     unload(): Promise<void>;
 }
