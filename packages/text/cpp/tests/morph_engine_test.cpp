@@ -1,6 +1,7 @@
 // Analyses and generation over the shipped table. The point of these cases is
 // the boundary: what is a dictionary reading, what is a rule guess, and what gets
 // no reading at all.
+#include <algorithm>
 #include <cstdio>
 #include <fstream>
 #include <sstream>
@@ -92,6 +93,48 @@ void expectParadigm(std::string_view lemma, const std::vector<ParadigmEntry>& ac
   fail("paradigm", detail);
 }
 
+// Every slot a paradigm lists must hold exactly the forms generate() answers for
+// that slot, and every slot the pos has must be listed: the contract is per slot,
+// so it has to be checked per slot rather than on one hand-picked case.
+void expectParadigmMatchesGenerate(const MorphEngine& engine, std::string_view lemma) {
+  const std::vector<ParadigmEntry> entries = engine.paradigm(lemma);
+  int compared = 0;
+  for (const MorphPos pos : {MorphPos::Noun, MorphPos::Verb, MorphPos::Adjective}) {
+    const std::string upos(uposForPos(pos));
+    const ParadigmEntry* entry = nullptr;
+    for (const auto& candidate : entries) {
+      if (candidate.upos == upos) entry = &candidate;
+    }
+    // Adjectives are only reported when the table backs them (comparison needs
+    // syllable and stress data the spelling lacks), so a missing ADJ entry is the
+    // documented shape. A missing NOUN or VERB entry is a disagreement.
+    if (entry == nullptr) {
+      if (pos != MorphPos::Adjective) fail("paradigm covers pos", std::string(lemma) + " has no " + upos);
+      continue;
+    }
+    for (int index = 0; index <= static_cast<int>(MorphSlot::Sup); ++index) {
+      const auto slot = static_cast<MorphSlot>(index);
+      if (!posHasSlot(pos, slot)) continue;
+      std::vector<std::string> listed;
+      for (const auto& form : entry->forms) {
+        if (form.features == featuresForSlot(slot)) listed.push_back(form.form);
+      }
+      std::vector<std::string> generated = engine.generate(lemma, pos, slot);
+      ++compared;
+      std::sort(listed.begin(), listed.end());
+      std::sort(generated.begin(), generated.end());
+      if (listed == generated) continue;
+      std::string detail = std::string(lemma) + "/" + upos + " slot " + std::to_string(index) + " paradigm:";
+      for (const auto& form : listed) detail += " [" + form + "]";
+      detail += " generate:";
+      for (const auto& form : generated) detail += " [" + form + "]";
+      fail("paradigm agrees with generate", detail);
+    }
+  }
+  // A sweep that compared nothing would pass for the wrong reason.
+  if (compared == 0) fail("paradigm sweep is empty", std::string(lemma));
+}
+
 }  // namespace
 
 int main() {
@@ -166,6 +209,26 @@ int main() {
   expectForms("buzz/PresPart", engine.generate("buzz", MorphPos::Verb, MorphSlot::PresPart),
               {"buzzing"});
 
+  // A real trailing "e" is not a spelling artifact. "us"/"los"/"rais"/"choos"/"leav"
+  // regenerate "using"/"losing"/"raising"/"choosing"/"leaving" just as well as the
+  // stems do, so "the trimmed spelling regenerates too" cannot be the whole test:
+  // it kept the stem that no word has and dropped the one that is the answer.
+  expectAnalyses("using", engine.analyzeWord("using"), {"rule VERB use VerbForm=Ger"});
+  expectAnalyses("losing", engine.analyzeWord("losing"), {"rule VERB lose VerbForm=Ger"});
+  expectAnalyses("closing", engine.analyzeWord("closing"), {"rule VERB close VerbForm=Ger"});
+  expectAnalyses("raising", engine.analyzeWord("raising"), {"rule VERB raise VerbForm=Ger"});
+  expectAnalyses("leaving", engine.analyzeWord("leaving"), {"rule VERB leave VerbForm=Ger"});
+  expectAnalyses("choosing", engine.analyzeWord("choosing"), {"rule VERB choose VerbForm=Ger"});
+  // The same tie on the past side: "hop" doubles into "hopped", so only "hope"
+  // regenerates "hoped"; "mak" doubles into "makking", so only "make".
+  expectAnalyses("hoped", engine.analyzeWord("hoped"),
+                 {"rule VERB hope Tense=Past;VerbForm=Fin", "rule VERB hope Tense=Past;VerbForm=Part"});
+  expectAnalyses("making", engine.analyzeWord("making"), {"rule VERB make VerbForm=Ger"});
+  // And the pair must still resolve the other way when the stem is the answer:
+  // "walked" is not "walke", "cutting" is not "cutte".
+  expectAnalyses("walked", engine.analyzeWord("walked"),
+                 {"rule VERB walk Tense=Past;VerbForm=Fin", "rule VERB walk Tense=Past;VerbForm=Part"});
+
   // --- no data means no reading ---------------------------------------------
   // A plain regular word has no analysis: nothing shipped says it is a word, and
   // inventing upos X for it would turn "unknown" into a claim.
@@ -221,24 +284,14 @@ int main() {
   expectParadigm("leaves", engine.paradigm("leaves"), {});
 
   // The two entry points must agree slot by slot; that is the property a caller
-  // relies on when it switches between them.
-  {
-    const auto generated = engine.generate("go", MorphPos::Verb, MorphSlot::Past);
-    bool found = false;
-    for (const auto& entry : engine.paradigm("go")) {
-      for (const auto& form : entry.forms) {
-        MorphAnalysis tuple;
-        tuple.lemma = form.form;
-        tuple.upos = entry.upos;
-        tuple.features = form.features;
-        if (canonicalFeatureTuple(tuple) != "Tense=Past;VerbForm=Fin") continue;
-        found = true;
-        if (generated.size() != 1 || generated[0] != form.form) {
-          fail("paradigm agrees with generate", "go/Past: paradigm " + form.form);
-        }
-      }
-    }
-    if (!found) fail("paradigm agrees with generate", "go has no Past form");
+  // relies on when it switches between them. Checking "go"/Past alone let the
+  // other POS and slots drift, so this walks every pos and every slot it fills:
+  // the forms a paradigm lists for a slot must be exactly what generate() answers
+  // for the same slot, including the multi-form ones ("be"/Past) and the syncretic
+  // ones ("cut" is Past and PastPart at once).
+  for (const std::string_view lemma : {"go", "cut", "be", "walk", "good", "far", "mouse", "sheep", "read",
+                                      "leaf", "make", "use"}) {
+    expectParadigmMatchesGenerate(engine, lemma);
   }
 
   // --- generate rejects non-words -------------------------------------------
