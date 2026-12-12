@@ -4,15 +4,22 @@
 // width. Each case below is a graph that would otherwise load and decode happily.
 
 #include <cstdio>
+#include <functional>
 #include <cstdint>
 #include <string>
 #include <vector>
 
+#include <limits>
+
 #include "TextErrors.hpp"
+#include "model/CheckedSize.hpp"
 #include "model/Seq2SeqContract.hpp"
 
 using nitro::onnx::text::TextErrorCode;
 using nitro::onnx::text::TextException;
+using nitro::onnx::text::checkedProduct;
+using nitro::onnx::text::checkedSum;
+using nitro::onnx::text::checkedTensorBytes;
 using nitro::onnx::text::requireFloat32Logits;
 using nitro::onnx::text::requireInt64Ids;
 
@@ -57,6 +64,16 @@ void expect(bool ok, const char* what) {
 
 }  // namespace
 
+/** Runs a call and returns the error code it raised, or "" when it returned. */
+std::string sizeCodeOf(const std::function<void()>& body) {
+  try {
+    body();
+  } catch (const TextException& error) {
+    return nitro::onnx::text::textErrorCodeName(error.code());
+  }
+  return "";
+}
+
 int main() {
   const std::vector<std::int64_t> good{1, 3, 32};
   const std::size_t floats = 3 * 32;
@@ -100,6 +117,29 @@ int main() {
   expect(idsCodeOf(::nitro_onnx::core::DType::Int32) == "MODEL_CONTRACT_MISMATCH",
          "int32 ids are rejected at load time, not on the first sentence");
   expect(idsCodeOf(::nitro_onnx::core::DType::Float32) == "MODEL_CONTRACT_MISMATCH", "float32 ids are rejected");
+
+  // --- dimension arithmetic --------------------------------------------------
+  // The 32-bit Android ABIs are where this matters, but the arithmetic is the same
+  // everywhere: a product that wraps does not report a wrong number, it reports a
+  // small one, which is why `byteSize != expected` then names a shape nobody
+  // computed, and a memory-budget test passes while the allocation cannot exist.
+  constexpr std::size_t kMax = std::numeric_limits<std::size_t>::max();
+  expect(checkedTensorBytes("a tensor", 3, 32, sizeof(float), TextErrorCode::ModelContractMismatch) ==
+             3 * 32 * sizeof(float),
+         "a legal size is the plain product");
+  expect(checkedTensorBytes("a tensor", 0, 32, sizeof(float), TextErrorCode::ModelContractMismatch) == 0,
+         "an empty tensor is zero bytes, not an overflow");
+  expect(sizeCodeOf([kMax] {
+           (void)checkedTensorBytes("a tensor", kMax / 2, 4, sizeof(float), TextErrorCode::ModelContractMismatch);
+         }) == "MODEL_CONTRACT_MISMATCH",
+         "a dimension product that overflows size_t is rejected, not wrapped");
+  expect(sizeCodeOf([kMax] { (void)checkedProduct("a tensor", kMax, 2, TextErrorCode::ModelContractMismatch); }) ==
+             "MODEL_CONTRACT_MISMATCH",
+         "the element count is checked before the element size multiplies it");
+  expect(sizeCodeOf([kMax] { (void)checkedSum("a tensor", kMax - 3, 4, TextErrorCode::MemoryLimitExceeded); }) ==
+             "MEMORY_LIMIT_EXCEEDED",
+         "an overflowed sum carries the caller's code");
+  expect(checkedSum("a tensor", 4, 4, TextErrorCode::ModelContractMismatch) == 8, "a legal sum is the plain sum");
 
   if (failures != 0) {
     std::fprintf(stderr, "seq2seq_contract_test: %d failure(s)\n", failures);

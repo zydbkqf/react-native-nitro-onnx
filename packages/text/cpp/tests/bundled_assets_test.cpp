@@ -124,6 +124,8 @@ int main() {
     check(!BundledAssets::available(), "no bundle reports unavailable");
     check(BundledAssets::manifest() == nullptr, "no bundle has no manifest");
     check(BundledAssets::manifestDigest().empty(), "no bundle has no digest");
+    check(!BundledAssets::declares(nitro::onnx::text::assets::kHeadwordListPath),
+          "no bundle declares no headword list");
     checkCode([] { BundledAssets::resolve("dict/jieba/jieba.dict.utf8"); }, TextErrorCode::ConfigInvalid,
               "ships no text assets", "resolve without a bundle");
     checkCode([] { BundledAssets::jieba(); }, TextErrorCode::ConfigInvalid, "config.jieba",
@@ -156,8 +158,40 @@ int main() {
 
     check(readWholeFile(jieba.dict) == "main dictionary", "the dict path reads back its bytes");
 
+    // The inflector's headword list: this manifest does not promise it, so the
+    // analyzer degrades instead of failing. A manifest that does promise it is the
+    // other state - `declares` is the whole difference, and its two answers are what
+    // keep a broken package from analyzing silently without the list.
+    check(!BundledAssets::declares(nitro::onnx::text::assets::kHeadwordListPath),
+          "a manifest without the list does not declare it");
+    check(!BundledAssets::declares("dict/en/not-there.dic"), "a path no unit owns is not declared");
+
     checkCode([] { BundledAssets::resolve("dict/jieba/missing.utf8"); }, TextErrorCode::AssetNotFound,
               "is not in the asset manifest", "unknown path");
+  }
+
+  // 3a. The headword-list state the inflector fails on: the unit is declared and the
+  //     file is gone. That is the case `declares` has to answer "yes" for, so the
+  //     inflector's load goes through resolve and reports the packaging bug instead
+  //     of quietly analyzing with the table alone.
+  {
+    const fs::path root = tmp / "list-declared";
+    const AssetManifest declared =
+        manifestWith("dict-spell-en", {fileFor(root, "dict/en/en_US.dic", "focus\tS")});
+    install(declared, root);
+    check(BundledAssets::declares(nitro::onnx::text::assets::kHeadwordListPath),
+          "a manifest with the list declares it");
+    check(!BundledAssets::declares("dict/en/en_US.aff"), "a sibling file in no unit is not declared");
+
+    const fs::path broken = tmp / "list-declared-broken";
+    const AssetManifest promised =
+        manifestWith("dict-spell-en", {fileFor(broken, "dict/en/en_US.dic", "focus\tS")});
+    fs::remove(broken / "dict/en/en_US.dic");
+    install(promised, broken);
+    check(BundledAssets::declares(nitro::onnx::text::assets::kHeadwordListPath),
+          "declaration survives the file disappearing");
+    checkCode([] { BundledAssets::resolve(std::string(nitro::onnx::text::assets::kHeadwordListPath)); },
+              TextErrorCode::AssetNotFound, "en_US.dic", "a promised file that is gone reports its path");
   }
 
   // 3. A manifest that lists only one of the two files: a packaging bug, and it

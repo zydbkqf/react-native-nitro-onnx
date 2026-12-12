@@ -3,6 +3,7 @@
 #include <string>
 
 #include "TextErrors.hpp"
+#include "model/CheckedSize.hpp"
 
 namespace nitro::onnx::text {
 
@@ -28,7 +29,8 @@ void requireFloat32Logits(std::string_view what, const std::vector<std::int64_t>
   // The shape says how many floats to read; the buffer has to hold them. A short
   // buffer would read past the end, a long one means the shape is not describing
   // this tensor.
-  const std::size_t expected = positions * vocabSize * sizeof(float);
+  const std::size_t expected = checkedTensorBytes(name + " shape", positions, vocabSize, sizeof(float),
+                                                 TextErrorCode::ModelContractMismatch);
   if (byteSize != expected) {
     contractMismatch(name + " holds " + std::to_string(byteSize) + " bytes, its shape needs " +
                      std::to_string(expected));

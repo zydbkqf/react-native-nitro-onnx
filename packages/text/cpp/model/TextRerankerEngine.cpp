@@ -8,6 +8,7 @@
 #include "RerankScoring.hpp"
 #include "SessionFeeder.hpp"
 #include "TextErrors.hpp"
+#include "model/CheckedSize.hpp"
 
 #include "nitro_onnx/core/native_result.hpp"
 #include "nitro_onnx/core/tensor.hpp"
@@ -189,7 +190,8 @@ void TextRerankerEngine::runChunk(const std::string& query, const std::vector<st
   }
   const size_t rows = static_cast<size_t>(shape[0]);
   const size_t classes = static_cast<size_t>(shape[1]);
-  if (logits.byteSize() != rows * classes * sizeof(float)) {
+  if (logits.byteSize() !=
+      checkedTensorBytes("rerank logits", rows, classes, sizeof(float), TextErrorCode::InferenceFailed)) {
     throw TextException(TextErrorCode::InferenceFailed, "logits disagree with their shape");
   }
   if (rows < batch.textCount) {

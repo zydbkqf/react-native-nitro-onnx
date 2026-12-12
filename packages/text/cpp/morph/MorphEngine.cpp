@@ -463,6 +463,19 @@ std::vector<std::string> MorphEngine::generate(std::string_view lemma, MorphPos 
 
   // No stored forms means the rules apply. This includes a lemma the table knows
   // but only for other slots: go/PresPart is "going", not an exception.
+  //
+  // Comparison is the one exception, and it is the same exception paradigm() makes:
+  // whether "beautiful" takes -er turns on syllable count and stress, which the
+  // spelling does not carry, so a lemma the table does not compare must not get an
+  // invented "beautifuler" from this entry point either.
+  if (pos == MorphPos::Adjective && (slot == MorphSlot::Cmp || slot == MorphSlot::Sup)) {
+    throw TextException(TextErrorCode::FeatureUnavailable,
+                        "adjective " + std::string(slot == MorphSlot::Cmp ? "comparative" : "superlative") +
+                            " needs syllable and stress data the spelling does not carry, and the shipped "
+                            "table has no entry for \"" +
+                            lower + "\"");
+  }
+
   switch (slot) {
     case MorphSlot::Plural:
       return {pluralize(lower)};

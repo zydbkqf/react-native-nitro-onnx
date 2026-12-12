@@ -56,6 +56,11 @@ std::string BundledAssets::manifestDigest() {
   return parsed == nullptr ? std::string() : parsed->digest();
 }
 
+bool BundledAssets::declares(std::string_view logicalPath) {
+  const AssetManifest* installed = manifest();
+  return installed != nullptr && installed->ownerOf(logicalPath) != nullptr;
+}
+
 std::string BundledAssets::resolve(const std::string& logicalPath) {
   State& current = state();
   if (!current.source.ok || current.source.resolver == nullptr) {

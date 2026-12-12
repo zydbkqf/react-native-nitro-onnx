@@ -48,25 +48,31 @@ std::string readParadigmBytes(const std::optional<ModelPath>& overridePath) {
 
 // The headword list the tie-break consults, from the bundle and nowhere else.
 //
-// Empty when the build ships no bundle (the desktop test host, a host that brings
-// its own dictionary tree): the analyzer then answers exactly as it did before the
-// list existed, which is why this is data rather than a required input. A caller
-// cannot point it elsewhere yet - there is one shipped list, and a second path
-// would be a second identity to keep in sync with nothing gained.
+// Two "no list" states, and they are not the same:
+//   * the build ships no bundle, or its manifest was generated without the unit -
+//     a desktop test host, or a host that builds its own dictionary tree. The
+//     analyzer then answers exactly as it did before the list existed, which is
+//     why this is data and not a required input. `indexInfo()` reports the
+//     table-only combination in that case.
+//   * the bundle declares the unit and the bytes are unusable - a broken package.
+//     That throws instead of degrading: silently switching the tie-break would
+//     change analysis answers with nothing in the identity to say so, which is
+//     the failure mode this function exists to prevent. resolve() has already
+//     recorded the unit as failed, so capabilities() names the same file.
+//
+// A caller cannot point the list elsewhere yet - there is one shipped list, and a
+// second path would be a second identity to keep in sync with nothing gained.
 std::string readLexiconBytes() {
+  if (!::nitro::onnx::text::assets::BundledAssets::declares(
+          ::nitro::onnx::text::assets::kHeadwordListPath)) {
+    return {};
+  }
+
   ModelPath absolute;
-  try {
-    absolute.path = ::nitro::onnx::text::assets::BundledAssets::resolve(
-        std::string(::nitro::onnx::text::assets::kBundledSpellEnDicPath));
-  } catch (const std::exception&) {
-    return {};
-  }
+  absolute.path = ::nitro::onnx::text::assets::BundledAssets::resolve(
+      std::string(::nitro::onnx::text::assets::kBundledSpellEnDicPath));
   absolute.base = ModelPathBase::ABSOLUTE;
-  try {
-    return readModelBytes(absolute);
-  } catch (const std::exception&) {
-    return {};
-  }
+  return readModelBytes(absolute);
 }
 
 UdFeatureSet toFeatureSet(const UdFeatures& features) {

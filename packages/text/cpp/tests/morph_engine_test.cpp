@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <set>
 #include <sstream>
@@ -80,6 +81,17 @@ void expectForms(std::string_view what, const std::vector<std::string>& actual,
   fail(what, detail);
 }
 
+/** A call that must refuse, with FEATURE_UNAVAILABLE and not some other code. */
+void expectFeatureUnavailable(std::string_view what, const std::function<void()>& call) {
+  try {
+    call();
+    fail(what, "the call returned instead of refusing");
+  } catch (const TextException& error) {
+    if (error.code() == TextErrorCode::FeatureUnavailable) return;
+    fail(what, std::string("wrong code: ") + textErrorCodeName(error.code()));
+  }
+}
+
 /** "VERB dict: go(VerbForm=Inf,dict) went(...)" - one line per POS entry. */
 std::vector<std::string> describeParadigm(const std::vector<ParadigmEntry>& entries) {
   std::vector<std::string> out;
@@ -123,9 +135,26 @@ void expectParadigmMatchesGenerate(const MorphEngine& engine, std::string_view l
     }
     // Adjectives are only reported when the table backs them (comparison needs
     // syllable and stress data the spelling lacks), so a missing ADJ entry is the
-    // documented shape. A missing NOUN or VERB entry is a disagreement.
+    // documented shape - but generate() has to refuse those slots for the same
+    // reason instead of answering "beautifuler". A missing NOUN or VERB entry is a
+    // disagreement.
     if (entry == nullptr) {
       if (pos != MorphPos::Adjective) fail("paradigm covers pos", std::string(lemma) + " has no " + upos);
+      for (const MorphSlot slot : {MorphSlot::Cmp, MorphSlot::Sup}) {
+        ++compared;
+        try {
+          const std::vector<std::string> invented = engine.generate(lemma, pos, slot);
+          std::string detail = std::string(lemma) + "/" + upos + " slot " + std::to_string(static_cast<int>(slot)) +
+                               " is not in the table but generate() answered:";
+          for (const auto& form : invented) detail += " [" + form + "]";
+          fail("generate refuses what paradigm omits", detail);
+        } catch (const TextException& error) {
+          if (error.code() != TextErrorCode::FeatureUnavailable) {
+            fail("generate refuses what paradigm omits",
+                 std::string(lemma) + " raised a different code than FEATURE_UNAVAILABLE");
+          }
+        }
+      }
       continue;
     }
     for (int index = 0; index <= static_cast<int>(MorphSlot::Sup); ++index) {
@@ -334,6 +363,23 @@ int main() {
   expectParadigm("better", engine.paradigm("better"), {});
   expectParadigm("went", engine.paradigm("went"), {});
   expectParadigm("leaves", engine.paradigm("leaves"), {});
+
+  // generate() refuses the same slots paradigm() omits. "beautifuler" and
+  // "walkest" are not forms this build can stand behind: -er/-est need syllable
+  // and stress data, and a lemma the table does not compare has neither.
+  expectFeatureUnavailable("beautiful/ADJ/Cmp", [&] { engine.generate("beautiful", MorphPos::Adjective, MorphSlot::Cmp); });
+  expectFeatureUnavailable("beautiful/ADJ/Sup", [&] { engine.generate("beautiful", MorphPos::Adjective, MorphSlot::Sup); });
+  expectFeatureUnavailable("walk/ADJ/Cmp", [&] { engine.generate("walk", MorphPos::Adjective, MorphSlot::Cmp); });
+  expectFeatureUnavailable("walk/ADJ/Sup", [&] { engine.generate("walk", MorphPos::Adjective, MorphSlot::Sup); });
+  // A lemma the table does compare keeps answering: irregular comparison is
+  // stored data, not a rule.
+  expectForms("good/Cmp", engine.generate("good", MorphPos::Adjective, MorphSlot::Cmp), {"better"});
+  expectForms("far/Sup", engine.generate("far", MorphPos::Adjective, MorphSlot::Sup),
+              {"farthest", "furthest"});
+  // The refusal is about the adjective slots only: the same lemma still inflects
+  // as a noun and a verb.
+  expectForms("beautiful/NOUN/Plural", engine.generate("beautiful", MorphPos::Noun, MorphSlot::Plural),
+              {"beautifuls"});
 
   // The two entry points must agree slot by slot; that is the property a caller
   // relies on when it switches between them. Checking "go"/Past alone let the

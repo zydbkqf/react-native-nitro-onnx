@@ -63,6 +63,11 @@ inline constexpr std::string_view kBundledSpellEnUnit = "dict-spell-en";
 inline constexpr std::string_view kBundledSpellEnAffPath = "dict/en/en_US.aff";
 inline constexpr std::string_view kBundledSpellEnDicPath = "dict/en/en_US.dic";
 
+// The same file under the name its second consumer uses: the inflector reads the
+// Hunspell dictionary as a plain headword list, so "dict-spell-en's .dic" and "the
+// headword list" are one file with one path and one unit.
+inline constexpr std::string_view kHeadwordListPath = kBundledSpellEnDicPath;
+
 // The packaged asset tree, as one process-wide object.
 //
 // Process-wide because the extraction cache only serialises concurrent first
@@ -78,6 +83,13 @@ class BundledAssets {
   static const AssetManifest* manifest();
   // Empty string when nothing is bundled.
   static std::string manifestDigest();
+
+  // Whether the installed manifest promises this logical path. Asked by callers
+  // that have a real choice between "this build ships no such file" and "the
+  // package promised it and it is unusable": the inflector's headword list is one,
+  // and asking the manifest instead of opening the file is what makes the two
+  // states testable without a bundle on disk.
+  static bool declares(std::string_view logicalPath);
 
   // Real filesystem path for a manifest path. Throws AssetNotFound,
   // AssetIntegrityMismatch or AssetExtractFailed, and ConfigInvalid when this

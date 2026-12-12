@@ -12,6 +12,7 @@
 #include "WordId.hpp"
 #include "tokenizer/tokenizer_adapter.hpp"
 #include "TextErrors.hpp"
+#include "model/CheckedSize.hpp"
 
 #include "nitro_onnx/core/native_result.hpp"
 #include "nitro_onnx/core/tensor.hpp"
@@ -128,7 +129,10 @@ EmbeddingOutput TextEncoderEngine::runRectangle(const TextBatch& batch) {
     const size_t rows = static_cast<size_t>(shape[0]);
     const size_t sequence = static_cast<size_t>(shape[1]);
     const size_t dim = static_cast<size_t>(shape[2]);
-    if (hidden.byteSize() != rows * sequence * dim * sizeof(float)) {
+    if (hidden.byteSize() !=
+        checkedTensorBytes("token embeddings", checkedProduct("token embeddings", rows, sequence,
+                                                             TextErrorCode::InferenceFailed),
+                           dim, sizeof(float), TextErrorCode::InferenceFailed)) {
       throw TextException(TextErrorCode::InferenceFailed, "token embeddings disagree with their shape");
     }
     if (rows != batch.batchSize || sequence != batch.sequenceLength) {
@@ -149,7 +153,8 @@ EmbeddingOutput TextEncoderEngine::runRectangle(const TextBatch& batch) {
     }
     const size_t rows = static_cast<size_t>(shape[0]);
     const size_t dim = static_cast<size_t>(shape[1]);
-    if (pooled.byteSize() != rows * dim * sizeof(float)) {
+    if (pooled.byteSize() !=
+        checkedTensorBytes("pooled embedding", rows, dim, sizeof(float), TextErrorCode::InferenceFailed)) {
       throw TextException(TextErrorCode::InferenceFailed, "pooled embedding disagrees with its shape");
     }
     if (rows != batch.batchSize) {
@@ -292,7 +297,8 @@ ClassifyOutcome TextClassifierEngine::applyBatch(const TextBatch& batch, size_t 
   }
   const size_t rows = static_cast<size_t>(shape[0]);
   const size_t classes = static_cast<size_t>(shape[1]);
-  if (logits.byteSize() != rows * classes * sizeof(float)) {
+  if (logits.byteSize() !=
+      checkedTensorBytes("classification logits", rows, classes, sizeof(float), TextErrorCode::InferenceFailed)) {
     throw TextException(TextErrorCode::InferenceFailed, "logits disagree with their shape");
   }
   if (!contract_.id2label.empty() && contract_.id2label.size() != classes) {
@@ -517,7 +523,10 @@ std::vector<std::vector<WordPrediction>> TextTokenEngine::runRows(const TextBatc
   const size_t rowsCount = static_cast<size_t>(shape[0]);
   const size_t sequence = static_cast<size_t>(shape[1]);
   const size_t classes = static_cast<size_t>(shape[2]);
-  if (logits.byteSize() != rowsCount * sequence * classes * sizeof(float)) {
+  if (logits.byteSize() !=
+      checkedTensorBytes("token logits", checkedProduct("token logits", rowsCount, sequence,
+                                                      TextErrorCode::InferenceFailed),
+                         classes, sizeof(float), TextErrorCode::InferenceFailed)) {
     throw TextException(TextErrorCode::InferenceFailed, "token logits disagree with their shape");
   }
   if (rowsCount != batch.batchSize || sequence != batch.sequenceLength) {

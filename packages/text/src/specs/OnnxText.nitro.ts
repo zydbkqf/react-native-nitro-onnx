@@ -1179,6 +1179,16 @@ export interface InflectorConfig {
   paradigm?: ModelPath;
 }
 
+/*
+ * The headword list (`dict/en/en_US.dic`, unit `dict-spell-en`) has no key in this
+ * config on purpose: it is read from the bundle whenever the bundle declares the
+ * unit, and it is not an input. A packaged build whose list is unusable fails
+ * `load()` instead of analyzing without it, because the list changes which of two
+ * readings wins and nothing in the identity would say the answers changed. A build
+ * that ships no bundle - the desktop test host - analyzes without the list, and
+ * `indexInfo().dictionaryDigest` is then the table-only combination.
+ */
+
 export interface TextInflector extends HybridObject<TextPlatforms> {
   load(config: InflectorConfig): Promise<void>;
   isLoaded(): boolean;

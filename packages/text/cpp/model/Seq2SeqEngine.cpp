@@ -4,6 +4,7 @@
 #include <utility>
 
 #include "TextErrors.hpp"
+#include "model/CheckedSize.hpp"
 #include "model/Seq2SeqContract.hpp"
 
 #include "nitro_onnx/core/native_result.hpp"
@@ -155,9 +156,12 @@ Seq2SeqResult Seq2SeqEngine::run(const Seq2SeqRequest& request) const {
     // step allocates maxNewTokens x vocab floats. Computed before the first step
     // because throwing after half a sentence produced is the same as throwing
     // before, only slower.
-    const std::size_t hiddenBytes = request.sourceIds.size() * hiddenSize * sizeof(float);
-    const std::size_t logitsBytes = limits.maxNewTokens * limits.vocabSize * sizeof(float);
-    const std::size_t need = hiddenBytes + logitsBytes;
+    const std::size_t hiddenBytes = checkedTensorBytes("the encoder activations", request.sourceIds.size(),
+                                                      hiddenSize, sizeof(float), TextErrorCode::MemoryLimitExceeded);
+    const std::size_t logitsBytes = checkedTensorBytes("the decoder logits", limits.maxNewTokens, limits.vocabSize,
+                                                       sizeof(float), TextErrorCode::MemoryLimitExceeded);
+    const std::size_t need = checkedSum("the activation estimate", hiddenBytes, logitsBytes,
+                                        TextErrorCode::MemoryLimitExceeded);
     if (need > limits.memoryBudgetBytes) {
       throw TextException(TextErrorCode::MemoryLimitExceeded,
                           "the decode needs about " + std::to_string(need) + " bytes of activations, the cap is " +

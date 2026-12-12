@@ -80,10 +80,12 @@ class MorphEngine {
   // Stored or rule-generated forms for one slot. Returns [lemma] when the lemma
   // is invariant for that slot (sheep -> sheep). Throws
   //   ConfigInvalid      when the lemma is not a word (empty, non-ASCII letters),
-  //   FeatureUnavailable when the slot does not exist for the pos... which cannot
-  //                      happen through this signature, so it is not raised here;
-  //                      the object layer maps requested UD features to slots and
-  //                      raises it there.
+  //   FeatureUnavailable when the slot cannot be answered from the data. Today that
+  //                      is adjective Cmp/Sup for a lemma the table does not
+  //                      compare: -er/-est turn on syllable count and stress, and
+  //                      "beautifuler" is worse than an honest refusal. `paradigm()`
+  //                      omits the ADJ entry in exactly those cases, so the two
+  //                      entry points agree on what this build knows.
   std::vector<std::string> generate(std::string_view lemma, MorphPos pos, MorphSlot slot) const;
 
   // Whole table for one lemma, one entry per pos, in Noun/Verb/Adjective order.

@@ -7,6 +7,7 @@
 
 #include "SessionFeeder.hpp"
 #include "TextErrors.hpp"
+#include "model/CheckedSize.hpp"
 #include "model/NliScoring.hpp"
 
 #include "base/utf8_offset.hpp"
@@ -255,7 +256,8 @@ void NliEngine::runChunk(const std::string& answer, const std::vector<std::strin
     throw TextException(TextErrorCode::InferenceFailed, "nli logits are not [rows, 3]");
   }
   const std::size_t rows = static_cast<std::size_t>(shape[0]);
-  if (logits.byteSize() != rows * 3 * sizeof(float)) {
+  if (logits.byteSize() !=
+      checkedTensorBytes("nli logits", rows, 3, sizeof(float), TextErrorCode::InferenceFailed)) {
     throw TextException(TextErrorCode::InferenceFailed, "logits disagree with their shape");
   }
   if (rows < encoded.size()) {
