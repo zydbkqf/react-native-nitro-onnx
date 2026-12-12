@@ -385,7 +385,25 @@ The two non-commercial rows are listed to be ruled out, not to be weighed: a cor
 | sentence GLEU | `nltk.translate.gleu_score.sentence_gleu`, 1–4 grams, lowercase then whitespace split with punctuation split out, per-sentence then macro-averaged, max over references | ≥ 98% **of baseline** (relative) |
 | over-correction rate | sentences changed by the model where gold equals the input, over all such sentences | ≤ baseline **+ 2 pp** (absolute) |
 
-The two units are not interchangeable: a baseline of 3% over-correction at 4.8% actual fails the +2 pp rule even though it reads as "under 5%". `gec-baseline.json` is meant to be a **product of `scripts/gen-gec-baseline.*`** from `gec-eval-config.json`, never a hand-edited file, and neither exists yet: the checkpoint is now chosen, but a baseline also needs a held-out set and a decision about which corrections count as improvements (`There is many people` → `There were many people` is a tense change that some gold references accept and others do not). These three rows still describe the evaluation, not a result.
+The two units are not interchangeable: a baseline of 3% over-correction at 4.8% actual fails the +2 pp rule even though it reads as "under 5%".
+
+#### The baseline that exists
+
+`assets/gec-eval-config.json` is hand-reviewed; `assets/gec-baseline.json` is the **output** of `scripts/gen-gec-baseline.py --dir <artifact-directory>` and is never edited by hand. `tests/gec_baseline_test.mjs` fails if the two drift apart, if the eval set's digest moves, if the GLEU implementation stops being pinned to a version, or if the over-correction threshold starts reading as a percentage.
+
+`gec-t5_small` fp32, `CPUExecutionProvider`, 1 thread, greedy, two independent runs agreeing exactly:
+
+| Metric | Value | Threshold |
+|---|---|---|
+| sentence EM | 33/34 = 0.9706 | ≥ 95% relative |
+| sentence GLEU | 0.9921 | ≥ 98% relative |
+| over-correction | 1/10 = 0.1000 | ≤ +2 pp absolute |
+
+The one miss is the known one: `They have been waiting for an hour .` → `had been`, a correct sentence changed. That is why the over-correction rate is a separate row rather than a footnote — 33/34 EM and 10% over-correction describe the same build.
+
+What the number is **not**: 34 scored sentences means one sentence moves EM by 2.9 points, so this baseline distinguishes "the decode loop broke" from "the decode loop still works", not "this checkpoint is good". The eval set is the same 36 sentences the benchmark uses, promoted to a fixture so both score the same text; a larger set has to be generated, and the baseline regenerated when it lands — rescaling is not an option.
+
+To re-baseline after a reviewed config change, delete `assets/gec-baseline.json` and run the script again. The script refuses to overwrite a baseline whose `inputsHash` differs, because "the numbers changed" and "the inputs changed" must not be the same event.
 
 ## Tokenizer compile flag
 
@@ -459,7 +477,7 @@ Everything under `assets/` that ends in `.json` is derived, never hand-edited. E
 | `npm run test:assets` | `node --test` over the generators, the schema validator and the verifier |
 | `npm run check:android-sources` | fail when a `.cpp` under `cpp/` is referenced nowhere in `android/CMakeLists.txt` |
 
-Model tooling stays outside `npm run` because it needs a Python environment with `onnxruntime` and `transformers`: `scripts/export-seq2seq-onnx.py` (Hugging Face checkpoint → ONNX pair), `scripts/quantize-seq2seq-onnx.py` (int8 pair plus the id-parity check), and `scripts/screen-seq2seq-gec.py`, which regenerates `benchmarks/seq2seq-gec/results.json`. None of it runs during an app build, and no artifact it produces is committed — the benchmark directory holds measurements and digests, not weights. What *is* verified in CI is the rendering: `tests/benchmark_table_test.mjs` (part of `test:assets`) compares the benchmark README's table against `results.json` field by field, so a regenerated artifact cannot leave a stale number behind in prose.
+Model tooling stays outside `npm run` because it needs a Python environment with `onnxruntime` and `transformers`: `scripts/export-seq2seq-onnx.py` (Hugging Face checkpoint → ONNX pair), `scripts/quantize-seq2seq-onnx.py` (int8 pair plus the id-parity check), and `scripts/screen-seq2seq-gec.py`, which regenerates `benchmarks/seq2seq-gec/results.json`. `scripts/gen-gec-baseline.py` is in the same group: it writes `assets/gec-baseline.json`, which *is* committed, but the weights it reads are not. None of it runs during an app build, and no artifact it produces is committed — the benchmark directory holds measurements and digests, not weights. What *is* verified in CI is the rendering: `tests/benchmark_table_test.mjs` (part of `test:assets`) compares the benchmark README's table against `results.json` field by field, so a regenerated artifact cannot leave a stale number behind in prose.
 
 `expected-assets.json` is a **derivation**, not a recording: it is computed from `assets-manifest.json` plus the disabled-unit list in `build-config.json`. A generator that scanned a build and stored what it found would answer "what should be here" with "what is here", which makes every accidental extra megabyte correct by definition.
 

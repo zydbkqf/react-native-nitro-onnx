@@ -1,0 +1,36 @@
+{"id": "e01", "kind": "error", "source": "She go to school every day .", "gold": ["She goes to school every day."]}
+{"id": "e02", "kind": "error", "source": "I has a apple .", "gold": ["I have an apple."]}
+{"id": "e03", "kind": "error", "source": "He don't like coffee .", "gold": ["He doesn't like coffee."]}
+{"id": "e04", "kind": "error", "source": "My friend have two dog .", "gold": ["My friend has two dogs."]}
+{"id": "e05", "kind": "error", "source": "This is more better than that .", "gold": ["This is better than that."]}
+{"id": "e06", "kind": "error", "source": "She can sings very well .", "gold": ["She can sing very well."]}
+{"id": "e07", "kind": "error", "source": "I am agree with you .", "gold": ["I agree with you."]}
+{"id": "e08", "kind": "error", "source": "Yesterday I go to the park .", "gold": ["Yesterday I went to the park.", "Yesterday, I went to the park."]}
+{"id": "e09", "kind": "error", "source": "There is three book on the table .", "gold": ["There are three books on the table."]}
+{"id": "e10", "kind": "error", "source": "The childrens are playing outside .", "gold": ["The children are playing outside."]}
+{"id": "e11", "kind": "error", "source": "I look forward to meet you .", "gold": ["I look forward to meeting you."]}
+{"id": "e12", "kind": "error", "source": "He suggested to go home .", "gold": ["He suggested going home."]}
+{"id": "e13", "kind": "error", "source": "If I will see him , I will tell him .", "gold": ["If I see him, I will tell him.", "If I see him, I will tell him"]}
+{"id": "e14", "kind": "error", "source": "Each of the student have a book .", "gold": ["Each of the students has a book."]}
+{"id": "e15", "kind": "error", "source": "The informations are useful .", "gold": ["The information is useful."]}
+{"id": "e16", "kind": "error", "source": "I have been to Japan last year .", "gold": ["I went to Japan last year."]}
+{"id": "e17", "kind": "error", "source": "She is married with a doctor .", "gold": ["She is married to a doctor."]}
+{"id": "e18", "kind": "error", "source": "He is good in math .", "gold": ["He is good at math."]}
+{"id": "e19", "kind": "error", "source": "She don't have some money .", "gold": ["She doesn't have any money."]}
+{"id": "e20", "kind": "error", "source": "We was very tired yesterday .", "gold": ["We were very tired yesterday."]}
+{"id": "e21", "kind": "error", "source": "The cat sleep on the mat last night .", "gold": ["The cat slept on the mat last night."]}
+{"id": "e22", "kind": "error", "source": "The cat sleep on the mat every day .", "gold": ["The cat sleeps on the mat every day."]}
+{"id": "e23", "kind": "error", "source": "The dog bark at the mailman last night .", "gold": ["The dog barked at the mailman last night."]}
+{"id": "e24", "kind": "error", "source": "The dog bark at the mailman every morning .", "gold": ["The dog barks at the mailman every morning."]}
+{"id": "c01", "kind": "clean", "source": "She goes to school every day .", "gold": ["She goes to school every day ."]}
+{"id": "c02", "kind": "clean", "source": "I have an apple .", "gold": ["I have an apple ."]}
+{"id": "c03", "kind": "clean", "source": "The cat sleeps on the mat .", "gold": ["The cat sleeps on the mat ."]}
+{"id": "c04", "kind": "clean", "source": "He doesn't like coffee .", "gold": ["He doesn't like coffee ."]}
+{"id": "c05", "kind": "clean", "source": "We went to the beach last weekend .", "gold": ["We went to the beach last weekend ."]}
+{"id": "c06", "kind": "clean", "source": "They have been waiting for an hour .", "gold": ["They have been waiting for an hour ."]}
+{"id": "c07", "kind": "clean", "source": "This book is more interesting than that one .", "gold": ["This book is more interesting than that one ."]}
+{"id": "c08", "kind": "clean", "source": "She sings very well .", "gold": ["She sings very well ."]}
+{"id": "c09", "kind": "clean", "source": "I agree with you .", "gold": ["I agree with you ."]}
+{"id": "c10", "kind": "clean", "source": "My friends have two dogs .", "gold": ["My friends have two dogs ."]}
+{"id": "a01", "kind": "ambiguous", "source": "The cat sleep on the mat .", "gold": []}
+{"id": "a02", "kind": "ambiguous", "source": "There is many people in the room .", "gold": []}

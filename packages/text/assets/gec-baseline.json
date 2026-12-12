@@ -1,0 +1,168 @@
+{
+  "generatedBy": "packages/text/scripts/gen-gec-baseline.py",
+  "generatedAt": "2026-12-12T08:22:32Z",
+  "inputsHash": "fe3fe5694aabbd7fea137cc22f59ecdd55c5dc55a203e256ccd561f07964ed31",
+  "evalSet": {
+    "name": "gec-screening-v1",
+    "version": "1.0.0",
+    "path": "eval/gec-eval-set.v1.jsonl",
+    "sha256": "44a31703d20770fbcb31e8bd7cb2037db4bda4f437b7d7dd998923786666d1b0",
+    "counts": {
+      "error": 24,
+      "clean": 10,
+      "ambiguous": 2
+    }
+  },
+  "model": {
+    "id": "gec-t5-small-fp32",
+    "checkpoint": "Unbabel/gec-t5_small",
+    "license": "Apache-2.0",
+    "dtype": "fp32",
+    "artifacts": [
+      {
+        "name": "encoder.onnx",
+        "bytes": 141454760,
+        "sha256": "2b094f207f5db4f3b1df5e35b0bc04f95ad082f944e3f1c76cc1de9fd0b828c1"
+      },
+      {
+        "name": "decoder.onnx",
+        "bytes": 232560262,
+        "sha256": "6c61f583d6c72c280e73b14429072ed4c1f24cfea8a42451e32541bb9965badc"
+      },
+      {
+        "name": "tokenizer.json",
+        "bytes": 1387490,
+        "sha256": "1d414b072d20c1205df8fcf92a0c5f8e1d84aca21c7380dad14f7044cf8a59c9"
+      }
+    ]
+  },
+  "runtime": {
+    "onnxruntime": "1.32.0",
+    "executionProvider": "CPUExecutionProvider",
+    "intraOpThreads": 1,
+    "interOpThreads": 1,
+    "platform": "Apple M2 / macOS arm64",
+    "$comment": "Provider string and thread counts are part of the identity: the same machine at 8 threads is a different baseline.",
+    "measured": {
+      "onnxruntime": "1.32.0",
+      "nltk": "3.10.4",
+      "python": "3.14.7",
+      "machine": "arm64"
+    }
+  },
+  "decode": {
+    "strategy": "greedy",
+    "maxNewTokens": 32,
+    "decoderStart": 0,
+    "eos": 1,
+    "pad": 0,
+    "$comment": "Mirrors the C++ engine: the whole prefix is re-fed each step, argmax over the last position, stop on eos, decoderStart emitted first and stripped from the output."
+  },
+  "evalTool": {
+    "library": "nltk",
+    "version": "3.10.4",
+    "function": "nltk.translate.gleu_score.sentence_gleu",
+    "minLen": 1,
+    "maxLen": 4,
+    "tokenizerRegex": "([.,!?;:])",
+    "lowercase": true,
+    "aggregation": "macro",
+    "multipleReferences": "max"
+  },
+  "metrics": {
+    "exactMatch": {
+      "value": 0.9705882352941176,
+      "hits": 33,
+      "scored": 34,
+      "threshold": {
+        "relative": 0.95
+      }
+    },
+    "gleu": {
+      "value": 0.9920814479638008,
+      "scored": 34,
+      "threshold": {
+        "relative": 0.98
+      }
+    },
+    "overCorrection": {
+      "value": 0.1,
+      "changed": 1,
+      "clean": 10,
+      "threshold": {
+        "absolutePp": 2
+      }
+    }
+  },
+  "sampleAccount": {
+    "total": 36,
+    "evaluated": 34,
+    "skipped": 2,
+    "failed": 0,
+    "skippedDetail": [
+      {
+        "id": "a01",
+        "reason": "ambiguous-without-context",
+        "output": "The cat sleeps on the mat."
+      },
+      {
+        "id": "a02",
+        "reason": "ambiguous-without-context",
+        "output": "There were many people in the room."
+      }
+    ]
+  },
+  "stability": {
+    "runs": 2,
+    "tolerancePp": {
+      "exactMatch": 0.1,
+      "gleu": 0.1,
+      "overCorrection": 0.1
+    },
+    "deltasPp": {
+      "exactMatch": 0.0,
+      "gleu": 0.0,
+      "overCorrection": 0.0
+    },
+    "stable": true,
+    "perRun": [
+      {
+        "exactMatch": {
+          "value": 0.9705882352941176,
+          "hits": 33,
+          "scored": 34
+        },
+        "gleu": {
+          "value": 0.9920814479638008,
+          "scored": 34
+        },
+        "overCorrection": {
+          "value": 0.1,
+          "changed": 1,
+          "clean": 10
+        }
+      },
+      {
+        "exactMatch": {
+          "value": 0.9705882352941176,
+          "hits": 33,
+          "scored": 34
+        },
+        "gleu": {
+          "value": 0.9920814479638008,
+          "scored": 34
+        },
+        "overCorrection": {
+          "value": 0.1,
+          "changed": 1,
+          "clean": 10
+        }
+      }
+    ]
+  },
+  "notes": [
+    "Generated, not hand-edited: assets/gec-eval-config.json is the input, this file is the output.",
+    "34 of the 36 sentences are scored; the 2 ambiguous ones are in sampleAccount.skippedDetail with their decoder output.",
+    "Thresholds read relative for exactMatch (95%) and gleu (98%), absolute for overCorrection (+2pp) - the units differ on purpose."
+  ]
+}
