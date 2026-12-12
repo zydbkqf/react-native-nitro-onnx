@@ -48,6 +48,28 @@ class Classifier(nn.Module):
         return torch.cat([best, other], dim=1)
 
 
+class Encoder(nn.Module):
+    """Token embeddings that are a basis vector by token id % 4.
+
+    Mean pooling then only depends on the mix of id classes in the row, so a
+    normalised embedding is a number the probe can predict rather than a blob it
+    can only check the length of.
+    """
+
+    def __init__(self, dim: int) -> None:
+        super().__init__()
+        table = torch.zeros((VOCAB, dim), dtype=torch.float32)
+        for i in range(VOCAB):
+            for j in range(dim):
+                table[i, j] = 6.0 if i % dim == j else 0.0
+        self.table = table
+
+    def forward(self, input_ids, attention_mask):
+        rows = torch.nn.functional.embedding(input_ids, self.table)
+        mask = attention_mask.to(torch.float32).unsqueeze(-1)
+        return rows * mask
+
+
 class NerTagger(nn.Module):
     """Token id % 3 -> O / B-PER / O, so no entity ever spans two words.
 
@@ -91,7 +113,7 @@ class PosTagger(nn.Module):
         return torch.nn.functional.embedding(input_ids, self.table) * 10.0 + zero
 
 
-def export(model: nn.Module, path: str, dynamic_logits: dict) -> None:
+def export(model: nn.Module, path: str, dynamic_logits: dict, output_name: str = "logits") -> None:
     ids = torch.ones((2, 8), dtype=torch.int64)
     mask = torch.ones((2, 8), dtype=torch.int64)
     torch.onnx.export(
@@ -100,11 +122,11 @@ def export(model: nn.Module, path: str, dynamic_logits: dict) -> None:
         path,
         opset_version=17,
         input_names=["input_ids", "attention_mask"],
-        output_names=["logits"],
+        output_names=[output_name],
         dynamic_axes={
             "input_ids": {0: "batch", 1: "sequence"},
             "attention_mask": {0: "batch", 1: "sequence"},
-            "logits": dynamic_logits,
+            output_name: dynamic_logits,
         },
         # onnxscript is not installed in the probe environment; the legacy
         # exporter produces the same graph for these two trivial models.
@@ -150,11 +172,16 @@ def main() -> None:
     os.makedirs(ner_dir, exist_ok=True)
     export(NerTagger(ner_table), os.path.join(ner_dir, "ner.onnx"), {0: "batch", 1: "sequence"})
 
+    encoder_dir = os.path.join(args.out, "toy-encoder")
+    os.makedirs(encoder_dir, exist_ok=True)
+    export(Encoder(4), os.path.join(encoder_dir, "encoder.onnx"), {0: "batch", 1: "sequence"},
+           output_name="token_embeddings")
+
     rerank_dir = os.path.join(args.out, "toy-rerank")
     os.makedirs(rerank_dir, exist_ok=True)
     export(Reranker(), os.path.join(rerank_dir, "rerank.onnx"), {0: "batch"})
 
-    for directory in (cls_dir, pos_dir, ner_dir, rerank_dir):
+    for directory in (cls_dir, pos_dir, ner_dir, rerank_dir, encoder_dir):
         print(directory, sorted(os.listdir(directory)))
 
 
