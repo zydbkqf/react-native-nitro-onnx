@@ -1,7 +1,10 @@
 #include "morph/MorphEngine.hpp"
 
 #include <algorithm>
-#include <set>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 #include "TextErrors.hpp"
 #include "morph/EnMorphRules.hpp"
@@ -39,10 +42,27 @@ bool isVowelLetter(char ch) {
 
 bool isConsonantLetter(char ch) { return ch >= 'a' && ch <= 'z' && !isVowelLetter(ch); }
 
+// Which stripping produced a base. The surface cannot say whether "using" is
+// "use"+ing or "us"+ing, so the tie-break below reads the rule that made the
+// candidate instead of re-running the forward table, which answers yes to both.
+enum class Derivation {
+  StripS,    // boxes   -> boxe
+  StripEs,   // boxes   -> box
+  IesToY,    // studies -> study
+  StripEd,   // walked  -> walk
+  StripD,    // walked  -> walke
+  IedToY,    // carried -> carry
+  StripIng,  // walking -> walk
+  RestoreE,  // using   -> use
+  YToIe,     // dying   -> die
+  Undouble,  // cutting -> cut
+};
+
 struct Candidate {
   std::string lemma;
   MorphPos pos;
   MorphSlot slot;
+  Derivation derivation;
 };
 
 std::string regenerateFor(MorphSlot slot, std::string_view base) {
@@ -75,38 +95,52 @@ int stemPenalty(std::string_view lemma) {
   return penalty;
 }
 
-// Variants that only exist because the surface is ambiguous, where the other
-// spelling is the one the forward rules start from: "walke" for "walked",
-// "studie" for "studies". The "ie" rule needs two letters in front of it so that
-// "die" survives for "died" (its y-spelling "dy" is not a stem). The trailing "e"
-// rule only fires when the shorter spelling is not itself a doubtful stem,
-// otherwise "die" would be dropped in favour of "di".
-bool losesToSpelling(std::string_view lemma, const std::string& surface, MorphSlot slot) {
-  const auto plausible = [](std::string_view shorter) {
-    if (!usableLemma(shorter)) return false;
-    // A doubled consonant is not disqualifying here: "hoppe" loses to "hopp",
-    // whose un-doubled "hop" is the stem. Only the final-"i" shape ("di") is
-    // enough to keep the longer spelling ("die").
-    const bool doubled = shorter.size() >= 2 && shorter.back() == shorter[shorter.size() - 2];
-    return stemPenalty(shorter) == 0 || doubled;
-  };
-  if (endsWith(lemma, "ie") && lemma.size() >= 4) {
-    std::string y(lemma.substr(0, lemma.size() - 2));
-    y.push_back('y');
-    if (plausible(y) && regenerateFor(slot, y) == surface) return true;
+// Which reading to keep when one spelling of the surface trims a trailing "e" from
+// the other ("use"/"us" for "using"). Deciding it by "the trimmed one regenerates
+// too" keeps the wrong one: "us", "los", "leav" all regenerate. English stems have
+// no such endings, so the trimmed spelling loses whenever it ends like this.
+// Chosen by counting every -ing/-ed surface in en_US where both spellings
+// regenerate: this picks the right one in 7813 of 10421 cases, against 6185 for
+// "always trim". Known cost: stems that are words both ways still go to the
+// trimmed one, so "focus"/"bias" become "focuse"/"biase" (dev/P2-gaps.md §21).
+bool needsFinalE(std::string_view bare) {
+  if (bare.size() < 3) return true;                          // "us", "di"
+  const char last = bare.back();
+  if (last == 'v' || last == 'u' || last == 'j' || last == 'q') return true;  // "leav", "argu"
+  if (last == 'l' && isConsonantLetter(bare[bare.size() - 2])) return true;   // "gambl"
+  // A single s/z/c/g after a vowel is the "e" we trimmed: "los", "rais", "choos",
+  // "amaz", "danc", "charg". "focus"/"bias" are the exceptions we accept.
+  return isVowelLetter(bare[bare.size() - 2]) &&
+         (last == 's' || last == 'z' || last == 'c' || last == 'g');
+}
+
+enum class TrimmedPair { KeepTrimmed, KeepRestored, KeepBoth };
+
+// Same question for a plural/third-person surface, where the "e" may belong to the
+// suffix ("boxes", "goes") instead of the stem ("houses").
+TrimmedPair resolveTrimmedPair(MorphSlot slot, std::string_view restored, std::string_view trimmed) {
+  if (slot == MorphSlot::Plural || slot == MorphSlot::ThirdSg) {
+    if (endsWith(trimmed, "o")) return TrimmedPair::KeepTrimmed;   // goes -> go
+    // "axe" and "ax" are both words, and a three-letter stem is no evidence either
+    // way; only from four letters on is "boxe"/"classe" a spelling, not a stem.
+    if (restored.size() < 4) return TrimmedPair::KeepBoth;
+    if (endsWith(trimmed, "x") || endsWith(trimmed, "z") || endsWith(trimmed, "ch") ||
+        endsWith(trimmed, "sh") || endsWith(trimmed, "ss")) {
+      return TrimmedPair::KeepTrimmed;                             // boxes, churches, classes
+    }
+    return TrimmedPair::KeepRestored;                              // houses, uses, roses
   }
-  if (lemma.size() <= 2 || lemma.back() != 'e') return false;
-  const std::string_view shorter = lemma.substr(0, lemma.size() - 1);
-  if (!plausible(shorter) || regenerateFor(slot, shorter) != surface) return false;
-  // Past and participle: the "e" is often ours ("walke" for "walked", "cutte" for
-  // "cutting"), so the shorter spelling is the stem the rules start from.
-  if (slot == MorphSlot::Past || slot == MorphSlot::PastPart || slot == MorphSlot::PresPart) return true;
-  // Plural and third person: after x, ch, sh and o the "e" is the suffix's
-  // ("boxes", "churches", "goes"). "axe" is the exception that survives on length:
-  // three-letter stems ending in "xe" are words, four-letter ones ("boxe") are not.
-  if (endsWith(shorter, "o")) return true;
-  if (lemma.size() < 4) return false;
-  return endsWith(shorter, "x") || endsWith(shorter, "ch") || endsWith(shorter, "sh");
+  return needsFinalE(trimmed) ? TrimmedPair::KeepRestored : TrimmedPair::KeepTrimmed;
+}
+
+bool isRestoredForm(Derivation derivation) {
+  return derivation == Derivation::RestoreE || derivation == Derivation::StripD ||
+         derivation == Derivation::StripS;
+}
+
+bool isTrimmedCounterpart(Derivation derivation) {
+  return derivation == Derivation::StripIng || derivation == Derivation::StripEd ||
+         derivation == Derivation::StripEs || derivation == Derivation::Undouble;
 }
 
 // English stems never end in a doubled consonant outside -ll, -ss, -ff, -zz
@@ -120,9 +154,20 @@ bool doublesAfterStripping(std::string_view stem) {
   return doubled != 'l' && doubled != 's' && doubled != 'f' && doubled != 'z';
 }
 
-void addStrippedStem(std::set<std::string>& bases, std::string stem) {
-  if (doublesAfterStripping(stem)) bases.insert(stem.substr(0, stem.size() - 1));
-  bases.insert(std::move(stem));
+struct Base {
+  std::string lemma;
+  Derivation derivation;
+};
+
+void addBase(std::vector<Base>& bases, std::string lemma, Derivation derivation) {
+  const bool known = std::any_of(bases.begin(), bases.end(),
+                                 [&lemma](const Base& base) { return base.lemma == lemma; });
+  if (!known) bases.push_back({std::move(lemma), derivation});
+}
+
+void addStrippedStem(std::vector<Base>& bases, std::string stem, Derivation stripped) {
+  if (doublesAfterStripping(stem)) addBase(bases, stem.substr(0, stem.size() - 1), Derivation::Undouble);
+  addBase(bases, std::move(stem), stripped);
 }
 
 // Candidates are validated by regenerating the surface form: "wal" only survives
@@ -135,64 +180,120 @@ void addRuleAnalyses(const ParadigmTable& table, std::string_view word, std::vec
   // Plural / third person singular. "ss" is excluded because "class" is not a
   // plural and stripping to "clas" would invent a lemma.
   if (endsWith(word, "s") && !endsWith(word, "ss") && word.size() > 2) {
-    std::set<std::string> bases;
-    addStrippedStem(bases, std::string(word.substr(0, word.size() - 1)));
-    if (endsWith(word, "es") && word.size() > 3) addStrippedStem(bases, std::string(word.substr(0, word.size() - 2)));
+    std::vector<Base> bases;
+    addStrippedStem(bases, std::string(word.substr(0, word.size() - 1)), Derivation::StripS);
+    if (endsWith(word, "es") && word.size() > 3) {
+      addStrippedStem(bases, std::string(word.substr(0, word.size() - 2)), Derivation::StripEs);
+    }
     if (endsWith(word, "ies") && word.size() > 4) {
       std::string base(word.substr(0, word.size() - 3));
       base.push_back('y');
-      bases.insert(base);
+      addBase(bases, std::move(base), Derivation::IesToY);
     }
-    for (const std::string& base : bases) {
-      candidates.push_back({base, MorphPos::Noun, MorphSlot::Plural});
-      candidates.push_back({base, MorphPos::Verb, MorphSlot::ThirdSg});
+    for (const Base& base : bases) {
+      candidates.push_back({base.lemma, MorphPos::Noun, MorphSlot::Plural, base.derivation});
+      candidates.push_back({base.lemma, MorphPos::Verb, MorphSlot::ThirdSg, base.derivation});
     }
   }
 
   if (endsWith(word, "ed") && word.size() > 3) {
-    std::set<std::string> bases;
-    addStrippedStem(bases, std::string(word.substr(0, word.size() - 2)));
-    bases.insert(std::string(word.substr(0, word.size() - 1)));
+    std::vector<Base> bases;
+    addStrippedStem(bases, std::string(word.substr(0, word.size() - 2)), Derivation::StripEd);
+    addBase(bases, std::string(word.substr(0, word.size() - 1)), Derivation::StripD);
     if (endsWith(word, "ied") && word.size() > 4) {
       std::string base(word.substr(0, word.size() - 3));
       base.push_back('y');
-      bases.insert(base);
+      addBase(bases, std::move(base), Derivation::IedToY);
     }
-    for (const std::string& base : bases) {
-      candidates.push_back({base, MorphPos::Verb, MorphSlot::Past});
-      candidates.push_back({base, MorphPos::Verb, MorphSlot::PastPart});
+    for (const Base& base : bases) {
+      candidates.push_back({base.lemma, MorphPos::Verb, MorphSlot::Past, base.derivation});
+      candidates.push_back({base.lemma, MorphPos::Verb, MorphSlot::PastPart, base.derivation});
     }
   }
 
   if (endsWith(word, "ing") && word.size() > 4) {
     const std::string stem(word.substr(0, word.size() - 3));
-    std::set<std::string> bases;
-    addStrippedStem(bases, stem);
+    std::vector<Base> bases;
+    addStrippedStem(bases, stem, Derivation::StripIng);
     // "make" needs the e back, "fall" does not: a stem that already ends in a
     // doubled consonant got that length from the spelling, not from a dropped
     // "e", and "falle" would then beat the real "fall" on penalty.
     const bool doubledEnd =
         stem.size() >= 2 && stem.back() == stem[stem.size() - 2] && isConsonantLetter(stem.back());
-    if (!doubledEnd) bases.insert(stem + "e");
+    if (!doubledEnd) addBase(bases, stem + "e", Derivation::RestoreE);
     // "dying"/"lying": the stem is "die"/"lie", and the "y" here replaced "ie".
     if (stem.size() == 2 && stem.back() == 'y') {
-      bases.insert(std::string(1, stem.front()) + "ie");
+      addBase(bases, std::string(1, stem.front()) + "ie", Derivation::YToIe);
     }
-    for (const std::string& base : bases) candidates.push_back({base, MorphPos::Verb, MorphSlot::PresPart});
+    for (const Base& base : bases) {
+      candidates.push_back({base.lemma, MorphPos::Verb, MorphSlot::PresPart, base.derivation});
+    }
   }
 
+  // Everything below works on survived candidates only, so "walke" cannot answer
+  // for a slot on the strength of "walk" being filtered out later for another
+  // reason.
+  std::vector<Candidate> survived;
   for (const Candidate& candidate : candidates) {
     if (!usableLemma(candidate.lemma)) continue;
     // A rule analysis of a slot the table already fills would contradict it.
     if (!table.forms(candidate.lemma, candidate.pos, candidate.slot).empty()) continue;
     if (regenerateFor(candidate.slot, candidate.lemma) != surface) continue;
-    if (losesToSpelling(candidate.lemma, surface, candidate.slot)) continue;
+    survived.push_back(candidate);
+  }
+
+  // One surface, two spellings: keep the one the rules would have started from.
+  std::vector<bool> dropped(survived.size(), false);
+  const auto findSame = [&survived](const Candidate& self, std::string_view lemma, bool trimmedOnly) -> long {
+    for (size_t index = 0; index < survived.size(); ++index) {
+      const Candidate& other = survived[index];
+      if (other.lemma != lemma || other.pos != self.pos || other.slot != self.slot) continue;
+      if (trimmedOnly != isTrimmedCounterpart(other.derivation)) continue;
+      return static_cast<long>(index);
+    }
+    return -1;
+  };
+  for (size_t index = 0; index < survived.size(); ++index) {
+    const Candidate& restored = survived[index];
+    if (!isRestoredForm(restored.derivation)) continue;
+    // "tried"/"tries": the "ie" spelling ("trie") competes with the y stem
+    // ("try"). Two letters of "ie" are not enough evidence ("die" for "died").
+    if (endsWith(restored.lemma, "ie") && restored.lemma.size() >= 4) {
+      std::string y(restored.lemma.substr(0, restored.lemma.size() - 2));
+      y.push_back('y');
+      const long twin = findSame(restored, y, false);
+      if (twin >= 0 && (survived[twin].derivation == Derivation::IesToY ||
+                        survived[twin].derivation == Derivation::IedToY)) {
+        dropped[index] = true;
+        continue;
+      }
+    }
+    if (restored.lemma.size() < 3 || restored.lemma.back() != 'e') continue;
+    const std::string trimmed = restored.lemma.substr(0, restored.lemma.size() - 1);
+    const long twin = findSame(restored, trimmed, true);
+    if (twin < 0) continue;
+    switch (resolveTrimmedPair(restored.slot, restored.lemma, trimmed)) {
+      case TrimmedPair::KeepRestored:
+        dropped[twin] = true;
+        break;
+      case TrimmedPair::KeepTrimmed:
+        dropped[index] = true;
+        break;
+      case TrimmedPair::KeepBoth:
+        break;
+    }
+  }
+
+  for (size_t index = 0; index < survived.size(); ++index) {
+    if (dropped[index]) continue;
+    const Candidate& candidate = survived[index];
     // Drop a candidate whose spelling another candidate for the same slot beats
     // ("stopp" behind "stop", "carri" behind "carry").
     const int penalty = stemPenalty(candidate.lemma);
     if (penalty > 0) {
-      const bool beaten = std::any_of(candidates.begin(), candidates.end(), [&](const Candidate& other) {
-        return other.pos == candidate.pos && other.slot == candidate.slot && usableLemma(other.lemma) &&
+      const bool beaten = std::any_of(survived.begin(), survived.end(), [&](const Candidate& other) {
+        const size_t other_index = static_cast<size_t>(&other - survived.data());
+        return !dropped[other_index] && other.pos == candidate.pos && other.slot == candidate.slot &&
                stemPenalty(other.lemma) < penalty &&
                regenerateFor(other.slot, other.lemma) == surface;
       });
