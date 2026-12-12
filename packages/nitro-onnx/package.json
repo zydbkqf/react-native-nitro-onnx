@@ -23,7 +23,7 @@
     "react-native-nitro-modules": ">=0.35.8"
   },
   "dependencies": {
-    "@react-native-nitro-onnx/speech": ">=0.3.18"
+    "@react-native-nitro-onnx/speech": "0.3.19"
   },
   "files": [
     "src",

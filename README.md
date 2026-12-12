@@ -8,8 +8,24 @@ round trip through JavaScript. Both sit on the same ONNX Runtime core.
 One npm package would be ~200 MB unpacked on iOS and ~100 MB on Android — npm refuses anything
 above 256 MB, and the accelerator builds cannot be mixed (QNN and NNAPI cannot live in the same
 `libonnxruntime.so`). So the group is split: one code package per domain, one binary package per
-platform and execution-provider variant. Every package pins the others to the exact same version,
-because the JS, the C++ and the `.so` files have to match.
+platform and execution-provider variant.
+
+Every internal dependency is pinned to an exact version — no `^`, no `>=`, no range of any kind —
+because the JS, the C++ and the `.so` files have to come from one combination a caret cannot
+guarantee. What the pins are *not* is a single shared version number: a package's own version moves
+when its contents move, so `text` can sit at `0.3.18` while it pins `core@0.3.19`, and
+`runtime-ios` stays at `0.3.18` while the code packages that use it have moved on. The invariant is
+that every pin names a package that exists at that package's own version, and it is checked rather
+than asserted:
+
+```bash
+node scripts/check-versions.mjs             # exact, self-consistent pins
+node scripts/check-versions.mjs --registry  # plus: is that version actually on npm
+```
+
+Publish order follows from it: the binary packages (`runtime-*`, `speech-android*`) first, then the
+code packages that pin them. A code package published ahead of its runtime pins a version `npm i`
+cannot resolve, and the `--registry` pass is what says so before the tarball goes out.
 
 ## Packages
 
