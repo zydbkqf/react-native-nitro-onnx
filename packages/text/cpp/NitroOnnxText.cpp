@@ -57,6 +57,7 @@ CapabilityComponent componentOf(const std::string& name) {
   if (name == "spell") return CapabilityComponent::SPELL;
   if (name == "lid") return CapabilityComponent::LID;
   if (name == "inflector") return CapabilityComponent::INFLECTOR;
+  if (name == "rewrite") return CapabilityComponent::REWRITE;
   throw std::invalid_argument("unknown capability component: " + name);
 }
 
@@ -70,6 +71,7 @@ CapabilityDimension dimensionOf(const std::string& name) {
   if (name == "analyze") return CapabilityDimension::ANALYZE;
   if (name == "generate") return CapabilityDimension::GENERATE;
   if (name == "paradigm") return CapabilityDimension::PARADIGM;
+  if (name == "rewrite") return CapabilityDimension::REWRITE;
   throw std::invalid_argument("unknown capability dimension: " + name);
 }
 

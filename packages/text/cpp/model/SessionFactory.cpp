@@ -3,6 +3,7 @@
 #include "TextErrors.hpp"
 #include "base/ort_error_text.hpp"
 #include "platform/ModelBytes.hpp"
+#include "platform/TextResource.hpp"
 
 #include "nitro_onnx/core/error.hpp"
 #include "nitro_onnx/core/session.hpp"
@@ -29,12 +30,58 @@ std::string explainLoadFailure(const std::string& runtimeMessage) {
          runtimeMessage + ")";
 }
 
+// Resolution failures are load failures here: the caller handed over a model and
+// what came back is "not there", which is what readModelBytes reports too. The
+// base mismatch above stays CONFIG_INVALID because that one is a configuration
+// mistake, not missing bytes.
+std::string resolveShippedPath(const std::string& path) {
+  const platform::PathResult result = platform::resolveAppResourcePath(path);
+  if (!result.ok) {
+    throw TextException(TextErrorCode::ModelLoadFailed, result.error);
+  }
+  return result.path;
+}
+
 }  // namespace
 
 LoadedModelSession loadTextModelSession(const ::margelo::nitro::onnx::text::ModelPath& path) {
   // Bytes, not a file path: core parses them and never keeps the buffer, and
   // this is the only source form every `ModelPath.base` can produce.
   return loadTextModelSession(platform::readModelBytes(path));
+}
+
+LoadedModelSession loadTextModelSessionFromFile(
+    const ::margelo::nitro::onnx::text::ModelPath& path) {
+  std::string resolved;
+  switch (path.base) {
+    case platform::ModelPathBase::RESOURCE:
+    case platform::ModelPathBase::BUNDLE:
+      resolved = resolveShippedPath(path.path);
+      break;
+    case platform::ModelPathBase::ASSET:
+#if defined(__ANDROID__)
+      resolved = resolveShippedPath(path.path);
+#else
+      throw TextException(TextErrorCode::ConfigInvalid, "base 'asset' is Android-only");
+#endif
+      break;
+    case platform::ModelPathBase::ABSOLUTE:
+      resolved = path.path;
+      break;
+  }
+
+  const core::SessionOptions options;
+  LoadedModelSession loaded;
+  try {
+    auto session = std::make_shared<core::Session>(resolved, options);
+    loaded.metadata = session->metadata();
+    loaded.session = ns::serializedSession(ns::coreBackedSession(std::move(session)));
+  } catch (const core::Error& error) {
+    throw TextException(TextErrorCode::ModelLoadFailed, explainLoadFailure(error.what()));
+  } catch (const std::exception& error) {
+    throw TextException(TextErrorCode::ModelLoadFailed, explainLoadFailure(error.what()));
+  }
+  return loaded;
 }
 
 LoadedModelSession loadTextModelSession(const std::string& bytes) {

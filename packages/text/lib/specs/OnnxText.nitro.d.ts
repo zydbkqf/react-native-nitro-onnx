@@ -1111,9 +1111,9 @@ export interface TextGrammarChecker extends HybridObject<TextPlatforms> {
 }
 export type TextComponent = "runtime" | "tokenizers" | "jieba" | "fasttext" | "hunspell" | "textrank" | "completion" | "punct" | "ngram";
 /** A capability area, not a compiled component: `tokenizer` answers "can I tokenize". */
-export type CapabilityComponent = "tokenizer" | "segment" | "keyword" | "spell" | "lid" | "inflector";
+export type CapabilityComponent = "tokenizer" | "segment" | "keyword" | "spell" | "lid" | "inflector" | "rewrite";
 /** Fixed per component by the declaration; free-form names are rejected by the schema. */
-export type CapabilityDimension = "tokenize" | "segment" | "extract" | "check" | "suggest" | "detect" | "analyze" | "generate" | "paradigm";
+export type CapabilityDimension = "tokenize" | "segment" | "extract" | "check" | "suggest" | "detect" | "analyze" | "generate" | "paradigm" | "rewrite";
 /** L2: what this build contains. `disabled` means "rebuild", not "retry". */
 export type BuildAvailability = "enabled" | "disabled";
 /** L3: what has actually been confirmed about the bytes in this process. */

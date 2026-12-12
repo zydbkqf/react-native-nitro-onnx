@@ -35,6 +35,7 @@ namespace margelo::nitro::onnx::text {
     SPELL      SWIFT_NAME(spell) = 3,
     LID      SWIFT_NAME(lid) = 4,
     INFLECTOR      SWIFT_NAME(inflector) = 5,
+    REWRITE      SWIFT_NAME(rewrite) = 6,
   } CLOSED_ENUM;
 
 } // namespace margelo::nitro::onnx::text
@@ -53,6 +54,7 @@ namespace margelo::nitro {
         case hashString("spell"): return margelo::nitro::onnx::text::CapabilityComponent::SPELL;
         case hashString("lid"): return margelo::nitro::onnx::text::CapabilityComponent::LID;
         case hashString("inflector"): return margelo::nitro::onnx::text::CapabilityComponent::INFLECTOR;
+        case hashString("rewrite"): return margelo::nitro::onnx::text::CapabilityComponent::REWRITE;
         default: [[unlikely]]
           throw std::invalid_argument("Cannot convert \"" + unionValue + "\" to enum CapabilityComponent - invalid value!");
       }
@@ -65,6 +67,7 @@ namespace margelo::nitro {
         case margelo::nitro::onnx::text::CapabilityComponent::SPELL: return JSIConverter<std::string>::toJSI(runtime, "spell");
         case margelo::nitro::onnx::text::CapabilityComponent::LID: return JSIConverter<std::string>::toJSI(runtime, "lid");
         case margelo::nitro::onnx::text::CapabilityComponent::INFLECTOR: return JSIConverter<std::string>::toJSI(runtime, "inflector");
+        case margelo::nitro::onnx::text::CapabilityComponent::REWRITE: return JSIConverter<std::string>::toJSI(runtime, "rewrite");
         default: [[unlikely]]
           throw std::invalid_argument("Cannot convert CapabilityComponent to JS - invalid value: "
                                     + std::to_string(static_cast<int>(arg)) + "!");
@@ -82,6 +85,7 @@ namespace margelo::nitro {
         case hashString("spell"):
         case hashString("lid"):
         case hashString("inflector"):
+        case hashString("rewrite"):
           return true;
         default:
           return false;

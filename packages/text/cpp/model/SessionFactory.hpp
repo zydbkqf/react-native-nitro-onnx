@@ -36,4 +36,16 @@ LoadedModelSession loadTextModelSession(const ::margelo::nitro::onnx::text::Mode
 // exists precisely to answer "which bytes produced this inference".
 LoadedModelSession loadTextModelSession(const std::string& bytes);
 
+// Opens the model by path, so ONNX Runtime reads the file (and any external-data
+// shards next to it) itself. Only for objects that publish no digest: the buffer
+// the session parsed is then not the buffer anyone hashed, which is exactly what
+// the bytes overload exists to prevent. What it buys is sharded artifacts and no
+// second copy of a multi-hundred-megabyte graph in the app's heap.
+//
+// A missing file is still MODEL_LOAD_FAILED (the caller asked for a model, not
+// for a path check) and `base: 'asset'` off Android is still CONFIG_INVALID, so
+// switching an object onto this overload does not move its error codes.
+LoadedModelSession loadTextModelSessionFromFile(
+    const ::margelo::nitro::onnx::text::ModelPath& path);
+
 }  // namespace nitro::onnx::text

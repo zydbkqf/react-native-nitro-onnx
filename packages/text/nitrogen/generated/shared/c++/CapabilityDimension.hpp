@@ -30,14 +30,15 @@ namespace margelo::nitro::onnx::text {
    */
   enum class CapabilityDimension {
     SEGMENT      SWIFT_NAME(segment) = 0,
-    TOKENIZE      SWIFT_NAME(tokenize) = 1,
-    EXTRACT      SWIFT_NAME(extract) = 2,
-    CHECK      SWIFT_NAME(check) = 3,
-    SUGGEST      SWIFT_NAME(suggest) = 4,
-    DETECT      SWIFT_NAME(detect) = 5,
-    ANALYZE      SWIFT_NAME(analyze) = 6,
-    GENERATE      SWIFT_NAME(generate) = 7,
-    PARADIGM      SWIFT_NAME(paradigm) = 8,
+    REWRITE      SWIFT_NAME(rewrite) = 1,
+    TOKENIZE      SWIFT_NAME(tokenize) = 2,
+    EXTRACT      SWIFT_NAME(extract) = 3,
+    CHECK      SWIFT_NAME(check) = 4,
+    SUGGEST      SWIFT_NAME(suggest) = 5,
+    DETECT      SWIFT_NAME(detect) = 6,
+    ANALYZE      SWIFT_NAME(analyze) = 7,
+    GENERATE      SWIFT_NAME(generate) = 8,
+    PARADIGM      SWIFT_NAME(paradigm) = 9,
   } CLOSED_ENUM;
 
 } // namespace margelo::nitro::onnx::text
@@ -51,6 +52,7 @@ namespace margelo::nitro {
       std::string unionValue = JSIConverter<std::string>::fromJSI(runtime, arg);
       switch (hashString(unionValue.c_str(), unionValue.size())) {
         case hashString("segment"): return margelo::nitro::onnx::text::CapabilityDimension::SEGMENT;
+        case hashString("rewrite"): return margelo::nitro::onnx::text::CapabilityDimension::REWRITE;
         case hashString("tokenize"): return margelo::nitro::onnx::text::CapabilityDimension::TOKENIZE;
         case hashString("extract"): return margelo::nitro::onnx::text::CapabilityDimension::EXTRACT;
         case hashString("check"): return margelo::nitro::onnx::text::CapabilityDimension::CHECK;
@@ -66,6 +68,7 @@ namespace margelo::nitro {
     static inline jsi::Value toJSI(jsi::Runtime& runtime, margelo::nitro::onnx::text::CapabilityDimension arg) {
       switch (arg) {
         case margelo::nitro::onnx::text::CapabilityDimension::SEGMENT: return JSIConverter<std::string>::toJSI(runtime, "segment");
+        case margelo::nitro::onnx::text::CapabilityDimension::REWRITE: return JSIConverter<std::string>::toJSI(runtime, "rewrite");
         case margelo::nitro::onnx::text::CapabilityDimension::TOKENIZE: return JSIConverter<std::string>::toJSI(runtime, "tokenize");
         case margelo::nitro::onnx::text::CapabilityDimension::EXTRACT: return JSIConverter<std::string>::toJSI(runtime, "extract");
         case margelo::nitro::onnx::text::CapabilityDimension::CHECK: return JSIConverter<std::string>::toJSI(runtime, "check");
@@ -86,6 +89,7 @@ namespace margelo::nitro {
       std::string unionValue = JSIConverter<std::string>::fromJSI(runtime, value);
       switch (hashString(unionValue.c_str(), unionValue.size())) {
         case hashString("segment"):
+        case hashString("rewrite"):
         case hashString("tokenize"):
         case hashString("extract"):
         case hashString("check"):

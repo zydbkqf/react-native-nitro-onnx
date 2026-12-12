@@ -89,12 +89,12 @@ std::shared_ptr<Promise<void>> NitroTextRewriter::load(const RewriteConfig& conf
   return Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextRewriter>(shared_from_this()), config]() {
     std::shared_ptr<Session> session;
     try {
-      // Nothing here reports a digest, so this is not the one-read-one-hash rule
-      // `SemanticMatcher` lives by; what it buys is that the same buffer the
-      // session parses is the only read of the file. The cost is that the graphs
-      // must be single-file artifacts (see `loadTextModelSession`).
-      const std::string encoderBytes = readModelBytes(config.encoder);
-      const std::string decoderBytes = readModelBytes(config.decoder);
+      // The graphs are opened by path rather than read into memory: nothing on
+      // this object reports a digest, so there is no buffer that has to be the
+      // one that was hashed, and ONNX Runtime can then resolve an artifact whose
+      // weights sit in `external_data` shards next to the `.onnx`. It also keeps
+      // a 374 MB fp32 graph out of the JS thread's heap. The tokenizer is still
+      // parsed from bytes - the Rust adapter takes them and reports nothing.
 
       ::nitro::onnx::text::Seq2SeqLimits limits;
       limits.ids.decoderStart = static_cast<std::int32_t>(config.specialTokens.decoderStart);
@@ -108,8 +108,8 @@ std::shared_ptr<Promise<void>> NitroTextRewriter::load(const RewriteConfig& conf
                                      : 0;
 
       auto engine = std::make_shared<const Seq2SeqEngine>(
-          ::nitro::onnx::text::loadTextModelSession(encoderBytes),
-          ::nitro::onnx::text::loadTextModelSession(decoderBytes), limits);
+          ::nitro::onnx::text::loadTextModelSessionFromFile(config.encoder),
+          ::nitro::onnx::text::loadTextModelSessionFromFile(config.decoder), limits);
 
       ::nitro::onnx::text::TokenizerError tokenizerError = ::nitro::onnx::text::TokenizerError::None;
       auto tokenizer = std::shared_ptr<const TokenizerAdapter>(
