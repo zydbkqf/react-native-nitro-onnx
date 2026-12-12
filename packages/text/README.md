@@ -349,17 +349,22 @@ The two non-commercial rows are listed to be ruled out, not to be weighed: a cor
 `6fb7f866a08715ab1cd1497f7ffbc174e01be003b3066f3b983c89c8d310431e` (decoder). The two checkpoints share one `tokenizer.json`: same SentencePiece vocabulary, same digest, different weights.
 
 - **The fp32 decode matches the reference.** Greedy output over the ONNX graphs equals `model.generate(..., num_beams=1, do_sample=False)` id for id on the export's three probe sentences. That is all "token parity" claims: same weights, same tokenizer, same dtype, same decode settings, same execution environment.
-- **The int8 decode matches the fp32 decode, on all ten sentences the quantizer probes.** `quantize-seq2seq-onnx.py --check` compares ids, not text: text can coincide while ids diverge, and ids are what the decoder actually produced. This is a check on one EP and one set of weights; it is not a promise that int8 and fp32 agree in general, and the next section keeps the task-level claim separate.
+- **The int8 decode matches the fp32 decode, on all ten sentences the quantizer probes — for `gec-t5_small` and `t5-efficient-tiny`, and not for `t5-efficient-mini`.** `quantize-seq2seq-onnx.py --check` compares ids, not text: text can coincide while ids diverge, and ids are what the decoder actually produced. On mini the check fails: `The cat sleep on the mat .` decodes to `slept` at fp32 and to `sleeps` at int8, and it fails the same way with `--op-types MatMul` (130 MB) as with `MatMul,Gather` (56 MB), so the flip comes from the transformer weights rather than the embedding table. Mini's argmax margin on that token is thin, not the quantization recipe broken. This is why the check is per-artifact and exits non-zero: "int8 is fine" is a property of a build, not of the technique.
 - **`Gather` is in the quantization type list on purpose.** Dynamic quantization quantizes `MatMul` weights and leaves the embedding `Gather` at fp32 unless asked. On mT5-small, MatMul-only took 1.71 GB to 1.20 GB (70%) — the transformer shrank while the 1 GB of embedding tables did not, so the number looked like a result and was mostly the untouched part. MatMul+Gather took the same pair to 0.43 GB (25%). Same story on every T5 export above: ~25% of fp32, not ~70%.
 - **`google/mT5-small` is an architecture probe, not a GEC model.** It is a span-corruption pretrained checkpoint: given `grammar: ...` it emits exactly one `<extra_id_0>` and stops. It proved the encoder-decoder wiring, the int64 graph inputs and the decode loop; it says nothing about correction quality. Its 1.7 GB fp32 / 0.43 GB int8 numbers are in this bullet and nowhere else, so they cannot be mistaken for a shippable artifact.
-- **Size is not the discriminator; what the small model does with a sentence is.** A 30-sentence screening run (20 sentences with known corrections, 10 already correct) on the int8 builds:
+- **Size is not the discriminator; what the model does with a sentence is.** A 30-sentence screening run (20 sentences with known corrections, 10 already correct), greedy, one thread:
 
-  | | EM on 20 | already-correct left alone | worst output |
-  |---|---|---|---|
-  | `Unbabel/gec-t5_small` | 20/20 | 9/10 — `They have been waiting for an hour .` became `had been` | one unnecessary tense change |
-  | `visheratin/t5-efficient-tiny` | 16/20 | 10/10 | `The children are playing outside...` (stray ellipsis); `There is three books` (agreement left wrong); `The cat sleep on the mat .` → `slept` (agreement fixed into the wrong tense) |
+  | build | bytes | EM on 20 | already-correct left alone | ids vs fp32 |
+  |---|---|---|---|---|
+  | `gec-t5_small` int8 | 94,129,391 | 20/20 | 9/10 — `They have been waiting for an hour .` became `had been` | 10/10 |
+  | `t5-efficient-mini` fp32 | 223,854,289 | 19/20 | 10/10 | — |
+  | `t5-efficient-mini` int8 (MatMul) | 130,412,523 | 18/20 | 10/10 | 9/10 |
+  | `t5-efficient-mini` int8 (MatMul+Gather) | 56,390,079 | 17/20 | 10/10 | 9/10 |
+  | `t5-efficient-tiny` int8 | 32,507,069 | 16/20 | 10/10 | 10/10 |
 
-  Both models resist over-correction on clean input; `gec-t5_small` is the one that changed a correct sentence, and `tiny` is the one that produced a broken string and left real errors in place. `n = 30` is a screening set, not the §12 baseline — it is enough to rule out "32 MB for free", not enough to publish a rate.
+  Two things this table settles. One: `mini` has no budget position — quantized it loses quality *and* fails id parity, and at fp32 it is 2.4× the bytes of `gec-t5_small` at int8 for one fewer exact match. Two: both `t5-efficient` checkpoints emit a stray trailing `...` (`If I see him, I will tell him...`), so an output guard is needed for that family regardless of which one is picked; `gec-t5_small` never did it in these 30.
+
+  `gec-t5_small` is the only build that is simultaneously smallest above 32 MB, parity-clean and highest-scoring, and it is the one that changed a correct sentence. `n = 30` is a screening set, not the §12 baseline — enough to rank these four builds, not enough to publish a rate.
 - **Weights are never bundled.** Every path above is a `load()`-time path chosen by the caller; the package carries no `.onnx` and no model licence obligation. What ships is the reader, and what the reader needs from the catalog is digests.
 
 ### GEC acceptance, as definitions
