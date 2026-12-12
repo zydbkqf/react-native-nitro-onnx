@@ -315,16 +315,20 @@ int main() {
     check(static_cast<bool>(stream), "committed manifest is readable");
     const std::string text((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
     const AssetManifest manifest = AssetManifest::parse(text);
-    check(manifest.units().size() == 3, "committed manifest has three units");
+    check(manifest.units().size() == 4, "committed manifest has four units");
     check(manifest.unit("dict-jieba") != nullptr, "committed manifest carries dict-jieba");
     check(manifest.unit("dict-jieba")->files.size() == 2, "dict-jieba has two files");
     check(manifest.unit("paradigm-en") != nullptr, "committed manifest carries paradigm-en");
     check(manifest.unit("paradigm-en")->files.size() == 2, "paradigm-en has two files");
     check(manifest.unit("dict-spell-en") != nullptr, "committed manifest carries dict-spell-en");
     check(manifest.unit("dict-spell-en")->files.size() == 3, "dict-spell-en has two files and a notice");
-    check(manifest.digest() == "f7838926218a056e04543ef464aee5cf8a1371c65c337f1ab1f1224b16442c91",
+    check(manifest.unit("dict-zh-stopwords") != nullptr,
+          "committed manifest carries dict-zh-stopwords");
+    check(manifest.unit("dict-zh-stopwords")->files.size() == 2,
+          "dict-zh-stopwords has the table and its provenance note");
+    check(manifest.digest() == "e730b369ab9a697881db85ed37fc6b56035e9bd89af7eb8350a9fa3db0b5f595",
           "committed digest is the one the JS generator printed");
-    check(manifest.totalBytes() == 6169936, "committed total bytes");
+    check(manifest.totalBytes() == 6173461, "committed total bytes");
   }
 
   check(isSafeAssetPath("dict/jieba/x.utf8"), "safe path");

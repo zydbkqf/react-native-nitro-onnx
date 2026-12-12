@@ -1,0 +1,22 @@
+dict/zh/stopwords.txt
+
+This file is not third-party data. Its contents are authored in this repository
+and distributed under the MIT licence of @react-native-nitro-onnx/text.
+
+Inclusion rule, applied by hand to every entry: the word carries structure, not
+topic. Particles, pronouns, conjunctions, prepositions, interjections,
+demonstratives and negation/degree adverbs are in; nouns, verbs and adjectives
+are out, because "研究" or "用户" is exactly what a keyword ranking is supposed
+to keep. 210 entries, and the file is deliberately small enough to be read in
+one sitting rather than copied from a list nobody audited.
+
+Which words to include, and whether to include any at all, is a judgement call
+that depends on the corpus: a search index over product reviews wants a shorter
+list than a summariser over legal text. So this is a default, not a doctrine.
+`TextKeywordExtractor.load({ stopwords: { path } })` replaces it wholesale, and
+packages/text/README.md lists public tables worth comparing against.
+
+The list is merged with the builtin table in cpp/keyword/Stopwords.cpp, which
+also carries the English function words; a text with no stopword file configured
+therefore loses "the"/"of" as well as "的"/"我们". Keeping both halves in one
+effective table is what makes the default behave the same for mixed input.

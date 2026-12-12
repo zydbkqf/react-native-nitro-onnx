@@ -6,6 +6,7 @@
 
 #include "LoadState.hpp"
 #include "TextErrors.hpp"
+#include "assets/bundled_assets.hpp"
 #include "base/utf8_offset.hpp"
 #include "keyword/KeywordEngine.hpp"
 #include "keyword/Stopwords.hpp"
@@ -58,6 +59,25 @@ std::vector<Keyword> toKeywords(const std::vector<KeywordCandidate>& candidates)
   return out;
 }
 
+// The packaged Chinese table, when this build ships one. Empty on a build
+// without a bundle - desktop tests, or a host that brings its own dictionary
+// tree - and the builtin table then stands alone, which is the pre-package
+// behaviour. A unit the manifest promises but cannot be read throws instead of
+// returning empty, so "no list" and "a broken list" stay distinguishable; that
+// is the same rule the inflector applies to its headword list.
+std::string readBundledZhStopwords() {
+  if (!::nitro::onnx::text::assets::BundledAssets::declares(
+          ::nitro::onnx::text::assets::kBundledZhStopwordsPath)) {
+    return {};
+  }
+
+  ModelPath absolute;
+  absolute.path = ::nitro::onnx::text::assets::BundledAssets::resolve(
+      std::string(::nitro::onnx::text::assets::kBundledZhStopwordsPath));
+  absolute.base = ModelPathBase::ABSOLUTE;
+  return readModelBytes(absolute);
+}
+
 }  // namespace
 
 NitroTextKeywordExtractor::NitroTextKeywordExtractor() : HybridObject(TAG) {}
@@ -83,6 +103,8 @@ std::shared_ptr<Promise<void>> NitroTextKeywordExtractor::load(const KeywordConf
   if (config.stopwords.has_value()) {
     customTable = true;
     stopwordBytes = readModelBytes(config.stopwords.value());
+  } else {
+    stopwordBytes = readBundledZhStopwords();
   }
 
   auto task = Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextKeywordExtractor>(
@@ -98,6 +120,17 @@ std::shared_ptr<Promise<void>> NitroTextKeywordExtractor::load(const KeywordConf
         }
       } else {
         stopwords = builtinStopwords();
+        if (!stopwordBytes.empty()) {
+          // Parsed into its own set first: parseStopwords() clears its output, so
+          // handing it `stopwords` would replace the builtin table instead of
+          // extending it - and the English half only lives there.
+          std::unordered_set<std::string> packaged;
+          if (!parseStopwords(stopwordBytes, packaged)) {
+            throw TextException(TextErrorCode::ModelLoadFailed,
+                                "the packaged Chinese stopword table is not valid UTF-8");
+          }
+          stopwords.insert(packaged.begin(), packaged.end());
+        }
       }
 
       std::unique_lock lock(self->mutex_);

@@ -1,6 +1,6 @@
 # @react-native-nitro-onnx/text
 
-On-device text processing: tokenizer + word segmentation, embeddings, classification, NER / POS, language detection, spelling, autocomplete, and extractive summarization. The package ships the Chinese core (the jieba dictionaries used by `segment()`), the English irregular paradigm table, and an `en_US` Hunspell pair, all listed with sizes and hashes in `assets/assets-manifest.json` and all overridable. Every model, `lid.176.ftz`, and every remaining word list is supplied by the host at runtime as a `ModelPath`. Word-form data for Spanish, French, German and Russian is **not** shipped and not planned — `capabilities()` reports those dimensions as unavailable rather than shipping megabytes nobody asked for.
+On-device text processing: tokenizer + word segmentation, embeddings, classification, NER / POS, language detection, spelling, autocomplete, and extractive summarization. The package ships the Chinese core (the jieba dictionaries used by `segment()`, plus a hand-curated Chinese stopword table), the English irregular paradigm table, and an `en_US` Hunspell pair, all listed with sizes and hashes in `assets/assets-manifest.json` and all overridable. Every model, `lid.176.ftz`, and every remaining word list is supplied by the host at runtime as a `ModelPath`. Word-form data for Spanish, French, German and Russian is **not** shipped and not planned — `capabilities()` reports those dimensions as unavailable rather than shipping megabytes nobody asked for.
 
 Built on Nitro Modules; inference goes through the ONNX Runtime (CPU EP) provided by `@react-native-nitro-onnx/runtime-ios` / `runtime-android`.
 
@@ -20,7 +20,7 @@ Built on Nitro Modules; inference goes through the ONNX Runtime (CPU EP) provide
 | `TextCompleter` | `complete` | a plain-text word list |
 | `TextGrammarChecker` | `check` | a correction model (seq2seq pair, or a classification model with logits) plus `tokenizer.json` |
 | `TextReadabilityAnalyzer` | `analyze` | nothing for `en`; jieba for `zh` (bundled); a lid model for `language: "auto"`; an optional syllable table |
-| `TextKeywordExtractor` | `extract` / `extractMany` | nothing (TextRank); an optional stopword list |
+| `TextKeywordExtractor` | `extract` / `extractMany` | nothing (TextRank); the packaged Chinese stopword table, overridable with your own file |
 | `TextSummarizer` | `summarize` | nothing (TextRank, pure computation) |
 | `TextPunctuator` | `restore` | a punctuation model and the character vocabulary from the same export; jieba (bundled) |
 | `TextReranker` | `rerank` | an ONNX cross-encoder plus `tokenizer.json` |
@@ -483,6 +483,27 @@ How the files reach the loader differs by platform, and the difference is the re
 - **Android** — an APK asset has no filesystem path, and cppjieba opens dictionaries with `ifstream`. The bundle is extracted once into `<cacheDir>/nni-text-assets/<unit>-<key>/…`, written through a temp file, `fsync` and `rename`, and reused afterwards; a truncated copy is detected by size and re-extracted.
 
 Override the defaults by passing `config.jieba`. The English spell pair travels the same way: `dict/en/en_US.aff` and `dict/en/en_US.dic` are resolved through the bundle and used in place, so `spell.load({ language: "en" })` works with no paths and `spell.load({ language: "en", dictionaries: [...] })` uses yours instead. Nothing else in the package is bundled: the LID model, completion word lists, Chinese confusion-set data and every model weight stay runtime `ModelPath`s.
+
+### Chinese stopwords
+
+`dict/zh/stopwords.txt` (unit `dict-zh-stopwords`, 210 entries) is the default stopword table for `createKeywordExtractor()`, and it is a judgment call rather than a standard: the list keeps what carries structure — particles, pronouns, conjunctions, prepositions, interjections, demonstratives, negation and degree adverbs — and drops nothing that carries topic. Nouns, verbs and adjectives are deliberately absent, because `研究` or `用户` is precisely what a ranking is supposed to keep. `dict/zh/LICENSE-DATA` states the rule and the reasons.
+
+Two behaviours are worth knowing before you replace it:
+
+- **It is merged with the builtin table, not substituted for it.** The builtin table in `cpp/keyword/Stopwords.cpp` is also the only place English function words live, so replacing wholesale would make an English text keep `the` and `of` as keywords on a device while dropping them on a desktop build, where no bundle exists. Merging keeps mixed-language input behaving the same everywhere.
+- **A bundle that declares the unit and cannot produce the bytes fails `load()`** with `ASSET_NOT_FOUND` / `ASSET_INTEGRITY_MISMATCH`, and the object returns to idle so a fixed package can be loaded again. A build without a bundle (desktop tests, a host with its own tree) just uses the builtin table. It never silently degrades from a list you thought you shipped to one you did not.
+
+One scope note on multi-character entries: `extract()` does not reach for a tokenizer. It splits CJK per ideograph (`KeywordEngine.cpp`, `appendTokenTerms`), so only single-character entries in this table can ever match, and the two- and three-character lines — `我们`, `但是`, `为什么` — are there for the day that changes, not because they filter anything today.
+
+`load({ stopwords: { path: ... } })` replaces the whole effective table — packaged and builtin both — so a custom file is a complete answer, not an addition. If the list you want is not this one, these are the tables worth comparing against:
+
+| Source | What it is | Licence |
+|---|---|---|
+| jieba `extra_dict/stop_words.txt` | the list jieba's own keyword extraction uses; closest to this package's segmentation | MIT |
+| `stopwords-iso/stopwords-zh` | large union list (~1.3k entries) assembled from several public tables | MIT |
+| HIT / Baidu / SCU lists | the three lists most Chinese NLP tutorials copy from | provenance unclear — verify before shipping |
+
+The last row is not a recommendation to avoid them, it is a warning about paperwork: those lists circulate without a stated origin or terms, which is fine for an internal experiment and awkward in a store submission. Whichever you pick, what matters is that the choice stays visible: `load()` takes one file, and `capabilities()` shows `dict-zh-stopwords` in `keyword/zh`'s `assets`, with the unit's availability and whether its bytes were actually opened.
 
 ### English spelling
 

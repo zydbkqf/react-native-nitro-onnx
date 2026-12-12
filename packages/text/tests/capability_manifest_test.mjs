@@ -222,7 +222,7 @@ test("summary counts what the CI log claims", () => {
 // Chinese and English core ships. Without this test the manifest drifts back to
 // listing dict-de as "coming soon" the first time someone reopens the question,
 // and the npm tarball grows 5MB with nobody noticing until a release.
-const SHIPPED_UNITS = new Set(["dict-jieba", "dict-zh-aux", "dict-spell-en", "paradigm-en"]);
+const SHIPPED_UNITS = new Set(["dict-jieba", "dict-zh-stopwords", "dict-zh-confusion", "dict-spell-en", "paradigm-en"]);
 
 test("packaging: every unit the manifest can ever await is one we intend to ship", () => {
   const named = new Set();

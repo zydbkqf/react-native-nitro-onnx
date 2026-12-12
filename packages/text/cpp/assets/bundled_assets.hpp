@@ -68,6 +68,13 @@ inline constexpr std::string_view kBundledSpellEnDicPath = "dict/en/en_US.dic";
 // headword list" are one file with one path and one unit.
 inline constexpr std::string_view kHeadwordListPath = kBundledSpellEnDicPath;
 
+// The packaged Chinese stopword table. Merged with the builtin function words at
+// keyword-load time rather than replacing them: the builtin table is the only
+// place English function words live, so replacing would make an English text
+// keep "the" and "of" as keywords on a device and drop them on desktop.
+inline constexpr std::string_view kBundledZhStopwordsUnit = "dict-zh-stopwords";
+inline constexpr std::string_view kBundledZhStopwordsPath = "dict/zh/stopwords.txt";
+
 // The packaged asset tree, as one process-wide object.
 //
 // Process-wide because the extraction cache only serialises concurrent first

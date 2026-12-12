@@ -1,15 +1,15 @@
 {
-  "assetsManifestDigest": "f7838926218a056e04543ef464aee5cf8a1371c65c337f1ab1f1224b16442c91",
+  "assetsManifestDigest": "e730b369ab9a697881db85ed37fc6b56035e9bd89af7eb8350a9fa3db0b5f595",
   "disabledUnits": [],
   "platforms": {
     "android": {
-      "bytes": 6173076,
+      "bytes": 6177397,
       "container": "assets",
       "files": [
         {
-          "bytes": 3140,
+          "bytes": 3936,
           "path": "assets-manifest.json",
-          "sha256": "50c8b32726c8825bd562792aae3e5444d842bbc87723bcdf203b69bb337c3619"
+          "sha256": "5523c29c7be64c82761f069d78377edf848cf0eb70d22795decd3e49eb12e16f"
         },
         {
           "bytes": 993,
@@ -45,19 +45,29 @@
           "bytes": 5071204,
           "path": "dict/jieba/jieba.dict.utf8",
           "sha256": "3043b77068e09c9904f27cad82f12b6ebe9dbdb5aeff3b25e45ab7f9c1122b55"
+        },
+        {
+          "bytes": 1329,
+          "path": "dict/zh/LICENSE-DATA",
+          "sha256": "fb076e29333c09ddb4cf4a70642cb01d641c66f412c80d07ee1ddba94c901ff2"
+        },
+        {
+          "bytes": 2196,
+          "path": "dict/zh/stopwords.txt",
+          "sha256": "c37a19aa0d0186f6af488f657683c48c2ea36ec96a0a5453d8374eab7917f618"
         }
       ],
       "generatedFiles": [],
       "manifestWithinContainer": "assets-manifest.json"
     },
     "ios": {
-      "bytes": 6173076,
+      "bytes": 6177397,
       "container": "NitroOnnxTextAssets.bundle",
       "files": [
         {
-          "bytes": 3140,
+          "bytes": 3936,
           "path": "assets-manifest.json",
-          "sha256": "50c8b32726c8825bd562792aae3e5444d842bbc87723bcdf203b69bb337c3619"
+          "sha256": "5523c29c7be64c82761f069d78377edf848cf0eb70d22795decd3e49eb12e16f"
         },
         {
           "bytes": 993,
@@ -93,6 +103,16 @@
           "bytes": 5071204,
           "path": "dict/jieba/jieba.dict.utf8",
           "sha256": "3043b77068e09c9904f27cad82f12b6ebe9dbdb5aeff3b25e45ab7f9c1122b55"
+        },
+        {
+          "bytes": 1329,
+          "path": "dict/zh/LICENSE-DATA",
+          "sha256": "fb076e29333c09ddb4cf4a70642cb01d641c66f412c80d07ee1ddba94c901ff2"
+        },
+        {
+          "bytes": 2196,
+          "path": "dict/zh/stopwords.txt",
+          "sha256": "c37a19aa0d0186f6af488f657683c48c2ea36ec96a0a5453d8374eab7917f618"
         }
       ],
       "generatedFiles": [
@@ -112,6 +132,11 @@
       "bytes": 570699,
       "files": 3,
       "unit": "dict-spell-en"
+    },
+    {
+      "bytes": 3525,
+      "files": 2,
+      "unit": "dict-zh-stopwords"
     },
     {
       "bytes": 8294,

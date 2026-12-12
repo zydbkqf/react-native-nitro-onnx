@@ -405,6 +405,11 @@ if(NITRO_ONNX_TEXT_BUILD_TESTS)
       target_link_libraries(${test_name} PRIVATE nitro_onnx_text_readability)
     elseif(test_name STREQUAL "keyword_test")
       target_link_libraries(${test_name} PRIVATE nitro_onnx_text_keyword)
+      # Reads the packaged table from the repository tree: the file that ships is
+      # the artifact under test, not a fixture that can drift away from it.
+      target_compile_definitions(${test_name} PRIVATE
+        NITRO_ONNX_TEXT_TEXT_ROOT="${CMAKE_CURRENT_SOURCE_DIR}"
+      )
     elseif(test_name STREQUAL "lemma_engine_test")
       target_link_libraries(${test_name} PRIVATE nitro_onnx_text_lemma)
       target_compile_definitions(${test_name} PRIVATE

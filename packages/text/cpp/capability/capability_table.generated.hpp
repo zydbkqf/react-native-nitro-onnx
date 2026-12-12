@@ -25,9 +25,9 @@ struct CapabilityRow {
 inline constexpr CapabilityRow kCapabilityRows[] = {
     {"tokenizer", "zh", "tokenize", "dict-jieba", "", ""},
     {"segment", "zh", "segment", "dict-jieba", "", ""},
-    {"keyword", "zh", "extract", "dict-zh-aux", "unit-absent", "停用词表尚未入库。缺该单元时 extract() 仍可运行，但不做停用词过滤，排序结果与最终版本不可比。"},
+    {"keyword", "zh", "extract", "dict-zh-stopwords", "", ""},
     {"spell", "zh", "check", "dict-jieba", "", ""},
-    {"spell", "zh", "suggest", "dict-zh-aux", "unit-absent", "CJK 混淆集尚未入库，缺它时给不出替换候选。check() 不依赖混淆集，所以单独声明一个维度。"},
+    {"spell", "zh", "suggest", "dict-zh-confusion", "unit-absent", "CJK 混淆集尚未入库，缺它时给不出替换候选；lexicon 与混淆集目前都由宿主传 ModelPath。check() 不依赖混淆集，所以单独声明一个维度。"},
     {"spell", "en", "check", "dict-spell-en", "", ""},
     {"spell", "en", "suggest", "dict-spell-en", "", ""},
     {"lid", "mul", "detect", "", "host-supplied", "lid.176.ftz 是 CC BY-SA 3.0 且不随包（§5.1 排除项），由宿主传 ModelPath；没有资产单元可以聚合，状态只能来自调用方是否提供了模型。"},

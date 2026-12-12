@@ -260,6 +260,27 @@ int main() {
           "the repository contains the en_US notice");
   }
 
+  // 7. The packaged Chinese stopword table. Same rule again, and one extra: this
+  //    unit is a data file whose provenance note has to travel with it, so both
+  //    paths are checked against the manifest that will ship.
+  {
+    const fs::path assets = fs::path(NITRO_ONNX_TEXT_ASSETS_DIR);
+    const AssetManifest manifest = AssetManifest::parse(readWholeFile(assets / "assets-manifest.json"));
+
+    check(manifest.unit(nitro::onnx::text::assets::kBundledZhStopwordsUnit) != nullptr,
+          "the shipped manifest has the dict-zh-stopwords unit");
+    const AssetUnit* owner =
+        manifest.ownerOf(nitro::onnx::text::assets::kBundledZhStopwordsPath);
+    check(owner != nullptr &&
+              owner->unit == nitro::onnx::text::assets::kBundledZhStopwordsUnit,
+          "the shipped manifest lists the stopword table under its own unit");
+    check(fs::exists(fs::path(NITRO_ONNX_TEXT_TEXT_ROOT) /
+                     std::string(nitro::onnx::text::assets::kBundledZhStopwordsPath)),
+          "the repository contains dict/zh/stopwords.txt");
+    check(fs::exists(fs::path(NITRO_ONNX_TEXT_TEXT_ROOT) / "dict/zh/LICENSE-DATA"),
+          "the repository contains the stopword table's provenance note");
+  }
+
   BundledAssets::resetForTesting();
   if (failures != 0) {
     std::fprintf(stderr, "bundled_assets_test: %d failure(s)\n", failures);

@@ -61,6 +61,25 @@
         "dict/en/en_US.dic",
         "dict/en/README-en_US.txt"
       ]
+    },
+    {
+      "unit": "dict-zh-stopwords",
+      "component": "textrank",
+      "languages": [
+        "zh"
+      ],
+      "attributes": {},
+      "license": {
+        "name": "MIT (authored in this repository)",
+        "textPath": "dict/zh/LICENSE-DATA",
+        "redistribution": "allowed"
+      },
+      "sourceUrl": "https://github.com/zydbkqf/react-native-nitro-onnx",
+      "sourceVersion": "n/a (authored)",
+      "files": [
+        "dict/zh/stopwords.txt",
+        "dict/zh/LICENSE-DATA"
+      ]
     }
   ]
 }

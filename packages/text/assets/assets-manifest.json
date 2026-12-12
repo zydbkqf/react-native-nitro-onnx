@@ -1,5 +1,5 @@
 {
-  "assetsManifestDigest": "f7838926218a056e04543ef464aee5cf8a1371c65c337f1ab1f1224b16442c91",
+  "assetsManifestDigest": "e730b369ab9a697881db85ed37fc6b56035e9bd89af7eb8350a9fa3db0b5f595",
   "assetsManifestDigestVersion": 1,
   "schemaVersion": 1,
   "units": [
@@ -63,6 +63,33 @@
       "sourceUrl": "https://github.com/LibreOffice/dictionaries",
       "sourceVersion": "79195b017e6d70151337856c59e7d13d311d6630 (en_US 2020.12.07)",
       "unit": "dict-spell-en"
+    },
+    {
+      "attributes": {},
+      "component": "textrank",
+      "files": [
+        {
+          "bytes": 1329,
+          "path": "dict/zh/LICENSE-DATA",
+          "sha256": "fb076e29333c09ddb4cf4a70642cb01d641c66f412c80d07ee1ddba94c901ff2"
+        },
+        {
+          "bytes": 2196,
+          "path": "dict/zh/stopwords.txt",
+          "sha256": "c37a19aa0d0186f6af488f657683c48c2ea36ec96a0a5453d8374eab7917f618"
+        }
+      ],
+      "languages": [
+        "zh"
+      ],
+      "license": {
+        "name": "MIT (authored in this repository)",
+        "redistribution": "allowed",
+        "textPath": "dict/zh/LICENSE-DATA"
+      },
+      "sourceUrl": "https://github.com/zydbkqf/react-native-nitro-onnx",
+      "sourceVersion": "n/a (authored)",
+      "unit": "dict-zh-stopwords"
     },
     {
       "attributes": {},

@@ -138,6 +138,15 @@ was used in building the upstream list under an NDA, but the upstream README
 states it needs no separate licence as long as that notice is kept, which is why
 `README-en_US.txt` ships inside `dict/en/` and not only in this file.
 
+Shipped: `dict/zh/stopwords.txt` (3,525 bytes) is the default Chinese stopword
+table for `TextKeywordExtractor`, 210 function words in one file. It is **not**
+third-party data: the entries are authored in this repository under the package's
+MIT licence, and `dict/zh/LICENSE-DATA` records the inclusion rule — structure,
+not topic, which is why no noun, verb or adjective is in it. It also records that
+the table is a default rather than a standard: `load({ stopwords })` replaces it
+wholesale, and this package does not redistribute any of the public lists a host
+might prefer.
+
 The JIEBA component still accepts `config.jieba.dict` and `config.jieba.hmm` as
 runtime `ModelPath`s, and `TextSpellChecker` still accepts `dictionaries`, so a
 host application can point either at its own copy; the bundled files exist so

@@ -124,9 +124,9 @@ Pod::Spec.new do |s|
   # bundle: a resource bundle is copied into the app as a directory, so a rooted
   # resolver can use the files in place - no extraction, no cache dir, and the
   # manifest and the bytes it lists cannot drift apart inside a release. That
-  # covers jieba, the English paradigm table and the en_US spell pair; the LID
-  # model, Chinese confusion-set data and every model weight stay runtime
-  # ModelPaths. Only the manifest is bundled, not the whole assets/
+  # covers jieba, the English paradigm table, the en_US spell pair and the
+  # Chinese stopword table; the LID model, Chinese confusion-set data and every
+  # model weight stay runtime ModelPaths. Only the manifest is bundled, not the whole assets/
   # folder: goldens, schemas and capability data are build inputs, and packaging
   # them would be the "多打" case the asset policy rejects.
   # `dict` goes in as a directory, not `dict/**/*`: CocoaPods flattens a glob of

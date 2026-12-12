@@ -312,20 +312,42 @@ void testFailureStates() {
   }
 }
 
-void testPendingOnlyLanguage() {
+void testShippedDimensionWithNoBundle() {
   BundledAssets::resetForTesting();
   nitro::onnx::text::assets::resetUnitVerificationForTesting();
   const std::vector<ComponentCapability> report = describeCapabilities();
+
+  // keyword/zh stopped being pending when the Chinese stopword table shipped. The
+  // row now declares a real dimension whose unit this build cannot see, which is
+  // the second shape the aggregate has to get right: "the capability is in the
+  // build, this install carries no data for it" must read as disabled-with-a-
+  // reason, not as a missing gap and not as live.
   const LanguageCapability* keywordZh = languageOf(report, "keyword", "zh");
   check(keywordZh != nullptr, "keyword/zh is declared");
   if (keywordZh != nullptr) {
-    check(keywordZh->dimensions.empty(), "a pending-only language declares no dimensions");
-    check(keywordZh->pending.size() == 1, "the gap is listed");
-    const UnitCapability* aux = unitOf(*keywordZh, "dict-zh-aux");
-    check(aux != nullptr, "the pending entry's unit is still visible as an asset");
-    check(aux != nullptr && aux->availability == BuildAvailability::Disabled, "and it is disabled");
-    check(!keywordZh->full(), "keyword/zh is partial");
+    check(keywordZh->pending.empty(), "keyword/zh has no gap left");
+    check(keywordZh->dimensions.size() == 1, "keyword/zh declares exactly one dimension");
+    const UnitCapability* table = unitOf(*keywordZh, "dict-zh-stopwords");
+    check(table != nullptr, "the stopword unit is still visible as an asset");
+    check(table != nullptr && table->availability == BuildAvailability::Disabled,
+          "a build with no bundle reports it disabled");
+    check(!keywordZh->full(), "keyword/zh is partial without a bundle");
   }
+
+  // spell/zh keeps its gap, and that gap is now the one pending unit nobody has
+  // shipped yet: the confusion set. Same name check as above, other direction.
+  const LanguageCapability* spellZh = languageOf(report, "spell", "zh");
+  check(spellZh != nullptr, "spell/zh is declared");
+  if (spellZh != nullptr) {
+    check(spellZh->pending.size() == 1, "spell/zh still has one gap");
+    check(spellZh->pending.size() == 1 && spellZh->pending[0].dimension == "suggest",
+          "and the gap is suggest, not check");
+    const UnitCapability* confusion = unitOf(*spellZh, "dict-zh-confusion");
+    check(confusion != nullptr, "the confusion unit is visible as a declaration");
+    check(confusion != nullptr && confusion->availability == BuildAvailability::Disabled,
+          "and it is disabled");
+  }
+
   const LanguageCapability* lidMul = languageOf(report, "lid", "mul");
   check(lidMul != nullptr, "lid/mul is declared");
   if (lidMul != nullptr) {
@@ -474,7 +496,7 @@ int main() {
   testNoBundle();
   testVerifiedBundle();
   testFailureStates();
-  testPendingOnlyLanguage();
+  testShippedDimensionWithNoBundle();
   testMorphFeatures();
   testUnitAttributesAndIndexRevision();
 

@@ -35,9 +35,10 @@ No file is both.
   SHA-256; manifests are canonicalised with JCS (RFC 8785) before hashing.
   Reordering keys or reformatting must not move a digest, and a semantic field
   must always move one.
-- **Only the core ships.** `dict-jieba`, `dict-zh-aux`, `dict-spell-en` and
-  `paradigm-en` are the whole packaged set; the manifest may name them while
-  they are still pending, and must never name anything else. Spanish, French,
+- **Only the core ships.** `dict-jieba`, `dict-zh-stopwords`, `dict-spell-en`
+  and `paradigm-en` are the whole packaged set; the manifest may name a unit
+  that is still pending (today: `dict-zh-confusion`), and must never name
+  anything else. Spanish, French,
   German and Russian word-form data is out of scope (P2-gaps v0.21 §5.1), so a
   `dict-de` reappearing here is a packaging regression, not a plan.
 - **Absence is explicit.** A unit that is not in the tree is a `pending` entry
