@@ -99,8 +99,9 @@ void NitroTextLanguageDetector::assertLoaded() {
 }
 
 std::shared_ptr<Promise<void>> NitroTextLanguageDetector::load(const LanguageDetectorConfig& config) {
-  size_t minLength = kDefaultMinLength;
   LoadClaim claim(mutex_, state_);
+
+  size_t minLength = kDefaultMinLength;
   if (config.minLength.has_value() && !toCount(config.minLength.value(), minLength)) {
     throw TextException(TextErrorCode::ConfigInvalid, "minLength must be a non-negative integer");
   }

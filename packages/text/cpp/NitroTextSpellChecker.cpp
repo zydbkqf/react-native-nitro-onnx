@@ -55,8 +55,9 @@ void NitroTextSpellChecker::assertLoaded() {
 }
 
 std::shared_ptr<Promise<void>> NitroTextSpellChecker::load(const SpellCheckerConfig& config) {
-  size_t maxCandidates = 5;
   LoadClaim claim(mutex_, state_);
+
+  size_t maxCandidates = 5;
   // Omitted means "the packaged pair"; an explicit empty array is still a
   // config error, since it is what a filter that selected nothing looks like.
   if (config.dictionaries.has_value() && config.dictionaries->empty()) {

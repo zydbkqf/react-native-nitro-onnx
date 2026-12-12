@@ -29,14 +29,15 @@ NitroTextLemmatizer::NitroTextLemmatizer() : HybridObject(TAG) {}
 NitroTextLemmatizer::~NitroTextLemmatizer() = default;
 
 std::shared_ptr<Promise<void>> NitroTextLemmatizer::load(const LemmatizerConfig& config) {
+  // State before I/O and before the config: ALREADY_LOADED must not depend on the
+  // path being readable, nor on the language being supported.
+  LoadClaim claim(mutex_, state_);
+
   // §5.3: no run-time language branch; an unsupported language is a config
   // error before any dictionary is read.
   if (config.language != "en") {
     throw TextException(TextErrorCode::ConfigInvalid, "v1 only supports language 'en'");
   }
-
-  // State before I/O: ALREADY_LOADED must not depend on the path being readable.
-  LoadClaim claim(mutex_, state_);
 
   std::string bytes = readModelBytes(config.dictionary);
 

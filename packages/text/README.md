@@ -64,7 +64,7 @@ zh?.assets;      // [{ unit: "dict-jieba", serves: ["tokenize"], availability: "
 zh?.dimensions;  // [{ dimension: "tokenize", availability: "enabled", verification: "unverified", ... }]
 ```
 
-Dimension semantics are per call, not per pipeline: `spell/zh` declares `check` against `dict-jieba` and leaves `suggest` pending, because `check()` works without the confusion set while candidate generation does not.
+Dimension semantics are per call, not per pipeline: `spell/zh` declares `check` against `dict-jieba` and leaves `suggest` pending, because `check()` needs no confusion data while candidate generation is nothing but confusion data. What that split does and does not promise is spelled out under [Chinese spelling](#chinese-spelling).
 
 `rewrite/en` appears in the same report with one `host-supplied` pending dimension and no assets, for the same reason `lid` does: the three files arrive at `load()`, so there is no packaged unit to aggregate and the report cannot know whether a model is loaded. The row exists so that "no weights are packaged" is not read as "no rewriting here" — the capability is compiled in, and `rewrite()` throws `NOT_LOADED` until a caller supplies an artifact. Which artifact to supply is the caller's call, with `benchmarks/seq2seq-gec/` as the evidence.
 
@@ -189,7 +189,9 @@ await summarizer.load({ maxSentences: 3 });
 const summary = await summarizer.summarize(article, { maxLength: 120 });
 ```
 
-Every object exposes `load()` / `isLoaded()` / `unload()`; after `unload()`, `isLoaded()` is `false` and task methods reject with `NOT_LOADED`.
+Every object exposes `load()` / `isLoaded()` / `unload()`; after `unload()`, `isLoaded()` is `false` and task methods reject with `NOT_LOADED`. The state is decided before the arguments: `load()` on a loaded object rejects `ALREADY_LOADED` and `load()` during an unload rejects `LOAD_IN_PROGRESS`, whatever config the call carries, so a second `load()` is not a config validator. Config errors (`CONFIG_INVALID`, `FEATURE_UNAVAILABLE`, `LANGUAGE_UNAVAILABLE`) belong to a call that could actually load, and a load that throws one leaves the object `Idle` and retryable. The two exceptions have no `ALREADY_LOADED` at all: `TextSummarizer.load()` re-commits config and is idempotent, and the tokenizer stub rejects every call in a build without the tokenizer.
+
+The TypeScript facade hedges the same configs a second time, before the native call, to keep an obviously bad argument from paying a Promise hop. That is a second validator with the same failure mode, so all twenty handles open `load()` with `assertNotLoaded()`; `npm run check:load-order` enforces both sides. The hedge cannot see `Loading` or `Unloading`, so an invalid config plus an in-flight load still surfaces as `CONFIG_INVALID` instead of `LOAD_IN_PROGRESS` — the native side is authoritative, and the facade only ever shortens the path to an answer the native side would give.
 
 `detect()` keeps its document-level shape: a ranked list of `{ code, score, lowConfidence }`. `detectSentences()` returns one row per span plus a `provenance` object (`modelArtifactDigest`, `minLength`, `graphemeRevision`, `algorithm`) so a recorded result can be traced back to the exact model bytes and counting rules that produced it.
 
@@ -493,7 +495,7 @@ Two behaviours are worth knowing before you replace it:
 - **It is merged with the builtin table, not substituted for it.** The builtin table in `cpp/keyword/Stopwords.cpp` is also the only place English function words live, so replacing wholesale would make an English text keep `the` and `of` as keywords on a device while dropping them on a desktop build, where no bundle exists. Merging keeps mixed-language input behaving the same everywhere.
 - **A bundle that declares the unit and cannot produce the bytes fails `load()`** with `ASSET_NOT_FOUND` / `ASSET_INTEGRITY_MISMATCH`, and the object returns to idle so a fixed package can be loaded again. A build without a bundle (desktop tests, a host with its own tree) just uses the builtin table. It never silently degrades from a list you thought you shipped to one you did not.
 
-One scope note on multi-character entries: `extract()` does not reach for a tokenizer. It splits CJK per ideograph (`KeywordEngine.cpp`, `appendTokenTerms`), so only single-character entries in this table can ever match, and the two- and three-character lines — `我们`, `但是`, `为什么` — are there for the day that changes, not because they filter anything today.
+Multi-character entries are matched as spans, not as a tokenizer. `extract()` splits CJK per ideograph (`KeywordEngine.cpp`, `appendTokenTerms`), so before each ideograph becomes a candidate the run is checked for a stopword starting there — longest match first, up to the longest entry in the table. A span that matches (`我们`, `但是`, `为什么`) produces no candidate, and the ideographs around it keep their own UTF-16 offsets, so removing a span never shifts a neighbouring keyword. A span never crosses a word-splitter token boundary, which is why the entries are function words rather than phrases.
 
 `load({ stopwords: { path: ... } })` replaces the whole effective table — packaged and builtin both — so a custom file is a complete answer, not an addition. If the list you want is not this one, these are the tables worth comparing against:
 
@@ -519,6 +521,16 @@ It is a spell checker, not a grammar checker, and its ranking has a documented e
 
 Hunspell's suggestion ranking favours phonetic neighbours, so for a transposition like `teh` the right word is outside the default five. Ask for more candidates (`maxCandidates: 20`) or put your own ranking in front; do not treat the first five as a UI-ready list. `cpp/tests/spell_bundled_test.cpp` pins all three rows, so the advice stays tied to the exact bytes that ship rather than to how Hunspell usually behaves.
 
+### Chinese spelling
+
+`spell/zh` is a checker with caller-supplied data, not a turnkey Chinese corrector, and the report should be read that way:
+
+- `check()` judges segmentation and lexicon membership. The only packaged byte it can use is the jieba dictionary, and only through the tokenizer of `ranking: "lexicon+ngram"` with `tokenization: "word:zh"` — which is why `check` lists `dict-jieba` and nothing else.
+- `suggest()` produces candidates by walking a confusion set. No reviewed zh-Hans confusion set is packaged (`dict-zh-confusion` is a pending unit), so this dimension is declared and unimplemented rather than implemented and undelivered.
+- Both `lexicon` and `confusion` are required fields of `CjkSpellConfig` today, so even a `check()`-only caller passes both paths. Making `confusion` optional would relax the spec, and the spec is generated by nitrogen, so it has not been done. A caller who wants only `check()` supplies a confusion file it never exercises — a wart of the current config, not a claim about the checker.
+
+What would change the picture: a reviewed confusion set under `dict/zh/`, which would move `suggest` from `unit-absent` to a declared dimension like the English one. Until then, `capabilities()` says `check` enabled and `suggest` pending, and the CJK checker must not be described as complete Chinese correction.
+
 ## Development
 
 Everything under `assets/` that ends in `.json` is derived, never hand-edited. Each generator has a check mode, so CI verifies the committed artifact instead of regenerating it and hoping:
@@ -532,7 +544,8 @@ Everything under `assets/` that ends in `.json` is derived, never hand-edited. E
 | `npm run gen:asset-volume` / `check:asset-volume` | re-take the size baseline / fail when a packaged asset grew past its threshold |
 | `npm run package-size -- --app <dir>` / `--apk <file>` | print an artifact's bytes, with `--exclude` for subtrees that are not this package's (measurement only, no threshold) |
 | `npm run test:assets` | `node --test` over the generators, the schema validator and the verifier |
-| `npm run check:android-sources` | fail when a `.cpp` under `cpp/` is referenced nowhere in `android/CMakeLists.txt` |
+| `npm run check:native-sources` | fail when a `.cpp` under `cpp/` is referenced nowhere in `android/CMakeLists.txt`, or its directory is not globbed by the podspec |
+| `npm run check:load-order` | fail when a native `load()` reads its config before taking the `LoadClaim`, or a facade `load()` skips `assertNotLoaded()` — either would let a loaded object answer `CONFIG_INVALID` instead of `ALREADY_LOADED` |
 
 Model tooling stays outside `npm run` because it needs a Python environment with `onnxruntime` and `transformers`: `scripts/export-seq2seq-onnx.py` (Hugging Face checkpoint → ONNX pair), `scripts/quantize-seq2seq-onnx.py` (int8 pair plus the id-parity check), and `scripts/screen-seq2seq-gec.py`, which regenerates `benchmarks/seq2seq-gec/results.json`. `scripts/gen-gec-baseline.py` is in the same group: it writes `assets/gec-baseline.json`, which *is* committed, but the weights it reads are not. None of it runs during an app build, and no artifact it produces is committed — the benchmark directory holds measurements and digests, not weights. What *is* verified in CI is the rendering: `tests/benchmark_table_test.mjs` (part of `test:assets`) compares the benchmark README's table against `results.json` field by field, so a regenerated artifact cannot leave a stale number behind in prose.
 

@@ -54,6 +54,8 @@ NitroTextPunctuator::NitroTextPunctuator() : HybridObject(TAG) {}
 NitroTextPunctuator::~NitroTextPunctuator() = default;
 
 std::shared_ptr<Promise<void>> NitroTextPunctuator::load(const PunctuatorConfig& config) {
+  LoadClaim claim(mutex_, state_);
+
   std::size_t maxChars = 480;
   if (config.maxChars.has_value()) {
     const double raw = config.maxChars.value();
@@ -68,8 +70,6 @@ std::shared_ptr<Promise<void>> NitroTextPunctuator::load(const PunctuatorConfig&
   if (config.outputs.logits.empty()) {
     throw TextException(TextErrorCode::ConfigInvalid, "outputs.logits is required");
   }
-
-  LoadClaim claim(mutex_, state_);
 
   auto task = Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextPunctuator>(shared_from_this()),
                                    config, maxChars]() {

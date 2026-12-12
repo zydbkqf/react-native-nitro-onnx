@@ -87,6 +87,14 @@ NitroTextCjkSpellChecker::NitroTextCjkSpellChecker() : HybridObject(TAG) {}
 NitroTextCjkSpellChecker::~NitroTextCjkSpellChecker() = default;
 
 std::shared_ptr<Promise<void>> NitroTextCjkSpellChecker::load(const CjkSpellConfig& config) {
+  // The state check comes first: a load() on an already-loaded checker is
+  // ALREADY_LOADED whatever paths it carries, and whatever language it names -
+  // the arguments are only looked at by a call that could actually load. The
+  // bytes are still resolved synchronously (before the async hop) so a bad
+  // ModelPath stays a load-time error the caller sees immediately; the claim is
+  // what puts the state back to Idle if a read or a check throws.
+  LoadClaim claim(mutex_, state_);
+
   // §5.7: v1 is zh-Hans only; `zh-Hant` and other languages must not reuse the
   // same confusion set.
   if (config.language.has_value() && config.language.value() != "zh-Hans") {
@@ -111,13 +119,6 @@ std::shared_ptr<Promise<void>> NitroTextCjkSpellChecker::load(const CjkSpellConf
     throw TextException(TextErrorCode::ConfigInvalid, "ngram only applies to ranking 'lexicon+ngram'");
   }
   const size_t maxCandidates = resolveMaxCandidates(config.maxCandidates, TextErrorCode::ConfigInvalid);
-
-  // The state check comes first: a load() on an already-loaded checker is
-  // ALREADY_LOADED whatever paths it carries. The bytes are still resolved
-  // synchronously (before the async hop) so a bad ModelPath stays a load-time
-  // error the caller sees immediately; the claim is what puts the state back to
-  // Idle if a read throws.
-  LoadClaim claim(mutex_, state_);
 
   std::string lexiconBytes = readModelBytes(config.lexicon);
   std::string confusionBytes = readModelBytes(config.confusion);

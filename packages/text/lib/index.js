@@ -82,12 +82,37 @@ function assertModelPath(path, name) {
         throw new TextError("CONFIG_INVALID", `${name}.base is not a known source: ${String(path.base)}`);
     }
 }
+/**
+ * The state is decided before the arguments, at both layers.
+ *
+ * Every native `load()` takes its `LoadClaim` before it reads the config
+ * (`cpp/LoadState.hpp`, `scripts/check-load-order.mjs`), and this facade has to
+ * agree: without the check below, `load({ language: "zh-Hant" })` on a loaded
+ * checker would come back as CONFIG_INVALID from the validator here and never
+ * reach the object that would have said ALREADY_LOADED. `isLoaded()` is
+ * synchronous and reads the same state; `Loading` and `Unloading` are not
+ * exposed, so those two answers still come from the native call, which is where
+ * the claim lives. The summarizer is the one object without the check: its
+ * `load()` re-commits config and is idempotent.
+ *
+ * What this cannot see: a load() that is already in flight or an unload that is
+ * already running. An invalid config handed to an object in one of those windows
+ * is still reported as CONFIG_INVALID here instead of LOAD_IN_PROGRESS - the
+ * window is one synchronous call wide and closing it would mean exposing the
+ * state machine through the spec.
+ */
+function assertNotLoaded(native) {
+    if (native.isLoaded()) {
+        throw new TextError("ALREADY_LOADED", "already loaded");
+    }
+}
 class TokenizerHandle {
     #native;
     constructor(native) {
         this.#native = native;
     }
     async load(config) {
+        assertNotLoaded(this.#native);
         this.#validateConfig(config);
         // `side` never crosses the boundary: P0 has exactly one legal value, so
         // checking it here is the whole contract and C++ only needs the pad id.
@@ -205,6 +230,7 @@ class CompleterHandle {
         this.#native = native;
     }
     async load(config) {
+        assertNotLoaded(this.#native);
         this.#validateConfig(config);
         try {
             await this.#native.load({
@@ -283,6 +309,7 @@ class LanguageDetectorHandle {
         this.#native = native;
     }
     async load(config) {
+        assertNotLoaded(this.#native);
         if (config == null || typeof config !== "object") {
             throw new TextError("CONFIG_INVALID", "config is required");
         }
@@ -354,6 +381,7 @@ class SpellCheckerHandle {
         this.#native = native;
     }
     async load(config) {
+        assertNotLoaded(this.#native);
         if (config == null || typeof config !== "object") {
             throw new TextError("CONFIG_INVALID", "config is required");
         }
@@ -673,6 +701,7 @@ class EncoderHandle {
         this.#native = native;
     }
     async load(config) {
+        assertNotLoaded(this.#native);
         assertModelConfig(config);
         try {
             await this.#native.load(toSpecModelConfig(config));
@@ -734,6 +763,7 @@ class ClassifierHandle {
         this.#native = native;
     }
     async load(config) {
+        assertNotLoaded(this.#native);
         assertModelConfig(config);
         try {
             await this.#native.load(toSpecModelConfig(config));
@@ -784,6 +814,7 @@ class NerHandle {
         this.#native = native;
     }
     async load(config) {
+        assertNotLoaded(this.#native);
         assertModelConfig(config);
         try {
             await this.#native.load(toSpecModelConfig(config));
@@ -836,6 +867,7 @@ class PosHandle {
         this.#native = native;
     }
     async load(config) {
+        assertNotLoaded(this.#native);
         assertModelConfig(config);
         try {
             await this.#native.load(toSpecModelConfig(config));
@@ -935,6 +967,7 @@ class SentenceSegmenterHandle {
         this.#native = native;
     }
     async load(config) {
+        assertNotLoaded(this.#native);
         if (config == null || typeof config !== "object") {
             throw new TextError("CONFIG_INVALID", "config is required");
         }
@@ -990,6 +1023,7 @@ class ReadabilityAnalyzerHandle {
         this.#native = native;
     }
     async load(config) {
+        assertNotLoaded(this.#native);
         if (config == null || typeof config !== "object") {
             throw new TextError("CONFIG_INVALID", "config is required");
         }
@@ -1060,6 +1094,7 @@ class PunctuatorHandle {
         this.#native = native;
     }
     async load(config) {
+        assertNotLoaded(this.#native);
         if (config == null || typeof config !== "object") {
             throw new TextError("CONFIG_INVALID", "config is required");
         }
@@ -1131,6 +1166,7 @@ class KeywordExtractorHandle {
         this.#native = native;
     }
     async load(config) {
+        assertNotLoaded(this.#native);
         if (config == null || typeof config !== "object") {
             throw new TextError("CONFIG_INVALID", "config is required");
         }
@@ -1188,11 +1224,15 @@ class LemmatizerHandle {
         this.#native = native;
     }
     async load(config) {
+        assertNotLoaded(this.#native);
         if (config == null || typeof config !== "object") {
             throw new TextError("CONFIG_INVALID", "config is required");
         }
         if (config.language !== "en") {
-            throw new TextError("CONFIG_INVALID", "v1 only supports language 'en'");
+            // The value is well-formed, so a language with no shipped dictionary is not
+            // a typo: LANGUAGE_UNAVAILABLE is what the native object raises, and what
+            // TextInflector already raises for its paradigm table.
+            throw new TextError("LANGUAGE_UNAVAILABLE", "v1 only supports language 'en'");
         }
         assertModelPath(config.dictionary, "dictionary");
         const nativeConfig = {
@@ -1253,6 +1293,7 @@ class RewriterHandle {
         this.#native = native;
     }
     async load(config) {
+        assertNotLoaded(this.#native);
         if (config == null || typeof config !== "object") {
             throw new TextError("CONFIG_INVALID", "config is required");
         }
@@ -1341,6 +1382,7 @@ class InflectorHandle {
         this.#native = native;
     }
     async load(config) {
+        assertNotLoaded(this.#native);
         if (config == null || typeof config !== "object") {
             throw new TextError("CONFIG_INVALID", "config is required");
         }
@@ -1474,6 +1516,7 @@ class CjkSpellHandle {
         this.#native = native;
     }
     async load(config) {
+        assertNotLoaded(this.#native);
         if (config == null || typeof config !== "object") {
             throw new TextError("CONFIG_INVALID", "config is required");
         }
@@ -1555,6 +1598,7 @@ class RerankerHandle {
         this.#native = native;
     }
     async load(config) {
+        assertNotLoaded(this.#native);
         assertModelConfig(config);
         try {
             await this.#native.load(toSpecModelConfig(config));
@@ -1606,6 +1650,7 @@ class SemanticMatcherHandle {
         this.#native = native;
     }
     async load(config) {
+        assertNotLoaded(this.#native);
         assertMatcherConfig(config);
         try {
             await this.#native.load({
@@ -1666,6 +1711,7 @@ class DependencyParserHandle {
         this.#native = native;
     }
     async load(config) {
+        assertNotLoaded(this.#native);
         if (config.language != null && config.language !== "en") {
             throw new TextError("CONFIG_INVALID", "v1 only supports language 'en'");
         }
@@ -1723,6 +1769,7 @@ class GrammarCheckerHandle {
         this.#native = native;
     }
     async load(config) {
+        assertNotLoaded(this.#native);
         try {
             await this.#native.load(config);
         }

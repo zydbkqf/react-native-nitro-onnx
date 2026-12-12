@@ -61,6 +61,8 @@ void NitroTextSentenceSegmenter::assertLoaded() const {
 
 std::shared_ptr<Promise<void>> NitroTextSentenceSegmenter::load(
     const SentenceSegmenterConfig& config) {
+  LoadClaim claim(mutex_, state_);
+
   std::string language = config.language;
   const AbbreviationsMode mode = config.mode.value_or(AbbreviationsMode::BUILTIN);
   std::optional<ModelPath> table = config.table;
@@ -76,8 +78,6 @@ std::shared_ptr<Promise<void>> NitroTextSentenceSegmenter::load(
     throw TextException(TextErrorCode::ConfigInvalid,
                         "an abbreviation table is only valid with mode custom");
   }
-
-  LoadClaim claim(mutex_, state_);
 
   auto task = Promise<void>::async(
       [self = std::dynamic_pointer_cast<NitroTextSentenceSegmenter>(shared_from_this()), language,

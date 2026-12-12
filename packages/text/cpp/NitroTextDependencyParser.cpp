@@ -97,13 +97,16 @@ void NitroTextDependencyParser::assertNoRunInFlight() {
 }
 
 std::shared_ptr<Promise<void>> NitroTextDependencyParser::load(const DependencyParserConfig& config) {
+  // State before arguments, as LoadState.hpp describes: a second load() on a
+  // loaded parser is ALREADY_LOADED even when the config it carries is invalid,
+  // and an invalid first load still reverts to Idle through the claim.
+  LoadClaim claim(mutex_, state_);
+
   if (config.language.has_value() && config.language.value() != "en") {
     throw TextException(TextErrorCode::ConfigInvalid, "v1 only supports language 'en'");
   }
   const size_t maxTokens = positiveInteger(config.maxTokens, 512, "maxTokens");
   const size_t maxBatchSize = positiveInteger(config.maxBatchSize, 8, "maxBatchSize");
-
-  LoadClaim claim(mutex_, state_);
 
   auto task = Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextDependencyParser>(shared_from_this()),
                                    config, maxTokens, maxBatchSize]() {

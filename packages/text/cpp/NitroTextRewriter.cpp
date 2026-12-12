@@ -73,8 +73,8 @@ NitroTextRewriter::NitroTextRewriter() : HybridObject(TAG) {}
 NitroTextRewriter::~NitroTextRewriter() = default;
 
 std::shared_ptr<Promise<void>> NitroTextRewriter::load(const RewriteConfig& config) {
-  validateConfig(config);
   LoadClaim claim(mutex_, state_);
+  validateConfig(config);
 
   auto task = Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextRewriter>(shared_from_this()), config]() {
     std::shared_ptr<Session> session;

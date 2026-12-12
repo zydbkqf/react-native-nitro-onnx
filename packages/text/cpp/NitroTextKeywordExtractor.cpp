@@ -93,12 +93,14 @@ void NitroTextKeywordExtractor::assertLoaded() const {
 }
 
 std::shared_ptr<Promise<void>> NitroTextKeywordExtractor::load(const KeywordConfig& config) {
+  LoadClaim claim(mutex_, state_);
+
+  // After the claim: a loaded extractor answers ALREADY_LOADED for any topK,
+  // including one resolveTopK() would reject.
   const size_t topK = resolveTopK(config.topK, TextErrorCode::ConfigInvalid);
   std::unordered_set<std::string> stopwords;
   bool customTable = false;
   std::string stopwordBytes;
-
-  LoadClaim claim(mutex_, state_);
 
   if (config.stopwords.has_value()) {
     customTable = true;

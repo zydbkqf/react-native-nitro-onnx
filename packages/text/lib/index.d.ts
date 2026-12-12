@@ -498,7 +498,7 @@ export interface LemmaToken {
     source: LemmaSource;
 }
 export interface LemmatizerConfig {
-    /** v1 only supports `"en"`; anything else is CONFIG_INVALID at load. */
+    /** v1 only supports `"en"`; anything else is LANGUAGE_UNAVAILABLE at load. */
     language: string;
     /** UTF-8 `word<TAB>lemma` list; irregular forms are ordinary entries. */
     dictionary: ModelPath;
@@ -514,7 +514,11 @@ export interface LexiconIndexInfo {
     unicodeVersion: string;
     /** SHA-256 over the simple lowercase mapping table; 64 hex characters. */
     lowercaseMappingDigest: string;
-    /** SHA-256 of the dictionary bytes; 64 hex characters. */
+    /**
+     * SHA-256 of the dictionary bytes; 64 hex characters. `TextInflector` folds the
+     * shipped headword list in here too - it decides tie-breaks, so two builds whose
+     * analyses differ must not share an identity.
+     */
     dictionaryDigest: string;
     /** First 16 hex characters over the four fields above. */
     indexRevision: string;
@@ -674,9 +678,16 @@ export interface TextInflector {
      * Forms for one lemma. The feature combination names the slot; combinations
      * that name no English slot throw FEATURE_UNAVAILABLE rather than guessing.
      *
-     * English ships no lexicon, so a lemma's existence cannot be checked and
-     * LEMMA_NOT_FOUND is never raised: an unknown ASCII word is inflected by the
-     * regular rules. Input that is not a word at all is CONFIG_INVALID.
+     * Adjective comparison is the one slot pair this build refuses for lack of data:
+     * `Degree: "Cmp"` / `"Sup"` on a lemma the shipped table does not compare throws
+     * FEATURE_UNAVAILABLE. Whether "beautiful" takes -er turns on syllable count and
+     * stress, which the spelling does not carry, and `paradigm()` omits the same ADJ
+     * entry. Irregulars the table stores ("good" -> "better") still answer.
+     *
+     * Existence is still not checked - LEMMA_NOT_FOUND is never raised. The shipped
+     * headword list settles ambiguous analyses, but it is not a lemma validator, and
+     * an unknown ASCII word is inflected by the regular rules. Input that is not a
+     * word at all is CONFIG_INVALID.
      */
     generate(lemma: string, features: UdFeatures): Promise<string[]>;
     /**
@@ -687,6 +698,8 @@ export interface TextInflector {
      * that is not a word is CONFIG_INVALID, the same check as `generate()`.
      *
      * Merged per slot, so each entry agrees with `generate(lemma, ...)` for the same
+     * slot - including the refusals: a lemma without a stored ADJ entry has no ADJ
+     * entry here and FEATURE_UNAVAILABLE there.
      * slot; `basis` says whether the lemma is backed by the table under that POS,
      * which is a different question from what each form's `source` says.
      */

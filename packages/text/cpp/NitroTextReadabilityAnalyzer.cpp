@@ -118,9 +118,15 @@ void NitroTextReadabilityAnalyzer::assertLoaded() const {
 
 std::shared_ptr<Promise<void>> NitroTextReadabilityAnalyzer::load(
     const ReadabilityConfig& config) {
+  // No "jieba requires jieba" check here any more: without a configured
+  // dictionary the packaged dict-jieba unit is the default. Whether either one
+  // exists is settled on the worker, where the rest of the file IO already runs.
+  LoadClaim claim(mutex_, state_);
+
   const bool jiebaRequested =
       config.wordSegmentation.has_value() &&
       config.wordSegmentation.value() == ReadabilityWordSegmentation::JIEBA;
+
   if (config.language == ReadabilityLanguage::EN && jiebaRequested) {
     throw TextException(TextErrorCode::ConfigInvalid, "en only allows wordSegmentation none");
   }
@@ -129,9 +135,6 @@ std::shared_ptr<Promise<void>> NitroTextReadabilityAnalyzer::load(
     throw TextException(TextErrorCode::FeatureUnavailable, "JIEBA is not compiled in");
   }
 #endif
-  // No "jieba requires jieba" check here any more: without a configured
-  // dictionary the packaged dict-jieba unit is the default. Whether either one
-  // exists is settled on the worker, where the rest of the file IO already runs.
 #if !NITRO_ONNX_TEXT_HAS_FASTTEXT
   if (config.language == ReadabilityLanguage::AUTO) {
     throw TextException(TextErrorCode::FeatureUnavailable, "FASTTEXT is not compiled in");
@@ -141,8 +144,6 @@ std::shared_ptr<Promise<void>> NitroTextReadabilityAnalyzer::load(
     throw TextException(TextErrorCode::ModelLoadFailed, "language auto requires lid");
   }
 #endif
-
-  LoadClaim claim(mutex_, state_);
 
   auto task = Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextReadabilityAnalyzer>(
                                    shared_from_this()),

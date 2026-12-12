@@ -67,6 +67,7 @@
     "gen:capability-table": "node scripts/gen-capability-table.mjs",
     "check:capability-table": "node scripts/gen-capability-table.mjs --check",
     "check:native-sources": "node scripts/check-native-sources.mjs",
+    "check:load-order": "node scripts/check-load-order.mjs",
     "check:error-paths": "node scripts/check-error-paths.mjs",
     "gen:assets-manifest": "node scripts/gen-assets-manifest.mjs",
     "gen:paradigm-en": "node scripts/gen-paradigm-en.mjs",

@@ -197,18 +197,11 @@ NitroTextInflector::NitroTextInflector() : HybridObject(TAG) {}
 NitroTextInflector::~NitroTextInflector() = default;
 
 std::shared_ptr<Promise<void>> NitroTextInflector::load(const InflectorConfig& config) {
-  // §9.4: `en` is the only language with a shipped paradigm table. The value is
-  // well-formed, so this is LANGUAGE_UNAVAILABLE, not a config typo.
-  const std::string language = config.language.value_or("en");
-  if (language != "en") {
-    throw TextException(TextErrorCode::LanguageUnavailable,
-                        "v1 ships a paradigm table for 'en' only, got '" + language + "'");
-  }
-
-  // State before I/O: a second load() on a loaded object is ALREADY_LOADED even
-  // when the path it passes does not exist. Reading first would report a file
-  // error for a call that should never have touched the filesystem, and every
-  // other text object answers this question the same way.
+  // State before I/O and before the config: a second load() on a loaded object is
+  // ALREADY_LOADED even when the path it passes does not exist and the language it
+  // passes is unsupported. Reading first would report a file error for a call that
+  // should never have touched the filesystem, and every other text object answers
+  // this question the same way.
   //
   // Both reads happen inside the claim, and the claim is what puts the state back
   // to Idle if either throws. That is the broken-package path: the bundle promises
@@ -216,6 +209,14 @@ std::shared_ptr<Promise<void>> NitroTextInflector::load(const InflectorConfig& c
   // exists. Reverting keeps load() retryable and isLoaded() honest - without it the
   // object would answer LOAD_IN_PROGRESS forever.
   LoadClaim claim(mutex_, state_);
+
+  // §9.4: `en` is the only language with a shipped paradigm table. The value is
+  // well-formed, so this is LANGUAGE_UNAVAILABLE, not a config typo.
+  const std::string language = config.language.value_or("en");
+  if (language != "en") {
+    throw TextException(TextErrorCode::LanguageUnavailable,
+                        "v1 ships a paradigm table for 'en' only, got '" + language + "'");
+  }
   std::string bytes = readParadigmBytes(config.paradigm);
   // Read outside the async body on purpose: the list is 552 KB and both reads fail
   // the same way, so the caller learns about a missing bundle from load() instead

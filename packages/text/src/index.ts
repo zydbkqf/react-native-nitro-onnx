@@ -738,7 +738,7 @@ export interface LemmaToken {
 }
 
 export interface LemmatizerConfig {
-  /** v1 only supports `"en"`; anything else is CONFIG_INVALID at load. */
+  /** v1 only supports `"en"`; anything else is LANGUAGE_UNAVAILABLE at load. */
   language: string;
   /** UTF-8 `word<TAB>lemma` list; irregular forms are ordinary entries. */
   dictionary: ModelPath;
@@ -1093,6 +1093,31 @@ function assertModelPath(path: ModelPath, name: string): void {
   }
 }
 
+/**
+ * The state is decided before the arguments, at both layers.
+ *
+ * Every native `load()` takes its `LoadClaim` before it reads the config
+ * (`cpp/LoadState.hpp`, `scripts/check-load-order.mjs`), and this facade has to
+ * agree: without the check below, `load({ language: "zh-Hant" })` on a loaded
+ * checker would come back as CONFIG_INVALID from the validator here and never
+ * reach the object that would have said ALREADY_LOADED. `isLoaded()` is
+ * synchronous and reads the same state; `Loading` and `Unloading` are not
+ * exposed, so those two answers still come from the native call, which is where
+ * the claim lives. The summarizer is the one object without the check: its
+ * `load()` re-commits config and is idempotent.
+ *
+ * What this cannot see: a load() that is already in flight or an unload that is
+ * already running. An invalid config handed to an object in one of those windows
+ * is still reported as CONFIG_INVALID here instead of LOAD_IN_PROGRESS - the
+ * window is one synchronous call wide and closing it would mean exposing the
+ * state machine through the spec.
+ */
+function assertNotLoaded(native: { isLoaded(): boolean }): void {
+  if (native.isLoaded()) {
+    throw new TextError("ALREADY_LOADED", "already loaded");
+  }
+}
+
 class TokenizerHandle implements TextTokenizer {
   readonly #native: TextTokenizerSpec;
 
@@ -1101,6 +1126,7 @@ class TokenizerHandle implements TextTokenizer {
   }
 
   async load(config: TextTokenizerConfig): Promise<void> {
+    assertNotLoaded(this.#native);
     this.#validateConfig(config);
     // `side` never crosses the boundary: P0 has exactly one legal value, so
     // checking it here is the whole contract and C++ only needs the pad id.
@@ -1225,6 +1251,7 @@ class CompleterHandle implements TextCompleter {
   }
 
   async load(config: CompleterConfig): Promise<void> {
+    assertNotLoaded(this.#native);
     this.#validateConfig(config);
     try {
       await this.#native.load({
@@ -1308,6 +1335,7 @@ class LanguageDetectorHandle implements TextLanguageDetector {
   }
 
   async load(config: LanguageDetectorConfig): Promise<void> {
+    assertNotLoaded(this.#native);
     if (config == null || typeof config !== "object") {
       throw new TextError("CONFIG_INVALID", "config is required");
     }
@@ -1391,6 +1419,7 @@ class SpellCheckerHandle implements TextSpellChecker {
   }
 
   async load(config: SpellCheckerConfig): Promise<void> {
+    assertNotLoaded(this.#native);
     if (config == null || typeof config !== "object") {
       throw new TextError("CONFIG_INVALID", "config is required");
     }
@@ -1727,6 +1756,7 @@ class EncoderHandle implements TextEncoder {
   }
 
   async load(config: EmbeddingModelConfig): Promise<void> {
+    assertNotLoaded(this.#native);
     assertModelConfig(config);
     try {
       await this.#native.load(toSpecModelConfig(config));
@@ -1799,6 +1829,7 @@ class ClassifierHandle implements TextClassifier {
   }
 
   async load(config: ClassificationModelConfig): Promise<void> {
+    assertNotLoaded(this.#native);
     assertModelConfig(config);
     try {
       await this.#native.load(toSpecModelConfig(config));
@@ -1855,6 +1886,7 @@ class NerHandle implements TextNer {
   }
 
   async load(config: NerModelConfig): Promise<void> {
+    assertNotLoaded(this.#native);
     assertModelConfig(config);
     try {
       await this.#native.load(toSpecModelConfig(config));
@@ -1912,6 +1944,7 @@ class PosHandle implements TextPos {
   }
 
   async load(config: PosModelConfig): Promise<void> {
+    assertNotLoaded(this.#native);
     assertModelConfig(config);
     try {
       await this.#native.load(toSpecModelConfig(config));
@@ -2019,6 +2052,7 @@ class SentenceSegmenterHandle implements TextSentenceSegmenter {
   }
 
   async load(config: SentenceSegmenterConfig): Promise<void> {
+    assertNotLoaded(this.#native);
     if (config == null || typeof config !== "object") {
       throw new TextError("CONFIG_INVALID", "config is required");
     }
@@ -2078,6 +2112,7 @@ class ReadabilityAnalyzerHandle implements TextReadabilityAnalyzer {
   }
 
   async load(config: ReadabilityConfig): Promise<void> {
+    assertNotLoaded(this.#native);
     if (config == null || typeof config !== "object") {
       throw new TextError("CONFIG_INVALID", "config is required");
     }
@@ -2152,6 +2187,7 @@ class PunctuatorHandle implements TextPunctuator {
   }
 
   async load(config: PunctuatorConfig): Promise<void> {
+    assertNotLoaded(this.#native);
     if (config == null || typeof config !== "object") {
       throw new TextError("CONFIG_INVALID", "config is required");
     }
@@ -2225,6 +2261,7 @@ class KeywordExtractorHandle implements TextKeywordExtractor {
   }
 
   async load(config: KeywordConfig): Promise<void> {
+    assertNotLoaded(this.#native);
     if (config == null || typeof config !== "object") {
       throw new TextError("CONFIG_INVALID", "config is required");
     }
@@ -2285,11 +2322,15 @@ class LemmatizerHandle implements TextLemmatizer {
   }
 
   async load(config: LemmatizerConfig): Promise<void> {
+    assertNotLoaded(this.#native);
     if (config == null || typeof config !== "object") {
       throw new TextError("CONFIG_INVALID", "config is required");
     }
     if (config.language !== "en") {
-      throw new TextError("CONFIG_INVALID", "v1 only supports language 'en'");
+      // The value is well-formed, so a language with no shipped dictionary is not
+      // a typo: LANGUAGE_UNAVAILABLE is what the native object raises, and what
+      // TextInflector already raises for its paradigm table.
+      throw new TextError("LANGUAGE_UNAVAILABLE", "v1 only supports language 'en'");
     }
     assertModelPath(config.dictionary, "dictionary");
     const nativeConfig: LemmatizerConfigSpec = {
@@ -2353,6 +2394,7 @@ class RewriterHandle implements TextRewriter {
   }
 
   async load(config: RewriteConfig): Promise<void> {
+    assertNotLoaded(this.#native);
     if (config == null || typeof config !== "object") {
       throw new TextError("CONFIG_INVALID", "config is required");
     }
@@ -2445,6 +2487,7 @@ class InflectorHandle implements TextInflector {
   }
 
   async load(config: InflectorConfig): Promise<void> {
+    assertNotLoaded(this.#native);
     if (config == null || typeof config !== "object") {
       throw new TextError("CONFIG_INVALID", "config is required");
     }
@@ -2582,6 +2625,7 @@ class CjkSpellHandle implements TextCjkSpellChecker {
   }
 
   async load(config: CjkSpellConfig): Promise<void> {
+    assertNotLoaded(this.#native);
     if (config == null || typeof config !== "object") {
       throw new TextError("CONFIG_INVALID", "config is required");
     }
@@ -2667,6 +2711,7 @@ class RerankerHandle implements TextReranker {
   }
 
   async load(config: RerankModelConfig): Promise<void> {
+    assertNotLoaded(this.#native);
     assertModelConfig(config);
     try {
       await this.#native.load(toSpecModelConfig(config));
@@ -2721,6 +2766,7 @@ class SemanticMatcherHandle implements TextSemanticMatcher {
   }
 
   async load(config: SemanticMatcherConfig): Promise<void> {
+    assertNotLoaded(this.#native);
     assertMatcherConfig(config);
     try {
       await this.#native.load({
@@ -2784,6 +2830,7 @@ class DependencyParserHandle implements TextDependencyParser {
   }
 
   async load(config: DependencyParserConfig): Promise<void> {
+    assertNotLoaded(this.#native);
     if (config.language != null && config.language !== "en") {
       throw new TextError("CONFIG_INVALID", "v1 only supports language 'en'");
     }
@@ -2846,6 +2893,7 @@ class GrammarCheckerHandle implements TextGrammarChecker {
   }
 
   async load(config: TextModelConfig): Promise<void> {
+    assertNotLoaded(this.#native);
     try {
       await this.#native.load(config as TextModelConfigSpec);
     } catch (error) {

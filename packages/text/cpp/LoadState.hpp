@@ -39,6 +39,19 @@ enum class LoadState { Idle, Loading, Loaded, Unloading };
 // unload(): unload() refuses to start while the state is Loading, and the task
 // holds a shared_ptr to the object, so the object outlives the body it started.
 //
+// Ordering rule: the claim comes before the arguments. Every load() takes the
+// claim as its first statement, so a second load() on a loaded object answers
+// ALREADY_LOADED no matter what config it carries, and a load() during an
+// unload answers LOAD_IN_PROGRESS for the same reason. Validating first would
+// make the answer depend on the argument (a loaded CJK checker handed a bad
+// language would say CONFIG_INVALID), which is a second, undocumented ordering
+// the caller would have to learn. An invalid config still fails a load() that
+// could actually proceed, and the claim reverts to Idle so the call is
+// retryable. `scripts/check-load-order.mjs` enforces the rule; the exceptions
+// are the two objects with no ALREADY_LOADED at all - NitroTextSummarizer, whose
+// load() re-commits config and is idempotent, and NitroTextTokenizerUnsupported,
+// whose every call rejects.
+//
 // The rejections keep the codes and messages the JS layer has always seen: two
 // loads at once, a second load on a loaded object, and a load during an unload.
 class LoadClaim {

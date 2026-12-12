@@ -122,6 +122,8 @@ void NitroTextSemanticMatcher::assertNoRunInFlight() {
 }
 
 std::shared_ptr<Promise<void>> NitroTextSemanticMatcher::load(const SemanticMatcherConfig& config) {
+  LoadClaim claim(mutex_, state_);
+
   validateReferences(config.references);
   for (size_t i = 0; i < config.references.size(); ++i) {
     assertWellFormed(config.references[i], ("references[" + std::to_string(i) + "]").c_str());
@@ -139,8 +141,6 @@ std::shared_ptr<Promise<void>> NitroTextSemanticMatcher::load(const SemanticMatc
     }
     callThresholds = given;
   }
-
-  LoadClaim claim(mutex_, state_);
 
   const model::PairTruncationPolicy policy = policyFromSpec(config.truncationPolicy);
   // No catalog ships with this build, so the catalog layer is absent and the

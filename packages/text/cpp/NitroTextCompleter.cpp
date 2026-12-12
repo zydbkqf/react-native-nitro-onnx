@@ -65,10 +65,11 @@ void NitroTextCompleter::assertLoaded() {
 }
 
 std::shared_ptr<Promise<void>> NitroTextCompleter::load(const CompleterConfig& config) {
+  LoadClaim claim(mutex_, state_);
+
   size_t maxCandidates = 10;
   size_t contextWindow = 0;
   const bool wantsNgram = config.scorer.has_value() && config.scorer.value() == CompleterScorer::NGRAM;
-  LoadClaim claim(mutex_, state_);
   if (config.maxCandidates.has_value()) {
     const double value = config.maxCandidates.value();
     if (!isPositiveInteger(value)) {

@@ -1017,7 +1017,7 @@ export interface LemmaToken {
 }
 
 export interface LemmatizerConfig {
-  /** v1 only supports `en`; anything else is CONFIG_INVALID at load. */
+  /** v1 only supports `en`; anything else is LANGUAGE_UNAVAILABLE at load. */
   language: string;
   /** UTF-8 `word<TAB>lemma` list; irregular forms are ordinary entries. */
   dictionary: ModelPath;
