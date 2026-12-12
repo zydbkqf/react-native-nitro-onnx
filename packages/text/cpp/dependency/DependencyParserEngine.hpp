@@ -57,6 +57,12 @@ class DependencyParserEngine {
   DependencyParserOptions options_;
   size_t relClasses_ = 0;
   size_t uposClasses_ = 0;  // 0 when the graph has no s_pos output
+  // Whether the graph wrote the class count in. A symbolic last dimension cannot
+  // be compared against `vocabs.json` at load, so the comparison moves to the
+  // first run - and the diagnosis changes with it: a mismatch there is the label
+  // file's fault, not the model's.
+  bool relDeclared_ = false;
+  bool uposDeclared_ = false;
 };
 
 }

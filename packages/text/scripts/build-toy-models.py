@@ -223,6 +223,13 @@ def main() -> None:
     # dimension is symbolic. The counts are known here, so write them in.
     dep_path = os.path.join(dep_dir, "dep.onnx")
     graph = onnx.load(dep_path)
+
+    # Keep one copy with the symbolic dimension on purpose: a real export that
+    # leaves it symbolic is the case where a wrong `vocabs.json` cannot be caught
+    # at load, so the probe needs a graph that reproduces it.
+    sym_dir = os.path.join(args.out, "toy-dep-sym")
+    os.makedirs(sym_dir, exist_ok=True)
+    onnx.save(graph, os.path.join(sym_dir, "dep-sym.onnx"))
     for node in graph.graph.output:
         if node.name not in ("s_rel", "s_pos"):
             continue

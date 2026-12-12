@@ -120,6 +120,7 @@ std::shared_ptr<DependencyParserEngine> DependencyParserEngine::create(
                             std::to_string(engine->labels_.deprel.size()));
   }
   engine->relClasses_ = engine->labels_.deprel.size();
+  engine->relDeclared_ = declaredRel != 0;
 
   if (pos != nullptr) {
     requireRank(*pos, 3, kPosName);
@@ -133,6 +134,7 @@ std::shared_ptr<DependencyParserEngine> DependencyParserEngine::create(
                               std::to_string(engine->labels_.upos.size()));
     }
     engine->uposClasses_ = engine->labels_.upos.size();
+    engine->uposDeclared_ = declaredUpos != 0;
   }
 
   return engine;
@@ -259,6 +261,15 @@ void DependencyParserEngine::runBatch(const std::vector<FlatSentence>& batch,
   if (rel->shape().size() != 4 || static_cast<size_t>(rel->shape()[0]) != batch.size() ||
       static_cast<size_t>(rel->shape()[1]) != width || static_cast<size_t>(rel->shape()[2]) != width ||
       static_cast<size_t>(rel->shape()[3]) != relClasses_) {
+    // A symbolic dimension means load() could not compare the count against
+    // vocabs.json; this run is that comparison, so report the cause rather than
+    // blaming the graph shape.
+    if (rel->shape().size() == 4 && static_cast<size_t>(rel->shape()[3]) != relClasses_ && !relDeclared_) {
+      throw TextException(TextErrorCode::ModelContractMismatch,
+                          "s_rel returned " + std::to_string(rel->shape()[3]) + " relation classes but vocabs.json "
+                              "declares " + std::to_string(relClasses_) +
+                              "; the graph left this dimension symbolic, so it could not be checked at load");
+    }
     throw TextException(TextErrorCode::InferenceFailed, "s_rel shape does not match the batch");
   }
   const size_t relStride = width * relClasses_;
@@ -270,6 +281,13 @@ void DependencyParserEngine::runBatch(const std::vector<FlatSentence>& batch,
         static_cast<size_t>(pos->shape()[0]) != batch.size() ||
         static_cast<size_t>(pos->shape()[1]) != width ||
         static_cast<size_t>(pos->shape()[2]) != uposClasses_) {
+      if (pos != nullptr && pos->shape().size() == 3 && static_cast<size_t>(pos->shape()[2]) != uposClasses_ &&
+          !uposDeclared_) {
+        throw TextException(TextErrorCode::ModelContractMismatch,
+                            "s_pos returned " + std::to_string(pos->shape()[2]) + " UPOS classes but vocabs.json "
+                                "declares " + std::to_string(uposClasses_) +
+                                "; the graph left this dimension symbolic, so it could not be checked at load");
+      }
       throw TextException(TextErrorCode::InferenceFailed, "s_pos shape does not match the batch");
     }
   }
