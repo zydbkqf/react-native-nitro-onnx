@@ -48,6 +48,32 @@ class Classifier(nn.Module):
         return torch.cat([best, other], dim=1)
 
 
+class DepParser(nn.Module):
+    """A chain tree: token i attaches to i-1, token 1 to ROOT, one relation, one UPOS.
+
+    The input is `subwords` [batch, words+1, 20] with ROOT in slot 0, so the
+    words are counted, not read: arc scores depend on positions only, which makes
+    the expected heads 0,1,2,... independent of the tokenizer's vocabulary.
+    """
+
+    def __init__(self, relations: int, upos: int) -> None:
+        super().__init__()
+        self.relations = relations
+        self.upos = upos
+
+    def forward(self, subwords):
+        batch, width = subwords.shape[0], subwords.shape[1]
+        zeros = torch.zeros((batch, width), dtype=torch.float32)
+        index = torch.cumsum(torch.ones((batch, width), dtype=torch.float32), dim=1) - 1.0 + zeros
+        arc = (index.unsqueeze(2) - index.unsqueeze(1) == 1.0).to(torch.float32)
+        # Constant heads, but with a *declared* class count: the loader compares
+        # s_rel's last dimension against rel_vocab, and a symbolic dimension there
+        # would silently skip that check.
+        rel = torch.zeros((batch, width, width, self.relations), dtype=torch.float32)
+        pos = torch.zeros((batch, width, self.upos), dtype=torch.float32)
+        return arc, rel + arc.unsqueeze(-1) * 0.0, pos + index.unsqueeze(-1) * 0.0
+
+
 class Encoder(nn.Module):
     """Token embeddings that are a basis vector by token id % 4.
 
@@ -172,6 +198,40 @@ def main() -> None:
     os.makedirs(ner_dir, exist_ok=True)
     export(NerTagger(ner_table), os.path.join(ner_dir, "ner.onnx"), {0: "batch", 1: "sequence"})
 
+    dep_dir = os.path.join(args.out, "toy-dep")
+    os.makedirs(dep_dir, exist_ok=True)
+    dep = DepParser(relations=3, upos=2)
+    subwords = torch.zeros((2, 6, 20), dtype=torch.int64)
+    torch.onnx.export(
+        dep,
+        (subwords,),
+        os.path.join(dep_dir, "dep.onnx"),
+        opset_version=17,
+        input_names=["subwords"],
+        output_names=["s_arc", "s_rel", "s_pos"],
+        dynamic_axes={
+            "subwords": {0: "batch", 1: "words"},
+            "s_arc": {0: "batch", 1: "words", 2: "words"},
+            "s_rel": {0: "batch", 1: "words", 2: "words"},
+            "s_pos": {0: "batch", 1: "words"},
+        },
+        dynamo=False,
+    )
+
+    # The legacy exporter turns a shape built from torch.Size into a symbolic
+    # dimension, and the loader skips the rel/upos class check when the last
+    # dimension is symbolic. The counts are known here, so write them in.
+    dep_path = os.path.join(dep_dir, "dep.onnx")
+    graph = onnx.load(dep_path)
+    for node in graph.graph.output:
+        if node.name not in ("s_rel", "s_pos"):
+            continue
+        dims = node.type.tensor_type.shape.dim
+        want = 3 if node.name == "s_rel" else 2
+        dims[-1].dim_param = ""
+        dims[-1].dim_value = want
+    onnx.save(graph, dep_path)
+
     encoder_dir = os.path.join(args.out, "toy-encoder")
     os.makedirs(encoder_dir, exist_ok=True)
     export(Encoder(4), os.path.join(encoder_dir, "encoder.onnx"), {0: "batch", 1: "sequence"},
@@ -181,7 +241,7 @@ def main() -> None:
     os.makedirs(rerank_dir, exist_ok=True)
     export(Reranker(), os.path.join(rerank_dir, "rerank.onnx"), {0: "batch"})
 
-    for directory in (cls_dir, pos_dir, ner_dir, rerank_dir, encoder_dir):
+    for directory in (cls_dir, pos_dir, ner_dir, rerank_dir, encoder_dir, dep_dir):
         print(directory, sorted(os.listdir(directory)))
 
 
