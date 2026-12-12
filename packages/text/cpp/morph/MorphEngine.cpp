@@ -134,8 +134,12 @@ TrimmedPair resolveTrimmedPair(MorphSlot slot, std::string_view restored, std::s
 }
 
 bool isRestoredForm(Derivation derivation) {
+  // "die" for "dying" is the same shape as "walke" for "walked": a longer
+  // spelling that competes with the trimmed one. Its trimmed twin is "dy", which
+  // usableLemma already rejects, so the pair never forms - listed here so the
+  // recorded derivation is read, not just written.
   return derivation == Derivation::RestoreE || derivation == Derivation::StripD ||
-         derivation == Derivation::StripS;
+         derivation == Derivation::StripS || derivation == Derivation::YToIe;
 }
 
 bool isTrimmedCounterpart(Derivation derivation) {
