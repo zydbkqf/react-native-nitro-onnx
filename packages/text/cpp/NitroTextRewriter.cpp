@@ -5,6 +5,7 @@
 
 #include <NitroModules/Promise.hpp>
 
+#include "LoadState.hpp"
 #include "RunAdmission.hpp"
 #include "TextErrors.hpp"
 #include "model/Seq2SeqEngine.hpp"
@@ -19,6 +20,7 @@ namespace {
 using ::nitro::onnx::text::RewriteProfile;
 using ::nitro::onnx::text::Seq2SeqEngine;
 using ::nitro::onnx::text::TextErrorCode;
+using ::nitro::onnx::text::LoadClaim;
 using ::nitro::onnx::text::TextException;
 using ::nitro::onnx::text::TokenizerAdapter;
 using ::nitro::onnx::text::platform::readModelBytes;
@@ -72,21 +74,9 @@ NitroTextRewriter::~NitroTextRewriter() = default;
 
 std::shared_ptr<Promise<void>> NitroTextRewriter::load(const RewriteConfig& config) {
   validateConfig(config);
-  {
-    std::unique_lock lock(mutex_);
-    if (state_ == State::Loading) {
-      throw TextException(TextErrorCode::LoadInProgress, "a load is still in progress");
-    }
-    if (state_ == State::Loaded) {
-      throw TextException(TextErrorCode::AlreadyLoaded, "already loaded");
-    }
-    if (state_ == State::Unloading) {
-      throw TextException(TextErrorCode::LoadInProgress, "an unload is still in progress");
-    }
-    state_ = State::Loading;
-  }
+  LoadClaim claim(mutex_, state_);
 
-  return Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextRewriter>(shared_from_this()), config]() {
+  auto task = Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextRewriter>(shared_from_this()), config]() {
     std::shared_ptr<Session> session;
     try {
       // The graphs are opened by path rather than read into memory: nothing on
@@ -141,6 +131,8 @@ std::shared_ptr<Promise<void>> NitroTextRewriter::load(const RewriteConfig& conf
     self->session_ = std::move(session);
     self->state_ = State::Loaded;
   });
+  claim.release();
+  return task;
 }
 
 bool NitroTextRewriter::isLoaded() {

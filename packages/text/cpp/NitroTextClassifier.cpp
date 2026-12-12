@@ -1,4 +1,5 @@
 #include "NitroTextClassifier.hpp"
+#include "LoadState.hpp"
 #include "RunAdmission.hpp"
 
 #include <algorithm>
@@ -21,6 +22,7 @@
 namespace margelo::nitro::onnx::text {
 
 using ::nitro::onnx::text::TextErrorCode;
+using ::nitro::onnx::text::LoadClaim;
 using ::nitro::onnx::text::TextException;
 #ifdef NITRO_ONNX_TEXT_HAS_TOKENIZERS
 using ::nitro::onnx::text::TokenizerError;
@@ -59,21 +61,9 @@ void NitroTextClassifier::assertNoRunInFlight() {
 }
 
 std::shared_ptr<Promise<void>> NitroTextClassifier::load(const TextModelConfig& config) {
-  {
-    std::unique_lock lock(mutex_);
-    if (state_ == State::Loading) {
-      throw TextException(TextErrorCode::LoadInProgress, "a load is still in progress");
-    }
-    if (state_ == State::Loaded) {
-      throw TextException(TextErrorCode::AlreadyLoaded, "already loaded");
-    }
-    if (state_ == State::Unloading) {
-      throw TextException(TextErrorCode::LoadInProgress, "an unload is still in progress");
-    }
-    state_ = State::Loading;
-  }
+  LoadClaim claim(mutex_, state_);
 
-  return Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextClassifier>(shared_from_this()), config]() {
+  auto task = Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextClassifier>(shared_from_this()), config]() {
     std::shared_ptr<::nitro::onnx::text::TextClassifierEngine> engine;
     // nativeConfig is moved into the engine below, so the label table has to be
     // copied out first or it would be read from a moved-from vector. Parsing it
@@ -132,6 +122,8 @@ std::shared_ptr<Promise<void>> NitroTextClassifier::load(const TextModelConfig& 
         self->state_ = State::Loaded;
       }
     });
+  claim.release();
+  return task;
   }
 
   bool NitroTextClassifier::isLoaded() {

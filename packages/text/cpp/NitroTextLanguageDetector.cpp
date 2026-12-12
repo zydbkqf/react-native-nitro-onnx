@@ -10,6 +10,7 @@
 #include <NitroModules/Null.hpp>
 #include <NitroModules/Promise.hpp>
 
+#include "LoadState.hpp"
 #include "TextErrors.hpp"
 #include "base/grapheme.hpp"
 #include "base/sentence_spans.hpp"
@@ -29,6 +30,7 @@ using ::nitro::onnx::text::SpanCheck;
 using ::nitro::onnx::text::SpanCheckError;
 using ::nitro::onnx::text::Utf16ByteIndex;
 using ::nitro::onnx::text::TextErrorCode;
+using ::nitro::onnx::text::LoadClaim;
 using ::nitro::onnx::text::TextException;
 using ::nitro::onnx::text::checkSentenceSpans;
 using ::nitro::onnx::text::graphemeCount;
@@ -98,25 +100,13 @@ void NitroTextLanguageDetector::assertLoaded() {
 
 std::shared_ptr<Promise<void>> NitroTextLanguageDetector::load(const LanguageDetectorConfig& config) {
   size_t minLength = kDefaultMinLength;
-  {
-    std::unique_lock lock(mutex_);
-    if (state_ == State::Loading) {
-      throw TextException(TextErrorCode::LoadInProgress, "a load is still in progress");
-    }
-    if (state_ == State::Loaded) {
-      throw TextException(TextErrorCode::AlreadyLoaded, "already loaded");
-    }
-    if (state_ == State::Unloading) {
-      throw TextException(TextErrorCode::LoadInProgress, "an unload is still in progress");
-    }
-    if (config.minLength.has_value() && !toCount(config.minLength.value(), minLength)) {
-      throw TextException(TextErrorCode::ConfigInvalid, "minLength must be a non-negative integer");
-    }
-    state_ = State::Loading;
+  LoadClaim claim(mutex_, state_);
+  if (config.minLength.has_value() && !toCount(config.minLength.value(), minLength)) {
+    throw TextException(TextErrorCode::ConfigInvalid, "minLength must be a non-negative integer");
   }
 
-  return Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextLanguageDetector>(shared_from_this()),
-                               path = config.model, minLength]() mutable {
+  auto task = Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextLanguageDetector>(shared_from_this()),
+                                   path = config.model, minLength]() mutable {
     auto detector = std::unique_ptr<FasttextLidAdapter>();
     std::string digest;
     try {
@@ -137,6 +127,8 @@ std::shared_ptr<Promise<void>> NitroTextLanguageDetector::load(const LanguageDet
     self->modelDigest_ = std::move(digest);
     self->state_ = State::Loaded;
   });
+  claim.release();
+  return task;
 }
 
 bool NitroTextLanguageDetector::isLoaded() {

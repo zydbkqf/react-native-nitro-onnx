@@ -5,6 +5,7 @@
 #include <unordered_set>
 
 #include "HybridTextKeywordExtractorSpec.hpp"
+#include "LoadState.hpp"
 
 namespace margelo::nitro::onnx::text {
 
@@ -24,7 +25,7 @@ class NitroTextKeywordExtractor final : public HybridTextKeywordExtractorSpec {
   std::shared_ptr<Promise<void>> unload() override;
 
  private:
-  enum class State { Idle, Loading, Loaded, Unloading };
+  using State = ::nitro::onnx::text::LoadState;
 
   void assertLoaded() const;
 

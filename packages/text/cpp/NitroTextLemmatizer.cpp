@@ -6,6 +6,7 @@
 
 #include <NitroModules/Promise.hpp>
 
+#include "LoadState.hpp"
 #include "RunAdmission.hpp"
 #include "TextErrors.hpp"
 #include "base/utf8_offset.hpp"
@@ -18,6 +19,7 @@ namespace {
 
 using ::nitro::onnx::text::OffsetMapStatus;
 using ::nitro::onnx::text::TextErrorCode;
+using ::nitro::onnx::text::LoadClaim;
 using ::nitro::onnx::text::TextException;
 using ::nitro::onnx::text::platform::readModelBytes;
 
@@ -34,31 +36,12 @@ std::shared_ptr<Promise<void>> NitroTextLemmatizer::load(const LemmatizerConfig&
   }
 
   // State before I/O: ALREADY_LOADED must not depend on the path being readable.
-  {
-    std::unique_lock lock(mutex_);
-    if (state_ == State::Loading) {
-      throw TextException(TextErrorCode::LoadInProgress, "a load is still in progress");
-    }
-    if (state_ == State::Loaded) {
-      throw TextException(TextErrorCode::AlreadyLoaded, "already loaded");
-    }
-    if (state_ == State::Unloading) {
-      throw TextException(TextErrorCode::LoadInProgress, "an unload is still in progress");
-    }
-    state_ = State::Loading;
-  }
+  LoadClaim claim(mutex_, state_);
 
-  std::string bytes;
-  try {
-    bytes = readModelBytes(config.dictionary);
-  } catch (...) {
-    std::unique_lock lock(mutex_);
-    state_ = State::Idle;
-    throw;
-  }
+  std::string bytes = readModelBytes(config.dictionary);
 
-  return Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextLemmatizer>(shared_from_this()),
-                               bytes = std::move(bytes)]() mutable {
+  auto task = Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextLemmatizer>(shared_from_this()),
+                                   bytes = std::move(bytes)]() mutable {
     auto dictionary = std::make_shared<::nitro::onnx::text::LemmaDictionary>();
     try {
       const auto status = dictionary->load(bytes);
@@ -83,6 +66,8 @@ std::shared_ptr<Promise<void>> NitroTextLemmatizer::load(const LemmatizerConfig&
     self->dictionary_ = std::move(dictionary);
     self->state_ = State::Loaded;
   });
+  claim.release();
+  return task;
 }
 
 bool NitroTextLemmatizer::isLoaded() {

@@ -1,5 +1,6 @@
 #include "NitroTextSemanticMatcher.hpp"
 
+#include "LoadState.hpp"
 #include "RunAdmission.hpp"
 
 #include <algorithm>
@@ -23,6 +24,7 @@
 namespace margelo::nitro::onnx::text {
 
 using ::nitro::onnx::text::TextErrorCode;
+using ::nitro::onnx::text::LoadClaim;
 using ::nitro::onnx::text::TextException;
 namespace model = ::nitro::onnx::text::model;
 
@@ -138,19 +140,7 @@ std::shared_ptr<Promise<void>> NitroTextSemanticMatcher::load(const SemanticMatc
     callThresholds = given;
   }
 
-  {
-    std::unique_lock lock(mutex_);
-    if (state_ == State::Loading) {
-      throw TextException(TextErrorCode::LoadInProgress, "a load is still in progress");
-    }
-    if (state_ == State::Loaded) {
-      throw TextException(TextErrorCode::AlreadyLoaded, "already loaded");
-    }
-    if (state_ == State::Unloading) {
-      throw TextException(TextErrorCode::LoadInProgress, "an unload is still in progress");
-    }
-    state_ = State::Loading;
-  }
+  LoadClaim claim(mutex_, state_);
 
   const model::PairTruncationPolicy policy = policyFromSpec(config.truncationPolicy);
   // No catalog ships with this build, so the catalog layer is absent and the
@@ -159,8 +149,8 @@ std::shared_ptr<Promise<void>> NitroTextSemanticMatcher::load(const SemanticMatc
   const model::ResolvedThresholds resolved = model::resolveThresholds(callThresholds, std::nullopt);
   const std::vector<std::string> references = config.references;
 
-  return Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextSemanticMatcher>(shared_from_this()),
-                               config, policy, resolved, references]() {
+  auto task = Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextSemanticMatcher>(shared_from_this()),
+                                   config, policy, resolved, references]() {
     std::shared_ptr<::nitro::onnx::text::NliEngine> engine;
     std::string nliDigest;
     std::string tokenizerDigest;
@@ -217,6 +207,8 @@ std::shared_ptr<Promise<void>> NitroTextSemanticMatcher::load(const SemanticMatc
       self->state_ = State::Loaded;
     }
   });
+  claim.release();
+  return task;
 }
 
 bool NitroTextSemanticMatcher::isLoaded() {

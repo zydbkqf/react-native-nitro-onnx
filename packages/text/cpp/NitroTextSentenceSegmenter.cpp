@@ -5,6 +5,7 @@
 
 #include <NitroModules/Promise.hpp>
 
+#include "LoadState.hpp"
 #include "TextErrors.hpp"
 #include "base/sentence_break.hpp"
 #include "platform/ModelBytes.hpp"
@@ -18,6 +19,7 @@ using ::nitro::onnx::text::AbbreviationParseStatus;
 using ::nitro::onnx::text::SentenceBreakOptions;
 using ::nitro::onnx::text::SentenceBreakStatus;
 using ::nitro::onnx::text::TextErrorCode;
+using ::nitro::onnx::text::LoadClaim;
 using ::nitro::onnx::text::TextException;
 using ::nitro::onnx::text::platform::readModelBytes;
 
@@ -75,23 +77,11 @@ std::shared_ptr<Promise<void>> NitroTextSentenceSegmenter::load(
                         "an abbreviation table is only valid with mode custom");
   }
 
-  {
-    std::unique_lock lock(mutex_);
-    if (state_ == State::Loading) {
-      throw TextException(TextErrorCode::LoadInProgress, "a load is still in progress");
-    }
-    if (state_ == State::Loaded) {
-      throw TextException(TextErrorCode::AlreadyLoaded, "already loaded");
-    }
-    if (state_ == State::Unloading) {
-      throw TextException(TextErrorCode::LoadInProgress, "an unload is still in progress");
-    }
-    state_ = State::Loading;
-  }
+  LoadClaim claim(mutex_, state_);
 
-  return Promise<void>::async(
+  auto task = Promise<void>::async(
       [self = std::dynamic_pointer_cast<NitroTextSentenceSegmenter>(shared_from_this()), language,
-       mode, table]() mutable {
+      mode, table]() mutable {
         AbbreviationDictionary dictionary;
         try {
           if (mode == AbbreviationsMode::CUSTOM) {
@@ -118,6 +108,8 @@ std::shared_ptr<Promise<void>> NitroTextSentenceSegmenter::load(
           throw;
         }
       });
+  claim.release();
+  return task;
 }
 
 bool NitroTextSentenceSegmenter::isLoaded() {

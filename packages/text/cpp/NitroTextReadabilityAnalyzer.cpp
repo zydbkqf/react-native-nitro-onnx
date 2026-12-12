@@ -8,6 +8,7 @@
 #include <NitroModules/Promise.hpp>
 #include <utf8proc.h>
 
+#include "LoadState.hpp"
 #include "TextErrors.hpp"
 #include "base/sentence_break.hpp"
 #include "base/utf8_offset.hpp"
@@ -41,6 +42,7 @@ using ::nitro::onnx::text::SentenceBreakOptions;
 using ::nitro::onnx::text::SyllableCounter;
 using ::nitro::onnx::text::SyllableDictionaryStatus;
 using ::nitro::onnx::text::TextErrorCode;
+using ::nitro::onnx::text::LoadClaim;
 using ::nitro::onnx::text::TextException;
 using ::nitro::onnx::text::platform::readModelBytes;
 using ::nitro::onnx::text::platform::resolveModelPath;
@@ -140,25 +142,13 @@ std::shared_ptr<Promise<void>> NitroTextReadabilityAnalyzer::load(
   }
 #endif
 
-  {
-    std::unique_lock lock(mutex_);
-    if (state_ == State::Loading) {
-      throw TextException(TextErrorCode::LoadInProgress, "a load is still in progress");
-    }
-    if (state_ == State::Loaded) {
-      throw TextException(TextErrorCode::AlreadyLoaded, "already loaded");
-    }
-    if (state_ == State::Unloading) {
-      throw TextException(TextErrorCode::LoadInProgress, "an unload is still in progress");
-    }
-    state_ = State::Loading;
-  }
+  LoadClaim claim(mutex_, state_);
 
-  return Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextReadabilityAnalyzer>(
-                                  shared_from_this()),
-                              language = config.language, jiebaRequested,
-                              jiebaConfig = config.jieba, syllableConfig = config.syllableDictionary,
-                              lidConfig = config.lid]() mutable {
+  auto task = Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextReadabilityAnalyzer>(
+                                   shared_from_this()),
+                                   language = config.language, jiebaRequested,
+                                   jiebaConfig = config.jieba, syllableConfig = config.syllableDictionary,
+                                   lidConfig = config.lid]() mutable {
     auto jieba = std::unique_ptr<JiebaSegmenter>();
     auto lid = std::unique_ptr<::nitro::onnx::text::FasttextLidAdapter>();
     SyllableCounter syllables;
@@ -204,6 +194,8 @@ std::shared_ptr<Promise<void>> NitroTextReadabilityAnalyzer::load(
       throw;
     }
   });
+  claim.release();
+  return task;
 }
 
 bool NitroTextReadabilityAnalyzer::isLoaded() {

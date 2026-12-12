@@ -7,6 +7,7 @@
 
 #include <NitroModules/Promise.hpp>
 
+#include "LoadState.hpp"
 #include "TextErrors.hpp"
 #include "assets/bundled_assets.hpp"
 #include "base/utf8_offset.hpp"
@@ -23,6 +24,7 @@ using ::nitro::onnx::text::assets::kBundledSpellEnAffPath;
 using ::nitro::onnx::text::assets::kBundledSpellEnDicPath;
 using ::nitro::onnx::text::SpellHit;
 using ::nitro::onnx::text::TextErrorCode;
+using ::nitro::onnx::text::LoadClaim;
 using ::nitro::onnx::text::TextException;
 using ::nitro::onnx::text::platform::resolveModelPath;
 
@@ -54,59 +56,40 @@ void NitroTextSpellChecker::assertLoaded() {
 
 std::shared_ptr<Promise<void>> NitroTextSpellChecker::load(const SpellCheckerConfig& config) {
   size_t maxCandidates = 5;
-  {
-    std::unique_lock lock(mutex_);
-    if (state_ == State::Loading) {
-      throw TextException(TextErrorCode::LoadInProgress, "a load is still in progress");
+  LoadClaim claim(mutex_, state_);
+  // Omitted means "the packaged pair"; an explicit empty array is still a
+  // config error, since it is what a filter that selected nothing looks like.
+  if (config.dictionaries.has_value() && config.dictionaries->empty()) {
+    throw TextException(TextErrorCode::ConfigInvalid,
+                        "dictionaries was passed but is empty; omit it to use the packaged en_US pair");
+  }
+  if (config.maxCandidates.has_value()) {
+    const double value = config.maxCandidates.value();
+    if (!std::isfinite(value) || value < 1 || value != static_cast<double>(static_cast<size_t>(value))) {
+      throw TextException(TextErrorCode::ConfigInvalid, "maxCandidates must be a positive integer");
     }
-    if (state_ == State::Loaded) {
-      throw TextException(TextErrorCode::AlreadyLoaded, "already loaded");
-    }
-    if (state_ == State::Unloading) {
-      throw TextException(TextErrorCode::LoadInProgress, "an unload is still in progress");
-    }
-    // Omitted means "the packaged pair"; an explicit empty array is still a
-    // config error, since it is what a filter that selected nothing looks like.
-    if (config.dictionaries.has_value() && config.dictionaries->empty()) {
-      throw TextException(TextErrorCode::ConfigInvalid,
-                          "dictionaries was passed but is empty; omit it to use the packaged en_US pair");
-    }
-    if (config.maxCandidates.has_value()) {
-      const double value = config.maxCandidates.value();
-      if (!std::isfinite(value) || value < 1 || value != static_cast<double>(static_cast<size_t>(value))) {
-        throw TextException(TextErrorCode::ConfigInvalid, "maxCandidates must be a positive integer");
-      }
-      maxCandidates = static_cast<size_t>(value);
-    }
-    state_ = State::Loading;
+    maxCandidates = static_cast<size_t>(value);
   }
 
   // Resolve before the async hop: path resolution is cheap, and a bad base is a
   // config error the caller should see immediately.
   std::vector<std::pair<std::string, std::string>> paths;
-  try {
-    if (!config.dictionaries.has_value()) {
-      // Bundled route: resolving through BundledAssets is what makes the pair a
-      // verified unit for capabilities(), and it throws ConfigInvalid (not
-      // AssetNotFound) when this build ships nothing, which is the honest message
-      // for "pass dictionaries yourself".
-      paths.emplace_back(BundledAssets::resolve(std::string(kBundledSpellEnAffPath)),
-                         BundledAssets::resolve(std::string(kBundledSpellEnDicPath)));
-    } else {
-      paths.reserve(config.dictionaries->size());
-      for (const HunspellDictionary& dictionary : config.dictionaries.value()) {
-        // dic and aff are an explicit pair; no filename inference (design §6.3).
-        paths.emplace_back(resolveModelPath(dictionary.aff, "aff"), resolveModelPath(dictionary.dic, "dic"));
-      }
+  if (!config.dictionaries.has_value()) {
+    // Bundled route: resolving through BundledAssets is what makes the pair a
+    // verified unit for capabilities(), and it throws ConfigInvalid (not
+    // AssetNotFound) when this build ships nothing, which is the honest message
+    // for "pass dictionaries yourself".
+    paths.emplace_back(BundledAssets::resolve(std::string(kBundledSpellEnAffPath)),
+                       BundledAssets::resolve(std::string(kBundledSpellEnDicPath)));
+  } else {
+    paths.reserve(config.dictionaries->size());
+    for (const HunspellDictionary& dictionary : config.dictionaries.value()) {
+      // dic and aff are an explicit pair; no filename inference (design §6.3).
+      paths.emplace_back(resolveModelPath(dictionary.aff, "aff"), resolveModelPath(dictionary.dic, "dic"));
     }
-  } catch (...) {
-    std::unique_lock lock(mutex_);
-    state_ = State::Idle;
-    throw;
   }
-
-  return Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextSpellChecker>(shared_from_this()),
-                               paths = std::move(paths), maxCandidates]() mutable {
+  auto task = Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextSpellChecker>(shared_from_this()),
+                                   paths = std::move(paths), maxCandidates]() mutable {
     std::vector<std::unique_ptr<HunspellAdapter>> dictionaries;
     try {
       dictionaries.reserve(paths.size());
@@ -124,6 +107,8 @@ std::shared_ptr<Promise<void>> NitroTextSpellChecker::load(const SpellCheckerCon
     self->maxCandidates_ = maxCandidates;
     self->state_ = State::Loaded;
   });
+  claim.release();
+  return task;
 }
 
 bool NitroTextSpellChecker::isLoaded() {

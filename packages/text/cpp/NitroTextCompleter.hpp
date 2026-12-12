@@ -5,6 +5,7 @@
 #include <optional>
 
 #include "HybridTextCompleterSpec.hpp"
+#include "LoadState.hpp"
 
 namespace nitro::onnx::text {
 class TrieCompleter;
@@ -31,7 +32,7 @@ class NitroTextCompleter final : public HybridTextCompleterSpec {
   std::shared_ptr<Promise<void>> unload() override;
 
  private:
-  enum class State { Idle, Loading, Loaded, Unloading };
+  using State = ::nitro::onnx::text::LoadState;
 
   // Throws TextException when a task method is called in the wrong state.
   void assertLoaded();

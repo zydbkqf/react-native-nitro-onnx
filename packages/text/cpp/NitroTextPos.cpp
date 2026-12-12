@@ -1,4 +1,5 @@
 #include "NitroTextPos.hpp"
+#include "LoadState.hpp"
 #include "RunAdmission.hpp"
 
 #include <algorithm>
@@ -19,6 +20,7 @@
 namespace margelo::nitro::onnx::text {
 
 using ::nitro::onnx::text::TextErrorCode;
+using ::nitro::onnx::text::LoadClaim;
 using ::nitro::onnx::text::TextException;
 #ifdef NITRO_ONNX_TEXT_HAS_TOKENIZERS
 using ::nitro::onnx::text::TokenizerError;
@@ -62,21 +64,9 @@ void NitroTextPos::assertNoRunInFlight() {
 }
 
 std::shared_ptr<Promise<void>> NitroTextPos::load(const TextModelConfig& config) {
-  {
-    std::unique_lock lock(mutex_);
-    if (state_ == State::Loading) {
-      throw TextException(TextErrorCode::LoadInProgress, "a load is still in progress");
-    }
-    if (state_ == State::Loaded) {
-      throw TextException(TextErrorCode::AlreadyLoaded, "already loaded");
-    }
-    if (state_ == State::Unloading) {
-      throw TextException(TextErrorCode::LoadInProgress, "an unload is still in progress");
-    }
-    state_ = State::Loading;
-  }
+  LoadClaim claim(mutex_, state_);
 
-  return Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextPos>(shared_from_this()), config]() {
+  auto task = Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextPos>(shared_from_this()), config]() {
     std::shared_ptr<::nitro::onnx::text::TextTokenEngine> engine;
     std::vector<std::string> labels;
     PosTagset tagset = PosTagset::UD;
@@ -131,6 +121,8 @@ std::shared_ptr<Promise<void>> NitroTextPos::load(const TextModelConfig& config)
         self->state_ = State::Loaded;
       }
     });
+  claim.release();
+  return task;
   }
 
   bool NitroTextPos::isLoaded() {

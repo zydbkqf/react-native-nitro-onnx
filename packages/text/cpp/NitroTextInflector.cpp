@@ -6,6 +6,7 @@
 
 #include <NitroModules/Promise.hpp>
 
+#include "LoadState.hpp"
 #include "RunAdmission.hpp"
 #include "TextErrors.hpp"
 #include "assets/bundled_assets.hpp"

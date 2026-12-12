@@ -346,7 +346,7 @@ if(NITRO_ONNX_TEXT_BUILD_TESTS)
       punctuation_vocab_test
       run_admission_test rerank_scoring_test match_decision_test pair_budget_test nli_scoring_test lemma_engine_test lemma_key_test cjk_spell_test
       morph_rules_test paradigm_table_test morph_engine_test dic_word_lexicon_test ud_features_test
-      inflector_load_state_test
+      load_claim_test
       dependency_test grammar_rules_test sha256_test sentence_spans_test
       error_codes_test assets_json_test asset_manifest_test asset_resolver_test
       extracted_asset_cache_test materialized_assets_test bundled_assets_test

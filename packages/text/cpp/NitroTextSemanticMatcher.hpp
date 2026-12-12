@@ -11,6 +11,7 @@
 
 #include "model/MatchDecision.hpp"
 #include "model/PairBudget.hpp"
+#include "LoadState.hpp"
 
 namespace nitro::onnx::text {
 class NliEngine;
@@ -33,7 +34,7 @@ class NitroTextSemanticMatcher final : public HybridTextSemanticMatcherSpec {
   std::shared_ptr<Promise<void>> unload() override;
 
  private:
-  enum class State { Idle, Loading, Loaded, Unloading };
+  using State = ::nitro::onnx::text::LoadState;
 
   void assertLoaded();
   void assertLoadedUnderLock();

@@ -5,6 +5,7 @@
 
 #include <NitroModules/Promise.hpp>
 
+#include "LoadState.hpp"
 #include "RunAdmission.hpp"
 #include "TextErrors.hpp"
 #include "base/utf8_offset.hpp"
@@ -22,6 +23,7 @@ namespace {
 using ::nitro::onnx::text::ModelConfig;
 using ::nitro::onnx::text::PunctuationEngine;
 using ::nitro::onnx::text::TextErrorCode;
+using ::nitro::onnx::text::LoadClaim;
 using ::nitro::onnx::text::TextException;
 using ::nitro::onnx::text::TaskKind;
 using ::nitro::onnx::text::VocabStatus;
@@ -67,22 +69,10 @@ std::shared_ptr<Promise<void>> NitroTextPunctuator::load(const PunctuatorConfig&
     throw TextException(TextErrorCode::ConfigInvalid, "outputs.logits is required");
   }
 
-  {
-    std::unique_lock lock(mutex_);
-    if (state_ == State::Loading) {
-      throw TextException(TextErrorCode::LoadInProgress, "a load is still in progress");
-    }
-    if (state_ == State::Loaded) {
-      throw TextException(TextErrorCode::AlreadyLoaded, "already loaded");
-    }
-    if (state_ == State::Unloading) {
-      throw TextException(TextErrorCode::LoadInProgress, "an unload is still in progress");
-    }
-    state_ = State::Loading;
-  }
+  LoadClaim claim(mutex_, state_);
 
-  return Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextPunctuator>(shared_from_this()),
-                               config, maxChars]() {
+  auto task = Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextPunctuator>(shared_from_this()),
+                                   config, maxChars]() {
     std::unique_ptr<PunctuationEngine> engine;
     std::unique_ptr<::nitro::onnx::text::JiebaSegmenter> jieba;
     try {
@@ -141,6 +131,8 @@ std::shared_ptr<Promise<void>> NitroTextPunctuator::load(const PunctuatorConfig&
       throw;
     }
   });
+  claim.release();
+  return task;
 }
 
 bool NitroTextPunctuator::isLoaded() {

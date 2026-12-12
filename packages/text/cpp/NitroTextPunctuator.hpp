@@ -5,6 +5,7 @@
 #include <mutex>
 
 #include "HybridTextPunctuatorSpec.hpp"
+#include "LoadState.hpp"
 
 namespace nitro::onnx::text {
 class JiebaSegmenter;
@@ -26,7 +27,7 @@ class NitroTextPunctuator final : public HybridTextPunctuatorSpec {
   std::shared_ptr<Promise<void>> unload() override;
 
  private:
-  enum class State { Idle, Loading, Loaded, Unloading };
+  using State = ::nitro::onnx::text::LoadState;
 
   mutable std::mutex mutex_;
   State state_ = State::Idle;

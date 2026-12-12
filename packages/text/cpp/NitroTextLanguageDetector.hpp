@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "HybridTextLanguageDetectorSpec.hpp"
+#include "LoadState.hpp"
 
 namespace nitro::onnx::text {
 class FasttextLidAdapter;
@@ -38,7 +39,7 @@ class NitroTextLanguageDetector final : public HybridTextLanguageDetectorSpec {
   std::shared_ptr<Promise<void>> unload() override;
 
  private:
-  enum class State { Idle, Loading, Loaded, Unloading };
+  using State = ::nitro::onnx::text::LoadState;
 
   /** Extended grapheme clusters; below this a sentence gets no model run (§7.2). */
   static constexpr size_t kDefaultMinLength = 10;

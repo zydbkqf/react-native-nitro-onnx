@@ -1,4 +1,5 @@
 #include "NitroTextTokenizer.hpp"
+#include "LoadState.hpp"
 #include "RunAdmission.hpp"
 
 #include <algorithm>
@@ -29,6 +30,7 @@ namespace margelo::nitro::onnx::text {
 namespace {
 
 using ::nitro::onnx::text::TextErrorCode;
+using ::nitro::onnx::text::LoadClaim;
 using ::nitro::onnx::text::TextException;
 using ::nitro::onnx::text::TokenizedSequence;
 using ::nitro::onnx::text::TokenizerError;
@@ -175,19 +177,7 @@ void NitroTextTokenizer::assertNoRunInFlight() {
 }
 
 std::shared_ptr<Promise<void>> NitroTextTokenizer::load(const TextTokenizerConfig& config) {
-  {
-    std::unique_lock lock(mutex_);
-    if (state_ == State::Loading) {
-      throw TextException(TextErrorCode::LoadInProgress, "a load is still in progress");
-    }
-    if (state_ == State::Loaded) {
-      throw TextException(TextErrorCode::AlreadyLoaded, "already loaded");
-    }
-    if (state_ == State::Unloading) {
-      throw TextException(TextErrorCode::LoadInProgress, "an unload is still in progress");
-    }
-    state_ = State::Loading;
-  }
+  LoadClaim claim(mutex_, state_);
 
   const bool addSpecialTokens = config.addSpecialTokens.value_or(true);
   const bool emitTypeIds = config.typeIds.has_value() && config.typeIds.value() == TypeIdsMode::ZEROS;
@@ -196,17 +186,16 @@ std::shared_ptr<Promise<void>> NitroTextTokenizer::load(const TextTokenizerConfi
   // separate concept and never reaches here (design §6.2.1).
   const std::optional<double> maxTokenLength = config.maxTokenLength;
   if (maxTokenLength.has_value() && (!std::isfinite(maxTokenLength.value()) || maxTokenLength.value() <= 0)) {
-    std::unique_lock lock(mutex_);
-    state_ = State::Idle;
+    // The claim rolls the state back to Idle; this call never reached the pool.
     throw TextException(TextErrorCode::ConfigInvalid, "maxTokenLength must be a positive integer");
   }
   const std::optional<int32_t> padTokenId =
       config.padding.tokenId.has_value() ? std::optional<int32_t>(static_cast<int32_t>(config.padding.tokenId.value()))
                                          : std::nullopt;
 
-  return Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextTokenizer>(shared_from_this()),
-                               path = config.tokenizer, addSpecialTokens, emitTypeIds, truncate, maxTokenLength,
-                               padTokenId, jiebaConfig = config.jieba]() mutable {
+  auto task = Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextTokenizer>(shared_from_this()),
+                                   path = config.tokenizer, addSpecialTokens, emitTypeIds, truncate, maxTokenLength,
+                                   padTokenId, jiebaConfig = config.jieba]() mutable {
     ::nitro::onnx::text::AdapterPtr adapter;
     try {
       adapter = ::nitro::onnx::text::TokenizerAdapter::fromJson(::nitro::onnx::text::platform::readModelBytes(path));
@@ -237,6 +226,8 @@ std::shared_ptr<Promise<void>> NitroTextTokenizer::load(const TextTokenizerConfi
     self->jieba_.reset();
     self->state_ = State::Loaded;
   });
+  claim.release();
+  return task;
 }
 
 bool NitroTextTokenizer::isLoaded() {

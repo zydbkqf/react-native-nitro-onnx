@@ -8,6 +8,7 @@
 
 #include <NitroModules/Promise.hpp>
 
+#include "LoadState.hpp"
 #include "NgramSupport.hpp"
 #include "RunAdmission.hpp"
 #include "TextErrors.hpp"
@@ -34,6 +35,7 @@ using ::nitro::onnx::text::SpellLexicon;
 using ::nitro::onnx::text::SpellPinyin;
 using ::nitro::onnx::text::SpellStatus;
 using ::nitro::onnx::text::TextErrorCode;
+using ::nitro::onnx::text::LoadClaim;
 using ::nitro::onnx::text::TextException;
 using ::nitro::onnx::text::NgramStatus;
 using ::nitro::onnx::text::SpellNgramScorer;
@@ -113,46 +115,26 @@ std::shared_ptr<Promise<void>> NitroTextCjkSpellChecker::load(const CjkSpellConf
   // The state check comes first: a load() on an already-loaded checker is
   // ALREADY_LOADED whatever paths it carries. The bytes are still resolved
   // synchronously (before the async hop) so a bad ModelPath stays a load-time
-  // error the caller sees immediately, but the object is already marked Loading
-  // and has to fall back to Idle if a read fails.
-  {
-    std::unique_lock lock(mutex_);
-    if (state_ == State::Loading) {
-      throw TextException(TextErrorCode::LoadInProgress, "a load is still in progress");
-    }
-    if (state_ == State::Loaded) {
-      throw TextException(TextErrorCode::AlreadyLoaded, "already loaded");
-    }
-    if (state_ == State::Unloading) {
-      throw TextException(TextErrorCode::LoadInProgress, "an unload is still in progress");
-    }
-    state_ = State::Loading;
-  }
+  // error the caller sees immediately; the claim is what puts the state back to
+  // Idle if a read throws.
+  LoadClaim claim(mutex_, state_);
 
-  std::string lexiconBytes;
-  std::string confusionBytes;
+  std::string lexiconBytes = readModelBytes(config.lexicon);
+  std::string confusionBytes = readModelBytes(config.confusion);
   std::string pinyinBytes;
   std::string ngramBytes;
-  try {
-    lexiconBytes = readModelBytes(config.lexicon);
-    confusionBytes = readModelBytes(config.confusion);
-    if (config.pinyin.has_value()) {
-      pinyinBytes = readModelBytes(config.pinyin.value());
-    }
-    if (wantsNgram) ngramBytes = readModelBytes(config.ngram->model);
-  } catch (...) {
-    std::unique_lock lock(mutex_);
-    state_ = State::Idle;
-    throw;
+  if (config.pinyin.has_value()) {
+    pinyinBytes = readModelBytes(config.pinyin.value());
   }
+  if (wantsNgram) ngramBytes = readModelBytes(config.ngram->model);
 
-  return Promise<void>::async(
+  auto task = Promise<void>::async(
       [self = std::dynamic_pointer_cast<NitroTextCjkSpellChecker>(shared_from_this()),
-       lexiconBytes = std::move(lexiconBytes), confusionBytes = std::move(confusionBytes),
-       pinyinBytes = std::move(pinyinBytes), ngramBytes = std::move(ngramBytes), wantsNgram,
-       tokenization = config.ngram.has_value() ? config.ngram->tokenization
-                                                 : ::margelo::nitro::onnx::text::NgramTokenization::CHAR,
-       maxCandidates]() mutable {
+      lexiconBytes = std::move(lexiconBytes), confusionBytes = std::move(confusionBytes),
+      pinyinBytes = std::move(pinyinBytes), ngramBytes = std::move(ngramBytes), wantsNgram,
+      tokenization = config.ngram.has_value() ? config.ngram->tokenization
+                       : ::margelo::nitro::onnx::text::NgramTokenization::CHAR,
+      maxCandidates]() mutable {
         auto lexicon = std::make_shared<SpellLexicon>();
         auto confusion = std::make_shared<SpellConfusion>();
         std::shared_ptr<SpellPinyin> pinyin;
@@ -198,6 +180,8 @@ std::shared_ptr<Promise<void>> NitroTextCjkSpellChecker::load(const CjkSpellConf
         self->maxCandidates_ = maxCandidates;
         self->state_ = State::Loaded;
       });
+  claim.release();
+  return task;
 }
 
 bool NitroTextCjkSpellChecker::isLoaded() {

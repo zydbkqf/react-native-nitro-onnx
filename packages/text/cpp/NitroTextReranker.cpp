@@ -1,4 +1,5 @@
 #include "NitroTextReranker.hpp"
+#include "LoadState.hpp"
 #include "RunAdmission.hpp"
 
 #include <algorithm>
@@ -21,6 +22,7 @@
 namespace margelo::nitro::onnx::text {
 
 using ::nitro::onnx::text::TextErrorCode;
+using ::nitro::onnx::text::LoadClaim;
 using ::nitro::onnx::text::TextException;
 
 namespace {
@@ -70,21 +72,9 @@ void NitroTextReranker::assertNoRunInFlight() {
 }
 
 std::shared_ptr<Promise<void>> NitroTextReranker::load(const TextModelConfig& config) {
-  {
-    std::unique_lock lock(mutex_);
-    if (state_ == State::Loading) {
-      throw TextException(TextErrorCode::LoadInProgress, "a load is still in progress");
-    }
-    if (state_ == State::Loaded) {
-      throw TextException(TextErrorCode::AlreadyLoaded, "already loaded");
-    }
-    if (state_ == State::Unloading) {
-      throw TextException(TextErrorCode::LoadInProgress, "an unload is still in progress");
-    }
-    state_ = State::Loading;
-  }
+  LoadClaim claim(mutex_, state_);
 
-  return Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextReranker>(shared_from_this()), config]() {
+  auto task = Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextReranker>(shared_from_this()), config]() {
     std::shared_ptr<::nitro::onnx::text::TextRerankerEngine> engine;
     bool isProbability = false;
     try {
@@ -140,6 +130,8 @@ std::shared_ptr<Promise<void>> NitroTextReranker::load(const TextModelConfig& co
       self->state_ = State::Loaded;
     }
   });
+  claim.release();
+  return task;
 }
 
 bool NitroTextReranker::isLoaded() {

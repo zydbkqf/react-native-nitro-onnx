@@ -1,4 +1,5 @@
 #include "NitroTextEncoder.hpp"
+#include "LoadState.hpp"
 #include "RunAdmission.hpp"
 
 #include <algorithm>
@@ -22,6 +23,7 @@
 namespace margelo::nitro::onnx::text {
 
 using ::nitro::onnx::text::TextErrorCode;
+using ::nitro::onnx::text::LoadClaim;
 using ::nitro::onnx::text::TextException;
 #ifdef NITRO_ONNX_TEXT_HAS_TOKENIZERS
 using ::nitro::onnx::text::TokenizerError;
@@ -69,21 +71,9 @@ std::string NitroTextEncoder::prefixFor(const std::optional<TextPrefixKind>& kin
 }
 
 std::shared_ptr<Promise<void>> NitroTextEncoder::load(const TextModelConfig& config) {
-  {
-    std::unique_lock lock(mutex_);
-    if (state_ == State::Loading) {
-      throw TextException(TextErrorCode::LoadInProgress, "a load is still in progress");
-    }
-    if (state_ == State::Loaded) {
-      throw TextException(TextErrorCode::AlreadyLoaded, "already loaded");
-    }
-    if (state_ == State::Unloading) {
-      throw TextException(TextErrorCode::LoadInProgress, "an unload is still in progress");
-    }
-    state_ = State::Loading;
-  }
+  LoadClaim claim(mutex_, state_);
 
-  return Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextEncoder>(shared_from_this()), config]() {
+  auto task = Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextEncoder>(shared_from_this()), config]() {
     std::shared_ptr<::nitro::onnx::text::TextEncoderEngine> engine;
     // The engine takes nativeConfig by value, so anything the object keeps is
     // copied out before the move. Parsing lives inside the try: a spec that
@@ -150,6 +140,8 @@ std::shared_ptr<Promise<void>> NitroTextEncoder::load(const TextModelConfig& con
         self->state_ = State::Loaded;
       }
     });
+  claim.release();
+  return task;
   }
 
   bool NitroTextEncoder::isLoaded() {

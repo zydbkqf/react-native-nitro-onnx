@@ -7,6 +7,7 @@
 
 #include <NitroModules/Promise.hpp>
 
+#include "LoadState.hpp"
 #include "NgramSupport.hpp"
 #include "TextErrors.hpp"
 #include "base/utf8_offset.hpp"
@@ -30,6 +31,7 @@ using ::nitro::onnx::text::NgramScoringEngine;
 using ::nitro::onnx::text::NgramStatus;
 using ::nitro::onnx::text::NgramTokenizer;
 using ::nitro::onnx::text::TextErrorCode;
+using ::nitro::onnx::text::LoadClaim;
 using ::nitro::onnx::text::TextException;
 using ::nitro::onnx::text::TrieCompleter;
 using ::nitro::onnx::text::platform::readModelBytes;
@@ -66,61 +68,49 @@ std::shared_ptr<Promise<void>> NitroTextCompleter::load(const CompleterConfig& c
   size_t maxCandidates = 10;
   size_t contextWindow = 0;
   const bool wantsNgram = config.scorer.has_value() && config.scorer.value() == CompleterScorer::NGRAM;
-  {
-    std::unique_lock lock(mutex_);
-    if (state_ == State::Loading) {
-      throw TextException(TextErrorCode::LoadInProgress, "a load is still in progress");
+  LoadClaim claim(mutex_, state_);
+  if (config.maxCandidates.has_value()) {
+    const double value = config.maxCandidates.value();
+    if (!isPositiveInteger(value)) {
+      throw TextException(TextErrorCode::ConfigInvalid, "maxCandidates must be a positive integer");
     }
-    if (state_ == State::Loaded) {
-      throw TextException(TextErrorCode::AlreadyLoaded, "already loaded");
+    maxCandidates = static_cast<size_t>(value);
+  }
+  if (config.contextWindow.has_value()) {
+    const double value = config.contextWindow.value();
+    if (!isNonNegativeInteger(value)) {
+      throw TextException(TextErrorCode::ConfigInvalid, "contextWindow must be a non-negative integer");
     }
-    if (state_ == State::Unloading) {
-      throw TextException(TextErrorCode::LoadInProgress, "an unload is still in progress");
-    }
-    if (config.maxCandidates.has_value()) {
-      const double value = config.maxCandidates.value();
-      if (!isPositiveInteger(value)) {
-        throw TextException(TextErrorCode::ConfigInvalid, "maxCandidates must be a positive integer");
-      }
-      maxCandidates = static_cast<size_t>(value);
-    }
-    if (config.contextWindow.has_value()) {
-      const double value = config.contextWindow.value();
-      if (!isNonNegativeInteger(value)) {
-        throw TextException(TextErrorCode::ConfigInvalid, "contextWindow must be a non-negative integer");
-      }
-      contextWindow = static_cast<size_t>(value);
-    }
+    contextWindow = static_cast<size_t>(value);
+  }
 
-    if (wantsNgram) {
-      if (!config.ngram.has_value()) {
-        throw TextException(TextErrorCode::ConfigInvalid, "scorer 'ngram' requires an ngram config");
-      }
-      if (::nitro::onnx::text::isJiebaTokenization(config.ngram->tokenization) &&
-          !config.jieba.has_value()) {
-        throw TextException(TextErrorCode::ConfigInvalid,
-                            "tokenization 'jieba-word' requires the jieba dictionary config");
-      }
+  if (wantsNgram) {
+    if (!config.ngram.has_value()) {
+      throw TextException(TextErrorCode::ConfigInvalid, "scorer 'ngram' requires an ngram config");
+    }
+    if (::nitro::onnx::text::isJiebaTokenization(config.ngram->tokenization) &&
+        !config.jieba.has_value()) {
+      throw TextException(TextErrorCode::ConfigInvalid,
+                          "tokenization 'jieba-word' requires the jieba dictionary config");
+    }
 #ifndef NITRO_ONNX_TEXT_HAS_NGRAM
-      throw TextException(TextErrorCode::FeatureUnavailable, "this build has no NGRAM component");
+    throw TextException(TextErrorCode::FeatureUnavailable, "this build has no NGRAM component");
 #endif
 #if NITRO_ONNX_TEXT_HAS_JIEBA
 #else
-      if (::nitro::onnx::text::isJiebaTokenization(config.ngram->tokenization)) {
-        throw TextException(TextErrorCode::FeatureUnavailable,
-                            "tokenization 'jieba-word' needs a build with jieba");
-      }
-#endif
-    } else if (config.ngram.has_value() || config.jieba.has_value()) {
-      throw TextException(TextErrorCode::ConfigInvalid,
-                          "ngram/jieba only apply to scorer 'ngram'; pass scorer: 'ngram'");
+    if (::nitro::onnx::text::isJiebaTokenization(config.ngram->tokenization)) {
+      throw TextException(TextErrorCode::FeatureUnavailable,
+                          "tokenization 'jieba-word' needs a build with jieba");
     }
-    state_ = State::Loading;
+#endif
+  } else if (config.ngram.has_value() || config.jieba.has_value()) {
+    throw TextException(TextErrorCode::ConfigInvalid,
+                        "ngram/jieba only apply to scorer 'ngram'; pass scorer: 'ngram'");
   }
 
-  return Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextCompleter>(shared_from_this()),
-                               dictionary = config.dictionary, ngramConfig = config.ngram,
-                               jiebaConfig = config.jieba, wantsNgram, maxCandidates, contextWindow]() mutable {
+  auto task = Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextCompleter>(shared_from_this()),
+                                   dictionary = config.dictionary, ngramConfig = config.ngram,
+                                   jiebaConfig = config.jieba, wantsNgram, maxCandidates, contextWindow]() mutable {
     auto trie = std::make_unique<TrieCompleter>();
     std::unique_ptr<JiebaSegmenter> jieba;
     std::unique_ptr<NgramTokenizer> tokenizer;
@@ -188,6 +178,8 @@ std::shared_ptr<Promise<void>> NitroTextCompleter::load(const CompleterConfig& c
     self->contextWindow_ = contextWindow;
     self->state_ = State::Loaded;
   });
+  claim.release();
+  return task;
 }
 
 bool NitroTextCompleter::isLoaded() {

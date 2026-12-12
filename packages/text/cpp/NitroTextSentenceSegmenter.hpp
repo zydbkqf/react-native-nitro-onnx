@@ -6,6 +6,7 @@
 
 #include "HybridTextSentenceSegmenterSpec.hpp"
 #include "base/abbreviation_dictionary.hpp"
+#include "LoadState.hpp"
 
 namespace margelo::nitro::onnx::text {
 
@@ -25,7 +26,7 @@ class NitroTextSentenceSegmenter final : public HybridTextSentenceSegmenterSpec 
   std::shared_ptr<Promise<void>> unload() override;
 
  private:
-  enum class State { Idle, Loading, Loaded, Unloading };
+  using State = ::nitro::onnx::text::LoadState;
 
   void assertLoaded() const;
 

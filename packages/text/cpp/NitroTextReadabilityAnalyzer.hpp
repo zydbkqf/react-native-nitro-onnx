@@ -9,6 +9,7 @@
 #include "jieba/jieba_adapter.hpp"
 #include "lid/fasttext_lid_adapter.hpp"
 #include "readability/syllables.hpp"
+#include "LoadState.hpp"
 
 namespace margelo::nitro::onnx::text {
 
@@ -25,7 +26,7 @@ class NitroTextReadabilityAnalyzer final : public HybridTextReadabilityAnalyzerS
   std::shared_ptr<Promise<void>> unload() override;
 
  private:
-  enum class State { Idle, Loading, Loaded, Unloading };
+  using State = ::nitro::onnx::text::LoadState;
 
   void assertLoaded() const;
 

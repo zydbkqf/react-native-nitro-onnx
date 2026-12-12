@@ -6,6 +6,7 @@
 
 #include <NitroModules/Promise.hpp>
 
+#include "LoadState.hpp"
 #include "RunAdmission.hpp"
 #include "TextErrors.hpp"
 #include "base/utf8_offset.hpp"
@@ -27,6 +28,7 @@ using ::nitro::onnx::text::GrammarOutcome;
 using ::nitro::onnx::text::GrammarSentenceOutcome;
 using ::nitro::onnx::text::TaskKind;
 using ::nitro::onnx::text::TextErrorCode;
+using ::nitro::onnx::text::LoadClaim;
 using ::nitro::onnx::text::TextException;
 
 GrammarSuggestion toSpec(const ::nitro::onnx::text::GrammarRuleSuggestion& rule) {
@@ -45,21 +47,9 @@ NitroTextGrammarChecker::NitroTextGrammarChecker() : HybridObject(TAG) {}
 NitroTextGrammarChecker::~NitroTextGrammarChecker() = default;
 
 std::shared_ptr<Promise<void>> NitroTextGrammarChecker::load(const TextModelConfig& config) {
-  {
-    std::unique_lock lock(mutex_);
-    if (state_ == State::Loading) {
-      throw TextException(TextErrorCode::LoadInProgress, "a load is still in progress");
-    }
-    if (state_ == State::Loaded) {
-      throw TextException(TextErrorCode::AlreadyLoaded, "already loaded");
-    }
-    if (state_ == State::Unloading) {
-      throw TextException(TextErrorCode::LoadInProgress, "an unload is still in progress");
-    }
-    state_ = State::Loading;
-  }
+  LoadClaim claim(mutex_, state_);
 
-  return Promise<void>::async(
+  auto task = Promise<void>::async(
       [self = std::dynamic_pointer_cast<NitroTextGrammarChecker>(shared_from_this()), config]() {
         std::shared_ptr<::nitro::onnx::text::GrammarEngine> engine;
         try {
@@ -127,6 +117,8 @@ std::shared_ptr<Promise<void>> NitroTextGrammarChecker::load(const TextModelConf
         self->engine_ = std::move(engine);
         self->state_ = State::Loaded;
       });
+  claim.release();
+  return task;
 }
 
 bool NitroTextGrammarChecker::isLoaded() {

@@ -5,6 +5,7 @@
 #include <mutex>
 
 #include "HybridTextDependencyParserSpec.hpp"
+#include "LoadState.hpp"
 
 namespace nitro::onnx::text {
 class DependencyParserEngine;
@@ -27,7 +28,7 @@ class NitroTextDependencyParser final : public HybridTextDependencyParserSpec {
   std::shared_ptr<Promise<void>> unload() override;
 
  private:
-  enum class State { Idle, Loading, Loaded, Unloading };
+  using State = ::nitro::onnx::text::LoadState;
 
   void assertLoaded();
   void assertLoadedUnderLock();

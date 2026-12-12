@@ -6,6 +6,7 @@
 #include <optional>
 
 #include "HybridTextClassifierSpec.hpp"
+#include "LoadState.hpp"
 
 namespace nitro::onnx::text {
 class TextClassifierEngine;
@@ -29,7 +30,7 @@ class NitroTextClassifier final : public HybridTextClassifierSpec {
   std::shared_ptr<Promise<void>> unload() override;
 
  private:
-  enum class State { Idle, Loading, Loaded, Unloading };
+  using State = ::nitro::onnx::text::LoadState;
 
   void assertLoaded();
   // Same check for a caller that already holds mutex_; std::mutex is not reentrant.

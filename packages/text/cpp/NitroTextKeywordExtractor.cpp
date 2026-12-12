@@ -4,6 +4,7 @@
 
 #include <NitroModules/Promise.hpp>
 
+#include "LoadState.hpp"
 #include "TextErrors.hpp"
 #include "base/utf8_offset.hpp"
 #include "keyword/KeywordEngine.hpp"
@@ -18,6 +19,7 @@ using ::nitro::onnx::text::KeywordCandidate;
 using ::nitro::onnx::text::KeywordOptions;
 using ::nitro::onnx::text::OffsetMapStatus;
 using ::nitro::onnx::text::TextErrorCode;
+using ::nitro::onnx::text::LoadClaim;
 using ::nitro::onnx::text::TextException;
 using ::nitro::onnx::text::builtinStopwords;
 using ::nitro::onnx::text::parseStopwords;
@@ -76,36 +78,18 @@ std::shared_ptr<Promise<void>> NitroTextKeywordExtractor::load(const KeywordConf
   bool customTable = false;
   std::string stopwordBytes;
 
-  {
-    std::unique_lock lock(mutex_);
-    if (state_ == State::Loading) {
-      throw TextException(TextErrorCode::LoadInProgress, "a load is still in progress");
-    }
-    if (state_ == State::Loaded) {
-      throw TextException(TextErrorCode::AlreadyLoaded, "already loaded");
-    }
-    if (state_ == State::Unloading) {
-      throw TextException(TextErrorCode::LoadInProgress, "an unload is still in progress");
-    }
-    state_ = State::Loading;
-  }
+  LoadClaim claim(mutex_, state_);
 
   if (config.stopwords.has_value()) {
     customTable = true;
-    try {
-      stopwordBytes = readModelBytes(config.stopwords.value());
-    } catch (...) {
-      std::unique_lock lock(mutex_);
-      state_ = State::Idle;
-      throw;
-    }
+    stopwordBytes = readModelBytes(config.stopwords.value());
   }
 
-  return Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextKeywordExtractor>(
-                                  shared_from_this()),
-                              topK, stopwords = std::move(stopwords), customTable,
-                              stopwordBytes = std::move(stopwordBytes),
-                              language = config.language.value_or("")]() mutable {
+  auto task = Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextKeywordExtractor>(
+                                   shared_from_this()),
+                                   topK, stopwords = std::move(stopwords), customTable,
+                                   stopwordBytes = std::move(stopwordBytes),
+                                   language = config.language.value_or("")]() mutable {
     try {
       if (customTable) {
         if (!parseStopwords(stopwordBytes, stopwords)) {
@@ -128,6 +112,8 @@ std::shared_ptr<Promise<void>> NitroTextKeywordExtractor::load(const KeywordConf
       throw;
     }
   });
+  claim.release();
+  return task;
 }
 
 bool NitroTextKeywordExtractor::isLoaded() {

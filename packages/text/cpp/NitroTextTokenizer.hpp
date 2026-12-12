@@ -9,6 +9,7 @@
 
 #include "HybridTextTokenizerSpec.hpp"
 #include "model/AdapterPtr.hpp"
+#include "LoadState.hpp"
 
 namespace nitro::onnx::text {
 class JiebaSegmenter;
@@ -39,7 +40,7 @@ class NitroTextTokenizer final : public HybridTextTokenizerSpec {
  private:
   // Unloading is set synchronously so a task that starts while the reset is
   // still queued cannot observe a half-torn-down tokenizer.
-  enum class State { Idle, Loading, Loaded, Unloading };
+  using State = ::nitro::onnx::text::LoadState;
 
   // Throws TextException when a task method is called in the wrong state.
   void assertLoaded();

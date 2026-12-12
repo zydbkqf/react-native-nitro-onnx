@@ -7,6 +7,7 @@
 
 #include <NitroModules/Promise.hpp>
 
+#include "LoadState.hpp"
 #include "RunAdmission.hpp"
 #include "TextErrors.hpp"
 #include "base/utf8_offset.hpp"
@@ -26,6 +27,7 @@ using ::nitro::onnx::text::DependencyLabelStatus;
 using ::nitro::onnx::text::DependencyParserEngine;
 using ::nitro::onnx::text::DependencyParserOptions;
 using ::nitro::onnx::text::TextErrorCode;
+using ::nitro::onnx::text::LoadClaim;
 using ::nitro::onnx::text::TextException;
 using ::nitro::onnx::text::platform::readModelBytes;
 
@@ -101,22 +103,10 @@ std::shared_ptr<Promise<void>> NitroTextDependencyParser::load(const DependencyP
   const size_t maxTokens = positiveInteger(config.maxTokens, 512, "maxTokens");
   const size_t maxBatchSize = positiveInteger(config.maxBatchSize, 8, "maxBatchSize");
 
-  {
-    std::unique_lock lock(mutex_);
-    if (state_ == State::Loading) {
-      throw TextException(TextErrorCode::LoadInProgress, "a load is still in progress");
-    }
-    if (state_ == State::Loaded) {
-      throw TextException(TextErrorCode::AlreadyLoaded, "already loaded");
-    }
-    if (state_ == State::Unloading) {
-      throw TextException(TextErrorCode::LoadInProgress, "an unload is still in progress");
-    }
-    state_ = State::Loading;
-  }
+  LoadClaim claim(mutex_, state_);
 
-  return Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextDependencyParser>(shared_from_this()),
-                               config, maxTokens, maxBatchSize]() {
+  auto task = Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextDependencyParser>(shared_from_this()),
+                                   config, maxTokens, maxBatchSize]() {
     std::shared_ptr<DependencyParserEngine> engine;
     try {
 #ifndef NITRO_ONNX_TEXT_HAS_TOKENIZERS
@@ -160,6 +150,8 @@ std::shared_ptr<Promise<void>> NitroTextDependencyParser::load(const DependencyP
       self->state_ = State::Loaded;
     }
   });
+  claim.release();
+  return task;
 }
 
 bool NitroTextDependencyParser::isLoaded() {

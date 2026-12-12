@@ -6,7 +6,7 @@
 #include <variant>
 
 #include "HybridTextInflectorSpec.hpp"
-#include "InflectorLoadState.hpp"
+#include "LoadState.hpp"
 
 namespace nitro::onnx::text::morph {
 class MorphEngine;
@@ -33,9 +33,9 @@ class NitroTextInflector final : public HybridTextInflectorSpec {
   std::shared_ptr<Promise<void>> unload() override;
 
  private:
-  // The state machine lives in `InflectorLoadState.hpp`: `LoadClaim` is the only
-  // writer of the Loading->Idle rollback, and it is tested without NitroModules.
-  using State = ::nitro::onnx::text::InflectorLoadState;
+  // The state machine lives in `LoadState.hpp`: `LoadClaim` is the only writer of
+  // the Loading->Idle rollback, and it is tested without NitroModules.
+  using State = ::nitro::onnx::text::LoadState;
 
   mutable std::mutex mutex_;
   State state_ = State::Idle;

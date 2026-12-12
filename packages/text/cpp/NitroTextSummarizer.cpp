@@ -36,13 +36,18 @@ std::shared_ptr<Promise<void>> NitroTextSummarizer::load(const SummarizerConfig&
     maxLength = static_cast<size_t>(value);
   }
 
+  // The one text object with no Loading phase: summarize() reads nothing, so the
+  // config is committed synchronously. Scheduling is still the one thing that can
+  // throw, and it goes first: a throw then leaves the object exactly as it was
+  // instead of "loaded" behind a caller that was handed an exception.
+  auto task = Promise<void>::async([]() {});
   {
     std::unique_lock lock(mutex_);
     maxSentences_ = maxSentences;
     maxLength_ = maxLength;
     state_ = State::Loaded;
   }
-  return Promise<void>::async([]() {});
+  return task;
 }
 
 bool NitroTextSummarizer::isLoaded() {

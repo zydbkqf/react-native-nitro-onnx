@@ -6,6 +6,7 @@
 #include <optional>
 
 #include "HybridTextRerankerSpec.hpp"
+#include "LoadState.hpp"
 
 namespace nitro::onnx::text {
 class TextRerankerEngine;
@@ -29,7 +30,7 @@ class NitroTextReranker final : public HybridTextRerankerSpec {
   std::shared_ptr<Promise<void>> unload() override;
 
  private:
-  enum class State { Idle, Loading, Loaded, Unloading };
+  using State = ::nitro::onnx::text::LoadState;
 
   void assertLoaded();
   void assertLoadedUnderLock();
