@@ -1,5 +1,7 @@
 #include "morph/MorphEngine.hpp"
 
+#include "base/lemma_key.hpp"
+
 #include <algorithm>
 #include <string>
 #include <string_view>
@@ -366,6 +368,22 @@ std::string asciiLower(std::string_view text) {
     out.push_back(ch >= 'A' && ch <= 'Z' ? static_cast<char>(ch - 'A' + 'a') : ch);
   }
   return out;
+}
+
+InflectorIndexIdentity describeInflectorIndex(std::string_view tableDigest,
+                                             std::string_view lexiconDigest) {
+  InflectorIndexIdentity identity;
+  identity.normalizationOrder = "nfc-then-lower";
+  identity.unicodeVersion = std::string(::nitro::onnx::text::kLemmaUnicodeVersion);
+  identity.lowercaseMappingDigest = ::nitro::onnx::text::kLowercaseMappingDigest;
+  identity.dictionaryDigest = ::nitro::onnx::text::combineIndexDigests(tableDigest, lexiconDigest);
+  identity.indexRevision = ::nitro::onnx::text::deriveIndexRevision(
+      identity.normalizationOrder, identity.unicodeVersion, identity.lowercaseMappingDigest,
+      identity.dictionaryDigest);
+  // Derived here rather than by the caller: "the list was part of this identity"
+  // and "the list contributed to the digest" are one fact, not two.
+  identity.headwordList = !lexiconDigest.empty();
+  return identity;
 }
 
 std::vector<std::pair<std::string, std::string>> featuresForSlot(MorphSlot slot) {

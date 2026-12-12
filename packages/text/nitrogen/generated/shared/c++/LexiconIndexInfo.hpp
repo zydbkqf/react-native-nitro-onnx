@@ -44,10 +44,11 @@ namespace margelo::nitro::onnx::text {
     std::string lowercaseMappingDigest     SWIFT_PRIVATE;
     std::string dictionaryDigest     SWIFT_PRIVATE;
     std::string indexRevision     SWIFT_PRIVATE;
+    bool headwordList     SWIFT_PRIVATE;
 
   public:
     LexiconIndexInfo() = default;
-    explicit LexiconIndexInfo(std::string normalizationOrder, std::string unicodeVersion, std::string lowercaseMappingDigest, std::string dictionaryDigest, std::string indexRevision): normalizationOrder(normalizationOrder), unicodeVersion(unicodeVersion), lowercaseMappingDigest(lowercaseMappingDigest), dictionaryDigest(dictionaryDigest), indexRevision(indexRevision) {}
+    explicit LexiconIndexInfo(std::string normalizationOrder, std::string unicodeVersion, std::string lowercaseMappingDigest, std::string dictionaryDigest, std::string indexRevision, bool headwordList): normalizationOrder(normalizationOrder), unicodeVersion(unicodeVersion), lowercaseMappingDigest(lowercaseMappingDigest), dictionaryDigest(dictionaryDigest), indexRevision(indexRevision), headwordList(headwordList) {}
 
   public:
     friend bool operator==(const LexiconIndexInfo& lhs, const LexiconIndexInfo& rhs) = default;
@@ -67,7 +68,8 @@ namespace margelo::nitro {
         JSIConverter<std::string>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "unicodeVersion"))),
         JSIConverter<std::string>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "lowercaseMappingDigest"))),
         JSIConverter<std::string>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "dictionaryDigest"))),
-        JSIConverter<std::string>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "indexRevision")))
+        JSIConverter<std::string>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "indexRevision"))),
+        JSIConverter<bool>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "headwordList")))
       );
     }
     static inline jsi::Value toJSI(jsi::Runtime& runtime, const margelo::nitro::onnx::text::LexiconIndexInfo& arg) {
@@ -77,6 +79,7 @@ namespace margelo::nitro {
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "lowercaseMappingDigest"), JSIConverter<std::string>::toJSI(runtime, arg.lowercaseMappingDigest));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "dictionaryDigest"), JSIConverter<std::string>::toJSI(runtime, arg.dictionaryDigest));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "indexRevision"), JSIConverter<std::string>::toJSI(runtime, arg.indexRevision));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "headwordList"), JSIConverter<bool>::toJSI(runtime, arg.headwordList));
       return obj;
     }
     static inline bool canConvert(jsi::Runtime& runtime, const jsi::Value& value) {
@@ -92,6 +95,7 @@ namespace margelo::nitro {
       if (!JSIConverter<std::string>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "lowercaseMappingDigest")))) return false;
       if (!JSIConverter<std::string>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "dictionaryDigest")))) return false;
       if (!JSIConverter<std::string>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "indexRevision")))) return false;
+      if (!JSIConverter<bool>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "headwordList")))) return false;
       return true;
     }
   };

@@ -1048,6 +1048,23 @@ export interface LexiconIndexInfo {
   dictionaryDigest: string;
   /** First 16 hex characters over the four fields above. */
   indexRevision: string;
+  /**
+   * Whether a word list is part of this identity, beyond the primary table.
+   *
+   * The inflector answers from `dict/en/paradigm.bin` and, when the bundle ships
+   * it, the headword list the tie-break consults. A host whose bundle was built
+   * without that unit still loads - the list is data, not a required input - and
+   * this field is the difference between "table only" and "table + list".
+   * `false` is therefore a statement about the data in use, not a warning.
+   *
+   * The lemmatizer reports `true` whenever it has an identity at all: its
+   * dictionary is the word list, and `indexInfo()` is null before a load.
+   *
+   * `indexRevision` already covers this: a build with the list and one without
+   * fold different digests, so the revision differs. The field exists so a caller
+   * does not have to re-derive that from `dictionaryDigest`.
+   */
+  headwordList: boolean;
 }
 
 export interface TextLemmatizer extends HybridObject<TextPlatforms> {

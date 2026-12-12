@@ -1259,6 +1259,7 @@ class LemmatizerHandle {
             lowercaseMappingDigest: info.lowercaseMappingDigest,
             dictionaryDigest: info.dictionaryDigest,
             indexRevision: info.indexRevision,
+            headwordList: info.headwordList,
         };
     }
     async lemmatize(text) {
@@ -1416,6 +1417,7 @@ class InflectorHandle {
             lowercaseMappingDigest: info.lowercaseMappingDigest,
             dictionaryDigest: info.dictionaryDigest,
             indexRevision: info.indexRevision,
+            headwordList: info.headwordList,
         };
     }
     async analyze(text) {

@@ -522,6 +522,13 @@ export interface LexiconIndexInfo {
     dictionaryDigest: string;
     /** First 16 hex characters over the four fields above. */
     indexRevision: string;
+    /**
+     * Whether a word list is part of this identity. The inflector reports `false`
+     * when its bundle carries the paradigm table alone - the tie-break then ran
+     * without a headword list, which is a statement about the data, not a warning.
+     * The lemmatizer reports `true`: its dictionary is the list.
+     */
+    headwordList: boolean;
 }
 export interface TextLemmatizer {
     load(config: LemmatizerConfig): Promise<void>;

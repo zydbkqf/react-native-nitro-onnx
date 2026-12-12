@@ -133,6 +133,8 @@ std::optional<LemmaIndexInfo> describeLemmaIndex(const LemmaDictionary& dictiona
   info.dictionaryDigest = dictionary.digest();
   info.indexRevision = deriveIndexRevision(info.normalizationOrder, info.unicodeVersion,
                                           info.lowercaseMappingDigest, info.dictionaryDigest);
+  // The dictionary is the list; there is no table-without-words state here.
+  info.headwordList = true;
   return info;
 }
 

@@ -77,6 +77,13 @@ struct LemmaIndexInfo {
   std::string dictionaryDigest;
   /** First 16 hex characters over the fields above. */
   std::string indexRevision;
+  /**
+   * Always true once there is an identity: this dictionary *is* the word list, so
+   * a lemmatizer cannot be in the "table, no list" state the inflector can be in.
+   * Carried as a field anyway, because `LexiconIndexInfo` is one type for both
+   * objects and a per-object default would be a silent disagreement.
+   */
+  bool headwordList = true;
 };
 
 struct LemmaToken {

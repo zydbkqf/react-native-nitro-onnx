@@ -230,6 +230,9 @@ void testIndexInfo() {
   check(info.lowercaseMappingDigest.size() == 64, "mapping digest is a full sha256");
   check(info.dictionaryDigest.size() == 64, "dictionary digest is a full sha256");
   check(info.indexRevision.size() == 16, "revision is shortened for log lines");
+  // The dictionary *is* the word list, so the flag is part of the identity rather
+  // than a property someone could forget to set.
+  check(info.headwordList, "the lemmatizer's identity always carries a word list");
 
   // Same bytes, a second object: nothing about the identity may move.
   LemmaDictionary again;

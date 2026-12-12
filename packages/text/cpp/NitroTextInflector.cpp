@@ -258,14 +258,18 @@ std::shared_ptr<Promise<void>> NitroTextInflector::load(const InflectorConfig& c
       throw;
     }
 
+    // Both halves of the answer, one call: a table-only index and a table+list one
+    // differ in `dictionaryDigest`, `indexRevision` and `headwordList` together,
+    // and describeInflectorIndex() is where "the list was in use" is decided.
+    const ::nitro::onnx::text::morph::InflectorIndexIdentity described =
+        ::nitro::onnx::text::morph::describeInflectorIndex(tableDigest, lexiconDigest);
     LexiconIndexInfo index;
-    index.normalizationOrder = "nfc-then-lower";
-    index.unicodeVersion = std::string(::nitro::onnx::text::kLemmaUnicodeVersion);
-    index.lowercaseMappingDigest = ::nitro::onnx::text::kLowercaseMappingDigest;
-    index.dictionaryDigest = ::nitro::onnx::text::combineIndexDigests(tableDigest, lexiconDigest);
-    index.indexRevision = ::nitro::onnx::text::deriveIndexRevision(
-        index.normalizationOrder, index.unicodeVersion, index.lowercaseMappingDigest,
-        index.dictionaryDigest);
+    index.normalizationOrder = described.normalizationOrder;
+    index.unicodeVersion = described.unicodeVersion;
+    index.lowercaseMappingDigest = described.lowercaseMappingDigest;
+    index.dictionaryDigest = described.dictionaryDigest;
+    index.indexRevision = described.indexRevision;
+    index.headwordList = described.headwordList;
 
     std::unique_lock lock(self->mutex_);
     self->engine_ = std::move(engine);
@@ -421,6 +425,10 @@ std::shared_ptr<Promise<void>> NitroTextInflector::unload() {
           std::unique_lock lock(self->mutex_);
           self->engine_.reset();
           self->index_ = LexiconIndexInfo{};
+          // The generated struct default-constructs the strings but leaves the bool
+          // indeterminate; indexInfo() never reads it in this state, and leaving it
+          // uninitialised would make that a load-bearing detail.
+          self->index_.headwordList = false;
         }
         ::nitro::onnx::text::finishUnload(self->mutex_, self->state_);
       });

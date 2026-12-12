@@ -104,6 +104,31 @@ class MorphEngine {
   std::shared_ptr<const WordLexicon> lexicon_;
 };
 
+// Identity of the index an inflector instance answers from.
+//
+// Pure, and that is the point: the two combinations - a paradigm table alone and
+// a table plus the packaged headword list - are what a caller cannot tell apart by
+// looking at `indexInfo()` unless the identity says so. `headwordList` is that
+// statement, and having both branches reachable without a phone is what keeps it
+// honest. The Nitro layer only copies the fields out.
+struct InflectorIndexIdentity {
+  /** Literal, not prose: the order NFC -> lowercase is a contract. */
+  std::string normalizationOrder;
+  std::string unicodeVersion;
+  std::string lowercaseMappingDigest;
+  std::string dictionaryDigest;
+  /** First 16 hex characters over the fields above. */
+  std::string indexRevision;
+  /** False means the table alone: the tie-break ran without a headword list. */
+  bool headwordList = false;
+};
+
+// `lexiconDigest` is empty when no headword list is in use. The digest join still
+// runs in both cases, so a table-only identity and a table+list identity cannot
+// share a revision - the flag describes the identity, it does not create it.
+InflectorIndexIdentity describeInflectorIndex(std::string_view tableDigest,
+                                             std::string_view lexiconDigest);
+
 // Feature set a stored slot implies, in canonical order.
 std::vector<std::pair<std::string, std::string>> featuresForSlot(MorphSlot slot);
 

@@ -101,6 +101,7 @@ std::variant<nitro::NullType, LexiconIndexInfo> NitroTextLemmatizer::indexInfo()
   info.lowercaseMappingDigest = described->lowercaseMappingDigest;
   info.dictionaryDigest = described->dictionaryDigest;
   info.indexRevision = described->indexRevision;
+  info.headwordList = described->headwordList;
   return info;
 }
 

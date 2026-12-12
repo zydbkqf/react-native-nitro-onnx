@@ -180,12 +180,51 @@ void expectParadigmMatchesGenerate(const MorphEngine& engine, std::string_view l
   if (compared == 0) fail("paradigm sweep is empty", std::string(lemma));
 }
 
+// The inflector answers from one file or two, and only the identity can say which.
+// Both branches are decided here so neither needs a device to exercise.
+void testIndexIdentity() {
+  const std::string table = std::string(64, 'a');
+  const std::string list = std::string(64, 'b');
+
+  const InflectorIndexIdentity alone = describeInflectorIndex(table, "");
+  const InflectorIndexIdentity withList = describeInflectorIndex(table, list);
+
+  if (alone.headwordList) fail("table-only identity has no headword list", "");
+  if (!withList.headwordList) fail("table+list identity says it has one", "");
+  if (alone.dictionaryDigest == withList.dictionaryDigest) {
+    fail("the list changes the dictionary digest", alone.dictionaryDigest);
+  }
+  if (alone.indexRevision == withList.indexRevision) {
+    fail("the list changes the revision", alone.indexRevision);
+  }
+  // The rest of the identity is the same table: only the word list moved.
+  if (alone.normalizationOrder != withList.normalizationOrder ||
+      alone.unicodeVersion != withList.unicodeVersion ||
+      alone.lowercaseMappingDigest != withList.lowercaseMappingDigest) {
+    fail("both identities agree on the mapping", alone.normalizationOrder);
+  }
+  if (alone.indexRevision.size() != 16) fail("revision is shortened for log lines", alone.indexRevision);
+
+  // Same inputs, same answer: an identity that drifted between two loads would
+  // make the revision useless for comparing devices.
+  const InflectorIndexIdentity again = describeInflectorIndex(table, list);
+  if (again.indexRevision != withList.indexRevision) fail("identity is stable", again.indexRevision);
+
+  // The revision still covers the digest: change the table, the revision follows
+  // even though the flag does not move.
+  const InflectorIndexIdentity otherTable = describeInflectorIndex(std::string(64, 'c'), list);
+  if (otherTable.indexRevision == withList.indexRevision) fail("table change moves the revision", "");
+  if (!otherTable.headwordList) fail("a different table keeps the flag", "");
+}
+
 }  // namespace
 
 int main() {
   const MorphEngine engine(ParadigmTable::parse(readFile(NITRO_ONNX_TEXT_PARADIGM_BIN)));
 
   // --- base forms the table knows -------------------------------------------
+  testIndexIdentity();
+
   expectAnalyses("go", engine.analyzeWord("go"), {"dict VERB go VerbForm=Inf"});
   expectAnalyses("mouse", engine.analyzeWord("mouse"), {"dict NOUN mouse Number=Sing"});
   expectAnalyses("good", engine.analyzeWord("good"), {"dict ADJ good "});
