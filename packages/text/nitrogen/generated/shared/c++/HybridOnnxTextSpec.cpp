@@ -35,6 +35,7 @@ namespace margelo::nitro::onnx::text {
       prototype.registerHybridMethod("createDependencyParser", &HybridOnnxTextSpec::createDependencyParser);
       prototype.registerHybridMethod("createLemmatizer", &HybridOnnxTextSpec::createLemmatizer);
       prototype.registerHybridMethod("createInflector", &HybridOnnxTextSpec::createInflector);
+      prototype.registerHybridMethod("createRewriter", &HybridOnnxTextSpec::createRewriter);
       prototype.registerHybridMethod("createCjkSpellChecker", &HybridOnnxTextSpec::createCjkSpellChecker);
     });
   }

@@ -55,6 +55,10 @@ import type {
   LexiconIndexInfo as LexiconIndexInfoSpec,
   InflectorConfig as InflectorConfigSpec,
   TextInflector as TextInflectorSpec,
+  RewriteConfig as RewriteConfigSpec,
+  TextRewriter as TextRewriterSpec,
+  RewriteResult as RewriteResultSpec,
+  Seq2SeqSpecialTokens as Seq2SeqSpecialTokensSpec,
   MorphToken as MorphTokenSpec,
   MorphAnalysis as MorphAnalysisSpec,
   ParadigmEntry as ParadigmEntrySpec,
@@ -623,6 +627,7 @@ export interface OnnxText {
   createDependencyParser(): TextDependencyParser;
   createLemmatizer(): TextLemmatizer;
   createInflector(): TextInflector;
+  createRewriter(): TextRewriter;
   createCjkSpellChecker(): TextCjkSpellChecker;
   createGrammarChecker(): TextGrammarChecker;
 }
@@ -868,6 +873,58 @@ export interface InflectorConfig {
   language?: string;
   /** Defaults to the packaged `dict/en/paradigm.bin`. */
   paradigm?: ModelPath;
+}
+
+export interface Seq2SeqSpecialTokens {
+  /** First decoder input. A wrong id still generates text - it is just the wrong sentence. */
+  decoderStart: number;
+  eos: number;
+  pad: number;
+}
+
+export interface RewriteConfig {
+  /** Encoder graph. */
+  encoder: ModelPath;
+  /** Decoder graph without past (`decoder_input_ids`, `encoder_hidden_states`). */
+  decoder: ModelPath;
+  /** The artifact's own tokenizer.json. */
+  tokenizer: ModelPath;
+  /** From the model catalog; none of the three has a default. */
+  specialTokens: Seq2SeqSpecialTokens;
+  /** Declared vocabulary. A graph that returns another width is refused. */
+  vocabSize: number;
+  /** Encoder cap in tokens; longer input is INPUT_TOO_LONG, never truncated. */
+  maxLength: number;
+  /** Greedy budget; reaching it returns the input with `truncated: true`. */
+  maxNewTokens: number;
+  /** Task prefix such as `"grammar: "`, from the catalog. */
+  promptPrefix?: string;
+  /** Peak activation bytes; omitted or 0 leaves it uncapped. */
+  memoryBudgetBytes?: number;
+}
+
+export interface RewriteResult {
+  /** Rewritten sentence, or the input when `truncated` / `decodeFailed`. */
+  text: string;
+  truncated: boolean;
+  decodeFailed: boolean;
+}
+
+export interface TextRewriter {
+  load(config: RewriteConfig): Promise<void>;
+  isLoaded(): boolean;
+  /**
+   * One sentence per call. There is no prompt, sampling, temperature or top-k:
+   * this is a fixed task, not a text generator.
+   *
+   * Cancellation and the memory cap throw REQUEST_CANCELLED and
+   * MEMORY_LIMIT_EXCEEDED; neither returns a partial sentence, because a caller
+   * cannot distinguish "nothing needed changing" from "we stopped early".
+   */
+  rewrite(text: string): Promise<RewriteResult>;
+  /** Cancels the rewrite in flight; only one runs at a time. */
+  cancel(): void;
+  unload(): Promise<void>;
 }
 
 export interface TextInflector {
@@ -2253,6 +2310,93 @@ class LemmatizerHandle implements TextLemmatizer {
   }
 }
 
+class RewriterHandle implements TextRewriter {
+  readonly #native: TextRewriterSpec;
+
+  constructor(native: TextRewriterSpec) {
+    this.#native = native;
+  }
+
+  async load(config: RewriteConfig): Promise<void> {
+    if (config == null || typeof config !== "object") {
+      throw new TextError("CONFIG_INVALID", "config is required");
+    }
+    assertModelPath(config.encoder, "encoder");
+    assertModelPath(config.decoder, "decoder");
+    assertModelPath(config.tokenizer, "tokenizer");
+    const ids = config.specialTokens;
+    if (ids == null || typeof ids !== "object") {
+      throw new TextError("CONFIG_INVALID", "specialTokens are required: decoderStart, eos and pad have no defaults");
+    }
+    for (const [name, value] of [
+      ["specialTokens.decoderStart", ids.decoderStart],
+      ["specialTokens.eos", ids.eos],
+      ["specialTokens.pad", ids.pad],
+    ] as const) {
+      if (!Number.isInteger(value) || value < 0) {
+        throw new TextError("CONFIG_INVALID", `${name} must be a non-negative integer`);
+      }
+    }
+    const positive = (name: string, value: number) => {
+      if (!Number.isInteger(value) || value < 1) {
+        throw new TextError("CONFIG_INVALID", `${name} must be a positive integer`);
+      }
+    };
+    positive("vocabSize", config.vocabSize);
+    positive("maxLength", config.maxLength);
+    positive("maxNewTokens", config.maxNewTokens);
+    if (config.memoryBudgetBytes != null && (!Number.isInteger(config.memoryBudgetBytes) || config.memoryBudgetBytes < 0)) {
+      throw new TextError("CONFIG_INVALID", "memoryBudgetBytes must be a non-negative integer");
+    }
+    const nativeConfig: RewriteConfigSpec = {
+      encoder: config.encoder,
+      decoder: config.decoder,
+      tokenizer: config.tokenizer,
+      specialTokens: ids as Seq2SeqSpecialTokensSpec,
+      vocabSize: config.vocabSize,
+      maxLength: config.maxLength,
+      maxNewTokens: config.maxNewTokens,
+      promptPrefix: config.promptPrefix,
+      memoryBudgetBytes: config.memoryBudgetBytes,
+    };
+    try {
+      await this.#native.load(nativeConfig);
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+
+  isLoaded(): boolean {
+    return this.#native.isLoaded();
+  }
+
+  async rewrite(text: string): Promise<RewriteResult> {
+    assertWellFormed(text, "text");
+    if (text.trim() === "") {
+      throw new TextError("EMPTY_TEXT", "rewrite() needs a sentence");
+    }
+    let result: RewriteResultSpec;
+    try {
+      result = await this.#native.rewrite(text);
+    } catch (error) {
+      throw toTextError(error);
+    }
+    return { text: result.text, truncated: result.truncated, decodeFailed: result.decodeFailed };
+  }
+
+  cancel(): void {
+    this.#native.cancel();
+  }
+
+  async unload(): Promise<void> {
+    try {
+      await this.#native.unload();
+    } catch (error) {
+      throw toTextError(error);
+    }
+  }
+}
+
 class InflectorHandle implements TextInflector {
   readonly #native: TextInflectorSpec;
 
@@ -2793,6 +2937,10 @@ class OnnxTextFacade implements OnnxText {
 
   createInflector(): TextInflector {
     return new InflectorHandle(this.#native.createInflector());
+  }
+
+  createRewriter(): TextRewriter {
+    return new RewriterHandle(this.#native.createRewriter());
   }
 
   createCjkSpellChecker(): TextCjkSpellChecker {

@@ -12,19 +12,13 @@
       "reason": "Nothing is left for it: absence at compile time is FEATURE_UNAVAILABLE, missing bytes are ASSET_NOT_FOUND, and a declared language is LANGUAGE_UNAVAILABLE. A third code for the same condition would be a fourth answer to one question."
     },
     "ModelSemanticMismatch": {
-      "reason": "Reserved for the decoder/GEC contract (P2.3): output that is well-formed but does not match the model's declared semantics. No decoder is shipped."
+      "reason": "Reserved for the catalog layer: a graph whose shape is fine but whose declared semantics (task, architecture, specialTokens) disagree with the catalog entry. The rewriter validates graph shape and raises MODEL_CONTRACT_MISMATCH; nothing compares a graph against a catalog entry yet."
     },
     "TokenizerLayoutUnsupported": {
       "reason": "The v1 adapter reads one layout (byte-level BPE with offsets). There is no second layout to reject until a model asks for one."
     },
     "LemmaNotFound": {
       "reason": "English generation always answers from the rules, so the code cannot fire there; dictionary-only languages (es/de/ru) are not declared yet."
-    },
-    "RequestCancelled": {
-      "reason": "No call is cancellable: every task runs to completion or rejects with RUN_IN_PROGRESS."
-    },
-    "MemoryLimitExceeded": {
-      "reason": "No per-object memory budget is enforced; INPUT_TOO_LONG and BATCH_TOO_LARGE bound the work instead."
     }
   }
 }

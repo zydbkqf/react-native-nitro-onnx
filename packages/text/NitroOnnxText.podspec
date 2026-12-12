@@ -50,6 +50,9 @@ Pod::Spec.new do |s|
     # Model tasks: contract validation, pooling, batch building and the two
     # engines. These are the only translation units that need core's session.
     "cpp/model/*.{h,hpp,cpp}",
+    # Rewriting: the seq2seq engine loop and the GEC profile. Both draw on
+    # core's session; neither ships weights.
+    "cpp/rewrite/*.{h,hpp,cpp}",
     # Completion is pure in-memory code; no dictionary ships in the binary.
     "cpp/completion/*.{h,hpp,cpp}",
     # Vendored fastText (LID) and Hunspell (spell) plus their adapters. Models

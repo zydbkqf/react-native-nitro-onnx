@@ -1,0 +1,184 @@
+#include "NitroTextRewriter.hpp"
+
+#include <string>
+#include <utility>
+
+#include <NitroModules/Promise.hpp>
+
+#include "RunAdmission.hpp"
+#include "TextErrors.hpp"
+#include "base/sha256.hpp"
+#include "model/Seq2SeqEngine.hpp"
+#include "platform/ModelBytes.hpp"
+#include "rewrite/RewriteProfile.hpp"
+#include "tokenizer/tokenizer_adapter.hpp"
+
+namespace margelo::nitro::onnx::text {
+
+namespace {
+
+using ::nitro::onnx::text::RewriteProfile;
+using ::nitro::onnx::text::Seq2SeqEngine;
+using ::nitro::onnx::text::TextErrorCode;
+using ::nitro::onnx::text::TextException;
+using ::nitro::onnx::text::TokenizerAdapter;
+using ::nitro::onnx::text::platform::readModelBytes;
+
+// Every field the engine cannot invent. Checked before any file is opened so a
+// missing id reports CONFIG_INVALID instead of MODEL_LOAD_FAILED for a 1.2 GB
+// read that was never going to work.
+void validateConfig(const RewriteConfig& config) {
+  if (config.maxLength <= 0) {
+    throw TextException(TextErrorCode::ConfigInvalid, "maxLength must be a positive token count");
+  }
+  if (config.maxNewTokens <= 0) {
+    throw TextException(TextErrorCode::ConfigInvalid, "maxNewTokens must be at least 1");
+  }
+  if (config.vocabSize <= 0) {
+    throw TextException(TextErrorCode::ConfigInvalid, "vocabSize must be the artifact's declared vocabulary");
+  }
+  const auto& ids = config.specialTokens;
+  const auto inVocabulary = [&](double id) { return id >= 0 && id < config.vocabSize; };
+  if (!inVocabulary(ids.decoderStart) || !inVocabulary(ids.eos) || !inVocabulary(ids.pad)) {
+    throw TextException(TextErrorCode::ConfigInvalid,
+                        "specialTokens must all fall inside the declared vocabulary");
+  }
+  if (ids.decoderStart == ids.eos) {
+    throw TextException(TextErrorCode::ConfigInvalid, "decoderStart and eos cannot be the same id");
+  }
+}
+
+}  // namespace
+
+struct NitroTextRewriter::Session {
+  std::shared_ptr<const Seq2SeqEngine> engine;
+  std::shared_ptr<const TokenizerAdapter> tokenizer;
+  std::shared_ptr<const RewriteProfile> profile;
+};
+
+NitroTextRewriter::NitroTextRewriter() : HybridObject(TAG) {}
+NitroTextRewriter::~NitroTextRewriter() = default;
+
+std::shared_ptr<Promise<void>> NitroTextRewriter::load(const RewriteConfig& config) {
+  validateConfig(config);
+  {
+    std::unique_lock lock(mutex_);
+    if (state_ == State::Loading) {
+      throw TextException(TextErrorCode::LoadInProgress, "a load is still in progress");
+    }
+    if (state_ == State::Loaded) {
+      throw TextException(TextErrorCode::AlreadyLoaded, "already loaded");
+    }
+    if (state_ == State::Unloading) {
+      throw TextException(TextErrorCode::LoadInProgress, "an unload is still in progress");
+    }
+    state_ = State::Loading;
+  }
+
+  return Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextRewriter>(shared_from_this()), config]() {
+    std::shared_ptr<Session> session;
+    try {
+      // Both graphs are read once, hashed once, and handed to the runtime as the
+      // same bytes: hashing a second read of the path would prove nothing about
+      // the file the session parsed.
+      const std::string encoderBytes = readModelBytes(config.encoder);
+      const std::string decoderBytes = readModelBytes(config.decoder);
+
+      ::nitro::onnx::text::Seq2SeqLimits limits;
+      limits.ids.decoderStart = static_cast<std::int32_t>(config.specialTokens.decoderStart);
+      limits.ids.eos = static_cast<std::int32_t>(config.specialTokens.eos);
+      limits.ids.pad = static_cast<std::int32_t>(config.specialTokens.pad);
+      limits.vocabSize = static_cast<std::size_t>(config.vocabSize);
+      limits.maxSourceTokens = static_cast<std::size_t>(config.maxLength);
+      limits.maxNewTokens = static_cast<std::size_t>(config.maxNewTokens);
+      limits.memoryBudgetBytes = config.memoryBudgetBytes.value_or(0) > 0
+                                     ? static_cast<std::size_t>(config.memoryBudgetBytes.value())
+                                     : 0;
+
+      auto engine = std::make_shared<const Seq2SeqEngine>(
+          ::nitro::onnx::text::loadTextModelSession(encoderBytes),
+          ::nitro::onnx::text::loadTextModelSession(decoderBytes), limits);
+
+      ::nitro::onnx::text::TokenizerError tokenizerError = ::nitro::onnx::text::TokenizerError::None;
+      auto tokenizer = std::shared_ptr<const TokenizerAdapter>(
+          TokenizerAdapter::fromJson(readModelBytes(config.tokenizer), &tokenizerError));
+      if (tokenizer == nullptr) {
+        if (tokenizerError == ::nitro::onnx::text::TokenizerError::AbiMismatch) {
+          throw TextException(TextErrorCode::TokenizerAbiMismatch,
+                              "the prebuilt tokenizer library does not match this build");
+        }
+        throw TextException(TextErrorCode::ModelLoadFailed, "tokenizer.json could not be parsed");
+      }
+
+      ::nitro::onnx::text::RewriteConfig profileConfig;
+      profileConfig.promptPrefix = config.promptPrefix.value_or("");
+      profileConfig.appendSourceEos = true;
+      profileConfig.sourceEosId = limits.ids.eos;
+
+      session = std::make_shared<Session>();
+      session->engine = engine;
+      session->tokenizer = tokenizer;
+      session->profile = std::make_shared<const RewriteProfile>(*engine, *tokenizer, std::move(profileConfig));
+    } catch (...) {
+      std::unique_lock lock(self->mutex_);
+      self->state_ = State::Idle;
+      throw;
+    }
+
+    std::unique_lock lock(self->mutex_);
+    self->session_ = std::move(session);
+    self->state_ = State::Loaded;
+  });
+}
+
+bool NitroTextRewriter::isLoaded() {
+  std::unique_lock lock(mutex_);
+  return state_ == State::Loaded;
+}
+
+std::shared_ptr<Promise<RewriteResult>> NitroTextRewriter::rewrite(const std::string& text) {
+  ::nitro::onnx::text::admitRun(mutex_, state_, inFlight_);
+  // A cancel that arrived while nothing was running belongs to the past run.
+  cancelled_.store(false);
+  ::nitro::onnx::text::SyncRunGuard sync{inFlight_};
+  return ::nitro::onnx::text::spawnAdmitted<Promise<RewriteResult>>(
+      sync, [self = std::dynamic_pointer_cast<NitroTextRewriter>(shared_from_this()), text]() {
+        ::nitro::onnx::text::SyncRunGuard guard{self->inFlight_};
+        std::shared_ptr<const Session> session;
+        {
+          std::unique_lock lock(self->mutex_);
+          session = self->session_;
+        }
+        if (session == nullptr) {
+          throw TextException(TextErrorCode::NotLoaded, "load() has not completed");
+        }
+
+        const auto outcome = session->profile->rewrite(text, [self] { return self->cancelled_.load(); });
+
+        RewriteResult result;
+        result.text = outcome.text;
+        result.truncated = outcome.truncated;
+        result.decodeFailed = outcome.decodeFailed;
+        return result;
+      });
+}
+
+void NitroTextRewriter::cancel() {
+  cancelled_.store(true);
+}
+
+std::shared_ptr<Promise<void>> NitroTextRewriter::unload() {
+  if (!::nitro::onnx::text::beginUnload(mutex_, state_, inFlight_)) {
+    return Promise<void>::async([] {});
+  }
+  std::shared_ptr<const Session> dropped;
+  {
+    std::unique_lock lock(mutex_);
+    dropped = std::move(session_);
+    session_ = nullptr;
+  }
+  ::nitro::onnx::text::finishUnload(mutex_, state_);
+  return Promise<void>::async([dropped = std::move(dropped)] {});
+}
+
+}  // namespace margelo::nitro::onnx::text

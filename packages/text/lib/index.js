@@ -1242,6 +1242,89 @@ class LemmatizerHandle {
         }
     }
 }
+class RewriterHandle {
+    #native;
+    constructor(native) {
+        this.#native = native;
+    }
+    async load(config) {
+        if (config == null || typeof config !== "object") {
+            throw new TextError("CONFIG_INVALID", "config is required");
+        }
+        assertModelPath(config.encoder, "encoder");
+        assertModelPath(config.decoder, "decoder");
+        assertModelPath(config.tokenizer, "tokenizer");
+        const ids = config.specialTokens;
+        if (ids == null || typeof ids !== "object") {
+            throw new TextError("CONFIG_INVALID", "specialTokens are required: decoderStart, eos and pad have no defaults");
+        }
+        for (const [name, value] of [
+            ["specialTokens.decoderStart", ids.decoderStart],
+            ["specialTokens.eos", ids.eos],
+            ["specialTokens.pad", ids.pad],
+        ]) {
+            if (!Number.isInteger(value) || value < 0) {
+                throw new TextError("CONFIG_INVALID", `${name} must be a non-negative integer`);
+            }
+        }
+        const positive = (name, value) => {
+            if (!Number.isInteger(value) || value < 1) {
+                throw new TextError("CONFIG_INVALID", `${name} must be a positive integer`);
+            }
+        };
+        positive("vocabSize", config.vocabSize);
+        positive("maxLength", config.maxLength);
+        positive("maxNewTokens", config.maxNewTokens);
+        if (config.memoryBudgetBytes != null && (!Number.isInteger(config.memoryBudgetBytes) || config.memoryBudgetBytes < 0)) {
+            throw new TextError("CONFIG_INVALID", "memoryBudgetBytes must be a non-negative integer");
+        }
+        const nativeConfig = {
+            encoder: config.encoder,
+            decoder: config.decoder,
+            tokenizer: config.tokenizer,
+            specialTokens: ids,
+            vocabSize: config.vocabSize,
+            maxLength: config.maxLength,
+            maxNewTokens: config.maxNewTokens,
+            promptPrefix: config.promptPrefix,
+            memoryBudgetBytes: config.memoryBudgetBytes,
+        };
+        try {
+            await this.#native.load(nativeConfig);
+        }
+        catch (error) {
+            throw toTextError(error);
+        }
+    }
+    isLoaded() {
+        return this.#native.isLoaded();
+    }
+    async rewrite(text) {
+        assertWellFormed(text, "text");
+        if (text.trim() === "") {
+            throw new TextError("EMPTY_TEXT", "rewrite() needs a sentence");
+        }
+        let result;
+        try {
+            result = await this.#native.rewrite(text);
+        }
+        catch (error) {
+            throw toTextError(error);
+        }
+        return { text: result.text, truncated: result.truncated, decodeFailed: result.decodeFailed };
+    }
+    cancel() {
+        this.#native.cancel();
+    }
+    async unload() {
+        try {
+            await this.#native.unload();
+        }
+        catch (error) {
+            throw toTextError(error);
+        }
+    }
+}
 class InflectorHandle {
     #native;
     constructor(native) {
@@ -1739,6 +1822,9 @@ class OnnxTextFacade {
     }
     createInflector() {
         return new InflectorHandle(this.#native.createInflector());
+    }
+    createRewriter() {
+        return new RewriterHandle(this.#native.createRewriter());
     }
     createCjkSpellChecker() {
         return new CjkSpellHandle(this.#native.createCjkSpellChecker());

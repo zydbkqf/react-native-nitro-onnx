@@ -282,6 +282,65 @@ await inflector.paradigm('go');
 - **Nouns and verbs are always described; adjectives only when listed.** `-s` and `-ed` are productive from any lemma, so `go` also reports a `NOUN` group and `good` a `VERB` group (`gooded`, `gooding`); `basis: 'rule'` is the only warning that nothing in the data backs them. Comparatives are not productive from spelling alone — no stress, no syllable count — so an adjective the table does not list gets no `-er`/`-est` group at all rather than a synthesised one.
 - **Invariant words are still a data gap.** `sheep`, `deer`, `series` have no entry, so their paradigm is `[]` rather than a one-slot table. The table is where they belong; the rules cannot invent them.
 
+## Rewriting: `createRewriter()`
+
+`createRewriter()` runs one fixed seq2seq task — sentence rewriting, the shape a GEC model needs — through an encoder-decoder pair. It is **not** a text generator: there is no `generate(prompt)`, no sampling, no temperature and no top-k. The caller passes a sentence, not a prompt.
+
+```ts
+const rewriter = text.createRewriter();
+await rewriter.load({
+  encoder: { path: '/models/mt5-small/encoder.onnx', base: 'ABSOLUTE' },
+  decoder: { path: '/models/mt5-small/decoder.onnx', base: 'ABSOLUTE' },
+  tokenizer: { path: '/models/mt5-small/tokenizer.json', base: 'ABSOLUTE' },
+  // From the model catalog. None of these has a default: `decoderStart: 0` is
+  // correct for mT5 and wrong for models that start from a bos id.
+  specialTokens: { decoderStart: 0, eos: 1, pad: 0 },
+  vocabSize: 250112,
+  maxLength: 128,
+  maxNewTokens: 32,
+  promptPrefix: 'grammar: ',
+});
+
+await rewriter.rewrite('She go to school every day .');
+// { text: 'She goes to school every day .', truncated: false, decodeFailed: false }
+```
+
+Four outcomes, and they are deliberately not one value:
+
+| Situation | What happens |
+|---|---|
+| decoder emits `eos` | `{ text, truncated: false }` |
+| decoder hits `maxNewTokens` | `text` is **the input**, `truncated: true` |
+| `cancel()` during the run | rejects with `REQUEST_CANCELLED`; no partial sentence |
+| peak memory over `memoryBudgetBytes` | rejects with `MEMORY_LIMIT_EXCEEDED`; no partial sentence |
+
+A truncated decode is not "a shorter correction" — it is an unknown one — so it falls back to the original sentence and says so. Cancellation is not a result at all: returning the original text there would tell the caller "nothing needed changing" when the truth is "we stopped". Both fallbacks share one rule: `text` is only ever a rewrite that actually finished.
+
+`decoderStart`, `eos` and `pad` come from the model catalog, not from the tokenizer's special-token table: the same `</s>` is a decoder start in one family and a separator in another, and a wrong `decoderStart` does not fail — it generates a different sentence. `load()` rejects `decoderStart === eos` and any id outside `vocabSize`, and the decoder graph's logits width is checked against `vocabSize` on every step.
+
+### What is measured, and what is not
+
+An artifact was exported and checked end to end (`scripts/export-seq2seq-onnx.py`), and the numbers are recorded here because "it loads" is not a quality claim:
+
+| Artifact | Bytes | SHA-256 |
+|---|---|---|
+| `encoder.onnx` (mT5-small, fp32, opset 17) | 587,954,612 | `3f7c4531a2bf0f49496b5a52f7bec4ee7c924fff3332c92fe851bc0cfa840a5d` |
+| `decoder.onnx` (no past, fp32) | 1,125,538,011 | `95a567296ea4e5dbaa456e37747b311a61b17231d0f75805fa3e1adb07d15eed` |
+
+- **The decode loop matches the reference.** Greedy output over the ONNX graphs equals `model.generate(..., num_beams=1, do_sample=False)` id for id on three probe sentences, with `decoderStart = 0`, `eos = 1`, `pad = 0`. That is the only thing "token parity" is claimed for: same weights, same tokenizer, same dtype, same decode settings, same execution environment. A different EP or a quantized build is not expected to match ids.
+- **`google/mT5-small` cannot do GEC.** It is a span-corruption pretrained checkpoint, not a fine-tune: given `grammar: ...` it emits exactly one `<extra_id_0>` and stops. The architecture is proven; the task is not. **No quality number is published, and the three GEC metrics below stay as definitions until a fine-tuned checkpoint is chosen.** Putting a placeholder number there would turn into "it has always been like that".
+- **The fp32 pair is 1.7 GB, which is not shippable.** Both graphs embed the 250,112-token vocabulary at fp32 (512 MB each, and the decoder carries both the input embedding and the untied `lm_head`, which is why it is twice the encoder). Weights are never bundled — this is a `load()`-time path — but before anyone ships it, the embedding tables need quantizing or factoring, and that is a separate decision with its own parity run.
+
+### GEC acceptance, as definitions
+
+| Metric | How it is computed | Threshold |
+|---|---|---|
+| sentence EM | corrected text equals gold, per sentence | ≥ 95% **of baseline** (relative) |
+| sentence GLEU | `nltk.translate.gleu_score.sentence_gleu`, 1–4 grams, lowercase then whitespace split with punctuation split out, per-sentence then macro-averaged, max over references | ≥ 98% **of baseline** (relative) |
+| over-correction rate | sentences changed by the model where gold equals the input, over all such sentences | ≤ baseline **+ 2 pp** (absolute) |
+
+The two units are not interchangeable: a baseline of 3% over-correction at 4.8% actual fails the +2 pp rule even though it reads as "under 5%". `gec-baseline.json` is meant to be a **product of `scripts/gen-gec-baseline.*`** from `gec-eval-config.json`, never a hand-edited file, and it does not exist yet: with no qualifying checkpoint there is nothing to baseline, so these three rows describe the evaluation, not a result.
+
 ## Tokenizer compile flag
 
 `ONNX_TEXT_TOKENIZER` decides whether the tokenizer component is compiled into the package:
@@ -391,9 +450,9 @@ The Rust tokenizer archive is prebuilt and committed. `scripts/build-rust-libs.s
 
 All async methods reject with `TextError`, carrying `code` and `message` (the native side returns a `CODE: detail` prefix and JS splits it back into fields). The set is closed and split in two.
 
-Raised by shipped paths: `INVALID_INPUT`, `INVALID_UNICODE_INPUT`, `EMPTY_TEXT`, `NOT_LOADED`, `ALREADY_LOADED`, `LOAD_IN_PROGRESS`, `RUN_IN_PROGRESS`, `UNLOAD_IN_FLIGHT`, `CONFIG_INVALID`, `MODEL_LOAD_FAILED`, `MODEL_CONTRACT_MISMATCH`, `INPUT_TOO_LONG`, `BATCH_TOO_LARGE`, `UNSUPPORTED_TASK`, `FEATURE_UNAVAILABLE`, `INFERENCE_FAILED`, `TOKENIZER_OFFSET_UNAVAILABLE`, `TOKENIZER_ABI_MISMATCH`, `LANGUAGE_UNAVAILABLE`, `ASSET_NOT_FOUND`, `ASSET_INTEGRITY_MISMATCH`, `ASSET_EXTRACT_FAILED`.
+Raised by shipped paths: `INVALID_INPUT`, `INVALID_UNICODE_INPUT`, `EMPTY_TEXT`, `NOT_LOADED`, `ALREADY_LOADED`, `LOAD_IN_PROGRESS`, `RUN_IN_PROGRESS`, `UNLOAD_IN_FLIGHT`, `CONFIG_INVALID`, `MODEL_LOAD_FAILED`, `MODEL_CONTRACT_MISMATCH`, `INPUT_TOO_LONG`, `BATCH_TOO_LARGE`, `UNSUPPORTED_TASK`, `FEATURE_UNAVAILABLE`, `INFERENCE_FAILED`, `TOKENIZER_OFFSET_UNAVAILABLE`, `TOKENIZER_ABI_MISMATCH`, `LANGUAGE_UNAVAILABLE`, `ASSET_NOT_FOUND`, `ASSET_INTEGRITY_MISMATCH`, `ASSET_EXTRACT_FAILED`, `REQUEST_CANCELLED`, `MEMORY_LIMIT_EXCEEDED`.
 
-Reserved (`PREFIX_BOUNDARY_UNRESOLVED`, `PREFIX_UNSUPPORTED`, `COMPONENT_UNAVAILABLE`, `MODEL_SEMANTIC_MISMATCH`, `TOKENIZER_LAYOUT_UNSUPPORTED`, `LEMMA_NOT_FOUND`, `REQUEST_CANCELLED`, `MEMORY_LIMIT_EXCEEDED`): declared in both the C++ enum and `TEXT_ERROR_CODES` so a caller can switch over the full set, but raised by nothing yet. Each one has a stated reason in `tests/fixtures/error-code-status.json`, and `npm run check:error-paths` fails in both directions - an unregistered code with no throw site is an undocumented promise, and a registered code that gained one is a stale excuse. Do not add a code to that registry without saying which shipped path will raise it; `FEATURE_UNAVAILABLE` for absent components, `ASSET_NOT_FOUND` for missing bytes and `LANGUAGE_UNAVAILABLE` for a declared-but-unsupported language already cover the cases `COMPONENT_UNAVAILABLE` was reserved for.
+Reserved (`PREFIX_BOUNDARY_UNRESOLVED`, `PREFIX_UNSUPPORTED`, `COMPONENT_UNAVAILABLE`, `MODEL_SEMANTIC_MISMATCH`, `TOKENIZER_LAYOUT_UNSUPPORTED`, `LEMMA_NOT_FOUND`): declared in both the C++ enum and `TEXT_ERROR_CODES` so a caller can switch over the full set, but raised by nothing yet. Each one has a stated reason in `tests/fixtures/error-code-status.json`, and `npm run check:error-paths` fails in both directions - an unregistered code with no throw site is an undocumented promise, and a registered code that gained one is a stale excuse. Do not add a code to that registry without saying which shipped path will raise it; `FEATURE_UNAVAILABLE` for absent components, `ASSET_NOT_FOUND` for missing bytes and `LANGUAGE_UNAVAILABLE` for a declared-but-unsupported language already cover the cases `COMPONENT_UNAVAILABLE` was reserved for.
 
 `detectSentences()` reports a caller-supplied span that does not fit with `INVALID_INPUT` and names the index (`segments[2] starts before the previous span ends`), rather than silently clamping: the returned offsets are what callers slice with.
 

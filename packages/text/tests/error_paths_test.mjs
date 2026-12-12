@@ -99,11 +99,13 @@ test("the checked-in registry matches the shipped sources today", () => {
   assert.deepEqual(summary.reserved.sort(), [
     "COMPONENT_UNAVAILABLE",
     "LEMMA_NOT_FOUND",
-    "MEMORY_LIMIT_EXCEEDED",
     "MODEL_SEMANTIC_MISMATCH",
     "PREFIX_BOUNDARY_UNRESOLVED",
     "PREFIX_UNSUPPORTED",
-    "REQUEST_CANCELLED",
     "TOKENIZER_LAYOUT_UNSUPPORTED",
   ]);
+  // REQUEST_CANCELLED and MEMORY_LIMIT_EXCEEDED left this list when the
+  // rewriter landed: cancellation and the memory cap are the two ways a decode
+  // can stop without a result, so they are now raised by a shipped path.
+  assert.equal(summary.raised, 24);
 });

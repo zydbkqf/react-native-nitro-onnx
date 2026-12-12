@@ -944,6 +944,64 @@ export interface TextInflector extends HybridObject<TextPlatforms> {
     paradigm(lemma: string): Promise<ParadigmEntry[]>;
     unload(): Promise<void>;
 }
+/**
+ * The three ids the decode loop is built around, from the model catalog's
+ * `specialTokens`. `decoderStart` is the dangerous one: a wrong id does not
+ * crash, it generates a different sentence.
+ */
+export interface Seq2SeqSpecialTokens {
+    decoderStart: number;
+    eos: number;
+    pad: number;
+}
+export interface RewriteConfig {
+    /** Encoder graph: `input_ids`, `attention_mask` in, hidden states out. */
+    encoder: ModelPath;
+    /** Decoder graph, no past: `decoder_input_ids`, `encoder_hidden_states` in. */
+    decoder: ModelPath;
+    /** The artifact's own `tokenizer.json`; a tokenizer from another checkpoint drifts silently. */
+    tokenizer: ModelPath;
+    specialTokens: Seq2SeqSpecialTokens;
+    /** Vocabulary the catalog declares. A graph that returns another width is refused. */
+    vocabSize: number;
+    /** Encoder cap in tokens; a longer prompt throws INPUT_TOO_LONG instead of being truncated. */
+    maxLength: number;
+    /** Greedy budget. Reaching it falls back to the original sentence and sets `truncated`. */
+    maxNewTokens: number;
+    /** Task prefix, e.g. "grammar: ". Comes from the catalog, not from this package. */
+    promptPrefix?: string;
+    /** Peak activation bytes; 0 leaves the decode uncapped. */
+    memoryBudgetBytes?: number;
+}
+export interface RewriteResult {
+    /** The rewritten sentence, or the original when `truncated` / `decodeFailed`. */
+    text: string;
+    /** The decoder ran out of budget: `text` is the input, unchanged and unjudged. */
+    truncated: boolean;
+    /** The ids could not be decoded back to text: `text` is the input, unchanged. */
+    decodeFailed: boolean;
+}
+export interface TextRewriter extends HybridObject<TextPlatforms> {
+    load(config: RewriteConfig): Promise<void>;
+    isLoaded(): boolean;
+    /**
+     * One sentence in, one sentence out. There is no prompt parameter, no
+     * sampling, temperature or top-k: this is a fixed task, and a generation API
+     * would be a different product.
+     *
+     * Cancellation and the memory cap are errors, not results: REQUEST_CANCELLED
+     * and MEMORY_LIMIT_EXCEEDED are thrown and no partial sentence is returned,
+     * because a caller cannot tell "nothing needed changing" from "we stopped
+     * early".
+     */
+    rewrite(text: string): Promise<RewriteResult>;
+    /**
+     * Cancels the rewrite in flight. Only one run is admitted at a time
+     * (RUN_IN_PROGRESS otherwise), so there is never more than one to cancel.
+     */
+    cancel(): void;
+    unload(): Promise<void>;
+}
 export type CjkErrorType = "homophone" | "shape" | "word";
 export type CjkSpellRanking = "lexicon" | "lexicon+ngram";
 /** Shared by CJK spell and the completer; `*.ngm` carries its own metadata. */
@@ -1148,5 +1206,6 @@ export interface OnnxText extends HybridObject<TextPlatforms> {
     createDependencyParser(): TextDependencyParser;
     createLemmatizer(): TextLemmatizer;
     createInflector(): TextInflector;
+    createRewriter(): TextRewriter;
     createCjkSpellChecker(): TextCjkSpellChecker;
 }

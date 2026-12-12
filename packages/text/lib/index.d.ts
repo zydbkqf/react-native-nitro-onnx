@@ -404,6 +404,7 @@ export interface OnnxText {
     createDependencyParser(): TextDependencyParser;
     createLemmatizer(): TextLemmatizer;
     createInflector(): TextInflector;
+    createRewriter(): TextRewriter;
     createCjkSpellChecker(): TextCjkSpellChecker;
     createGrammarChecker(): TextGrammarChecker;
 }
@@ -602,6 +603,54 @@ export interface InflectorConfig {
     language?: string;
     /** Defaults to the packaged `dict/en/paradigm.bin`. */
     paradigm?: ModelPath;
+}
+export interface Seq2SeqSpecialTokens {
+    /** First decoder input. A wrong id still generates text - it is just the wrong sentence. */
+    decoderStart: number;
+    eos: number;
+    pad: number;
+}
+export interface RewriteConfig {
+    /** Encoder graph. */
+    encoder: ModelPath;
+    /** Decoder graph without past (`decoder_input_ids`, `encoder_hidden_states`). */
+    decoder: ModelPath;
+    /** The artifact's own tokenizer.json. */
+    tokenizer: ModelPath;
+    /** From the model catalog; none of the three has a default. */
+    specialTokens: Seq2SeqSpecialTokens;
+    /** Declared vocabulary. A graph that returns another width is refused. */
+    vocabSize: number;
+    /** Encoder cap in tokens; longer input is INPUT_TOO_LONG, never truncated. */
+    maxLength: number;
+    /** Greedy budget; reaching it returns the input with `truncated: true`. */
+    maxNewTokens: number;
+    /** Task prefix such as `"grammar: "`, from the catalog. */
+    promptPrefix?: string;
+    /** Peak activation bytes; omitted or 0 leaves it uncapped. */
+    memoryBudgetBytes?: number;
+}
+export interface RewriteResult {
+    /** Rewritten sentence, or the input when `truncated` / `decodeFailed`. */
+    text: string;
+    truncated: boolean;
+    decodeFailed: boolean;
+}
+export interface TextRewriter {
+    load(config: RewriteConfig): Promise<void>;
+    isLoaded(): boolean;
+    /**
+     * One sentence per call. There is no prompt, sampling, temperature or top-k:
+     * this is a fixed task, not a text generator.
+     *
+     * Cancellation and the memory cap throw REQUEST_CANCELLED and
+     * MEMORY_LIMIT_EXCEEDED; neither returns a partial sentence, because a caller
+     * cannot distinguish "nothing needed changing" from "we stopped early".
+     */
+    rewrite(text: string): Promise<RewriteResult>;
+    /** Cancels the rewrite in flight; only one runs at a time. */
+    cancel(): void;
+    unload(): Promise<void>;
 }
 export interface TextInflector {
     load(config: InflectorConfig): Promise<void>;
