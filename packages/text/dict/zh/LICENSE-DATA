@@ -1,4 +1,5 @@
 dict/zh/stopwords.txt
+dict/zh/confusion-zh-hans.bin
 
 This file is not third-party data. Its contents are authored in this repository
 and distributed under the MIT licence of @react-native-nitro-onnx/text.
@@ -20,3 +21,10 @@ The list is merged with the builtin table in cpp/keyword/Stopwords.cpp, which
 also carries the English function words; a text with no stopword file configured
 therefore loses "the"/"of" as well as "的"/"我们". Keeping both halves in one
 effective table is what makes the default behave the same for mixed input.
+
+The confusion set follows the same rule. Every row is a wrong spelling a person
+actually types mapped to the standard form, weighted 1.0, word-level only; the
+file's header states why character-level rows are absent and how a row is
+admitted. 166 rows, written here rather than copied, so the list can be read and
+argued with. `CjkSpellConfig.confusion` replaces it wholesale, and README.md
+lists public sets worth comparing against.

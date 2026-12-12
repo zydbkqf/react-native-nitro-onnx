@@ -334,18 +334,21 @@ void testShippedDimensionWithNoBundle() {
     check(!keywordZh->full(), "keyword/zh is partial without a bundle");
   }
 
-  // spell/zh keeps its gap, and that gap is now the one pending unit nobody has
-  // shipped yet: the confusion set. Same name check as above, other direction.
+  // spell/zh keeps its gap, but the gap moved: the confusion set ships now
+  // (dict-zh-confusion), and what is still missing is the word-frequency lexicon,
+  // which is the host's to pass. So the dimension reads host-supplied, not
+  // unit-absent - and the shipped set must not appear as a dependency, which
+  // would read as "provide this file and suggest works".
   const LanguageCapability* spellZh = languageOf(report, "spell", "zh");
   check(spellZh != nullptr, "spell/zh is declared");
   if (spellZh != nullptr) {
     check(spellZh->pending.size() == 1, "spell/zh still has one gap");
     check(spellZh->pending.size() == 1 && spellZh->pending[0].dimension == "suggest",
           "and the gap is suggest, not check");
-    const UnitCapability* confusion = unitOf(*spellZh, "dict-zh-confusion");
-    check(confusion != nullptr, "the confusion unit is visible as a declaration");
-    check(confusion != nullptr && confusion->availability == BuildAvailability::Disabled,
-          "and it is disabled");
+    check(spellZh->pending.size() == 1 && spellZh->pending[0].kind == "host-supplied",
+          "the gap is the host's lexicon, not a shipped file that is missing");
+    check(unitOf(*spellZh, "dict-zh-confusion") == nullptr,
+          "the shipped confusion set is not claimed as a dimension dependency");
   }
 
   const LanguageCapability* lidMul = languageOf(report, "lid", "mul");

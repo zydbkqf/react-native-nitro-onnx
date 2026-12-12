@@ -1,15 +1,15 @@
 {
-  "assetsManifestDigest": "e730b369ab9a697881db85ed37fc6b56035e9bd89af7eb8350a9fa3db0b5f595",
+  "assetsManifestDigest": "db8b135edc38e708b78c485b2f79de0411026285b5f5c1c08ca48d3b36832e9e",
   "disabledUnits": [],
   "platforms": {
     "android": {
-      "bytes": 6177397,
+      "bytes": 6185312,
       "container": "assets",
       "files": [
         {
-          "bytes": 3936,
+          "bytes": 4756,
           "path": "assets-manifest.json",
-          "sha256": "5523c29c7be64c82761f069d78377edf848cf0eb70d22795decd3e49eb12e16f"
+          "sha256": "d65c1d0c01b74ca91c36b147dc02538fbd2fede757d9886e768666c369da0234"
         },
         {
           "bytes": 993,
@@ -47,9 +47,14 @@
           "sha256": "3043b77068e09c9904f27cad82f12b6ebe9dbdb5aeff3b25e45ab7f9c1122b55"
         },
         {
-          "bytes": 1329,
+          "bytes": 1795,
           "path": "dict/zh/LICENSE-DATA",
-          "sha256": "fb076e29333c09ddb4cf4a70642cb01d641c66f412c80d07ee1ddba94c901ff2"
+          "sha256": "3108ff1bd7915db550e629cd36fb31cf8ba6561c1588c8e9c97b42ba55c01b41"
+        },
+        {
+          "bytes": 6629,
+          "path": "dict/zh/confusion-zh-hans.bin",
+          "sha256": "0dc47860ffa597742c0d808334de3b34f2b2656018eb82ce84075516a54bffb8"
         },
         {
           "bytes": 2196,
@@ -61,13 +66,13 @@
       "manifestWithinContainer": "assets-manifest.json"
     },
     "ios": {
-      "bytes": 6177397,
+      "bytes": 6185312,
       "container": "NitroOnnxTextAssets.bundle",
       "files": [
         {
-          "bytes": 3936,
+          "bytes": 4756,
           "path": "assets-manifest.json",
-          "sha256": "5523c29c7be64c82761f069d78377edf848cf0eb70d22795decd3e49eb12e16f"
+          "sha256": "d65c1d0c01b74ca91c36b147dc02538fbd2fede757d9886e768666c369da0234"
         },
         {
           "bytes": 993,
@@ -105,9 +110,14 @@
           "sha256": "3043b77068e09c9904f27cad82f12b6ebe9dbdb5aeff3b25e45ab7f9c1122b55"
         },
         {
-          "bytes": 1329,
+          "bytes": 1795,
           "path": "dict/zh/LICENSE-DATA",
-          "sha256": "fb076e29333c09ddb4cf4a70642cb01d641c66f412c80d07ee1ddba94c901ff2"
+          "sha256": "3108ff1bd7915db550e629cd36fb31cf8ba6561c1588c8e9c97b42ba55c01b41"
+        },
+        {
+          "bytes": 6629,
+          "path": "dict/zh/confusion-zh-hans.bin",
+          "sha256": "0dc47860ffa597742c0d808334de3b34f2b2656018eb82ce84075516a54bffb8"
         },
         {
           "bytes": 2196,
@@ -134,7 +144,12 @@
       "unit": "dict-spell-en"
     },
     {
-      "bytes": 3525,
+      "bytes": 6629,
+      "files": 1,
+      "unit": "dict-zh-confusion"
+    },
+    {
+      "bytes": 3991,
       "files": 2,
       "unit": "dict-zh-stopwords"
     },

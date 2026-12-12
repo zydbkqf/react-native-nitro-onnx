@@ -1,5 +1,5 @@
 {
-  "assetsManifestDigest": "e730b369ab9a697881db85ed37fc6b56035e9bd89af7eb8350a9fa3db0b5f595",
+  "assetsManifestDigest": "db8b135edc38e708b78c485b2f79de0411026285b5f5c1c08ca48d3b36832e9e",
   "assetsManifestDigestVersion": 1,
   "schemaVersion": 1,
   "units": [
@@ -66,12 +66,35 @@
     },
     {
       "attributes": {},
+      "component": "spell",
+      "files": [
+        {
+          "bytes": 6629,
+          "path": "dict/zh/confusion-zh-hans.bin",
+          "sha256": "0dc47860ffa597742c0d808334de3b34f2b2656018eb82ce84075516a54bffb8"
+        }
+      ],
+      "languages": [
+        "zh"
+      ],
+      "license": {
+        "name": "MIT (authored in this repository)",
+        "notice": "Hand-authored confusion set: common wrong spellings (别字/错词) mapped to the standard form. Licence text ships in dict/zh/LICENSE-DATA, listed under dict-zh-stopwords.",
+        "redistribution": "allowed",
+        "textPath": "dict/zh/LICENSE-DATA"
+      },
+      "sourceUrl": "https://github.com/zydbkqf/react-native-nitro-onnx",
+      "sourceVersion": "n/a (authored)",
+      "unit": "dict-zh-confusion"
+    },
+    {
+      "attributes": {},
       "component": "textrank",
       "files": [
         {
-          "bytes": 1329,
+          "bytes": 1795,
           "path": "dict/zh/LICENSE-DATA",
-          "sha256": "fb076e29333c09ddb4cf4a70642cb01d641c66f412c80d07ee1ddba94c901ff2"
+          "sha256": "3108ff1bd7915db550e629cd36fb31cf8ba6561c1588c8e9c97b42ba55c01b41"
         },
         {
           "bytes": 2196,

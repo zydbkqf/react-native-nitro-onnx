@@ -1,0 +1,188 @@
+# dict/zh/confusion-zh-hans.bin
+#
+# type<TAB>from<TAB>to<TAB>weight, the format cpp/spell/CjkSpellEngine.hpp reads.
+# Every row here is `word`: a spelling people actually type on the left, the
+# correct form on the right. Character-level homophone/shape rows are deliberately
+# absent - a row for a character fires on *every* occurrence of that character,
+# including the correct ones, so a shipped default would underline ordinary text.
+# Hosts that want character-level coverage pass their own file; README.md lists
+# public sets worth comparing against.
+#
+# Inclusion rule, applied by hand: (1) the right side must be a word the packaged
+# jieba dictionary knows, otherwise stage 2 drops the candidate and the row can
+# never produce a suggestion; (2) the left side must be a form the standard
+# dictionaries treat as wrong (别字/错词), not merely a rarer synonym, because a
+# suggestion replaces it wherever it appears; (3) both sides have the same code
+# point count - the replacement never changes the width of the span; (4) no left
+# side appears twice, since a duplicate would rank two identical candidates.
+#
+# 166 rows, hand-maintained. Authored in this repository under the MIT licence of
+# @react-native-nitro-onnx/text; see dict/zh/LICENSE-DATA.
+#
+# type	from	to	weight
+word	按步就班	按部就班	1.0
+word	迫不急待	迫不及待	1.0
+word	一如继往	一如既往	1.0
+word	走头无路	走投无路	1.0
+word	甘败下风	甘拜下风	1.0
+word	再接再励	再接再厉	1.0
+word	变本加利	变本加厉	1.0
+word	别出新裁	别出心裁	1.0
+word	不径而走	不胫而走	1.0
+word	不加思索	不假思索	1.0
+word	草管人命	草菅人命	1.0
+word	层峦叠障	层峦叠嶂	1.0
+word	差强人义	差强人意	1.0
+word	原形必露	原形毕露	1.0
+word	穿流不息	川流不息	1.0
+word	唇枪舌箭	唇枪舌剑	1.0
+word	大才小用	大材小用	1.0
+word	得不尝失	得不偿失	1.0
+word	额首称庆	额手称庆	1.0
+word	发扬广大	发扬光大	1.0
+word	分道扬镖	分道扬镳	1.0
+word	纷至踏来	纷至沓来	1.0
+word	风糜一时	风靡一时	1.0
+word	浮想联篇	浮想联翩	1.0
+word	各行其事	各行其是	1.0
+word	故弄悬虚	故弄玄虚	1.0
+word	鬼计多端	诡计多端	1.0
+word	汗流夹背	汗流浃背	1.0
+word	轰堂大笑	哄堂大笑	1.0
+word	换然一新	焕然一新	1.0
+word	及及可危	岌岌可危	1.0
+word	既往不究	既往不咎	1.0
+word	娇揉造作	矫揉造作	1.0
+word	揭杆而起	揭竿而起	1.0
+word	竭泽而鱼	竭泽而渔	1.0
+word	金榜提名	金榜题名	1.0
+word	禁若寒蝉	噤若寒蝉	1.0
+word	竞竞业业	兢兢业业	1.0
+word	炯然不同	迥然不同	1.0
+word	开源截流	开源节流	1.0
+word	空前决后	空前绝后	1.0
+word	脍灸人口	脍炙人口	1.0
+word	滥芋充数	滥竽充数	1.0
+word	老奸巨滑	老奸巨猾	1.0
+word	礼上往来	礼尚往来	1.0
+word	良秀不齐	良莠不齐	1.0
+word	廖廖无几	寥寥无几	1.0
+word	淋漓尽至	淋漓尽致	1.0
+word	伶牙利齿	伶牙俐齿	1.0
+word	契而不舍	锲而不舍	1.0
+word	令人发止	令人发指	1.0
+word	满腹经论	满腹经纶	1.0
+word	美仑美奂	美轮美奂	1.0
+word	迷天大谎	弥天大谎	1.0
+word	名列前矛	名列前茅	1.0
+word	明火执杖	明火执仗	1.0
+word	默守成规	墨守成规	1.0
+word	莫明其妙	莫名其妙	1.0
+word	迫在眉捷	迫在眉睫	1.0
+word	破斧沉舟	破釜沉舟	1.0
+word	千锤百练	千锤百炼	1.0
+word	前扑后继	前仆后继	1.0
+word	潜移墨化	潜移默化	1.0
+word	轻歌慢舞	轻歌曼舞	1.0
+word	磬竹难书	罄竹难书	1.0
+word	趋之若骛	趋之若鹜	1.0
+word	如火如茶	如火如荼	1.0
+word	如法泡制	如法炮制	1.0
+word	入不付出	入不敷出	1.0
+word	色彩斑澜	色彩斑斓	1.0
+word	山青水秀	山清水秀	1.0
+word	善罢干休	善罢甘休	1.0
+word	稍纵既逝	稍纵即逝	1.0
+word	舍生取意	舍生取义	1.0
+word	申张正义	伸张正义	1.0
+word	神彩奕奕	神采奕奕	1.0
+word	生死悠关	生死攸关	1.0
+word	声名雀起	声名鹊起	1.0
+word	盛气临人	盛气凌人	1.0
+word	世外桃园	世外桃源	1.0
+word	势不两力	势不两立	1.0
+word	手屈一指	首屈一指	1.0
+word	书声朗朗	书声琅琅	1.0
+word	水乳交溶	水乳交融	1.0
+word	随声附合	随声附和	1.0
+word	谈笑风声	谈笑风生	1.0
+word	天翻地复	天翻地覆	1.0
+word	甜言密语	甜言蜜语	1.0
+word	挺而走险	铤而走险	1.0
+word	同仇敌慨	同仇敌忾	1.0
+word	投机捣把	投机倒把	1.0
+word	图穷匕现	图穷匕见	1.0
+word	推心至腹	推心置腹	1.0
+word	萎糜不振	萎靡不振	1.0
+word	无独有隅	无独有偶	1.0
+word	无精打彩	无精打采	1.0
+word	无是生非	无事生非	1.0
+word	心浮气燥	心浮气躁	1.0
+word	心心相映	心心相印	1.0
+word	兴高彩烈	兴高采烈	1.0
+word	形消骨立	形销骨立	1.0
+word	宣宾夺主	喧宾夺主	1.0
+word	寻人启示	寻人启事	1.0
+word	言简意骇	言简意赅	1.0
+word	要言不繁	要言不烦	1.0
+word	一愁莫展	一筹莫展	1.0
+word	一鼓足气	一鼓作气	1.0
+word	一劳永溢	一劳永逸	1.0
+word	一诺千斤	一诺千金	1.0
+word	一视同人	一视同仁	1.0
+word	一泄千里	一泻千里	1.0
+word	义无返顾	义无反顾	1.0
+word	义愤填鹰	义愤填膺	1.0
+word	因地治宜	因地制宜	1.0
+word	引以为诫	引以为戒	1.0
+word	应接不遐	应接不暇	1.0
+word	优柔寡段	优柔寡断	1.0
+word	有条不絮	有条不紊	1.0
+word	与日具增	与日俱增	1.0
+word	责无旁代	责无旁贷	1.0
+word	张灯结采	张灯结彩	1.0
+word	针贬时弊	针砭时弊	1.0
+word	真知卓见	真知灼见	1.0
+word	坐无虚席	座无虚席	1.0
+word	记忆尤新	记忆犹新	1.0
+word	融汇贯通	融会贯通	1.0
+word	推崇倍至	推崇备至	1.0
+word	安祥	安详	1.0
+word	必竟	毕竟	1.0
+word	部份	部分	1.0
+word	沉缅	沉湎	1.0
+word	驰聘	驰骋	1.0
+word	防碍	妨碍	1.0
+word	分岐	分歧	1.0
+word	奉禄	俸禄	1.0
+word	勾通	沟通	1.0
+word	灌概	灌溉	1.0
+word	和霭	和蔼	1.0
+word	宏扬	弘扬	1.0
+word	胡涂	糊涂	1.0
+word	涣发	焕发	1.0
+word	既使	即使	1.0
+word	记帐	记账	1.0
+word	娇健	矫健	1.0
+word	精萃	精粹	1.0
+word	决对	绝对	1.0
+word	刻服	克服	1.0
+word	腊烛	蜡烛	1.0
+word	慢延	蔓延	1.0
+word	迷团	谜团	1.0
+word	描摩	描摹	1.0
+word	陪偿	赔偿	1.0
+word	篷勃	蓬勃	1.0
+word	凭添	平添	1.0
+word	气慨	气概	1.0
+word	亲蜜	亲密	1.0
+word	清淅	清晰	1.0
+word	溶恰	融洽	1.0
+word	松驰	松弛	1.0
+word	危胁	威胁	1.0
+word	蜇伏	蛰伏	1.0
+word	针炙	针灸	1.0
+word	帐蓬	帐篷	1.0
+word	帐号	账号	1.0
+word	题纲	提纲	1.0
+word	生份	生分	1.0

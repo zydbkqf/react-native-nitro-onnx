@@ -1,6 +1,6 @@
 # @react-native-nitro-onnx/text
 
-On-device text processing: tokenizer + word segmentation, embeddings, classification, NER / POS, language detection, spelling, autocomplete, and extractive summarization. The package ships the Chinese core (the jieba dictionaries used by `segment()`, plus a hand-curated Chinese stopword table), the English irregular paradigm table, and an `en_US` Hunspell pair, all listed with sizes and hashes in `assets/assets-manifest.json` and all overridable. Every model, `lid.176.ftz`, and every remaining word list is supplied by the host at runtime as a `ModelPath`. Word-form data for Spanish, French, German and Russian is **not** shipped and not planned — `capabilities()` reports those dimensions as unavailable rather than shipping megabytes nobody asked for.
+On-device text processing: tokenizer + word segmentation, embeddings, classification, NER / POS, language detection, spelling, autocomplete, and extractive summarization. The package ships the Chinese core (the jieba dictionaries used by `segment()`, plus a hand-curated Chinese stopword table and confusion set), the English irregular paradigm table, and an `en_US` Hunspell pair, all listed with sizes and hashes in `assets/assets-manifest.json` and all overridable. Every model, `lid.176.ftz`, and every remaining word list is supplied by the host at runtime as a `ModelPath`. Word-form data for Spanish, French, German and Russian is **not** shipped and not planned — `capabilities()` reports those dimensions as unavailable rather than shipping megabytes nobody asked for.
 
 Built on Nitro Modules; inference goes through the ONNX Runtime (CPU EP) provided by `@react-native-nitro-onnx/runtime-ios` / `runtime-android`.
 
@@ -527,9 +527,18 @@ Hunspell's suggestion ranking favours phonetic neighbours, so for a transpositio
 
 - `check()` judges segmentation and lexicon membership. The only packaged byte it can use is the jieba dictionary, and only through the tokenizer of `ranking: "lexicon+ngram"` with `tokenization: "word:zh"` — which is why `check` lists `dict-jieba` and nothing else.
 - Candidates come from a confusion set, a pinyin table, or both. `confusion` and `pinyin` are each optional; **at least one is required**, and `load()` rejects the combination with `CONFIG_INVALID` rather than handing back an object that loads and then always answers "no errors". A pinyin table alone is enough to propose homophones (`在` → `再`, `载`), ranked by lexicon frequency, with no weights beyond the lexicon's own.
-- No reviewed zh-Hans confusion set is packaged (`dict-zh-confusion` is a pending unit), so the `suggest` dimension stays declared and unimplemented rather than implemented and undelivered: shape and word-level confusions cannot be produced from pinyin, and nothing in the package supplies them.
+- A confusion set ships: `dict-zh-confusion` is `dict/zh/confusion-zh-hans.bin`, 166 rows of `word<TAB>wrong<TAB>right<TAB>weight`. Every row is word-level on purpose. A character-level row fires on *every* occurrence of that character — including the correct ones — so a shipped default built from 在/再 or 的/地 would underline ordinary text. Hosts that want character-level coverage pass their own file; see the sources below.
+- `suggest` still is not turnkey, and the reason is not the confusion set any more. Generation is only half of the path: stage 2 drops any candidate the lexicon does not know, and stage 3 orders candidates by word frequency. No Chinese frequency table is packaged — the jieba file's second column is a segmentation weight, not a corpus frequency, and using it as one would rank candidates wrongly. So `lexicon` stays a caller's `ModelPath`, `capabilities()` reports `suggest` as `host-supplied`, and the packaged set is the file to pass as `confusion`, not a switch that turns the dimension on.
 
-What would change the picture: a reviewed confusion set under `dict/zh/`, which would move `suggest` from `unit-absent` to a declared dimension like the English one. Until then, `capabilities()` says `check` enabled and `suggest` pending, and the CJK checker must not be described as complete Chinese correction.
+The shipped set is hand-maintained, not copied from a list nobody audited, and the inclusion rule is in the file's own header: the right-hand side must be a word the packaged jieba dictionary knows (otherwise the row can never reach stage 2), the left-hand side must be a form the standard dictionaries call wrong rather than a rarer synonym, and both sides keep the same code point count. `zh_confusion_bundled_test` enforces the first rule against the shipped dictionary and checks one sentence end to end, so a drifted row fails on the desktop instead of silently returning nothing on a phone.
+
+Public sets worth comparing against, if a larger or different trade-off is wanted (any of them replaces the packaged file wholesale via `CjkSpellConfig.confusion`; check each licence before redistributing):
+
+- SIGHAN Chinese Spelling Check bake-offs (2013/2014/2015): character-level confusion sets and sentences with corrections, research licences, the usual baseline for CSC work.
+- OpenCC's dictionaries: conversion tables, not an error set, but useful as a reference for variant and traditional/simplified pairs that are commonly mistaken for each other.
+- Any in-house set built from your own correction logs is worth more than a public list: what people actually mistype in your domain is the only distribution that matters.
+
+Until a frequency table ships, `capabilities()` says `check` verified and `suggest` host-supplied, and the CJK checker must not be described as complete Chinese correction.
 
 ## Development
 
@@ -564,42 +573,43 @@ An asset that was not in the baseline at all fails regardless of size: a new 12 
 
 Measured on the probe app (Release, arm64 only, RN 0.89, speech and vision installed as well). Both platforms built from the same commit, so the two tables describe one tree rather than two releases:
 
-**Android — `app-release.apk`, 61,634,102 bytes compressed (73,140,392 uncompressed):**
+**Android — `app-release.apk`, 61,650,096 bytes compressed (73,164,435 uncompressed):**
 
 | what | bytes |
 |---|---|
-| `lib/arm64-v8a/` — all native code, incl. `libonnxruntime.so` | 52,864,256 |
+| `lib/arm64-v8a/` — all native code, incl. `libonnxruntime.so` | 52,868,096 |
 | `classes*.dex` | 11,912,024 |
-| `assets/dict/**` — the whole text payload | 6,173,461 uncompressed, 2,325,220 deflated |
+| `assets/dict/**` — the whole text payload | 6,180,556 uncompressed, 2,328,591 deflated |
 | ↳ `dict/jieba/jieba.dict.utf8` | 5,071,204 |
 | ↳ `dict/jieba/hmm_model.utf8` | 519,739 |
 | ↳ `dict/en/en_US.dic` | 551,762 |
 | ↳ `dict/en/README-en_US.txt` | 15,732 |
 | ↳ `dict/en/paradigm.bin` | 7,301 |
 | ↳ `dict/en/en_US.aff` | 3,205 |
+| ↳ `dict/zh/confusion-zh-hans.bin` | 6,629 |
 | ↳ `dict/zh/stopwords.txt` | 2,196 |
-| ↳ `dict/en/LICENSE-DATA` + `dict/zh/LICENSE-DATA` | 993 + 1,329 |
+| ↳ `dict/en/LICENSE-DATA` + `dict/zh/LICENSE-DATA` | 993 + 1,795 |
 
-**iOS — `test.app` for `iphoneos`, arm64, unsigned, 81,680,566 bytes:**
+**iOS — `test.app` for `iphoneos`, arm64, unsigned, 81,703,214 bytes:**
 
 | what | bytes |
 |---|---|
-| main binary `test` (all modules linked statically) | 57,006,688 |
+| main binary `test` (all modules linked statically) | 57,007,208 |
 | `Frameworks/` | 16,818,177 |
-| `NitroOnnxTextAssets.bundle` | 6,178,184 |
-| ↳ `dict/` | 6,173,461 |
-| ↳ `assets-manifest.json` | 3,936 |
+| `NitroOnnxTextAssets.bundle` | 6,186,099 |
+| ↳ `dict/` | 6,180,556 |
+| ↳ `assets-manifest.json` | 4,756 |
 | ↳ `Info.plist` (added by the toolchain, not by this package) | 787 |
-| `main.jsbundle` | 1,451,664 |
-| unsigned IPA (`ditto -c -k` of the `.app`) | 23,013,537 |
+| `main.jsbundle` | 1,465,877 |
+| unsigned IPA (`ditto -c -k` of the `.app`) | 23,024,718 |
 
 Three things about these numbers are worth stating rather than leaving to arithmetic:
 
-- **The container adds up exactly.** On both platforms the text payload is `6,173,461` bytes — the manifest's own `totalBytes` — plus the manifest itself. iOS also carries 787 bytes of `Info.plist` that CocoaPods generates, which is the only byte in `NitroOnnxTextAssets.bundle` this package does not own. A container that is a different size is either a stale `dict/` or a manifest that does not describe it.
+- **The container adds up exactly.** On both platforms the text payload is `6,180,556` bytes — the manifest's own `totalBytes` — plus the manifest itself. iOS also carries 787 bytes of `Info.plist` that CocoaPods generates, which is the only byte in `NitroOnnxTextAssets.bundle` this package does not own. A container that is a different size is either a stale `dict/` or a manifest that does not describe it.
 - **The asset side is 7.6% of the app.** The iOS total is dominated by native code (57.0 MB binary + 16.8 MB frameworks) because the probe links speech and vision as well; none of that is attributable to the text package alone, which is why the table stops instead of guessing.
 - **The IPA number is not an App Store download size.** No thinning, no LZFSE, no code signature; it is the zip of the unsigned bundle and exists to compare two builds of the same thing.
 
-Two jieba files are 90.6% of the text payload; the `en_US` pair adds 570,699 bytes before compression and 198,183 bytes to the APK, because an APK deflates a word list. The Chinese stopword table is the smallest unit in the package at 3,525 bytes, 2,169 of them after deflate. The container number in `volume-baseline.json` is this payload (`6,177,397` with the manifest), not the APK: 2% of 61 MB would be 1.2 MB of headroom, and no per-unit gate would ever fire.
+Two jieba files are 90.4% of the text payload; the `en_US` pair adds 570,699 bytes before compression and 198,183 bytes to the APK, because an APK deflates a word list. The Chinese stopword table is the smallest unit in the package at 3,991 bytes, 2,380 of them after deflate (the confusion set is 6,629 and 3,160 - smaller than the stopword list was before its licence note grew). The container number in `volume-baseline.json` is this payload (`6,185,312` with the manifest), not the APK: 2% of 61 MB would be 1.2 MB of headroom, and no per-unit gate would ever fire.
 
 `npm run package-size -- --app <path>.app` / `--apk <path>.apk` prints the same kind of number for any artifact, with `--exclude <top-level-name>` for subtrees that are not this package's. It is a measurement, not a gate, and the number only means something next to its configuration: the simulator build of this same probe carries 135.8 MB of toy graphs and screening checkpoints under `dep/`, while the device build above carries no `dep/` at all. A threshold measured on either would describe the fixture, not the library. The gate that does exist is `check:asset-volume`, which compares the payload against the baseline.
 

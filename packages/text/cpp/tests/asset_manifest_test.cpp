@@ -315,7 +315,7 @@ int main() {
     check(static_cast<bool>(stream), "committed manifest is readable");
     const std::string text((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
     const AssetManifest manifest = AssetManifest::parse(text);
-    check(manifest.units().size() == 4, "committed manifest has four units");
+    check(manifest.units().size() == 5, "committed manifest has five units");
     check(manifest.unit("dict-jieba") != nullptr, "committed manifest carries dict-jieba");
     check(manifest.unit("dict-jieba")->files.size() == 2, "dict-jieba has two files");
     check(manifest.unit("paradigm-en") != nullptr, "committed manifest carries paradigm-en");
@@ -326,9 +326,13 @@ int main() {
           "committed manifest carries dict-zh-stopwords");
     check(manifest.unit("dict-zh-stopwords")->files.size() == 2,
           "dict-zh-stopwords has the table and its provenance note");
-    check(manifest.digest() == "e730b369ab9a697881db85ed37fc6b56035e9bd89af7eb8350a9fa3db0b5f595",
+    check(manifest.unit("dict-zh-confusion") != nullptr,
+          "committed manifest carries dict-zh-confusion");
+    check(manifest.unit("dict-zh-confusion")->files.size() == 1,
+          "dict-zh-confusion is the table alone; its licence note is the shared one");
+    check(manifest.digest() == "db8b135edc38e708b78c485b2f79de0411026285b5f5c1c08ca48d3b36832e9e",
           "committed digest is the one the JS generator printed");
-    check(manifest.totalBytes() == 6173461, "committed total bytes");
+    check(manifest.totalBytes() == 6180556, "committed total bytes");
   }
 
   check(isSafeAssetPath("dict/jieba/x.utf8"), "safe path");

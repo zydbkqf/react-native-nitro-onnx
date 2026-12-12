@@ -80,6 +80,25 @@
         "dict/zh/stopwords.txt",
         "dict/zh/LICENSE-DATA"
       ]
+    },
+    {
+      "unit": "dict-zh-confusion",
+      "component": "spell",
+      "languages": [
+        "zh"
+      ],
+      "attributes": {},
+      "license": {
+        "name": "MIT (authored in this repository)",
+        "textPath": "dict/zh/LICENSE-DATA",
+        "redistribution": "allowed",
+        "notice": "Hand-authored confusion set: common wrong spellings (别字/错词) mapped to the standard form. Licence text ships in dict/zh/LICENSE-DATA, listed under dict-zh-stopwords."
+      },
+      "sourceUrl": "https://github.com/zydbkqf/react-native-nitro-onnx",
+      "sourceVersion": "n/a (authored)",
+      "files": [
+        "dict/zh/confusion-zh-hans.bin"
+      ]
     }
   ]
 }

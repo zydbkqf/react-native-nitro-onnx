@@ -1,8 +1,8 @@
 {
   "baselineVersion": 1,
   "platforms": {
-    "android": 6177397,
-    "ios": 6177397
+    "android": 6185312,
+    "ios": 6185312
   },
   "thresholds": {
     "containerPercent": 2,
@@ -11,7 +11,8 @@
   "units": {
     "dict-jieba": 5590943,
     "dict-spell-en": 570699,
-    "dict-zh-stopwords": 3525,
+    "dict-zh-confusion": 6629,
+    "dict-zh-stopwords": 3991,
     "paradigm-en": 8294
   },
   "version": "0.3.18"
