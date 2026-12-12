@@ -220,11 +220,17 @@ std::shared_ptr<Promise<void>> NitroTextInflector::load(const InflectorConfig& c
   // the same way, so the caller learns about a missing bundle from load() instead
   // of from the analyses that silently lost their tie-break.
   std::string lexiconBytes = readLexiconBytes();
-  claim.release();
 
-  return Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextInflector>(shared_from_this()),
-                               bytes = std::move(bytes),
-                               lexiconBytes = std::move(lexiconBytes)]() mutable {
+  // Scheduling is the third thing that can throw before the object is committed,
+  // and the claim covers it: Promise::async() allocates, may start a worker thread,
+  // and refuses the task outright once the shared pool is stopping
+  // ("Cannot queue the given task - the ThreadPool has already been stopped!"), all
+  // synchronously. Releasing the claim first would leave that throw with the state
+  // stuck at Loading - the same wedge as an unguarded read, only rarer.
+  std::shared_ptr<Promise<void>> task =
+      Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextInflector>(shared_from_this()),
+                            bytes = std::move(bytes),
+                            lexiconBytes = std::move(lexiconBytes)]() mutable {
     const std::string tableDigest = ::nitro::onnx::text::sha256Hex(bytes);
     const std::string lexiconDigest =
         lexiconBytes.empty() ? std::string() : ::nitro::onnx::text::sha256Hex(lexiconBytes);
@@ -264,6 +270,9 @@ std::shared_ptr<Promise<void>> NitroTextInflector::load(const InflectorConfig& c
     self->index_ = std::move(index);
     self->state_ = State::Loaded;
   });
+
+  claim.release();
+  return task;
 }
 
 bool NitroTextInflector::isLoaded() {
