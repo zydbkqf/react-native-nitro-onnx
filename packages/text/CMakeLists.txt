@@ -322,6 +322,7 @@ if(NITRO_ONNX_TEXT_BUILD_TESTS)
     cpp/model/RerankScoring.cpp
     cpp/model/TokenDecoding.cpp
     cpp/model/Seq2SeqDecode.cpp
+    cpp/model/Seq2SeqContract.cpp
     cpp/rewrite/RewriteGuard.cpp
     cpp/base/utf8_offset.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../core/cpp/common/DtypeNames.cpp
@@ -347,7 +348,7 @@ if(NITRO_ONNX_TEXT_BUILD_TESTS)
       dependency_test grammar_rules_test sha256_test sentence_spans_test
       error_codes_test assets_json_test asset_manifest_test asset_resolver_test
       extracted_asset_cache_test materialized_assets_test bundled_assets_test
-      capability_report_test seq2seq_decode_test rewrite_guard_test ort_error_text_test
+      capability_report_test seq2seq_decode_test seq2seq_contract_test rewrite_guard_test ort_error_text_test
       word_id_sentinel_test)
   if(NITRO_ONNX_TEXT_WITH_NGRAM)
     list(APPEND NITRO_TEXT_TESTS ngram_test)
@@ -467,7 +468,8 @@ if(NITRO_ONNX_TEXT_BUILD_TESTS)
            test_name STREQUAL "token_decoding_test" OR test_name STREQUAL "rerank_scoring_test" OR
            test_name STREQUAL "match_decision_test" OR test_name STREQUAL "pair_budget_test" OR
            test_name STREQUAL "nli_scoring_test" OR test_name STREQUAL "seq2seq_decode_test" OR
-           test_name STREQUAL "rewrite_guard_test" OR test_name STREQUAL "word_id_sentinel_test")
+           test_name STREQUAL "seq2seq_contract_test" OR test_name STREQUAL "rewrite_guard_test" OR
+           test_name STREQUAL "word_id_sentinel_test")
       target_link_libraries(${test_name} PRIVATE nitro_onnx_text_model_pure)
     else()
       target_link_libraries(${test_name} PRIVATE nitro_onnx_text_base)

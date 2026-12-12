@@ -4,6 +4,7 @@
 #include <utility>
 
 #include "TextErrors.hpp"
+#include "model/Seq2SeqContract.hpp"
 
 #include "nitro_onnx/core/native_result.hpp"
 #include "nitro_onnx/core/tensor.hpp"
@@ -105,6 +106,11 @@ Seq2SeqEngine::Seq2SeqEngine(LoadedModelSession encoder, LoadedModelSession deco
     contractBroken("the decoder expects '" + hiddenIn->name + "' as " + core::toString(hiddenIn->dtype) +
                    "; the encoder output is float32");
   }
+  // Both graphs read token ids; an int32 export would otherwise load and only
+  // fail on the first decode step.
+  requireInt64Ids(*idsIn, "encoder");
+  requireInt64Ids(*maskIn, "encoder");
+  requireInt64Ids(*decoderIdsIn, "decoder");
   impl_->encoderIdsName = idsIn->name;
   impl_->encoderMaskName = maskIn->name;
   impl_->decoderIdsName = decoderIdsIn->name;
@@ -184,12 +190,10 @@ Seq2SeqResult Seq2SeqEngine::run(const Seq2SeqRequest& request) const {
     const core::NativeResult<std::vector<core::Tensor>> decodeResult = self.decoder.session->run(names, views, {});
     const core::Tensor& logits = self.output(decodeResult, "the decoder");
 
-    const std::vector<std::int64_t>& logitsShape = logits.shape();
-    if (logitsShape.size() != 3 || logitsShape[0] != 1 || logitsShape[1] != static_cast<std::int64_t>(fed.size()) ||
-        static_cast<std::size_t>(logitsShape[2]) != limits.vocabSize) {
-      contractBroken("the decoder returned a logits tensor that is not [1," + std::to_string(fed.size()) + "," +
-                     std::to_string(limits.vocabSize) + "]");
-    }
+    // Shape, dtype and buffer size are one check: a float16 tensor has the right
+    // shape, and the pointer cast below would read it at twice the element width.
+    requireFloat32Logits("the decoder logits", logits.shape(), logits.dtype(), logits.byteSize(), fed.size(),
+                         limits.vocabSize);
     const std::size_t vocab = limits.vocabSize;
     const float* base = static_cast<const float*>(logits.data());
     if (base == nullptr) {
