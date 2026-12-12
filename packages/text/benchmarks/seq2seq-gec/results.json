@@ -1,0 +1,443 @@
+{
+  "generatedBy": "packages/text/scripts/screen-seq2seq-gec.py",
+  "environment": "Apple M2 / macOS-27.2.1-arm64-arm-64bit-Mach-O / onnxruntime 1.32.0, CPUExecutionProvider, 1 thread",
+  "caseSet": {
+    "scored": 24,
+    "clean": 10,
+    "ambiguousNotScored": 2,
+    "goldVariants": true,
+    "note": "screening set, not the §12 baseline: ranks artifacts, does not publish a rate"
+  },
+  "runs": [
+    {
+      "id": "gec-t5-small-fp32",
+      "checkpoint": "Unbabel/gec-t5_small",
+      "license": "Apache-2.0",
+      "dtype": "fp32",
+      "files": [
+        {
+          "name": "encoder.onnx",
+          "bytes": 141454760,
+          "sha256": "2b094f207f5db4f3b1df5e35b0bc04f95ad082f944e3f1c76cc1de9fd0b828c1"
+        },
+        {
+          "name": "decoder.onnx",
+          "bytes": 232560262,
+          "sha256": "6c61f583d6c72c280e73b14429072ed4c1f24cfea8a42451e32541bb9965badc"
+        },
+        {
+          "name": "tokenizer.json",
+          "bytes": 1387490,
+          "sha256": "1d414b072d20c1205df8fcf92a0c5f8e1d84aca21c7380dad14f7044cf8a59c9"
+        }
+      ],
+      "totalBytes": 374015022,
+      "latencyMs": {
+        "best": 63.1,
+        "passMeans": [
+          70.8,
+          63.1,
+          65.9
+        ],
+        "sentences": 36
+      },
+      "em": {
+        "passed": 24,
+        "total": 24,
+        "failures": []
+      },
+      "cleanLeftAlone": {
+        "passed": 9,
+        "total": 10,
+        "overCorrected": [
+          {
+            "input": "They have been waiting for an hour .",
+            "got": "They had been waiting for an hour."
+          }
+        ]
+      },
+      "ambiguous": {
+        "note": "not scored: more than one reading is grammatical",
+        "changed": [
+          {
+            "input": "The cat sleep on the mat .",
+            "got": "The cat sleeps on the mat."
+          },
+          {
+            "input": "There is many people in the room .",
+            "got": "There were many people in the room."
+          }
+        ]
+      },
+      "idParity": null
+    },
+    {
+      "id": "gec-t5-small-int8",
+      "checkpoint": "Unbabel/gec-t5_small",
+      "license": "Apache-2.0",
+      "dtype": "int8",
+      "files": [
+        {
+          "name": "encoder.onnx",
+          "bytes": 35582577,
+          "sha256": "3348f6a50d09b7e5fd6edb96effe5d76d1df219c3f515745a24e2218facf2da9"
+        },
+        {
+          "name": "decoder.onnx",
+          "bytes": 58546814,
+          "sha256": "132a5611a2ee5fddba7510d9996d6159f954d1d0bc402a9e9984aa26831b4af4"
+        },
+        {
+          "name": "tokenizer.json",
+          "bytes": 1387490,
+          "sha256": "1d414b072d20c1205df8fcf92a0c5f8e1d84aca21c7380dad14f7044cf8a59c9"
+        }
+      ],
+      "totalBytes": 94129391,
+      "latencyMs": {
+        "best": 20.6,
+        "passMeans": [
+          20.6,
+          22.6,
+          23.5
+        ],
+        "sentences": 36
+      },
+      "em": {
+        "passed": 24,
+        "total": 24,
+        "failures": []
+      },
+      "cleanLeftAlone": {
+        "passed": 9,
+        "total": 10,
+        "overCorrected": [
+          {
+            "input": "They have been waiting for an hour .",
+            "got": "They had been waiting for an hour."
+          }
+        ]
+      },
+      "ambiguous": {
+        "note": "not scored: more than one reading is grammatical",
+        "changed": [
+          {
+            "input": "The cat sleep on the mat .",
+            "got": "The cat sleeps on the mat."
+          },
+          {
+            "input": "There is many people in the room .",
+            "got": "There were many people in the room."
+          }
+        ]
+      },
+      "idParity": {
+        "matching": 10,
+        "probes": 10,
+        "mismatchedInputs": [],
+        "opTypesToQuantize": [
+          "MatMul",
+          "Gather"
+        ],
+        "source": "quantize-report.json"
+      }
+    },
+    {
+      "id": "t5-efficient-mini-fp32",
+      "checkpoint": "visheratin/t5-efficient-mini-grammar-correction",
+      "license": "MIT",
+      "dtype": "fp32",
+      "files": [
+        {
+          "name": "encoder.onnx",
+          "bytes": 80915014,
+          "sha256": "71e64dc469e2ab97c123ac52875431c5e0f63f2018d7a3a7c0898aeb7e643f1f"
+        },
+        {
+          "name": "decoder.onnx",
+          "bytes": 142939275,
+          "sha256": "878d578df815d46a99834c17e7220bdc02b7d75924ffa2bba06bec2c99234f40"
+        },
+        {
+          "name": "tokenizer.json",
+          "bytes": 1387490,
+          "sha256": "1d414b072d20c1205df8fcf92a0c5f8e1d84aca21c7380dad14f7044cf8a59c9"
+        }
+      ],
+      "totalBytes": 223854289,
+      "latencyMs": {
+        "best": 35.5,
+        "passMeans": [
+          36.5,
+          35.5,
+          35.8
+        ],
+        "sentences": 36
+      },
+      "em": {
+        "passed": 23,
+        "total": 24,
+        "failures": [
+          {
+            "input": "If I will see him , I will tell him .",
+            "want": "If I see him, I will tell him.",
+            "got": "If I see him, I will tell him..."
+          }
+        ]
+      },
+      "cleanLeftAlone": {
+        "passed": 10,
+        "total": 10,
+        "overCorrected": []
+      },
+      "ambiguous": {
+        "note": "not scored: more than one reading is grammatical",
+        "changed": [
+          {
+            "input": "The cat sleep on the mat .",
+            "got": "The cat slept on the mat."
+          },
+          {
+            "input": "There is many people in the room .",
+            "got": "There are many people in the room."
+          }
+        ]
+      },
+      "idParity": null
+    },
+    {
+      "id": "t5-efficient-mini-int8",
+      "checkpoint": "visheratin/t5-efficient-mini-grammar-correction",
+      "license": "MIT",
+      "dtype": "int8",
+      "files": [
+        {
+          "name": "encoder.onnx",
+          "bytes": 20379691,
+          "sha256": "085099ceb1690ac83cade2f9476f4830b77dc4c007db17e055fe7e65da2f2ee4"
+        },
+        {
+          "name": "decoder.onnx",
+          "bytes": 36010388,
+          "sha256": "af9ef38391dec427adc55677e33df3d1769a314706b0ed5527009e1ad186f669"
+        },
+        {
+          "name": "tokenizer.json",
+          "bytes": 1387490,
+          "sha256": "1d414b072d20c1205df8fcf92a0c5f8e1d84aca21c7380dad14f7044cf8a59c9"
+        }
+      ],
+      "totalBytes": 56390079,
+      "latencyMs": {
+        "best": 11.2,
+        "passMeans": [
+          11.6,
+          11.2,
+          12.1
+        ],
+        "sentences": 36
+      },
+      "em": {
+        "passed": 22,
+        "total": 24,
+        "failures": [
+          {
+            "input": "There is three book on the table .",
+            "want": "There are three books on the table.",
+            "got": "There is three books on the table."
+          },
+          {
+            "input": "If I will see him , I will tell him .",
+            "want": "If I see him, I will tell him.",
+            "got": "If I see him, I will tell him..."
+          }
+        ]
+      },
+      "cleanLeftAlone": {
+        "passed": 10,
+        "total": 10,
+        "overCorrected": []
+      },
+      "ambiguous": {
+        "note": "not scored: more than one reading is grammatical",
+        "changed": [
+          {
+            "input": "The cat sleep on the mat .",
+            "got": "The cat sleeps on the mat."
+          },
+          {
+            "input": "There is many people in the room .",
+            "got": "There are many people in the room."
+          }
+        ]
+      },
+      "idParity": {
+        "matching": 9,
+        "probes": 10,
+        "mismatchedInputs": [
+          "The cat sleep on the mat ."
+        ],
+        "opTypesToQuantize": [
+          "MatMul",
+          "Gather"
+        ],
+        "source": "quantize-report.json"
+      }
+    },
+    {
+      "id": "t5-efficient-tiny-fp32",
+      "checkpoint": "visheratin/t5-efficient-tiny-grammar-correction",
+      "license": "MIT",
+      "dtype": "fp32",
+      "files": [
+        {
+          "name": "encoder.onnx",
+          "bytes": 45585974,
+          "sha256": "d468b6d3bc10fecf656a21cd01721912b0b8e5a0e038c2d15640de5518079538"
+        },
+        {
+          "name": "decoder.onnx",
+          "bytes": 82770043,
+          "sha256": "773087b74942cd9df7d180e992fee1c19ef0f831c887900a4e9d13de247ea07e"
+        },
+        {
+          "name": "tokenizer.json",
+          "bytes": 1387490,
+          "sha256": "1d414b072d20c1205df8fcf92a0c5f8e1d84aca21c7380dad14f7044cf8a59c9"
+        }
+      ],
+      "totalBytes": 128356017,
+      "latencyMs": {
+        "best": 19.9,
+        "passMeans": [
+          19.9,
+          19.9,
+          22.8
+        ],
+        "sentences": 36
+      },
+      "em": {
+        "passed": 21,
+        "total": 24,
+        "failures": [
+          {
+            "input": "There is three book on the table .",
+            "want": "There are three books on the table.",
+            "got": "There is three books on the table."
+          },
+          {
+            "input": "The childrens are playing outside .",
+            "want": "The children are playing outside.",
+            "got": "The children are playing outside..."
+          },
+          {
+            "input": "She don't have some money .",
+            "want": "She doesn't have any money.",
+            "got": "She doesn't have some money."
+          }
+        ]
+      },
+      "cleanLeftAlone": {
+        "passed": 10,
+        "total": 10,
+        "overCorrected": []
+      },
+      "ambiguous": {
+        "note": "not scored: more than one reading is grammatical",
+        "changed": [
+          {
+            "input": "The cat sleep on the mat .",
+            "got": "The cat slept on the mat."
+          },
+          {
+            "input": "There is many people in the room .",
+            "got": "There are many people in the room."
+          }
+        ]
+      },
+      "idParity": null
+    },
+    {
+      "id": "t5-efficient-tiny-int8",
+      "checkpoint": "visheratin/t5-efficient-tiny-grammar-correction",
+      "license": "MIT",
+      "dtype": "int8",
+      "files": [
+        {
+          "name": "encoder.onnx",
+          "bytes": 11543978,
+          "sha256": "35ca93ffbee550fd792f045ab805cb6c8a3dcf603b24605b442b6d2c6d5adf6b"
+        },
+        {
+          "name": "decoder.onnx",
+          "bytes": 20963091,
+          "sha256": "6fb7f866a08715ab1cd1497f7ffbc174e01be003b3066f3b983c89c8d310431e"
+        },
+        {
+          "name": "tokenizer.json",
+          "bytes": 1387490,
+          "sha256": "1d414b072d20c1205df8fcf92a0c5f8e1d84aca21c7380dad14f7044cf8a59c9"
+        }
+      ],
+      "totalBytes": 32507069,
+      "latencyMs": {
+        "best": 6.3,
+        "passMeans": [
+          6.9,
+          6.3,
+          6.3
+        ],
+        "sentences": 36
+      },
+      "em": {
+        "passed": 21,
+        "total": 24,
+        "failures": [
+          {
+            "input": "There is three book on the table .",
+            "want": "There are three books on the table.",
+            "got": "There is three books on the table."
+          },
+          {
+            "input": "The childrens are playing outside .",
+            "want": "The children are playing outside.",
+            "got": "The children are playing outside..."
+          },
+          {
+            "input": "She don't have some money .",
+            "want": "She doesn't have any money.",
+            "got": "She doesn't have some money."
+          }
+        ]
+      },
+      "cleanLeftAlone": {
+        "passed": 10,
+        "total": 10,
+        "overCorrected": []
+      },
+      "ambiguous": {
+        "note": "not scored: more than one reading is grammatical",
+        "changed": [
+          {
+            "input": "The cat sleep on the mat .",
+            "got": "The cat slept on the mat."
+          },
+          {
+            "input": "There is many people in the room .",
+            "got": "There are many people in the room."
+          }
+        ]
+      },
+      "idParity": {
+        "matching": 10,
+        "probes": 10,
+        "mismatchedInputs": [],
+        "opTypesToQuantize": [
+          "MatMul",
+          "Gather"
+        ],
+        "source": "quantize-report.json"
+      }
+    }
+  ]
+}

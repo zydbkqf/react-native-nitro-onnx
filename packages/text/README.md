@@ -323,15 +323,17 @@ A truncated decode is not "a shorter correction" — it is an unknown one — so
 
 ### What is measured, and what is not
 
-Two artifacts were exported end to end (`scripts/export-seq2seq-onnx.py`) and one of them was quantized (`scripts/quantize-seq2seq-onnx.py`). Numbers are here because "it loads" is not a quality claim.
+The package ships no weights, so choosing a checkpoint is the caller's decision — `benchmarks/seq2seq-gec/` exists to make that decision evidence-based rather than a paraphrase of a model card. It holds a generated `results.json` (bytes, digests, latency, scores, decode defects) and a README that reads the table; every number comes from the scripts below, and the reproduce commands are in that README.
 
-| Checkpoint | Params | License | fp32 pair | int8 pair (MatMul+Gather) | CPU, 1 thread |
-|---|---|---|---|---|---|
-| `Unbabel/gec-t5_small` | 60M | Apache-2.0 | 374,015,022 | 94,129,391 (25.2%) | ~19 ms / sentence |
-| `visheratin/t5-efficient-mini-grammar-correction` | 24M | MIT | 223,854,289 | 56,390,079 (25.2%) | — |
-| `visheratin/t5-efficient-tiny-grammar-correction` | 16M | MIT | 128,356,017 | 32,507,069 (25.3%) | ~9 ms / sentence |
-| `vennify/t5-base-grammar-correction` | 220M | **CC-BY-NC-SA-4.0** | — (not exported) | — | — |
-| `grammarly/coedit-large` | 770M | **CC-BY-NC-4.0** | — (not exported) | — | — |
+Three checkpoints were exported end to end (`scripts/export-seq2seq-onnx.py`) and quantized (`scripts/quantize-seq2seq-onnx.py`) in both dtypes:
+
+| Checkpoint | Params | License | fp32 pair | int8 pair (MatMul+Gather) |
+|---|---|---|---|---|
+| `Unbabel/gec-t5_small` | 60M | Apache-2.0 | 374,015,022 | 94,129,391 (25.2%) |
+| `visheratin/t5-efficient-mini-grammar-correction` | 24M | MIT | 223,854,289 | 56,390,079 (25.2%) |
+| `visheratin/t5-efficient-tiny-grammar-correction` | 16M | MIT | 128,356,017 | 32,507,069 (25.3%) |
+| `vennify/t5-base-grammar-correction` | 220M | **CC-BY-NC-SA-4.0** | — (not exported) | — |
+| `grammarly/coedit-large` | 770M | **CC-BY-NC-4.0** | — (not exported) | — |
 
 The two non-commercial rows are listed to be ruled out, not to be weighed: a correction feature shipped inside an app is a commercial use, and a licence that forbids it is not a trade-off against quality.
 
@@ -354,19 +356,10 @@ The two non-commercial rows are listed to be ruled out, not to be weighed: a cor
   What that failure does **not** mean is that int8 got worse there. The sentence has no time adverbial, so `slept` and `sleeps` are both correct English and the pick is a coin toss the fp32 weights happened to win differently. Add the adverbial and every build — mini fp32, mini int8, tiny int8, `gec-t5_small` — returns `slept` for `... last night` and `sleeps` for `... every day`. A parity break on an ambiguous sentence is evidence of a thin argmax margin, not of a wrong answer, and the two must not be reported as one thing. Where mini int8 does lose a sentence it is elsewhere: `There is three book on the table .` keeps `is` (below).
 - **`Gather` is in the quantization type list on purpose.** Dynamic quantization quantizes `MatMul` weights and leaves the embedding `Gather` at fp32 unless asked. On mT5-small, MatMul-only took 1.71 GB to 1.20 GB (70%) — the transformer shrank while the 1 GB of embedding tables did not, so the number looked like a result and was mostly the untouched part. MatMul+Gather took the same pair to 0.43 GB (25%). Same story on every T5 export above: ~25% of fp32, not ~70%.
 - **`google/mT5-small` is an architecture probe, not a GEC model.** It is a span-corruption pretrained checkpoint: given `grammar: ...` it emits exactly one `<extra_id_0>` and stops. It proved the encoder-decoder wiring, the int64 graph inputs and the decode loop; it says nothing about correction quality. Its 1.7 GB fp32 / 0.43 GB int8 numbers are in this bullet and nowhere else, so they cannot be mistaken for a shippable artifact.
-- **Size is not the discriminator; what the model does with a sentence is.** A screening run (24 sentences with one defensible correction each, 10 already correct), greedy, one thread — reproducible with `scripts/screen-seq2seq-gec.py --dirs <artifact...>`. Two further sentences are decoded and printed but never scored — `The cat sleep on the mat .` and `There is many people in the room .` accept more than one tense — because scoring them measures the grader's preference:
+- **Size is not the discriminator; what the model does with a sentence is.** The screening run behind `benchmarks/seq2seq-gec/results.json` (24 sentences with one defensible correction each, 10 already correct, greedy, one thread) scores `gec-t5_small` at 24/24 on both dtypes, `t5-efficient-mini` at 23/24 fp32 and 22/24 int8, `t5-efficient-tiny` at 21/24 on both. Two sentences are decoded and printed but never scored — `The cat sleep on the mat .` and `There is many people in the room .` accept more than one reading — because scoring them measures the grader's preference; the benchmark README explains that mistake and the disambiguated cases that replaced it.
 
-  | build | bytes | EM on 24 | already-correct left alone | ids vs fp32 |
-  |---|---|---|---|---|
-  | `gec-t5_small` int8 | 94,129,391 | 24/24 | 9/10 — `They have been waiting for an hour .` became `had been` | 10/10 |
-  | `t5-efficient-mini` fp32 | 223,854,289 | 23/24 — trailing `...` on `If I see him, I will tell him...` | 10/10 | — |
-  | `t5-efficient-mini` int8 (MatMul+Gather) | 56,390,079 | 22/24 — same `...`, plus `There is three books` | 10/10 | 9/10 |
-  | `t5-efficient-tiny` int8 | 32,507,069 | 21/24 — `...`, `There is three books`, `doesn't have some` | 10/10 | 10/10 |
-
-  Correction to an earlier revision of this table: the tense flip on the ambiguous sentence was counted as a mini loss (19/20, 17/20). With disambiguated golds those numbers rise, and the honest ordering is the one above — mini int8 costs two sentences against `gec-t5_small`, not three, and costs one against its own fp32. At 56 MB against 94 MB that is a real trade rather than no position at all, so mini int8 is the size fallback, not a reject.
-
-  What decides against it by default is not the score gap but the parse: both `t5-efficient` checkpoints append a stray `...` and neither fixes `There is three books`, while `gec-t5_small` misses only one sentence in 24 and misses it by *over*-correcting a correct tense. `gec-t5_small` remains the default artifact; tiny stays the floor option under a hard 40 MB ceiling and needs the same output guard. `n = 34` is a screening set, not the §12 baseline — enough to rank these four builds, not enough to publish a rate.
-- **Weights are never bundled.** Every path above is a `load()`-time path chosen by the caller; the package carries no `.onnx` and no model licence obligation. What ships is the reader, and what the reader needs from the catalog is digests.
+  Two properties of that table are worth carrying up here, because they change what a caller has to build around the model rather than which model they pick. Both `t5-efficient` checkpoints append a stray trailing `...` (`If I see him, I will tell him...`) on both dtypes and leave `There is three books` unfixed; `gec-t5_small` never does either, and its single miss is the opposite error — over-correcting a correct tense (`They have been waiting` → `had been`). So the choice is not "biggest score wins": one family needs a punctuation guard, the other needs a correction-confidence guard, and the benchmark README states both.
+- **Weights are never bundled.** Every path above is a `load()`-time path chosen by the caller; the package carries no `.onnx` and no model licence obligation. What ships is the reader, and what the reader needs from the catalog is digests. That is why this section reports measurements instead of naming a default artifact — there is no default to name.
 
 ### GEC acceptance, as definitions
 
@@ -449,6 +442,8 @@ Everything under `assets/` that ends in `.json` is derived, never hand-edited. E
 | `npm run gen:asset-volume` / `check:asset-volume` | re-take the size baseline / fail when a packaged asset grew past its threshold |
 | `npm run test:assets` | `node --test` over the generators, the schema validator and the verifier |
 | `npm run check:android-sources` | fail when a `.cpp` under `cpp/` is referenced nowhere in `android/CMakeLists.txt` |
+
+Model tooling stays outside `npm run` because it needs a Python environment with `onnxruntime` and `transformers`: `scripts/export-seq2seq-onnx.py` (Hugging Face checkpoint → ONNX pair), `scripts/quantize-seq2seq-onnx.py` (int8 pair plus the id-parity check), and `scripts/screen-seq2seq-gec.py`, which regenerates `benchmarks/seq2seq-gec/results.json`. None of it runs during an app build, and no artifact it produces is committed — the benchmark directory holds measurements and digests, not weights. What *is* verified in CI is the rendering: `tests/benchmark_table_test.mjs` (part of `test:assets`) compares the benchmark README's table against `results.json` field by field, so a regenerated artifact cannot leave a stale number behind in prose.
 
 `expected-assets.json` is a **derivation**, not a recording: it is computed from `assets-manifest.json` plus the disabled-unit list in `build-config.json`. A generator that scanned a build and stored what it found would answer "what should be here" with "what is here", which makes every accidental extra megabyte correct by definition.
 
