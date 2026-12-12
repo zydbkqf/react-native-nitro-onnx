@@ -9,21 +9,37 @@ Built on Nitro Modules; inference goes through the ONNX Runtime (CPU EP) provide
 | Object | Capability | Requires |
 |---|---|---|
 | `TextTokenizer` | `encode` / `decode` / `segment`, UTF-16 offsets + `wordIds` | `tokenizer.json`; jieba dictionaries for `segment` (bundled, overridable) |
+| `TextSentenceSegmenter` | `segment`, `availableBuiltinLanguages()` | nothing — builtin abbreviation rules per language; `mode: "custom"` needs a table file |
 | `TextEncoder` | `encode` / `similarity` / `encodeIds` | an ONNX embedding model |
 | `TextClassifier` | `classify` / `classifyIds` | an ONNX classification model |
 | `TextNer` | `extractEntities` / `extractEntitiesIds` | an ONNX token-classification model |
 | `TextPos` | `tag` / `tagIds` | an ONNX token-classification model |
 | `TextLanguageDetector` | `detect` / `detectSentences` | fastText `lid.176.ftz` |
 | `TextSpellChecker` | `check` | Hunspell `.aff` / `.dic`; `en_US` bundled, overridable |
+| `TextCjkSpellChecker` | `check` (zh-Hans, candidates from the confusion set) | a `word<TAB>freq` lexicon and a confusion set; ranking `lexicon+ngram` needs an ngram model and the NGRAM build |
 | `TextCompleter` | `complete` | a plain-text word list |
+| `TextGrammarChecker` | `check` | a correction model (seq2seq pair, or a classification model with logits) plus `tokenizer.json` |
+| `TextReadabilityAnalyzer` | `analyze` | nothing for `en`; jieba for `zh` (bundled); a lid model for `language: "auto"`; an optional syllable table |
+| `TextKeywordExtractor` | `extract` / `extractMany` | nothing (TextRank); an optional stopword list |
 | `TextSummarizer` | `summarize` | nothing (TextRank, pure computation) |
+| `TextPunctuator` | `restore` | a punctuation model and the character vocabulary from the same export; jieba (bundled) |
+| `TextReranker` | `rerank` | an ONNX cross-encoder plus `tokenizer.json` |
+| `TextSemanticMatcher` | `match` / `setReferences` | an ONNX NLI model plus `tokenizer.json` |
+| `TextDependencyParser` | `parse` | a parser model, its word-level `tokenizer.json`, and a `vocabs.json` carrying `rel_vocab` / `pos_vocab` |
 | `TextLemmatizer` | `lemmatize` / `indexInfo` | a UTF-8 `word<TAB>lemma` dictionary; `indexInfo()` is `null` until one loads, and identifies the dictionary plus the normalization that built its keys |
+| `TextInflector` | `analyze` / `generate` / `paradigm` / `indexInfo` | the packaged paradigm table, and the packaged `en_US` headword list when the build ships it |
+| `TextRewriter` | `rewrite` / `cancel` | two seq2seq graphs (encoder + decoder) and a `tokenizer.json`, all host-supplied |
 
-`getOnnxText().availableComponents()` synchronously returns the real subset of this list: compile flags decide whether `tokenizers` / segmentation / lid / spell are available.
+Four questions about this list have four different answers, and `capabilities()` is only the second of them:
+
+- **What is compiled in** — `getOnnxText().availableComponents()`. Compile flags decide whether `tokenizers` / segmentation / lid / spell are available.
+- **What language and data capability is declared and shipped** — `capabilities()`. Its seven components are `tokenizer`, `segment`, `keyword`, `spell`, `lid`, `inflector`, `rewrite`: a data-asset inventory keyed by `(language, dimension)`, not the object list above. The CJK spell checker appears there as `spell/zh`, which is why `ComponentCapability` has no entry per object.
+- **Whether this instance has a working engine** — `isLoaded()`, plus `indexInfo()` where the object has an index.
+- **Whether a given artifact fits the interface** — `load()` itself, which rejects with `MODEL_CONTRACT_MISMATCH` / `MODEL_LOAD_FAILED` / `CONFIG_INVALID` before any call can run. Nothing can answer this for an artifact you have not passed in, which is why `capabilities()` does not try: the model-backed objects above (`Encoder`, `Classifier`, `Ner`, `Pos`, `Reranker`, `SemanticMatcher`, `DependencyParser`, `GrammarChecker`, `Punctuator`, `Rewriter`) cannot appear in it as "available" or "unavailable" without inventing an answer.
 
 ## What works right now: `capabilities()`
 
-`availableComponents()` answers "what is compiled in". `getOnnxText().capabilities()` answers "what works right now", and it is a different answer: a component can be compiled in and still be `partial` because a data file is missing, unverified, or broken. The call is synchronous and reads process state, so the result changes as components load.
+`getOnnxText().capabilities()` answers "what works right now", which is a second question: a component can be compiled in and still be `partial` because a data file is missing, unverified, or broken. The call is synchronous and reads process state, so the result changes as components load.
 
 The report is aggregated from three layers, per `(language, dimension)`:
 
