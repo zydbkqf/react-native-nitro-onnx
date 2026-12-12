@@ -23,6 +23,7 @@ namespace margelo::nitro::onnx::text {
 
 namespace {
 
+using ::nitro::onnx::text::LoadClaim;
 using ::nitro::onnx::text::OffsetMapStatus;
 using ::nitro::onnx::text::TextErrorCode;
 using ::nitro::onnx::text::TextException;
@@ -207,32 +208,19 @@ std::shared_ptr<Promise<void>> NitroTextInflector::load(const InflectorConfig& c
   // when the path it passes does not exist. Reading first would report a file
   // error for a call that should never have touched the filesystem, and every
   // other text object answers this question the same way.
-  {
-    std::unique_lock lock(mutex_);
-    if (state_ == State::Loading) {
-      throw TextException(TextErrorCode::LoadInProgress, "a load is still in progress");
-    }
-    if (state_ == State::Loaded) {
-      throw TextException(TextErrorCode::AlreadyLoaded, "already loaded");
-    }
-    if (state_ == State::Unloading) {
-      throw TextException(TextErrorCode::LoadInProgress, "an unload is still in progress");
-    }
-    state_ = State::Loading;
-  }
-
-  std::string bytes;
-  try {
-    bytes = readParadigmBytes(config.paradigm);
-  } catch (...) {
-    std::unique_lock lock(mutex_);
-    state_ = State::Idle;
-    throw;
-  }
+  //
+  // Both reads happen inside the claim, and the claim is what puts the state back
+  // to Idle if either throws. That is the broken-package path: the bundle promises
+  // a headword list it cannot produce, so the read throws before the Promise
+  // exists. Reverting keeps load() retryable and isLoaded() honest - without it the
+  // object would answer LOAD_IN_PROGRESS forever.
+  LoadClaim claim(mutex_, state_);
+  std::string bytes = readParadigmBytes(config.paradigm);
   // Read outside the async body on purpose: the list is 552 KB and both reads fail
   // the same way, so the caller learns about a missing bundle from load() instead
   // of from the analyses that silently lost their tie-break.
   std::string lexiconBytes = readLexiconBytes();
+  claim.release();
 
   return Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextInflector>(shared_from_this()),
                                bytes = std::move(bytes),
