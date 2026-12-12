@@ -347,7 +347,7 @@ if(NITRO_ONNX_TEXT_BUILD_TESTS)
       dependency_test grammar_rules_test sha256_test sentence_spans_test
       error_codes_test assets_json_test asset_manifest_test asset_resolver_test
       extracted_asset_cache_test materialized_assets_test bundled_assets_test
-      capability_report_test seq2seq_decode_test rewrite_guard_test)
+      capability_report_test seq2seq_decode_test rewrite_guard_test ort_error_text_test)
   if(NITRO_ONNX_TEXT_WITH_NGRAM)
     list(APPEND NITRO_TEXT_TESTS ngram_test)
   endif()

@@ -504,6 +504,14 @@ Reserved (`PREFIX_BOUNDARY_UNRESOLVED`, `PREFIX_UNSUPPORTED`, `COMPONENT_UNAVAIL
 
 `detectSentences()` reports a caller-supplied span that does not fit with `INVALID_INPUT` and names the index (`segments[2] starts before the previous span ends`), rather than silently clamping: the returned offsets are what callers slice with.
 
+## One artifact, one file
+
+Every model this package loads must be a single `.onnx` file. Weights kept in external data are refused at `load()` with `MODEL_LOAD_FAILED`, and the message says so instead of repeating the runtime's wording — ONNX Runtime answers such a model with *External data path validation failed … escapes working directory*, because a session built from a byte buffer has no file name for the `location` entries to resolve against. Re-export with `save_as_external_data=False` (or fold the shard back in with `onnx.external_data_helper.convert_model_to_data`) and it loads.
+
+This is a boundary, not an oversight. Where a result publishes a digest — `TextSemanticMatcher.provenance.nliArtifactDigest` — the digest is taken over the same buffer the session parsed, which is the only way that field can mean "which bytes produced this inference". A digest of one file cannot identify an artifact whose initializers sit in another. Loading by path would resolve external data, and would then hash a second read of a file the session had already opened; that trade is worth making only for objects that report no digest, and none does today.
+
+The cost is the ceiling: one file has to fit in memory and under protobuf's 2 GB limit, so an artifact that needs a shard is out of reach until a loader that opens by path exists for an object that publishes no digest. What it buys today is speed and predictability — the int8 `gec-t5_small` pair (94 MB) loads in 391 ms on an iPhone simulator, the `t5-efficient-tiny` pair (32 MB) in about 150 ms.
+
 One object runs one task at a time; re-entry rejects with `RUN_IN_PROGRESS`, and new tasks issued while `unload()` is in progress reject with `UNLOAD_IN_FLIGHT`.
 
 ## Notes

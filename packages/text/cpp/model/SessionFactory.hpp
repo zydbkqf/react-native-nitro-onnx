@@ -22,6 +22,12 @@ struct LoadedModelSession {
 // two runs on one object follow ONNX Runtime's per-session thread-safety
 // contract without the object having to queue. Throws
 // TextException(MODEL_LOAD_FAILED) with the runtime's own message.
+//
+// The artifact must be a single file. Weights kept in external data cannot be
+// resolved from bytes - there is no directory for their `location` entries - so
+// such a model is refused with that sentence instead of the runtime's path
+// wording. Anything that reports a digest depends on this: the bytes hashed and
+// the bytes parsed must be the same buffer.
 LoadedModelSession loadTextModelSession(const ::margelo::nitro::onnx::text::ModelPath& path);
 
 // Same, from bytes the caller already holds. A caller that publishes a digest of

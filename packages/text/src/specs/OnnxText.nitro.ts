@@ -881,7 +881,12 @@ export interface MatchProvenance {
   catalogId: string;
   catalogEntryDigest: string;
   catalogEntryDigestVersion: number;
-  /** Digest of the NLI artifact plus its external data, if any. */
+  /**
+   * SHA-256 of the NLI artifact's own bytes, the same buffer the session parsed.
+   * Single file only: a model whose weights live in external data is refused at
+   * `load()`, because a digest of one file cannot identify an artifact whose
+   * initializers sit in others.
+   */
   nliArtifactDigest: string;
   tokenizerDigest: string;
 }

@@ -7,7 +7,6 @@
 
 #include "RunAdmission.hpp"
 #include "TextErrors.hpp"
-#include "base/sha256.hpp"
 #include "model/Seq2SeqEngine.hpp"
 #include "platform/ModelBytes.hpp"
 #include "rewrite/RewriteProfile.hpp"
@@ -90,9 +89,10 @@ std::shared_ptr<Promise<void>> NitroTextRewriter::load(const RewriteConfig& conf
   return Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextRewriter>(shared_from_this()), config]() {
     std::shared_ptr<Session> session;
     try {
-      // Both graphs are read once, hashed once, and handed to the runtime as the
-      // same bytes: hashing a second read of the path would prove nothing about
-      // the file the session parsed.
+      // Nothing here reports a digest, so this is not the one-read-one-hash rule
+      // `SemanticMatcher` lives by; what it buys is that the same buffer the
+      // session parses is the only read of the file. The cost is that the graphs
+      // must be single-file artifacts (see `loadTextModelSession`).
       const std::string encoderBytes = readModelBytes(config.encoder);
       const std::string decoderBytes = readModelBytes(config.decoder);
 
