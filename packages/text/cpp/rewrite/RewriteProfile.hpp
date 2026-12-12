@@ -7,6 +7,7 @@
 
 #include "model/Seq2SeqDecode.hpp"
 #include "model/Seq2SeqEngine.hpp"
+#include "rewrite/RewriteGuard.hpp"
 #include "tokenizer/tokenizer_adapter.hpp"
 
 namespace nitro::onnx::text {
@@ -38,6 +39,11 @@ struct RewriteResult {
    * half-decoded string shown as a correction is worse than no correction.
    */
   bool decodeFailed = false;
+  /**
+   * What the guard did to a decode that finished; `None` on every fallback,
+   * because there the text is the original sentence and nothing was guarded.
+   */
+  RewriteOutputGuard guard = RewriteOutputGuard::None;
 };
 
 /**

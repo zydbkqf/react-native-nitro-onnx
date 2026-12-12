@@ -58,6 +58,7 @@ import type {
   RewriteConfig as RewriteConfigSpec,
   TextRewriter as TextRewriterSpec,
   RewriteResult as RewriteResultSpec,
+  RewriteGuard as RewriteGuardSpec,
   Seq2SeqSpecialTokens as Seq2SeqSpecialTokensSpec,
   MorphToken as MorphTokenSpec,
   MorphAnalysis as MorphAnalysisSpec,
@@ -903,11 +904,24 @@ export interface RewriteConfig {
   memoryBudgetBytes?: number;
 }
 
+/**
+ * What the output guard did to a decode that finished.
+ *
+ * `trailing-ellipsis` means the artifact ended the sentence with a `...` the
+ * source did not have and the package removed it — measured on the
+ * `t5-efficient` builds in `benchmarks/seq2seq-gec`. A source that already ends
+ * in an ellipsis is left alone, and there is no `over-corrected` member: no
+ * lexical rule separates a wrong change from a right one.
+ */
+export type RewriteGuard = RewriteGuardSpec;
+
 export interface RewriteResult {
   /** Rewritten sentence, or the input when `truncated` / `decodeFailed`. */
   text: string;
   truncated: boolean;
   decodeFailed: boolean;
+  /** `none` on both fallbacks: there the text is the input, nothing guarded. */
+  guard: RewriteGuard;
 }
 
 export interface TextRewriter {
@@ -2381,7 +2395,12 @@ class RewriterHandle implements TextRewriter {
     } catch (error) {
       throw toTextError(error);
     }
-    return { text: result.text, truncated: result.truncated, decodeFailed: result.decodeFailed };
+    return {
+      text: result.text,
+      truncated: result.truncated,
+      decodeFailed: result.decodeFailed,
+      guard: result.guard,
+    };
   }
 
   cancel(): void {

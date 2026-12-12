@@ -50,6 +50,8 @@ zh?.dimensions;  // [{ dimension: "tokenize", availability: "enabled", verificat
 
 Dimension semantics are per call, not per pipeline: `spell/zh` declares `check` against `dict-jieba` and leaves `suggest` pending, because `check()` works without the confusion set while candidate generation does not.
 
+`rewrite/en` appears in the same report with one `host-supplied` pending dimension and no assets, for the same reason `lid` does: the three files arrive at `load()`, so there is no packaged unit to aggregate and the report cannot know whether a model is loaded. The row exists so that "no weights are packaged" is not read as "no rewriting here" — the capability is compiled in, and `rewrite()` throws `NOT_LOADED` until a caller supplies an artifact. Which artifact to supply is the caller's call, with `benchmarks/seq2seq-gec/` as the evidence.
+
 Two things the report deliberately does not claim:
 
 - **`analyzeFeatures` / `generateFeatures` / `paradigmFeatures` are declarations, not a combination validator.** A feature appears in the list when the dimension participates in at least one working path; it does not mean that any two listed features compose: `inflector/en` lists `Degree`, `Number`, `Person`, `Tense` and `VerbForm`, and asking for `{Number: "Sing", Tense: "Past"}` still fails, because no slot has both. The lists come from the manifest (`features` per dimension) into their own compiled table, so a feature cannot be listed for a dimension the language does not ship, and a language with no working path lists nothing. `paradigmFeatures` is empty for English even though `paradigm()` works: the slots are enumerated by the table, not requested by feature, so there is no feature list to declare.
@@ -303,7 +305,8 @@ await rewriter.load({
 });
 
 await rewriter.rewrite('She go to school every day .');
-// { text: 'She goes to school every day.', truncated: false, decodeFailed: false }
+// { text: 'She goes to school every day.', truncated: false, decodeFailed: false,
+//   guard: 'none' }
 ```
 
 `promptPrefix` is concatenated to the sentence verbatim, with no separator added: `''` means the bare sentence, and `'grammar:'` would need its own trailing space. A prefix on a model that was not trained with one turns the correction into a translation of a task tag — measured on `Unbabel/gec-t5_small`, prefixing produced `'Grammar: She goes to school every day.'` where the plain input produced the correction.
@@ -318,6 +321,19 @@ Four outcomes, and they are deliberately not one value:
 | peak memory over `memoryBudgetBytes` | rejects with `MEMORY_LIMIT_EXCEEDED`; no partial sentence |
 
 A truncated decode is not "a shorter correction" — it is an unknown one — so it falls back to the original sentence and says so. Cancellation is not a result at all: returning the original text there would tell the caller "nothing needed changing" when the truth is "we stopped". Both fallbacks share one rule: `text` is only ever a rewrite that actually finished.
+
+### The output guard
+
+One rule runs on a decode that finished, and `guard` says whether it fired:
+
+| `guard` | Meaning |
+|---|---|
+| `none` | the model's own text came back untouched — also what both fallbacks report, because there the text is the input |
+| `trailing-ellipsis` | the artifact ended the sentence with a `...` the source did not have, and it was removed |
+
+The rule exists because of a measured artifact defect, not a theory about model output: both `t5-efficient` checkpoints end corrections with a stray `...` (`If I see him, I will tell him...`), on both fp32 and int8 — one sentence out of 34 for mini, one for tiny. Stripping beats rejecting there — the rest of the sentence is right — and the ellipsis never goes when the *source* ends in one, since that is the author's punctuation and removing it would be the package editing their text. The strip puts the sentence period back instead of leaving `him` behind: the ellipsis stood where a period belongs.
+
+What the guard deliberately does **not** do is judge over-correction. `gec-t5_small` turned `They have been waiting for an hour .` into `had been`, and no lexical rule distinguishes that from a real fix; a length or similarity threshold would fire on legitimate rewrites and reject them, trading a visible wrong answer for an invisible missing one. That threshold belongs to the caller, and the benchmark README states which builds need one.
 
 `decoderStart`, `eos` and `pad` come from the model catalog, not from the tokenizer's special-token table: the same `</s>` is a decoder start in one family and a separator in another, and a wrong `decoderStart` does not fail — it generates a different sentence. `load()` rejects `decoderStart === eos` and any id outside `vocabSize`, and the decoder graph's logits width is checked against `vocabSize` on every step.
 

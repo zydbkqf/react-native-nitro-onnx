@@ -42,6 +42,7 @@ inline constexpr CapabilityRow kCapabilityRows[] = {
     {"inflector", "ru", "analyze", "", "not-implemented", "俄语词典不随包（v0.21），也没有宿主导入入口；缺词典时 analyze() 无法确认 lemma 与体，只能输出规则猜测。宿主入口落地后再考虑 host-supplied。"},
     {"inflector", "ru", "generate", "", "not-implemented", "俄语生成依赖体对与重音交替表，两表来源未定（§14 第 4 项）且不随包（v0.21）；没有宿主导入入口，不宣称。"},
     {"inflector", "ru", "paradigm", "", "not-implemented", "俄语六格范式表来源与许可证未定，且不随包（v0.21）；缺表时不宣称范式能力，也不用规则拼一套出来。"},
+    {"rewrite", "en", "rewrite", "", "host-supplied", "seq2seq 权重不随包：encoder、decoder、tokenizer 三个 ModelPath 由 load() 传入，没有资产单元可以聚合，状态只能来自调用方是否已加载模型；未加载时 rewrite() 抛 NOT_LOADED，不是「没有这个能力」。"},
 };
 
 inline constexpr std::size_t kCapabilityRowCount = sizeof(kCapabilityRows) / sizeof(kCapabilityRows[0]);

@@ -65,10 +65,14 @@ Reading it as three trade-offs, in the order that decides them:
 | over-correction | `gec-t5_small` | `They have been waiting` → `They had been waiting` |
 
 The `...` is structural for that family, on both dtypes: it appends a truncated
-span rather than a wrong word. A caller using either `t5-efficient` checkpoint
-needs an output guard (trailing-punctuation sanity, or a sentence that ends the
-way the input did) before showing the result. `gec-t5_small` never emitted it
-here but needs the mirror-image guard, because a wrong correction is visible.
+span rather than a wrong word. Every number in the table above is raw model
+output; the package's own output guard (`guard: 'trailing-ellipsis'`, see the
+main README) removes that ellipsis before a caller sees it, so choosing either
+`t5-efficient` checkpoint no longer means handling this defect yourself. What is
+*not* guarded is the opposite failure — `gec-t5_small` changed a correct sentence
+here — because telling a wrong correction from a right one is not a lexical
+question. A caller that cannot show one needs its own check on length or
+similarity; this table is where to decide whether it needs one.
 
 ## Two sentences are decoded but not scored
 

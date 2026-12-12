@@ -144,6 +144,7 @@ set(NITRO_TEXT_SOURCES
   ${NITRO_ONNX_TEXT_ROOT}/cpp/model/Seq2SeqDecode.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/model/Seq2SeqEngine.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/rewrite/RewriteProfile.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/rewrite/RewriteGuard.cpp
   # TextRank is pure compute, no core session involved.
   ${NITRO_ONNX_TEXT_ROOT}/cpp/summarize/TextRankEngine.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/model/SessionFactory.cpp

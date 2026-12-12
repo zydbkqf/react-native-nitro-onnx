@@ -48,6 +48,18 @@ void validateConfig(const RewriteConfig& config) {
   }
 }
 
+// `RewriteProfile` does not know the spec enum: the profile stays testable
+// without Nitro, and this mapping is the only place the two meet.
+RewriteGuard toSpecGuard(::nitro::onnx::text::RewriteOutputGuard guard) {
+  switch (guard) {
+    case ::nitro::onnx::text::RewriteOutputGuard::TrailingEllipsis:
+      return RewriteGuard::TRAILING_ELLIPSIS;
+    case ::nitro::onnx::text::RewriteOutputGuard::None:
+      break;
+  }
+  return RewriteGuard::NONE;
+}
+
 }  // namespace
 
 struct NitroTextRewriter::Session {
@@ -159,6 +171,7 @@ std::shared_ptr<Promise<RewriteResult>> NitroTextRewriter::rewrite(const std::st
         result.text = outcome.text;
         result.truncated = outcome.truncated;
         result.decodeFailed = outcome.decodeFailed;
+        result.guard = toSpecGuard(outcome.guard);
         return result;
       });
 }

@@ -1220,6 +1220,20 @@ export interface RewriteConfig {
   memoryBudgetBytes?: number;
 }
 
+/**
+ * What the output guard did to a decode that finished.
+ *
+ * One rule exists today: `trailing-ellipsis`, because the `t5-efficient`
+ * checkpoints end a corrected sentence with a stray `...` the source did not
+ * have. It is stripped rather than rejected — the rest of the sentence is
+ * correct — and never when the source itself ends in an ellipsis, which is the
+ * author's choice and not the artifact's defect.
+ *
+ * There is no `over-corrected` member on purpose: no lexical rule separates a
+ * wrong change from a right one, so that threshold belongs to the caller.
+ */
+export type RewriteGuard = "none" | "trailing-ellipsis";
+
 export interface RewriteResult {
   /** The rewritten sentence, or the original when `truncated` / `decodeFailed`. */
   text: string;
@@ -1227,6 +1241,12 @@ export interface RewriteResult {
   truncated: boolean;
   /** The ids could not be decoded back to text: `text` is the input, unchanged. */
   decodeFailed: boolean;
+  /**
+   * What the guard did to a finished decode. `none` on both fallbacks: there the
+   * text is the original sentence and nothing was guarded, so a caller must read
+   * `truncated` / `decodeFailed` for those, not this field.
+   */
+  guard: RewriteGuard;
 }
 
 export interface TextRewriter extends HybridObject<TextPlatforms> {

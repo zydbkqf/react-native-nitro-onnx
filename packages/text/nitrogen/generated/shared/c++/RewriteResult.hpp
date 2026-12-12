@@ -28,9 +28,11 @@
 #error NitroModules cannot be found! Are you sure you installed NitroModules properly?
 #endif
 
-
+// Forward declaration of `RewriteGuard` to properly resolve imports.
+namespace margelo::nitro::onnx::text { enum class RewriteGuard; }
 
 #include <string>
+#include "RewriteGuard.hpp"
 
 namespace margelo::nitro::onnx::text {
 
@@ -42,10 +44,11 @@ namespace margelo::nitro::onnx::text {
     std::string text     SWIFT_PRIVATE;
     bool truncated     SWIFT_PRIVATE;
     bool decodeFailed     SWIFT_PRIVATE;
+    RewriteGuard guard     SWIFT_PRIVATE;
 
   public:
     RewriteResult() = default;
-    explicit RewriteResult(std::string text, bool truncated, bool decodeFailed): text(text), truncated(truncated), decodeFailed(decodeFailed) {}
+    explicit RewriteResult(std::string text, bool truncated, bool decodeFailed, RewriteGuard guard): text(text), truncated(truncated), decodeFailed(decodeFailed), guard(guard) {}
 
   public:
     friend bool operator==(const RewriteResult& lhs, const RewriteResult& rhs) = default;
@@ -63,7 +66,8 @@ namespace margelo::nitro {
       return margelo::nitro::onnx::text::RewriteResult(
         JSIConverter<std::string>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "text"))),
         JSIConverter<bool>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "truncated"))),
-        JSIConverter<bool>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "decodeFailed")))
+        JSIConverter<bool>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "decodeFailed"))),
+        JSIConverter<margelo::nitro::onnx::text::RewriteGuard>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "guard")))
       );
     }
     static inline jsi::Value toJSI(jsi::Runtime& runtime, const margelo::nitro::onnx::text::RewriteResult& arg) {
@@ -71,6 +75,7 @@ namespace margelo::nitro {
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "text"), JSIConverter<std::string>::toJSI(runtime, arg.text));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "truncated"), JSIConverter<bool>::toJSI(runtime, arg.truncated));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "decodeFailed"), JSIConverter<bool>::toJSI(runtime, arg.decodeFailed));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "guard"), JSIConverter<margelo::nitro::onnx::text::RewriteGuard>::toJSI(runtime, arg.guard));
       return obj;
     }
     static inline bool canConvert(jsi::Runtime& runtime, const jsi::Value& value) {
@@ -84,6 +89,7 @@ namespace margelo::nitro {
       if (!JSIConverter<std::string>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "text")))) return false;
       if (!JSIConverter<bool>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "truncated")))) return false;
       if (!JSIConverter<bool>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "decodeFailed")))) return false;
+      if (!JSIConverter<margelo::nitro::onnx::text::RewriteGuard>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "guard")))) return false;
       return true;
     }
   };

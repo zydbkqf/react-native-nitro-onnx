@@ -47,7 +47,8 @@
             "keyword",
             "spell",
             "lid",
-            "inflector"
+            "inflector",
+            "rewrite"
           ]
         },
         "languages": {

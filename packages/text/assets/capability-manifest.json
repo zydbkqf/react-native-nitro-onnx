@@ -198,6 +198,21 @@
           ]
         }
       ]
+    },
+    {
+      "component": "rewrite",
+      "languages": [
+        {
+          "language": "en",
+          "pending": [
+            {
+              "dimension": "rewrite",
+              "kind": "host-supplied",
+              "reason": "seq2seq 权重不随包：encoder、decoder、tokenizer 三个 ModelPath 由 load() 传入，没有资产单元可以聚合，状态只能来自调用方是否已加载模型；未加载时 rewrite() 抛 NOT_LOADED，不是「没有这个能力」。"
+            }
+          ]
+        }
+      ]
     }
   ],
   "unreferencedUnits": []

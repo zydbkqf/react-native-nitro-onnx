@@ -333,6 +333,20 @@ void testPendingOnlyLanguage() {
     check(lidMul->pending.size() == 1 && lidMul->pending[0].kind == "host-supplied",
           "the lid gap keeps its kind");
   }
+  // rewrite has the same host-supplied shape as lid, and the same trap: "no
+  // weights are packaged" must not turn into "the capability is absent". What a
+  // caller can rely on is that rewrite() exists and will throw NOT_LOADED until
+  // load() succeeds, which is why this row is partial rather than missing.
+  const LanguageCapability* rewriteEn = languageOf(report, "rewrite", "en");
+  check(rewriteEn != nullptr, "rewrite/en is declared");
+  if (rewriteEn != nullptr) {
+    check(rewriteEn->assets.empty(), "rewrite names no asset unit");
+    check(rewriteEn->dimensions.empty(), "a host-supplied dimension is not reported as live");
+    check(rewriteEn->pending.size() == 1 && rewriteEn->pending[0].dimension == "rewrite" &&
+              rewriteEn->pending[0].kind == "host-supplied",
+          "rewrite reports its gap as host-supplied");
+    check(!rewriteEn->full(), "rewrite/en stays partial until a caller loads a model");
+  }
 }
 
 // The feature lists answer "which grammatical features take part in a path that

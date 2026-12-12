@@ -72,7 +72,9 @@ RewriteResult RewriteProfile::rewrite(std::string_view text, const std::function
     result.decodeFailed = true;
     return result;
   }
-  result.text = std::move(rewritten);
+  GuardedSentence guarded = guardRewriteOutput(text, std::move(rewritten));
+  result.text = std::move(guarded.text);
+  result.guard = guarded.guard;
   return result;
 }
 

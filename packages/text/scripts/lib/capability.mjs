@@ -31,6 +31,9 @@ export const DIMENSIONS_BY_COMPONENT = {
   spell: ["check", "suggest"],
   lid: ["detect"],
   inflector: ["analyze", "generate", "paradigm"],
+  // No unit: the three artifact paths arrive at load(), so the dimension can
+  // only be reported as host-supplied - the same shape as `lid`.
+  rewrite: ["rewrite"],
 };
 
 /** The UdFeature names the inflector speaks (P2-gaps §9.2). Kept in step with

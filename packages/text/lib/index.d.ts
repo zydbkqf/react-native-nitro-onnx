@@ -1,4 +1,4 @@
-import type { SentenceSpan as SentenceSpanSpec, CompleterScorer, NgramJiebaConfig, ClassificationResult, EmbeddingResult, EntityResult, SummaryResult, SummarizerConfig, SummaryOptions, TokenIdBatch, ModelDType, NerOptions, TextPrefixKind, CompletionCandidate, DecodeInput, LanguageDetectionResponse, SentenceDetectOptions, SentenceLanguageResult, LanguageDetectorConfig, EncodedBatch, JiebaDictionary, ModelPath, PosToken, SpellCandidate, SpellCheckerConfig, TextComponent, Truncation } from "./specs/OnnxText.nitro";
+import type { SentenceSpan as SentenceSpanSpec, RewriteGuard as RewriteGuardSpec, CompleterScorer, NgramJiebaConfig, ClassificationResult, EmbeddingResult, EntityResult, SummaryResult, SummarizerConfig, SummaryOptions, TokenIdBatch, ModelDType, NerOptions, TextPrefixKind, CompletionCandidate, DecodeInput, LanguageDetectionResponse, SentenceDetectOptions, SentenceLanguageResult, LanguageDetectorConfig, EncodedBatch, JiebaDictionary, ModelPath, PosToken, SpellCandidate, SpellCheckerConfig, TextComponent, Truncation } from "./specs/OnnxText.nitro";
 import type { ComponentCapability, PunctuationResult, PunctuatorConfig } from "./specs/OnnxText.nitro";
 export type { TextComponent } from "./specs/OnnxText.nitro";
 export type { AssetVerification, BuildAvailability, CapabilityComponent, CapabilityDimension, ComponentCapability, ComponentStatus, DimensionCapability, LanguageCapability, PendingDimension, UnitCapabilityState, VerificationFailure, } from "./specs/OnnxText.nitro";
@@ -630,11 +630,23 @@ export interface RewriteConfig {
     /** Peak activation bytes; omitted or 0 leaves it uncapped. */
     memoryBudgetBytes?: number;
 }
+/**
+ * What the output guard did to a decode that finished.
+ *
+ * `trailing-ellipsis` means the artifact ended the sentence with a `...` the
+ * source did not have and the package removed it — measured on the
+ * `t5-efficient` builds in `benchmarks/seq2seq-gec`. A source that already ends
+ * in an ellipsis is left alone, and there is no `over-corrected` member: no
+ * lexical rule separates a wrong change from a right one.
+ */
+export type RewriteGuard = RewriteGuardSpec;
 export interface RewriteResult {
     /** Rewritten sentence, or the input when `truncated` / `decodeFailed`. */
     text: string;
     truncated: boolean;
     decodeFailed: boolean;
+    /** `none` on both fallbacks: there the text is the input, nothing guarded. */
+    guard: RewriteGuard;
 }
 export interface TextRewriter {
     load(config: RewriteConfig): Promise<void>;

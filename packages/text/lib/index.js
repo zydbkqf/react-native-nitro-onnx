@@ -1311,7 +1311,12 @@ class RewriterHandle {
         catch (error) {
             throw toTextError(error);
         }
-        return { text: result.text, truncated: result.truncated, decodeFailed: result.decodeFailed };
+        return {
+            text: result.text,
+            truncated: result.truncated,
+            decodeFailed: result.decodeFailed,
+            guard: result.guard,
+        };
     }
     cancel() {
         this.#native.cancel();
