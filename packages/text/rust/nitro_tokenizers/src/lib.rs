@@ -123,7 +123,20 @@ pub extern "C" fn nt_tokenizer_create(json: *const u8, len: usize) -> *mut NtTok
     }
     let bytes = unsafe { slice::from_raw_parts(json, len) }.to_vec();
     match Tokenizer::from_bytes(bytes) {
-        Ok(inner) => Box::into_raw(Box::new(NtTokenizer { inner })),
+        // A `tokenizer.json` saved by `save_pretrained` after any `set_format`
+        // call carries that call's padding and truncation. Honouring them here
+        // would be the worst option: padding invents tokens nobody asked for
+        // (a `Fixed: 128` turns a 10-token sentence into 128, the attention mask
+        // the caller builds from the real text no longer matches, and the engine
+        // rejects the sentence as too long while the caller did nothing wrong),
+        // and a baked-in truncation silently shortens the input before our own
+        // budget sees it. Both are training-time conveniences; this package
+        // decides them through `nt_tokenizer_set_truncation`, and never pads.
+        Ok(mut inner) => {
+            let _ = inner.with_padding(None);
+            let _ = inner.with_truncation(None);
+            Box::into_raw(Box::new(NtTokenizer { inner }))
+        }
         Err(_) => ptr::null_mut(),
     }
 }
@@ -648,6 +661,56 @@ mod tests {
             ),
             1,
         );
+        nt_tokenizer_free(handle);
+    }
+
+    /// A `tokenizer.json` with `padding: Fixed` and a `truncation` block, the
+    /// shape `save_pretrained` writes after any `set_format` call. Found on a
+    /// real GEC checkpoint: the 10-token sentence came back as 128 ids and the
+    /// rewriter rejected it as over budget with no guilty party in sight.
+    const PADDED: &str = r#"{
+      "version": "1.0",
+      "truncation": {"direction": "Right", "max_length": 3, "strategy": "LongestFirst", "stride": 0},
+      "padding": {"strategy": {"Fixed": 8}, "direction": "Right", "pad_to_multiple_of": null,
+                  "pad_id": 0, "pad_type_id": 0, "pad_token": "[PAD]"},
+      "added_tokens": [{"id": 0, "content": "[PAD]", "single_word": false, "lstrip": false,
+                        "rstrip": false, "normalized": false, "special": true}],
+      "normalizer": null,
+      "pre_tokenizer": {"type": "Whitespace"},
+      "post_processor": null,
+      "decoder": null,
+      "model": {"type": "WordLevel", "vocab": {"[PAD]": 0, "hello": 1, "world": 2, "again": 3},
+                "unk_token": "[PAD]"}
+    }"#;
+
+    #[test]
+    fn baked_in_padding_and_truncation_are_ignored() {
+        let handle = nt_tokenizer_create(PADDED.as_ptr(), PADDED.len());
+        assert!(!handle.is_null());
+
+        let text = "hello world again";
+        let mut out = NtEncodeResult::empty();
+        assert_eq!(
+            nt_tokenizer_encode(handle, text.as_ptr() as *const c_char, text.len(), 0, &mut out),
+            0,
+        );
+        // Three real tokens: no 8-wide padding, and the file's max_length 3 did
+        // not shorten the input behind the caller's back.
+        assert_eq!(out.len, 3);
+        let ids = unsafe { slice::from_raw_parts(out.ids, out.len).to_vec() };
+        assert_eq!(ids, vec![1, 2, 3]);
+        nt_encode_result_free(&mut out);
+
+        // Truncation is still available - through the API that owns it.
+        assert_eq!(nt_tokenizer_set_truncation(handle, 2), 0);
+        let mut truncated = NtEncodeResult::empty();
+        assert_eq!(
+            nt_tokenizer_encode(handle, text.as_ptr() as *const c_char, text.len(), 0, &mut truncated),
+            0,
+        );
+        assert_eq!(truncated.len, 2);
+        nt_encode_result_free(&mut truncated);
+
         nt_tokenizer_free(handle);
     }
 }

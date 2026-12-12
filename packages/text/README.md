@@ -289,21 +289,24 @@ await inflector.paradigm('go');
 ```ts
 const rewriter = text.createRewriter();
 await rewriter.load({
-  encoder: { path: '/models/mt5-small/encoder.onnx', base: 'ABSOLUTE' },
-  decoder: { path: '/models/mt5-small/decoder.onnx', base: 'ABSOLUTE' },
-  tokenizer: { path: '/models/mt5-small/tokenizer.json', base: 'ABSOLUTE' },
+  encoder: { path: '/models/gec-t5-small/encoder.onnx', base: 'ABSOLUTE' },
+  decoder: { path: '/models/gec-t5-small/decoder.onnx', base: 'ABSOLUTE' },
+  tokenizer: { path: '/models/gec-t5-small/tokenizer.json', base: 'ABSOLUTE' },
   // From the model catalog. None of these has a default: `decoderStart: 0` is
-  // correct for mT5 and wrong for models that start from a bos id.
+  // correct for T5 and wrong for models that start from a bos id.
   specialTokens: { decoderStart: 0, eos: 1, pad: 0 },
-  vocabSize: 250112,
+  vocabSize: 32128,
   maxLength: 128,
   maxNewTokens: 32,
-  promptPrefix: 'grammar: ',
+  // No prefix: a GEC fine-tune takes the bare sentence. This field exists for
+  // checkpoints like mT5-small that need a task tag, not for every model.
 });
 
 await rewriter.rewrite('She go to school every day .');
-// { text: 'She goes to school every day .', truncated: false, decodeFailed: false }
+// { text: 'She goes to school every day.', truncated: false, decodeFailed: false }
 ```
+
+`promptPrefix` is concatenated to the sentence verbatim, with no separator added: `''` means the bare sentence, and `'grammar:'` would need its own trailing space. A prefix on a model that was not trained with one turns the correction into a translation of a task tag — measured on `Unbabel/gec-t5_small`, prefixing produced `'Grammar: She goes to school every day.'` where the plain input produced the correction.
 
 Four outcomes, and they are deliberately not one value:
 
@@ -320,16 +323,33 @@ A truncated decode is not "a shorter correction" — it is an unknown one — so
 
 ### What is measured, and what is not
 
-An artifact was exported and checked end to end (`scripts/export-seq2seq-onnx.py`), and the numbers are recorded here because "it loads" is not a quality claim:
+Two artifacts were exported end to end (`scripts/export-seq2seq-onnx.py`) and one of them was quantized (`scripts/quantize-seq2seq-onnx.py`). Numbers are here because "it loads" is not a quality claim.
+
+| Checkpoint | Params | License | fp32 pair | int8 pair (MatMul+Gather) | CPU, 1 thread |
+|---|---|---|---|---|---|
+| `Unbabel/gec-t5_small` | 60M | Apache-2.0 | 374,015,022 | 94,129,391 (25.2%) | ~19 ms / sentence |
+| `visheratin/t5-efficient-mini-grammar-correction` | 24M | MIT | 223,854,289 | 56,390,079 (25.2%) | — |
+| `visheratin/t5-efficient-tiny-grammar-correction` | 16M | MIT | 128,356,017 | 32,507,069 (25.3%) | ~9 ms / sentence |
+| `vennify/t5-base-grammar-correction` | 220M | **CC-BY-NC-SA-4.0** | — (not exported) | — | — |
+| `grammarly/coedit-large` | 770M | **CC-BY-NC-4.0** | — (not exported) | — | — |
+
+The two non-commercial rows are listed to be ruled out, not to be weighed: a correction feature shipped inside an app is a commercial use, and a licence that forbids it is not a trade-off against quality.
+
+`Unbabel/gec-t5_small` is the one this section's example uses, and the artifact the parity claims below were run on:
 
 | Artifact | Bytes | SHA-256 |
 |---|---|---|
-| `encoder.onnx` (mT5-small, fp32, opset 17) | 587,954,612 | `3f7c4531a2bf0f49496b5a52f7bec4ee7c924fff3332c92fe851bc0cfa840a5d` |
-| `decoder.onnx` (no past, fp32) | 1,125,538,011 | `95a567296ea4e5dbaa456e37747b311a61b17231d0f75805fa3e1adb07d15eed` |
+| `encoder.onnx` (fp32, opset 17) | 141,454,760 | `2b094f207f5db4f3b1df5e35b0bc04f95ad082f944e3f1c76cc1de9fd0b828c1` |
+| `decoder.onnx` (no past, fp32) | 232,560,262 | `6c61f583d6c72c280e73b14429072ed4c1f24cfea8a42451e32541bb9965badc` |
+| `encoder.onnx` (int8) | 35,582,577 | `3348f6a50d09b7e5fd6edb96effe5d76d1df219c3f515745a24e2218facf2da9` |
+| `decoder.onnx` (int8) | 58,546,814 | `132a5611a2ee5fddba7510d9996d6159f954d1d0bc402a9e9984aa26831b4af4` |
 
-- **The decode loop matches the reference.** Greedy output over the ONNX graphs equals `model.generate(..., num_beams=1, do_sample=False)` id for id on three probe sentences, with `decoderStart = 0`, `eos = 1`, `pad = 0`. That is the only thing "token parity" is claimed for: same weights, same tokenizer, same dtype, same decode settings, same execution environment. A different EP or a quantized build is not expected to match ids.
-- **`google/mT5-small` cannot do GEC.** It is a span-corruption pretrained checkpoint, not a fine-tune: given `grammar: ...` it emits exactly one `<extra_id_0>` and stops. The architecture is proven; the task is not. **No quality number is published, and the three GEC metrics below stay as definitions until a fine-tuned checkpoint is chosen.** Putting a placeholder number there would turn into "it has always been like that".
-- **The fp32 pair is 1.7 GB, which is not shippable.** Both graphs embed the 250,112-token vocabulary at fp32 (512 MB each, and the decoder carries both the input embedding and the untied `lm_head`, which is why it is twice the encoder). Weights are never bundled — this is a `load()`-time path — but before anyone ships it, the embedding tables need quantizing or factoring, and that is a separate decision with its own parity run.
+- **The fp32 decode matches the reference.** Greedy output over the ONNX graphs equals `model.generate(..., num_beams=1, do_sample=False)` id for id on the export's three probe sentences. That is all "token parity" claims: same weights, same tokenizer, same dtype, same decode settings, same execution environment.
+- **The int8 decode matches the fp32 decode, on all ten sentences the quantizer probes.** `quantize-seq2seq-onnx.py --check` compares ids, not text: text can coincide while ids diverge, and ids are what the decoder actually produced. This is a check on one EP and one set of weights; it is not a promise that int8 and fp32 agree in general, and the next section keeps the task-level claim separate.
+- **`Gather` is in the quantization type list on purpose.** Dynamic quantization quantizes `MatMul` weights and leaves the embedding `Gather` at fp32 unless asked. On mT5-small, MatMul-only took 1.71 GB to 1.20 GB (70%) — the transformer shrank while the 1 GB of embedding tables did not, so the number looked like a result and was mostly the untouched part. MatMul+Gather took the same pair to 0.43 GB (25%). Same story on every T5 export above: ~25% of fp32, not ~70%.
+- **`google/mT5-small` is an architecture probe, not a GEC model.** It is a span-corruption pretrained checkpoint: given `grammar: ...` it emits exactly one `<extra_id_0>` and stops. It proved the encoder-decoder wiring, the int64 graph inputs and the decode loop; it says nothing about correction quality. Its 1.7 GB fp32 / 0.43 GB int8 numbers are in this bullet and nowhere else, so they cannot be mistaken for a shippable artifact.
+- **The error this shape of model actually makes is over-correction, not silence.** `t5-efficient-tiny` turns `The cat sleep on the mat .` into `The cat slept on the mat.` — it fixes agreement into the wrong tense, on a sentence where the intended error is the missing `-s`. `gec-t5_small` and the `mini` build both produce `sleeps`. A 32 MB model is attractive on size and its mistakes are the kind a language learner notices immediately, which is why size alone does not pick the artifact.
+- **Weights are never bundled.** Every path above is a `load()`-time path chosen by the caller; the package carries no `.onnx` and no model licence obligation. What ships is the reader, and what the reader needs from the catalog is digests.
 
 ### GEC acceptance, as definitions
 
@@ -339,7 +359,7 @@ An artifact was exported and checked end to end (`scripts/export-seq2seq-onnx.py
 | sentence GLEU | `nltk.translate.gleu_score.sentence_gleu`, 1–4 grams, lowercase then whitespace split with punctuation split out, per-sentence then macro-averaged, max over references | ≥ 98% **of baseline** (relative) |
 | over-correction rate | sentences changed by the model where gold equals the input, over all such sentences | ≤ baseline **+ 2 pp** (absolute) |
 
-The two units are not interchangeable: a baseline of 3% over-correction at 4.8% actual fails the +2 pp rule even though it reads as "under 5%". `gec-baseline.json` is meant to be a **product of `scripts/gen-gec-baseline.*`** from `gec-eval-config.json`, never a hand-edited file, and it does not exist yet: with no qualifying checkpoint there is nothing to baseline, so these three rows describe the evaluation, not a result.
+The two units are not interchangeable: a baseline of 3% over-correction at 4.8% actual fails the +2 pp rule even though it reads as "under 5%". `gec-baseline.json` is meant to be a **product of `scripts/gen-gec-baseline.*`** from `gec-eval-config.json`, never a hand-edited file, and neither exists yet: the checkpoint is now chosen, but a baseline also needs a held-out set and a decision about which corrections count as improvements (`There is many people` → `There were many people` is a tense change that some gold references accept and others do not). These three rows still describe the evaluation, not a result.
 
 ## Tokenizer compile flag
 

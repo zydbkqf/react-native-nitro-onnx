@@ -42,8 +42,10 @@ if (!fs.existsSync(catalogFile)) {
   console.error(
     "gen:catalog-digest: assets/model-catalog.json does not exist yet.\n" +
       "  The catalog needs decided models (task, artifacts, tokenizer files with hashes);\n" +
-      "  shipping placeholder entries would make the digests meaningless. Until the\n" +
-      "  first model is chosen, only the tests exercise this generator.",
+      "  shipping placeholder entries would make the digests meaningless. A model is\n" +
+      "  chosen (Unbabel/gec-t5_small, see README \"What is measured\") but it is not\n" +
+      "  bundled, so there is still no artifact inside the container to hash;\n" +
+      "  only the tests exercise this generator.",
   );
   process.exit(1);
 }

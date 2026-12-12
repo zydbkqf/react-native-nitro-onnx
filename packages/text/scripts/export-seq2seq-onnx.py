@@ -150,6 +150,9 @@ def main():
     parser.add_argument("--model", default="google/mT5-small")
     parser.add_argument("--out", required=True)
     parser.add_argument("--max-new-tokens", type=int, default=32)
+    parser.add_argument("--prompt-prefix", default="",
+                        help="prepended to the probe sentences; a GEC fine-tune takes none, "
+                             "a multi-task base model needs its task tag")
     parser.add_argument("--reuse", action="store_true",
                         help="reuse encoder.onnx/decoder.onnx in --out instead of exporting again")
     args = parser.parse_args()
@@ -174,17 +177,31 @@ def main():
         encoder_path, decoder_path, hidden, vocab = export(model, args.out)
 
     import onnxruntime as ort
+
+    # A `tokenizer.json` written after any `set_format` call carries that call's
+    # padding and truncation. On a real GEC checkpoint the padding was
+    # `Fixed: 128`, which turns a ten-token sentence into 128 ids: the encoder
+    # mask no longer matches the text and every rewrite is rejected as over
+    # budget. Both belong to whoever calls the tokenizer, not to the file, so
+    # the artifact is written without them.
+    backend = tokenizer.backend_tokenizer
+    backend.no_padding()
+    backend.no_truncation()
+    tokenizer_path = os.path.join(args.out, "tokenizer.json")
+    with open(tokenizer_path, "w", encoding="utf-8") as handle:
+        handle.write(backend.to_str())
+
     options = ort.SessionOptions()
     options.intra_op_num_threads = 1
     options.inter_op_num_threads = 1
     sessions = (ort.InferenceSession(encoder_path, options, providers=["CPUExecutionProvider"]),
                 ort.InferenceSession(decoder_path, options, providers=["CPUExecutionProvider"]))
 
-    probes = [
-        "grammar: She go to school every day .",
-        "grammar: I has a apple .",
-        "grammar: The cat sleep on the mat .",
-    ]
+    probes = [args.prompt_prefix + sentence for sentence in (
+        "She go to school every day .",
+        "I has a apple .",
+        "The cat sleep on the mat .",
+    )]
     mismatches = 0
     rows = []
     for text in probes:
@@ -205,6 +222,8 @@ def main():
         "hiddenSize": hidden,
         "encoder": {"file": "encoder.onnx", "bytes": os.path.getsize(encoder_path), "sha256": sha256(encoder_path)},
         "decoder": {"file": "decoder.onnx", "bytes": os.path.getsize(decoder_path), "sha256": sha256(decoder_path)},
+        "tokenizer": {"file": "tokenizer.json", "bytes": os.path.getsize(tokenizer_path),
+                      "sha256": sha256(tokenizer_path)},
         "probes": rows,
         "mismatches": mismatches,
     }
