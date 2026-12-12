@@ -27,7 +27,7 @@ inline constexpr CapabilityRow kCapabilityRows[] = {
     {"segment", "zh", "segment", "dict-jieba", "", ""},
     {"keyword", "zh", "extract", "dict-zh-stopwords", "", ""},
     {"spell", "zh", "check", "dict-jieba", "", ""},
-    {"spell", "zh", "suggest", "dict-zh-confusion", "unit-absent", "CJK 混淆集尚未入库，缺它时给不出替换候选；lexicon 与混淆集目前都由宿主传 ModelPath。check() 不依赖混淆集，所以单独声明一个维度。"},
+    {"spell", "zh", "suggest", "dict-zh-confusion", "unit-absent", "CJK 混淆集尚未入库。lexicon 由宿主传 ModelPath，confusion 与 pinyin 二选一或都传，两者都缺时 load() 报 CONFIG_INVALID；只有 pinyin 时能给出同音候选，给不出形近与词级候选，所以 suggest 单独声明为缺口。"},
     {"spell", "en", "check", "dict-spell-en", "", ""},
     {"spell", "en", "suggest", "dict-spell-en", "", ""},
     {"lid", "mul", "detect", "", "host-supplied", "lid.176.ftz 是 CC BY-SA 3.0 且不随包（§5.1 排除项），由宿主传 ModelPath；没有资产单元可以聚合，状态只能来自调用方是否提供了模型。"},

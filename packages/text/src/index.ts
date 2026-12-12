@@ -1050,14 +1050,17 @@ export interface CjkSuggestion {
   score: number;
 }
 
+// Mirrors the spec's CjkSpellConfig. The duplication is deliberate - the public
+// surface does not import from src/specs - which means an edit here has to be
+// made in both places; see CjkSpellConfig in src/specs/OnnxText.nitro.ts.
 export interface CjkSpellConfig {
   /** v1 only supports `"zh-Hans"`; defaulted and validated at load. */
   language?: string;
   /** `word<TAB>freq` UTF-8 list; frequencies are positive integers. */
   lexicon: ModelPath;
   /** `type<TAB>from<TAB>to<TAB>weight`; type = homophone / shape / word. */
-  confusion: ModelPath;
-  /** Optional `char<TAB>syllable` table; without it only shape/word run. */
+  confusion?: ModelPath;
+  /** `char<TAB>syllable` table; supplies homophone candidates on its own. */
   pinyin?: ModelPath;
   /** `lexicon+ngram` needs the NGRAM component, which this build lacks. */
   ranking: CjkSpellRanking;
@@ -2639,7 +2642,17 @@ class CjkSpellHandle implements TextCjkSpellChecker {
       throw new TextError("CONFIG_INVALID", "maxCandidates must be a non-negative integer");
     }
     assertModelPath(config.lexicon, "lexicon");
-    assertModelPath(config.confusion, "confusion");
+    // Same rule as native: either source alone is enough, both absent is not.
+    // Mirrored here so the caller does not pay a Promise hop to learn it.
+    if (config.confusion == null && config.pinyin == null) {
+      throw new TextError(
+        "CONFIG_INVALID",
+        "CjkSpellConfig needs a confusion set, a pinyin table, or both",
+      );
+    }
+    if (config.confusion != null) {
+      assertModelPath(config.confusion, "confusion");
+    }
     if (config.pinyin != null) {
       assertModelPath(config.pinyin, "pinyin");
     }

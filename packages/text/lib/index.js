@@ -1530,7 +1530,14 @@ class CjkSpellHandle {
             throw new TextError("CONFIG_INVALID", "maxCandidates must be a non-negative integer");
         }
         assertModelPath(config.lexicon, "lexicon");
-        assertModelPath(config.confusion, "confusion");
+        // Same rule as native: either source alone is enough, both absent is not.
+        // Mirrored here so the caller does not pay a Promise hop to learn it.
+        if (config.confusion == null && config.pinyin == null) {
+            throw new TextError("CONFIG_INVALID", "CjkSpellConfig needs a confusion set, a pinyin table, or both");
+        }
+        if (config.confusion != null) {
+            assertModelPath(config.confusion, "confusion");
+        }
         if (config.pinyin != null) {
             assertModelPath(config.pinyin, "pinyin");
         }

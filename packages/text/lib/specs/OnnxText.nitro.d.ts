@@ -1084,9 +1084,16 @@ export interface CjkSpellConfig {
     language?: string;
     /** `word<TAB>freq` UTF-8 list; frequencies are positive integers. */
     lexicon: ModelPath;
-    /** `type<TAB>from<TAB>to<TAB>weight`, type = homophone / shape / word. */
-    confusion: ModelPath;
-    /** Optional `char<TAB>syllable` table; without it only shape/word run. */
+    /**
+     * `type<TAB>from<TAB>to<TAB>weight`, type = homophone / shape / word.
+     *
+     * Optional, but `confusion` and `pinyin` cannot both be absent: with neither
+     * there is nothing to generate a candidate from, and a checker that loads and
+     * then always returns an empty list is a silent failure. `load()` rejects
+     * that combination with `CONFIG_INVALID` instead.
+     */
+    confusion?: ModelPath;
+    /** `char<TAB>syllable` table; supplies homophone candidates on its own. */
     pinyin?: ModelPath;
     /** Required declaration: `lexicon+ngram` needs the NGRAM component. */
     ranking: CjkSpellRanking;

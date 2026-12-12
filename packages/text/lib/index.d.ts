@@ -737,8 +737,8 @@ export interface CjkSpellConfig {
     /** `word<TAB>freq` UTF-8 list; frequencies are positive integers. */
     lexicon: ModelPath;
     /** `type<TAB>from<TAB>to<TAB>weight`; type = homophone / shape / word. */
-    confusion: ModelPath;
-    /** Optional `char<TAB>syllable` table; without it only shape/word run. */
+    confusion?: ModelPath;
+    /** `char<TAB>syllable` table; supplies homophone candidates on its own. */
     pinyin?: ModelPath;
     /** `lexicon+ngram` needs the NGRAM component, which this build lacks. */
     ranking: CjkSpellRanking;

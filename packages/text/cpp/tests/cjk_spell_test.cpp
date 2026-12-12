@@ -192,6 +192,33 @@ void testOrderingAndShape() {
         "maxCandidates 0 yields no suggestions");
 }
 
+// `confusion` is optional in the config, so a checker can be built from a
+// lexicon plus a pinyin table alone. The engine has to stay well-defined with an
+// empty confusion set: no bySource entries, every maxWeight zero, and a
+// homophone candidate that still ranks by its own weight instead of dividing by
+// a maximum that was never set.
+void testPinyinOnly() {
+  const Datasets data = loadFixtures();
+  SpellConfusion empty;
+
+  const SpellResult result = checkCjkSpell(data.lexicon, empty, &data.pinyin, "在", 5);
+  check(result.status == SpellStatus::Ok, "an empty confusion set is not an error");
+  check(!result.suggestions.empty(), "pinyin alone still produces a suggestion");
+  if (!result.suggestions.empty()) {
+    check(result.suggestions.front().original == "在", "the pinyin hit covers the character");
+    check(result.suggestions.front().errorType == SpellErrorType::Homophone,
+          "a pinyin hit is reported as homophone");
+    check(!result.suggestions.front().candidates.empty() &&
+              result.suggestions.front().candidates.front().text == "再",
+          "在 -> 再 survives the lexicon filter with no confusion set");
+  }
+
+  // With neither source there is nothing to propose; the empty result is what
+  // load() refuses to construct (see NitroTextCjkSpellChecker::load).
+  const SpellResult none = checkCjkSpell(data.lexicon, empty, nullptr, "在", 5);
+  check(none.suggestions.empty(), "no source at all yields no suggestions");
+}
+
 void testBoundaries() {
   const Datasets data = loadFixtures();
   SpellResult result;
@@ -216,6 +243,7 @@ int main() {
   testGeneration();
   testWordPath();
   testOrderingAndShape();
+  testPinyinOnly();
   testBoundaries();
   if (g_failures != 0) {
     std::fprintf(stderr, "%d check(s) failed\n", g_failures);

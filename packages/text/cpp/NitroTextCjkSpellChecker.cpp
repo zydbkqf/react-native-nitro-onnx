@@ -120,8 +120,21 @@ std::shared_ptr<Promise<void>> NitroTextCjkSpellChecker::load(const CjkSpellConf
   }
   const size_t maxCandidates = resolveMaxCandidates(config.maxCandidates, TextErrorCode::ConfigInvalid);
 
+  // Both candidate sources are optional individually and together they are not:
+  // with neither a confusion set nor a pinyin table there is nothing to propose,
+  // and the checker would load happily and then always answer "no errors". That
+  // is a silent failure, so the combination is refused here rather than being
+  // discovered by an empty result.
+  if (!config.confusion.has_value() && !config.pinyin.has_value()) {
+    throw TextException(TextErrorCode::ConfigInvalid,
+                        "CjkSpellConfig needs a confusion set, a pinyin table, or both");
+  }
+
   std::string lexiconBytes = readModelBytes(config.lexicon);
-  std::string confusionBytes = readModelBytes(config.confusion);
+  std::string confusionBytes;
+  if (config.confusion.has_value()) {
+    confusionBytes = readModelBytes(config.confusion.value());
+  }
   std::string pinyinBytes;
   std::string ngramBytes;
   if (config.pinyin.has_value()) {
