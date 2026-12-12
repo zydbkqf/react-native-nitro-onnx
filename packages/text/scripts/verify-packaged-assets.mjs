@@ -5,6 +5,10 @@
 //   npm run verify-packaged-assets -- --platform android --artifact <path>/app-debug.apk
 //   npm run verify-packaged-assets -- --platform ios     --path <app>/NitroOnnxTextAssets.bundle
 //
+// `--allow-extra <path>` (repeatable, trailing `/` = prefix) names files the app
+// itself puts in the same container. Without it a real React Native app fails
+// the check on `index.android.bundle`, which is not this package's business.
+//
 // `--artifact` takes the thing the build produced (.app, .ipa, .apk, .aab) and
 // finds the container inside it; `--path` takes the container itself, for when
 // something else already unpacked it.
@@ -38,9 +42,22 @@ const argValue = (name) => {
   return value === undefined || value.startsWith("--") ? undefined : value;
 };
 
+/** Every `--name <value>` occurrence: the app's own files live in the same container. */
+const argValues = (name) => {
+  const values = [];
+  process.argv.forEach((argument, index) => {
+    if (argument !== `--${name}`) return;
+    const value = process.argv[index + 1];
+    if (value === undefined || value.startsWith("--")) return;
+    values.push(value);
+  });
+  return values;
+};
+
 const platform = argValue("platform");
 const artifact = argValue("artifact");
 const containerPath = argValue("path");
+const allowExtra = argValues("allow-extra");
 
 if (platform === undefined || (artifact === undefined && containerPath === undefined)) {
   console.error(
@@ -151,6 +168,7 @@ try {
     platform,
     containerDir: resolved.dir,
     disabledFiles,
+    allowExtra,
     fs,
     path,
     crypto,
@@ -162,7 +180,7 @@ try {
 const spec = expected.platforms[platform];
 console.log(`verify-packaged-assets: ${platform} (${spec.container}/, variant ${expected.variant})`);
 console.log(`  ${result.checked.length}/${spec.files.length} expected file(s) match`);
-if (result.ignored.length > 0) console.log(`  generated, not ours: ${result.ignored.join(", ")}`);
+if (result.ignored.length > 0) console.log(`  not ours: ${result.ignored.join(", ")}`);
 
 if (result.problems.length > 0) {
   console.error(`  ${result.problems.length} problem(s):`);

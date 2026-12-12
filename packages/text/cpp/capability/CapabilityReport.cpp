@@ -234,10 +234,14 @@ std::vector<ComponentCapability> describeCapabilities() {
     for (ComponentCapability& component : components) {
       const char* unit = component.component == "inflector" ? "paradigm-en" : nullptr;
       if (unit == nullptr) continue;
-      const assets::AssetUnit* declared = manifest->unit(unit);
-      if (declared == nullptr || declared->files.empty()) continue;
+      // By path, not by position: the unit also carries its licence text, and
+      // `files` is sorted, so `front()` would hash the licence the day one is
+      // added - silently, since it is still a sha256 of a shipped file.
+      const assets::AssetFile* table =
+          manifest->file(std::string(assets::kBundledParadigmPath));
+      if (table == nullptr) continue;
       component.indexRevision = deriveIndexRevision("nfc-then-lower", kLemmaUnicodeVersion,
-                                                    kLowercaseMappingDigest, declared->files.front().sha256);
+                                                    kLowercaseMappingDigest, table->sha256);
     }
   }
 

@@ -109,8 +109,8 @@ function materialise(tree, expected, platform, { drop = [], extra = {}, overwrit
   return dir;
 }
 
-const verify = (expected, platform, dir, disabledFiles) =>
-  verifyPackaged({ expected, platform, containerDir: dir, disabledFiles, fs, path, crypto });
+const verify = (expected, platform, dir, disabledFiles, allowExtra) =>
+  verifyPackaged({ expected, platform, containerDir: dir, disabledFiles, allowExtra, fs, path, crypto });
 
 test("derives one platform entry per declared platform, sorted, with the manifest included", () => {
   const tree = fixture();
@@ -248,6 +248,37 @@ test("a file that is packaged but not declared fails - over-packaging is a bug",
   assert.deepEqual(verify(built.document, "android", dir).problems, [
     "dict/demo/stray.utf8: unexpected file (5 bytes); packaging it was never declared",
   ]);
+});
+
+test("--allow-extra covers the app's own files in the shared container, and only those", () => {
+  const tree = fixture();
+  const built = build(tree);
+  const dir = materialise(tree, built.document, "android", {
+    extra: {
+      "index.android.bundle": "js",
+      "dexopt/baseline.prof": "prof",
+      "dict/demo/stray.utf8": "stray",
+      "dexoptimiser.so": "not under dexopt/",
+    },
+  });
+  const result = verify(built.document, "android", dir, undefined, ["index.android.bundle", "dexopt/"]);
+  // The two named extras are reported, not failed. A prefix ends at its slash:
+  // `dexopt/` must not swallow `dexoptimiser.so`. Anything under `dict/` is ours,
+  // so a stray there still fails even though the app allows extras.
+  assert.deepEqual(result.problems, [
+    "dexoptimiser.so: unexpected file (17 bytes); packaging it was never declared",
+    "dict/demo/stray.utf8: unexpected file (5 bytes); packaging it was never declared",
+  ]);
+  assert.deepEqual(result.ignored, ["dexopt/baseline.prof", "index.android.bundle"]);
+});
+
+test("an allowed extra never hides a declared file with the wrong bytes", () => {
+  const tree = fixture();
+  const built = build(tree);
+  const dir = materialise(tree, built.document, "android", { overwrite: { "dict/demo/a.utf8": "ALPHA" } });
+  const result = verify(built.document, "android", dir, undefined, ["dict/"]);
+  assert.equal(result.problems.length, 1);
+  assert.match(result.problems[0], /^dict\/demo\/a\.utf8: sha256/);
 });
 
 test("a declared file that is missing fails - under-packaging is a bug", () => {

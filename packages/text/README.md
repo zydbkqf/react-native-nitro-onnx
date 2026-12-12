@@ -358,6 +358,8 @@ Everything under `assets/` that ends in `.json` is derived, never hand-edited. E
 
 `--artifact` takes what the build produced — `.app`, `.ipa`, `.apk`, `.aab` — and looks for the container inside it (`NitroOnnxTextAssets.bundle` on iOS, `assets/` on Android, both from `build-config.json`); archives are extracted selectively to a temp directory rather than unpacked whole. Passing an already-unpacked container with `--path` works too. Files the toolchain adds inside the container (`Info.plist`) are reported as generated and not judged; anything else that is present but not expected fails, and so does an expected file that is missing or has the wrong bytes. Entries that are not regular files fail too — a symbolic link carries no bytes of its own, so following it would let the container pass while containing none of the file.
 
+A real app shares that container: React Native puts `index.android.bundle` in `assets/`, and every other native module puts its models there too. Pass `--allow-extra <path>` (repeatable, a trailing `/` means a prefix) for those, or the check fails on files this package never claimed. Anything else still fails — a stray file under `dict/` is ours, and "the app also writes there" is not a defence.
+
 Size regressions are gated on two independent numbers, both relative to `assets/volume-baseline.json`:
 
 - **5% per unit** — compression, alignment and a dictionary re-export move a few hundred kilobytes without anyone adding a file.
@@ -365,11 +367,25 @@ Size regressions are gated on two independent numbers, both relative to `assets/
 
 An asset that was not in the baseline at all fails regardless of size: a new 12 MB dictionary is a decision, not a percentage. Accepting growth means running `gen:asset-volume` and committing the baseline diff, so the change is reviewable.
 
+Measured once on the probe app (Release, arm64 only, RN 0.89, speech and vision installed as well):
+
+| what | bytes |
+|---|---|
+| APK total | 61,238,206 |
+| `lib/` (all native code, incl. `libonnxruntime.so` 21,892,256) | 52,729,816 |
+| `assets/dict/**` — the whole text payload | 5,599,237 |
+| ↳ `dict/jieba/jieba.dict.utf8` | 5,071,204 |
+| ↳ `dict/jieba/hmm_model.utf8` | 519,739 |
+| ↳ `dict/en/paradigm.bin` | 7,301 |
+| ↳ `dict/en/LICENSE-DATA` | 993 |
+
+So the text payload is 9.1% of this APK and two files are 99.9% of it; the paradigm table is 8,294 bytes, which is why P2.2 could afford to ship it without a size conversation. The container number in `volume-baseline.json` is this payload (`5,601,084` with the manifest), not the APK: 2% of 61 MB would be 1.2 MB of headroom, and no per-unit gate would ever fire.
+
 iOS compiles `cpp/**/*` through the podspec, Android compiles a hand-written list. That asymmetry is why `check:android-sources` exists: a new translation unit builds on iOS for free and disappears from the APK, where it surfaces as an undefined symbol only when someone builds one — `sha256.cpp` and `sentence_spans.cpp` went missing that way for several releases.
 
 The Rust tokenizer archive is prebuilt and committed. `scripts/build-rust-libs.sh` rebuilds all 7 targets (4 Android ABIs, plus iOS device and two simulator slices) into `android/rust/<abi>/*.a` and `ios/NitroTextTokenizers.xcframework`; it needs the Rust toolchain and the corresponding `rustup target`s. Desktop C++ tests build with CMake and run under `ctest`.
 
-`.github/workflows/text-assets.yml` runs the check modes plus `test:assets` on every change under `packages/text/` — no install step, since the scripts import node built-ins only. `verify-packaged-assets` is not part of it: this repository builds no app, so the artifact check belongs to whichever pipeline produces one.
+`.github/workflows/text-assets.yml` runs the check modes plus `test:assets` on every change under `packages/text/` — no install step, since the scripts import node built-ins only. `verify-packaged-assets` is not part of it: this repository builds no app, so the artifact check belongs to whichever pipeline produces one. It has been run against a real artifact once (the Release arm64 APK above, `--allow-extra` for the app's own `assets/`), which is how the undeclared `dict/en/LICENSE-DATA` was found.
 
 ## Errors
 

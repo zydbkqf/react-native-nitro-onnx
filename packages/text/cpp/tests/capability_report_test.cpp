@@ -393,7 +393,13 @@ void testUnitAttributesAndIndexRevision() {
   file.path = "dict/en/paradigm.bin";
   file.bytes = bytes.size();
   file.sha256 = nitro::onnx::text::sha256Hex(bytes);
-  paradigm.files = {file};
+  // The licence ships with the unit and sorts before the table, so a revision
+  // taken from `files.front()` would hash the licence and still look valid.
+  AssetFile licence;
+  licence.path = "dict/en/LICENSE-DATA";
+  licence.bytes = 7;
+  licence.sha256 = std::string(64, 'a');
+  paradigm.files = {licence, file};
   paradigm.attributes = {{"paddingSide", "left"}, {"yoFolding", "false"}};
 
   BundledAssets::resetForTesting();

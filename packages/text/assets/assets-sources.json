@@ -37,7 +37,8 @@
       "sourceUrl": "https://github.com/canyouplease/react-native-nitro-onnx",
       "sourceVersion": "n/a (authored)",
       "files": [
-        "dict/en/paradigm.bin"
+        "dict/en/paradigm.bin",
+        "dict/en/LICENSE-DATA"
       ]
     }
   ]

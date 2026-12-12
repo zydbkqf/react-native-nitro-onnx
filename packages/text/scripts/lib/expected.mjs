@@ -189,18 +189,24 @@ export function checkExpectedAssets({ stored, expected }) {
  *     because "it was disabled but still shipped" is exactly the packaging bug
  *     this check exists for.
  *
+ * `allowExtra` is for a container the app shares with other code (RN puts
+ * `index.android.bundle` and every library's model in the same `assets/`). The
+ * app names what is its own; anything else still fails, because a stray file
+ * under `dict/` is ours and "the app also writes there" is not a defence.
+ *
  * @param {{
  *   expected: any,
  *   platform: string,
  *   containerDir: string,
  *   disabledFiles?: Map<string, string>,
+ *   allowExtra?: Iterable<string>,
  *   fs: typeof import("node:fs"),
  *   path: typeof import("node:path"),
  *   crypto: typeof import("node:crypto"),
  * }} input
  * @returns {{ problems: string[], checked: string[], ignored: string[] }}
  */
-export function verifyPackaged({ expected, platform, containerDir, disabledFiles, fs, path, crypto }) {
+export function verifyPackaged({ expected, platform, containerDir, disabledFiles, allowExtra, fs, path, crypto }) {
   const spec = expected.platforms?.[platform];
   if (spec === undefined) throw new AssetsError(`expected-assets: platform "${platform}" is not declared`);
   if (!fs.existsSync(containerDir) || !fs.statSync(containerDir).isDirectory()) {
@@ -242,9 +248,18 @@ export function verifyPackaged({ expected, platform, containerDir, disabledFiles
 
   const generated = new Set(spec.generatedFiles ?? []);
   const expectedFiles = new Map(spec.files.map((file) => [file.path, file]));
+  // A trailing slash means "everything under here"; a bare name means that one
+  // file, so `dexopt` cannot silently swallow `dexoptimiser.so`.
+  const extra = [...(allowExtra ?? [])].map((entry) => (entry.endsWith("/") ? entry : entry));
 
   for (const [relative, absolute] of found) {
     if (generated.has(relative)) {
+      ignored.push(relative);
+      continue;
+    }
+    if (expectedFiles.has(relative)) {
+      // fall through to the size/digest comparison below
+    } else if (extra.some((entry) => relative === entry || (entry.endsWith("/") && relative.startsWith(entry)))) {
       ignored.push(relative);
       continue;
     }

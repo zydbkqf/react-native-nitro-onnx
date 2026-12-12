@@ -319,10 +319,10 @@ int main() {
     check(manifest.unit("dict-jieba") != nullptr, "committed manifest carries dict-jieba");
     check(manifest.unit("dict-jieba")->files.size() == 2, "dict-jieba has two files");
     check(manifest.unit("paradigm-en") != nullptr, "committed manifest carries paradigm-en");
-    check(manifest.unit("paradigm-en")->files.size() == 1, "paradigm-en has one file");
-    check(manifest.digest() == "d0a338485630c05072ef627f482fb0983fea4aa8eeba9bc7047c8551e64c9bc7",
+    check(manifest.unit("paradigm-en")->files.size() == 2, "paradigm-en has two files");
+    check(manifest.digest() == "7a76c5b4933625338c827e12e1c327213a7e867e787356038b358e1513292ae2",
           "committed digest is the one the JS generator printed");
-    check(manifest.totalBytes() == 5598244, "committed total bytes");
+    check(manifest.totalBytes() == 5599237, "committed total bytes");
   }
 
   check(isSafeAssetPath("dict/jieba/x.utf8"), "safe path");

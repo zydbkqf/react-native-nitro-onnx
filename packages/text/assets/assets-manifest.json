@@ -1,5 +1,5 @@
 {
-  "assetsManifestDigest": "d0a338485630c05072ef627f482fb0983fea4aa8eeba9bc7047c8551e64c9bc7",
+  "assetsManifestDigest": "7a76c5b4933625338c827e12e1c327213a7e867e787356038b358e1513292ae2",
   "assetsManifestDigestVersion": 1,
   "schemaVersion": 1,
   "units": [
@@ -35,6 +35,11 @@
       "attributes": {},
       "component": "inflector",
       "files": [
+        {
+          "bytes": 993,
+          "path": "dict/en/LICENSE-DATA",
+          "sha256": "cf972be189ceb6551de3ce59163544f199ffa81c0c015b0f96090090fbc7fc95"
+        },
         {
           "bytes": 7301,
           "path": "dict/en/paradigm.bin",
