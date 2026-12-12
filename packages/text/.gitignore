@@ -1,3 +1,4 @@
+node_modules
 # The real NER fixture is 109 MB; scripts/fetch-bert-base-ner.sh refetches it.
 tests/fixtures/bert_ner/*.onnx
 tests/fixtures/bert_ner/*.part
