@@ -13,6 +13,7 @@
 #include "base/sha256.hpp"
 #include "base/utf8_offset.hpp"
 #include "base/word_splitter.hpp"
+#include "morph/DicWordLexicon.hpp"
 #include "morph/EnMorphRules.hpp"
 #include "morph/MorphEngine.hpp"
 #include "morph/UdFeatures.hpp"
@@ -25,6 +26,7 @@ namespace {
 using ::nitro::onnx::text::OffsetMapStatus;
 using ::nitro::onnx::text::TextErrorCode;
 using ::nitro::onnx::text::TextException;
+using ::nitro::onnx::text::morph::DicWordLexicon;
 using ::nitro::onnx::text::morph::MorphEngine;
 using ::nitro::onnx::text::morph::ParadigmTable;
 using ::nitro::onnx::text::morph::UdFeatureSet;
@@ -42,6 +44,29 @@ std::string readParadigmBytes(const std::optional<ModelPath>& overridePath) {
       std::string(::nitro::onnx::text::assets::kBundledParadigmPath));
   absolute.base = ModelPathBase::ABSOLUTE;
   return readModelBytes(absolute);
+}
+
+// The headword list the tie-break consults, from the bundle and nowhere else.
+//
+// Empty when the build ships no bundle (the desktop test host, a host that brings
+// its own dictionary tree): the analyzer then answers exactly as it did before the
+// list existed, which is why this is data rather than a required input. A caller
+// cannot point it elsewhere yet - there is one shipped list, and a second path
+// would be a second identity to keep in sync with nothing gained.
+std::string readLexiconBytes() {
+  ModelPath absolute;
+  try {
+    absolute.path = ::nitro::onnx::text::assets::BundledAssets::resolve(
+        std::string(::nitro::onnx::text::assets::kBundledSpellEnDicPath));
+  } catch (const std::exception&) {
+    return {};
+  }
+  absolute.base = ModelPathBase::ABSOLUTE;
+  try {
+    return readModelBytes(absolute);
+  } catch (const std::exception&) {
+    return {};
+  }
 }
 
 UdFeatureSet toFeatureSet(const UdFeatures& features) {
@@ -198,13 +223,33 @@ std::shared_ptr<Promise<void>> NitroTextInflector::load(const InflectorConfig& c
     state_ = State::Idle;
     throw;
   }
+  // Read outside the async body on purpose: the list is 552 KB and both reads fail
+  // the same way, so the caller learns about a missing bundle from load() instead
+  // of from the analyses that silently lost their tie-break.
+  std::string lexiconBytes = readLexiconBytes();
 
   return Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextInflector>(shared_from_this()),
-                               bytes = std::move(bytes)]() mutable {
-    const std::string digest = ::nitro::onnx::text::sha256Hex(bytes);
+                               bytes = std::move(bytes),
+                               lexiconBytes = std::move(lexiconBytes)]() mutable {
+    const std::string tableDigest = ::nitro::onnx::text::sha256Hex(bytes);
+    const std::string lexiconDigest =
+        lexiconBytes.empty() ? std::string() : ::nitro::onnx::text::sha256Hex(lexiconBytes);
+    std::shared_ptr<const ::nitro::onnx::text::morph::WordLexicon> lexicon;
+    if (!lexiconBytes.empty()) {
+      lexicon = DicWordLexicon::fromDicBytes(lexiconBytes);
+      if (lexicon == nullptr) {
+        std::unique_lock lock(self->mutex_);
+        self->state_ = State::Idle;
+        // The packaged list is either usable or the packaging is broken; carrying
+        // on would blame the rules for the data's silence.
+        throw TextException(TextErrorCode::ConfigInvalid,
+                            "dict/en/en_US.dic holds no headword; the packaged list is unusable");
+      }
+    }
     std::shared_ptr<const MorphEngine> engine;
     try {
-      engine = std::make_shared<const MorphEngine>(ParadigmTable::parse(bytes, "dict/en/paradigm.bin"));
+      engine = std::make_shared<const MorphEngine>(ParadigmTable::parse(bytes, "dict/en/paradigm.bin"),
+                                                   std::move(lexicon));
     } catch (...) {
       std::unique_lock lock(self->mutex_);
       self->state_ = State::Idle;
@@ -215,7 +260,7 @@ std::shared_ptr<Promise<void>> NitroTextInflector::load(const InflectorConfig& c
     index.normalizationOrder = "nfc-then-lower";
     index.unicodeVersion = std::string(::nitro::onnx::text::kLemmaUnicodeVersion);
     index.lowercaseMappingDigest = ::nitro::onnx::text::kLowercaseMappingDigest;
-    index.dictionaryDigest = digest;
+    index.dictionaryDigest = ::nitro::onnx::text::combineIndexDigests(tableDigest, lexiconDigest);
     index.indexRevision = ::nitro::onnx::text::deriveIndexRevision(
         index.normalizationOrder, index.unicodeVersion, index.lowercaseMappingDigest,
         index.dictionaryDigest);

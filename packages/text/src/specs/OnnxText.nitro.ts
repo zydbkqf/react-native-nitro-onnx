@@ -1040,7 +1040,11 @@ export interface LexiconIndexInfo {
   unicodeVersion: string;
   /** SHA-256 over the simple lowercase mapping table; 64 hex characters. */
   lowercaseMappingDigest: string;
-  /** SHA-256 of the dictionary bytes; 64 hex characters. Reordering lines changes it. */
+  /**
+   * SHA-256 of the dictionary bytes; 64 hex characters. Reordering lines changes
+   * it. The inflector folds its headword list in here, so a table-only build and a
+   * table-plus-list build cannot claim the same identity.
+   */
   dictionaryDigest: string;
   /** First 16 hex characters over the four fields above. */
   indexRevision: string;

@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
+#include <memory>
+#include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -11,6 +13,7 @@
 
 #include "TextErrors.hpp"
 #include "morph/MorphEngine.hpp"
+#include "morph/WordLexicon.hpp"
 
 namespace {
 
@@ -34,6 +37,19 @@ std::string readFile(const char* path) {
   buffer << input.rdbuf();
   return buffer.str();
 }
+
+// A lexicon small enough to read in the test: the real one is 49k headwords and
+// would make these cases depend on the shipped data instead of on the tie-break.
+class WordSet final : public WordLexicon {
+ public:
+  WordSet(std::initializer_list<std::string_view> words) {
+    for (const std::string_view word : words) words_.emplace(word);
+  }
+  bool contains(std::string_view word) const override { return words_.count(std::string(word)) != 0; }
+
+ private:
+  std::set<std::string> words_;
+};
 
 /** "dict VERB go VerbForm=Inf" style, one per analysis, so a diff reads well. */
 std::string describe(const MorphAnalysis& analysis) {
@@ -228,6 +244,32 @@ int main() {
   // "walked" is not "walke", "cutting" is not "cutte".
   expectAnalyses("walked", engine.analyzeWord("walked"),
                  {"rule VERB walk Tense=Past;VerbForm=Fin", "rule VERB walk Tense=Past;VerbForm=Part"});
+
+  // --- the headword list decides what shape cannot ---------------------------
+  // "focusing"/"biasing" are the pairs the shape test cannot split: both spellings
+  // regenerate the surface and both end like a stem. Only the list knows "focuse"
+  // is not a word. Small hand-written list, so the case does not move with en_US.
+  {
+    const MorphEngine listed(ParadigmTable::parse(readFile(NITRO_ONNX_TEXT_PARADIGM_BIN)),
+                             std::make_shared<const WordSet>(std::initializer_list<std::string_view>{
+                                 "focus", "bias", "abate", "create", "code", "cod", "bell", "belle"}));
+    expectAnalyses("focusing", listed.analyzeWord("focusing"), {"rule VERB focus VerbForm=Ger"});
+    expectAnalyses("biasing", listed.analyzeWord("biasing"), {"rule VERB bias VerbForm=Ger"});
+    expectAnalyses("abating", listed.analyzeWord("abating"), {"rule VERB abate VerbForm=Ger"});
+    expectAnalyses("creating", listed.analyzeWord("creating"), {"rule VERB create VerbForm=Ger"});
+    expectAnalyses("focusing", engine.analyzeWord("focusing"), {"rule VERB focuse VerbForm=Ger"});
+    // Both spellings are words: the list has nothing to say, and the shape test
+    // keeps the longer one - a real cost, pinned so it cannot drift unnoticed.
+    // "coding" is not that case: "cod" doubles into "codding", so it never reaches
+    // the tie-break and "code" wins on regeneration alone.
+    expectAnalyses("coding", listed.analyzeWord("coding"), {"rule VERB code VerbForm=Ger"});
+    expectAnalyses("belled", listed.analyzeWord("belled"),
+                   {"rule VERB belle Tense=Past;VerbForm=Fin", "rule VERB belle Tense=Past;VerbForm=Part"});
+    // The list only breaks ties; it never produces a reading of its own. "walk" is
+    // a word now and still has no analysis, because a headword says nothing about
+    // part of speech.
+    expectAnalyses("walk", listed.analyzeWord("walk"), {});
+  }
 
   // --- no data means no reading ---------------------------------------------
   // A plain regular word has no analysis: nothing shipped says it is a word, and

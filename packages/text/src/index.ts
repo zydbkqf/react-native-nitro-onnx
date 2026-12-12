@@ -755,7 +755,11 @@ export interface LexiconIndexInfo {
   unicodeVersion: string;
   /** SHA-256 over the simple lowercase mapping table; 64 hex characters. */
   lowercaseMappingDigest: string;
-  /** SHA-256 of the dictionary bytes; 64 hex characters. */
+  /**
+   * SHA-256 of the dictionary bytes; 64 hex characters. `TextInflector` folds the
+   * shipped headword list in here too - it decides tie-breaks, so two builds whose
+   * analyses differ must not share an identity.
+   */
   dictionaryDigest: string;
   /** First 16 hex characters over the four fields above. */
   indexRevision: string;

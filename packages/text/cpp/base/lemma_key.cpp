@@ -105,4 +105,16 @@ std::string deriveIndexRevision(std::string_view normalizationOrder, std::string
   return sha256Hex(joined).substr(0, 16);
 }
 
+std::string combineIndexDigests(std::string_view tableDigest, std::string_view lexiconDigest) {
+  // Full digests, not revisions: the revision is what callers print, and folding
+  // two 16-character prefixes would make collisions (and the log) smaller than the
+  // question deserves.
+  std::string joined;
+  joined.reserve(tableDigest.size() + lexiconDigest.size() + 1);
+  joined.append(tableDigest);
+  joined.push_back('\n');
+  joined.append(lexiconDigest);
+  return sha256Hex(joined);
+}
+
 }  // namespace nitro::onnx::text

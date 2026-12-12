@@ -444,9 +444,12 @@ void testUnitAttributesAndIndexRevision() {
   check(inflector != nullptr && inflector->indexRevision.has_value(),
         "a component with a packaged index reports a revision");
   if (inflector != nullptr && inflector->indexRevision.has_value()) {
+    // This manifest carries the table and no headword list, so the identity is the
+    // table alone - the same shape load() produces on a host without a bundle.
     const std::string expected = nitro::onnx::text::deriveIndexRevision(
         "nfc-then-lower", std::string(nitro::onnx::text::kLemmaUnicodeVersion),
-        nitro::onnx::text::kLowercaseMappingDigest, file.sha256);
+        nitro::onnx::text::kLowercaseMappingDigest,
+        nitro::onnx::text::combineIndexDigests(file.sha256, ""));
     check(*inflector->indexRevision == expected, "the revision derives from the packaged bytes");
   }
 

@@ -57,4 +57,11 @@ inline constexpr const char* kLowercaseMappingDigest =
 std::string deriveIndexRevision(std::string_view normalizationOrder, std::string_view unicodeVersion,
                                 std::string_view lowercaseMappingDigest, std::string_view dataDigest);
 
+// The inflector answers from two files once a headword list is loaded: the
+// paradigm table and the list the tie-break consults ("focus" against "focuse").
+// One digest over both keeps the revision honest - two builds whose analyses can
+// differ must not share one. `lexiconDigest` is empty in a build that ships no
+// list, so a table-only index stays distinguishable from a table+list one.
+std::string combineIndexDigests(std::string_view tableDigest, std::string_view lexiconDigest);
+
 }  // namespace nitro::onnx::text

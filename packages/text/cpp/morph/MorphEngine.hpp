@@ -1,12 +1,14 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
 #include "morph/ParadigmTable.hpp"
+#include "morph/WordLexicon.hpp"
 
 namespace nitro::onnx::text::morph {
 
@@ -49,19 +51,27 @@ struct ParadigmEntry {
 // English morphology over the shipped table plus the regular rules.
 //
 // The honest boundary, and the reason several results here are empty:
-//   - the package ships no English lexicon, only the irregular table, so a plain
-//     regular word ("walk") has zero analyses - nothing in the data says it is a
-//     word. Inflected regular forms ("walked") do get one rule analysis, because
-//     the suffix says something even without the lexicon.
+//   - the table carries the irregular forms only. With no lexicon, a plain regular
+//     word ("walk") has zero analyses - nothing in the data says it is a word.
+//     Inflected regular forms ("walked") do get one rule analysis, because the
+//     suffix says something even without the lexicon.
+//   - when a lexicon is supplied, it decides the one question the suffixes cannot:
+//     whether a competing spelling is a word at all ("focus" against "focuse").
+//     It never invents analyses for plain words - that would be a different
+//     capability, and a headword list cannot tell a noun from a verb.
 //   - generate() therefore cannot tell a typo from a valid unknown lemma. It
 //     rejects input that is not a word at all (empty, non-ASCII, bad hyphen) and
 //     trusts anything else; LEMMA_NOT_FOUND is a per-language capability, and
 //     English cannot claim it without a word list.
 class MorphEngine {
  public:
-  explicit MorphEngine(ParadigmTable table) : table_(std::move(table)) {}
+  explicit MorphEngine(ParadigmTable table, std::shared_ptr<const WordLexicon> lexicon = nullptr)
+      : table_(std::move(table)), lexicon_(std::move(lexicon)) {}
 
   const ParadigmTable& table() const { return table_; }
+
+  /** `nullptr` when the build or the caller supplied no word list. */
+  const WordLexicon* lexicon() const { return lexicon_.get(); }
 
   // Analyses for one word, sorted by source (dict first), upos, lemma, then
   // canonical feature tuple. Empty means "no reading", never "regular word".
@@ -89,6 +99,7 @@ class MorphEngine {
 
  private:
   ParadigmTable table_;
+  std::shared_ptr<const WordLexicon> lexicon_;
 };
 
 // Feature set a stored slot implies, in canonical order.

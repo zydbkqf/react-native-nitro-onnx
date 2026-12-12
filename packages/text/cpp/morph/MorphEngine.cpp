@@ -101,8 +101,9 @@ int stemPenalty(std::string_view lemma) {
 // no such endings, so the trimmed spelling loses whenever it ends like this.
 // Chosen by counting every -ing/-ed surface in en_US where both spellings
 // regenerate: this picks the right one in 7813 of 10421 cases, against 6185 for
-// "always trim". Known cost: stems that are words both ways still go to the
-// trimmed one, so "focus"/"bias" become "focuse"/"biase" (dev/P2-gaps.md §21).
+// "always trim". It is the fallback, not the first word: with a lexicon loaded the
+// spelling that is not a headword loses before this runs, and only pairs like
+// "code"/"cod" and "bell"/"belle" - both real words - reach the shape test.
 bool needsFinalE(std::string_view bare) {
   if (bare.size() < 3) return true;                          // "us", "di"
   const char last = bare.back();
@@ -177,7 +178,8 @@ void addStrippedStem(std::vector<Base>& bases, std::string stem, Derivation stri
 // Candidates are validated by regenerating the surface form: "wal" only survives
 // if pastTense("wal") == "walked", which it does not. Without that check the
 // stripper invents a lemma for every suffix length.
-void addRuleAnalyses(const ParadigmTable& table, std::string_view word, std::vector<MorphAnalysis>& out) {
+void addRuleAnalyses(const ParadigmTable& table, const WordLexicon* lexicon, std::string_view word,
+                     std::vector<MorphAnalysis>& out) {
   const std::string surface(word);
   std::vector<Candidate> candidates;
 
@@ -276,6 +278,19 @@ void addRuleAnalyses(const ParadigmTable& table, std::string_view word, std::vec
     const std::string trimmed = restored.lemma.substr(0, restored.lemma.size() - 1);
     const long twin = findSame(restored, trimmed, true);
     if (twin < 0) continue;
+    // The suffixes cannot answer this one: "focus" and "focuse" both regenerate
+    // "focusing", and only the spelling tells them apart. With the shipped headword
+    // list loaded, the spelling that is not a word loses - one lookup, and the
+    // shape heuristic stays for the cases a list cannot split ("code"/"cod" are
+    // both words, and so are "bell"/"belle").
+    if (lexicon != nullptr) {
+      const bool restoredKnown = lexicon->contains(restored.lemma);
+      const bool trimmedKnown = lexicon->contains(trimmed);
+      if (restoredKnown != trimmedKnown) {
+        dropped[restoredKnown ? twin : index] = true;
+        continue;
+      }
+    }
     switch (resolveTrimmedPair(restored.slot, restored.lemma, trimmed)) {
       case TrimmedPair::KeepRestored:
         dropped[twin] = true;
@@ -414,7 +429,7 @@ std::vector<MorphAnalysis> MorphEngine::analyzeWord(std::string_view word) const
   // opinion on ("axes" is axis plural, axe plural and ax plural). A rule reading
   // of a slot the table fills is filtered inside addRuleAnalyses, and the dedupe
   // below keeps the dictionary copy when both describe the same analysis.
-  addRuleAnalyses(table_, lower, analyses);
+  addRuleAnalyses(table_, lexicon_.get(), lower, analyses);
 
   std::sort(analyses.begin(), analyses.end(), lessAnalysis);
   // Identical analyses can arrive twice ("sheep" is both the lemma and its own

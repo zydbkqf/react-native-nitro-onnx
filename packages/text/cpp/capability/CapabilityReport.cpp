@@ -240,8 +240,15 @@ std::vector<ComponentCapability> describeCapabilities() {
       const assets::AssetFile* table =
           manifest->file(std::string(assets::kBundledParadigmPath));
       if (table == nullptr) continue;
-      component.indexRevision = deriveIndexRevision("nfc-then-lower", kLemmaUnicodeVersion,
-                                                    kLowercaseMappingDigest, table->sha256);
+      // The tie-break consults the packaged headword list when one ships, so the
+      // build's identity covers both files and matches what load() computes for an
+      // instance built from the same bytes.
+      const assets::AssetFile* lexicon =
+          manifest->file(std::string(assets::kBundledSpellEnDicPath));
+      const std::string lexiconDigest = lexicon != nullptr ? lexicon->sha256 : std::string();
+      component.indexRevision =
+          deriveIndexRevision("nfc-then-lower", kLemmaUnicodeVersion, kLowercaseMappingDigest,
+                              combineIndexDigests(table->sha256, lexiconDigest));
     }
   }
 

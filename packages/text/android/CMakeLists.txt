@@ -109,6 +109,7 @@ set(NITRO_TEXT_SOURCES
   ${NITRO_ONNX_TEXT_ROOT}/cpp/morph/EnMorphRules.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/morph/ParadigmTable.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/morph/MorphEngine.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/morph/DicWordLexicon.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/morph/UdFeatures.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/spell/CjkSpellEngine.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/dependency/DependencyAligner.cpp
