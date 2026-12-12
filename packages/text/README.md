@@ -344,11 +344,22 @@ The two non-commercial rows are listed to be ruled out, not to be weighed: a cor
 | `encoder.onnx` (int8) | 35,582,577 | `3348f6a50d09b7e5fd6edb96effe5d76d1df219c3f515745a24e2218facf2da9` |
 | `decoder.onnx` (int8) | 58,546,814 | `132a5611a2ee5fddba7510d9996d6159f954d1d0bc402a9e9984aa26831b4af4` |
 
+`visheratin/t5-efficient-tiny` was exported and quantized the same way and loads through the same path; its int8 pair (11,543,978 + 20,963,091 bytes) is what the device probe below runs, and its digests are
+`35ca93ffbee550fd792f045ab805cb6c8a3dcf603b24605b442b6d2c6d5adf6b` (encoder) and
+`6fb7f866a08715ab1cd1497f7ffbc174e01be003b3066f3b983c89c8d310431e` (decoder). The two checkpoints share one `tokenizer.json`: same SentencePiece vocabulary, same digest, different weights.
+
 - **The fp32 decode matches the reference.** Greedy output over the ONNX graphs equals `model.generate(..., num_beams=1, do_sample=False)` id for id on the export's three probe sentences. That is all "token parity" claims: same weights, same tokenizer, same dtype, same decode settings, same execution environment.
 - **The int8 decode matches the fp32 decode, on all ten sentences the quantizer probes.** `quantize-seq2seq-onnx.py --check` compares ids, not text: text can coincide while ids diverge, and ids are what the decoder actually produced. This is a check on one EP and one set of weights; it is not a promise that int8 and fp32 agree in general, and the next section keeps the task-level claim separate.
 - **`Gather` is in the quantization type list on purpose.** Dynamic quantization quantizes `MatMul` weights and leaves the embedding `Gather` at fp32 unless asked. On mT5-small, MatMul-only took 1.71 GB to 1.20 GB (70%) — the transformer shrank while the 1 GB of embedding tables did not, so the number looked like a result and was mostly the untouched part. MatMul+Gather took the same pair to 0.43 GB (25%). Same story on every T5 export above: ~25% of fp32, not ~70%.
 - **`google/mT5-small` is an architecture probe, not a GEC model.** It is a span-corruption pretrained checkpoint: given `grammar: ...` it emits exactly one `<extra_id_0>` and stops. It proved the encoder-decoder wiring, the int64 graph inputs and the decode loop; it says nothing about correction quality. Its 1.7 GB fp32 / 0.43 GB int8 numbers are in this bullet and nowhere else, so they cannot be mistaken for a shippable artifact.
-- **The error this shape of model actually makes is over-correction, not silence.** `t5-efficient-tiny` turns `The cat sleep on the mat .` into `The cat slept on the mat.` — it fixes agreement into the wrong tense, on a sentence where the intended error is the missing `-s`. `gec-t5_small` and the `mini` build both produce `sleeps`. A 32 MB model is attractive on size and its mistakes are the kind a language learner notices immediately, which is why size alone does not pick the artifact.
+- **Size is not the discriminator; what the small model does with a sentence is.** A 30-sentence screening run (20 sentences with known corrections, 10 already correct) on the int8 builds:
+
+  | | EM on 20 | already-correct left alone | worst output |
+  |---|---|---|---|
+  | `Unbabel/gec-t5_small` | 20/20 | 9/10 — `They have been waiting for an hour .` became `had been` | one unnecessary tense change |
+  | `visheratin/t5-efficient-tiny` | 16/20 | 10/10 | `The children are playing outside...` (stray ellipsis); `There is three books` (agreement left wrong); `The cat sleep on the mat .` → `slept` (agreement fixed into the wrong tense) |
+
+  Both models resist over-correction on clean input; `gec-t5_small` is the one that changed a correct sentence, and `tiny` is the one that produced a broken string and left real errors in place. `n = 30` is a screening set, not the §12 baseline — it is enough to rule out "32 MB for free", not enough to publish a rate.
 - **Weights are never bundled.** Every path above is a `load()`-time path chosen by the caller; the package carries no `.onnx` and no model licence obligation. What ships is the reader, and what the reader needs from the catalog is digests.
 
 ### GEC acceptance, as definitions
