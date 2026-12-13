@@ -346,7 +346,7 @@ if(NITRO_ONNX_TEXT_BUILD_TESTS)
       punctuation_vocab_test
       run_admission_test rerank_scoring_test match_decision_test pair_budget_test nli_scoring_test lemma_engine_test lemma_key_test cjk_spell_test
       morph_rules_test paradigm_table_test morph_engine_test dic_word_lexicon_test ud_features_test
-      load_claim_test zh_confusion_bundled_test
+      load_claim_test zh_confusion_bundled_test cjk_spell_corpus_test
       dependency_test grammar_rules_test sha256_test sentence_spans_test
       error_codes_test assets_json_test asset_manifest_test asset_resolver_test
       extracted_asset_cache_test materialized_assets_test bundled_assets_test
@@ -398,6 +398,14 @@ if(NITRO_ONNX_TEXT_BUILD_TESTS)
       target_link_libraries(${test_name} PRIVATE nitro_onnx_text_hunspell)
       target_compile_definitions(${test_name} PRIVATE
         NITRO_ONNX_TEXT_SPELL_REAL_DIR="${CMAKE_CURRENT_SOURCE_DIR}/dict/en"
+      )
+    elseif(test_name STREQUAL "cjk_spell_corpus_test")
+      # 用随包的三张表跑三份正确语料与两份错形清单：误报预算和召回都对着真文件断言。
+      target_link_libraries(${test_name} PRIVATE nitro_onnx_text_spell)
+      target_compile_definitions(${test_name} PRIVATE
+        NITRO_ONNX_TEXT_ZH_DICT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/dict/zh"
+        NITRO_ONNX_TEXT_JIEBA_DICT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/dict/jieba"
+        NITRO_ONNX_TEXT_SPELL_CORPUS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/spell/corpus"
       )
     elseif(test_name STREQUAL "zh_confusion_bundled_test")
       # Reads the shipped set and the shipped jieba table: a row whose target the
