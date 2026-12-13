@@ -42,6 +42,7 @@ class NitroTextCjkSpellChecker final : public HybridTextCjkSpellCheckerSpec {
   std::shared_ptr<::nitro::onnx::text::SpellConfusion> confusion_;
   std::shared_ptr<::nitro::onnx::text::SpellPinyin> pinyin_;
   size_t maxCandidates_ = 5;
+  bool unknownCharacterCandidates_ = false;
   // `jieba_` is declared before `ngramTokenizer_` so it outlives the borrower.
   std::shared_ptr<::nitro::onnx::text::JiebaSegmenter> jieba_;
   std::shared_ptr<::nitro::onnx::text::NgramTokenizer> ngramTokenizer_;

@@ -204,10 +204,21 @@ void testPinyinOnly() {
   const Datasets data = loadFixtures();
   SpellConfusion empty;
 
-  // 载 is in the pinyin table but not in the lexicon, so it is the character the
-  // homophone rule may rewrite; 在 and 再 survive the lexicon filter.
-  const SpellResult result = checkCjkSpell(data.lexicon, empty, &data.pinyin, "载", 5);
-  check(result.status == SpellStatus::Ok, "an empty confusion set is not an error");
+  // The unknown-character rule is opt-in: off by default because on name-heavy
+  // text it costs 41.9 flagged characters per 1000 (cjk_spell_corpus_test), and a
+  // caller that never asked for it should not be handed a page of guesses.
+  const SpellResult quiet = checkCjkSpell(data.lexicon, empty, &data.pinyin, "载", 5);
+  check(quiet.status == SpellStatus::Ok, "an empty confusion set is not an error");
+  check(quiet.suggestions.empty(),
+        "an unknown character stays quiet unless the caller opts in");
+
+  // 载 is in the pinyin table but not in the lexicon, so with the switch on it is
+  // the character the homophone rule may rewrite; 在 and 再 survive the filter.
+  CjkSpellOptions wanted;
+  wanted.unknownCharacterCandidates = true;
+  const SpellResult result =
+      checkCjkSpell(data.lexicon, empty, &data.pinyin, "载", 5, nullptr, wanted);
+  check(result.status == SpellStatus::Ok, "the opt-in switch does not change status");
   check(!result.suggestions.empty(), "pinyin alone still produces a suggestion");
   if (!result.suggestions.empty()) {
     check(result.suggestions.front().original == "载", "the pinyin hit covers the character");

@@ -282,7 +282,8 @@ const std::vector<std::string>* SpellPinyin::groupOf(const std::string& characte
 
 SpellResult checkCjkSpell(const SpellLexicon& lexicon, const SpellConfusion& confusion,
                           const SpellPinyin* pinyin, std::string_view utf8,
-                          size_t maxCandidates, const SpellNgramScorer* ngram) {
+                          size_t maxCandidates, const SpellNgramScorer* ngram,
+                          CjkSpellOptions options) {
   SpellResult result;
   if (validateUtf8(utf8) != OffsetMapStatus::Ok) {
     result.status = SpellStatus::InvalidUtf8;
@@ -316,10 +317,12 @@ SpellResult checkCjkSpell(const SpellLexicon& lexicon, const SpellConfusion& con
     // every character has a homophone, so proposing them unconditionally would
     // report ordinary prose once per character - "他们按步就班地推进项目" would
     // come back with eleven suggestions, none of them an error. Two rules
-    // instead: a character the lexicon does not know may be the wrong character,
-    // and a wider span that is not a word but becomes one after a single
-    // homophone swap is the classic 别字 case.
-    if (pinyin != nullptr && lexicon.frequency.find(character) == lexicon.frequency.end()) {
+    // instead: a wider span that is not a word but becomes one after a single
+    // homophone swap (the classic 别字 case), and - only when the caller asks -
+    // a character the lexicon does not know, whose homophone family is offered as
+    // a guess at what was meant.
+    if (options.unknownCharacterCandidates && pinyin != nullptr &&
+        lexicon.frequency.find(character) == lexicon.frequency.end()) {
       const std::vector<std::string>* group = pinyin->groupOf(character);
       if (group != nullptr) {
         for (const std::string& homophone : *group) {

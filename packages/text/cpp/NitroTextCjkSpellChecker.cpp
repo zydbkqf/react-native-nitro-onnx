@@ -194,7 +194,8 @@ std::shared_ptr<Promise<void>> NitroTextCjkSpellChecker::load(const CjkSpellConf
       pinyinBytes = std::move(pinyinBytes), ngramBytes = std::move(ngramBytes), wantsNgram,
       tokenization = config.ngram.has_value() ? config.ngram->tokenization
                        : ::margelo::nitro::onnx::text::NgramTokenization::CHAR,
-      maxCandidates]() mutable {
+      maxCandidates,
+      unknownCharacterCandidates = config.unknownCharacterCandidates.value_or(false)]() mutable {
         auto lexicon = std::make_shared<SpellLexicon>();
         auto confusion = std::make_shared<SpellConfusion>();
         std::shared_ptr<SpellPinyin> pinyin;
@@ -238,6 +239,7 @@ std::shared_ptr<Promise<void>> NitroTextCjkSpellChecker::load(const CjkSpellConf
         self->ngramTokenizer_ = std::move(tokenizer);
         self->ngram_ = std::move(engine);
         self->maxCandidates_ = maxCandidates;
+        self->unknownCharacterCandidates_ = unknownCharacterCandidates;
         self->state_ = State::Loaded;
       });
   claim.release();
@@ -278,6 +280,7 @@ std::shared_ptr<Promise<std::vector<CjkSuggestion>>> NitroTextCjkSpellChecker::c
         std::shared_ptr<::nitro::onnx::text::NgramTokenizer> tokenizer;
         std::shared_ptr<::nitro::onnx::text::NgramScoringEngine> ngram;
         size_t maxCandidates = 0;
+        bool proposeUnknownCharacters = false;
         {
           std::unique_lock lock(self->mutex_);
           lexicon = self->lexicon_;
@@ -286,6 +289,7 @@ std::shared_ptr<Promise<std::vector<CjkSuggestion>>> NitroTextCjkSpellChecker::c
           tokenizer = self->ngramTokenizer_;
           ngram = self->ngram_;
           maxCandidates = self->maxCandidates_;
+          proposeUnknownCharacters = self->unknownCharacterCandidates_;
         }
         if (lexicon == nullptr || confusion == nullptr) {
           throw TextException(TextErrorCode::NotLoaded, "load() has not completed");
@@ -309,8 +313,10 @@ std::shared_ptr<Promise<std::vector<CjkSuggestion>>> NitroTextCjkSpellChecker::c
           scorerPtr = &scorer;
         }
 
+        ::nitro::onnx::text::CjkSpellOptions spellOptions;
+        spellOptions.unknownCharacterCandidates = proposeUnknownCharacters;
         const auto result = ::nitro::onnx::text::checkCjkSpell(
-            *lexicon, *confusion, pinyin.get(), text, effective, scorerPtr);
+            *lexicon, *confusion, pinyin.get(), text, effective, scorerPtr, spellOptions);
         if (result.status == SpellStatus::InvalidUtf8) {
           throw TextException(TextErrorCode::InvalidUnicodeInput, "text is not well-formed UTF-8");
         }

@@ -87,11 +87,11 @@ Tables loadTables() {
   return tables;
 }
 
-// 每千字的建议条数上限，按语域分别给。数字是实测值的上限（防回归的闸门），不是质量
-// 目标：proper-nouns 的 45 是 OOV 姓名用字被逐字标出来的代价（燚、犇），已知且待定，
-// 见 dev/P2-gaps.md §35；技术的 0 和叙事的 0 是真实的 0，留 2 给语料自身的微调。
-constexpr double kBudgetWithNames = 45.0;
-constexpr double kBudgetPlain = 2.0;
+// 每千字的建议条数上限，是实测值的闸门，不是质量目标。默认口径下三个语域都必须是 0：
+// 单字 OOV 同音候选已改为 opt-in（CjkSpellOptions::unknownCharacterCandidates），
+// 打开时才复现 proper-nouns 的 41.9（燚、犇 逐个被标），见 dev/P2-gaps.md §35.3。
+constexpr double kBudgetDefault = 0.0;
+constexpr double kBudgetOptInNames = 45.0;
 
 struct Measure {
   std::string name;
@@ -101,7 +101,7 @@ struct Measure {
 };
 
 Measure measure(const Tables& tables, const std::string& name, const std::string& file,
-                double budget) {
+                CjkSpellOptions options, double budget) {
   Measure out;
   out.name = name;
   const std::vector<std::string> lines = contentLines(readFile(file));
@@ -109,7 +109,8 @@ Measure measure(const Tables& tables, const std::string& name, const std::string
   for (const auto& line : lines) text += line + "\n";
   out.characters = codePoints(text);
 
-  const SpellResult result = checkCjkSpell(tables.lexicon, tables.confusion, &tables.pinyin, text, 5);
+  const SpellResult result =
+      checkCjkSpell(tables.lexicon, tables.confusion, &tables.pinyin, text, 5, nullptr, options);
   out.suggestions = result.suggestions.size();
   out.perThousand = out.characters == 0 ? 0 : 1000.0 * double(out.suggestions) / double(out.characters);
 
@@ -176,19 +177,34 @@ int main() {
   if (!tables.ok) return 1;
 
   const std::string dir(NITRO_ONNX_TEXT_SPELL_CORPUS_DIR);
-  const std::vector<Measure> measures = {
-      measure(tables, "proper-nouns", dir + "/proper-nouns.txt", kBudgetWithNames),
-      measure(tables, "technical", dir + "/technical.txt", kBudgetPlain),
-      measure(tables, "prose", dir + "/prose.txt", kBudgetPlain),
+  // 默认口径：不传 options，三个语域都必须安静。
+  const std::vector<Measure> defaults = {
+      measure(tables, "proper-nouns/default", dir + "/proper-nouns.txt", {}, kBudgetDefault),
+      measure(tables, "technical/default", dir + "/technical.txt", {}, kBudgetDefault),
+      measure(tables, "prose/default", dir + "/prose.txt", {}, kBudgetDefault),
   };
-  for (size_t index = 0; index < measures.size(); ++index) {
-    const Measure& entry = measures[index];
-    const double budget = index == 0 ? kBudgetWithNames : kBudgetPlain;
+  for (const Measure& entry : defaults) {
     check(entry.characters > 0, "corpus " + entry.name + " is not empty");
-    check(entry.perThousand <= budget,
+    check(entry.perThousand <= kBudgetDefault,
           "corpus " + entry.name + " stays under the false-positive budget: " +
               std::to_string(entry.perThousand) + " per 1000 chars");
   }
+
+  // 打开开关：姓名语料复现 41.9/1000 的已知代价，散文与技术文本不受影响——这正是
+  // 把它做成 opt-in 而不是删掉的依据。
+  CjkSpellOptions optIn;
+  optIn.unknownCharacterCandidates = true;
+  const std::vector<Measure> flagged = {
+      measure(tables, "proper-nouns/opt-in", dir + "/proper-nouns.txt", optIn, kBudgetOptInNames),
+      measure(tables, "technical/opt-in", dir + "/technical.txt", optIn, kBudgetDefault),
+      measure(tables, "prose/opt-in", dir + "/prose.txt", optIn, kBudgetDefault),
+  };
+  for (const Measure& entry : flagged) {
+    check(entry.perThousand <= (entry.name.rfind("proper-nouns", 0) == 0 ? kBudgetOptInNames : kBudgetDefault),
+          "corpus " + entry.name + " stays under its opt-in budget: " +
+              std::to_string(entry.perThousand) + " per 1000 chars");
+  }
+  check(flagged[0].suggestions > 0, "the opt-in switch still reproduces the name-character cost");
 
   const TypoRun recoverable = runTypos(tables, "typos-recoverable.tsv");
   check(recoverable.rows > 0, "the recoverable list is not empty");

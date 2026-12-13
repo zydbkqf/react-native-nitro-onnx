@@ -1547,6 +1547,10 @@ class CjkSpellHandle {
         if (config.ngram != null) {
             assertModelPath(config.ngram.model, "ngram.model");
         }
+        if (config.unknownCharacterCandidates != null &&
+            typeof config.unknownCharacterCandidates !== "boolean") {
+            throw new TextError("CONFIG_INVALID", "unknownCharacterCandidates must be a boolean");
+        }
         // Native rejects `lexicon+ngram` with FEATURE_UNAVAILABLE: no fallback to
         // lexicon-only scores is allowed (§5.7).
         const nativeConfig = {
@@ -1557,6 +1561,7 @@ class CjkSpellHandle {
             ranking: config.ranking,
             ngram: config.ngram,
             maxCandidates: config.maxCandidates,
+            unknownCharacterCandidates: config.unknownCharacterCandidates,
         };
         try {
             await this.#native.load(nativeConfig);

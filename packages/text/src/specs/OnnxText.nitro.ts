@@ -1390,6 +1390,14 @@ export interface CjkSpellConfig {
   /** `char<TAB>syllable` table; supplies homophone candidates on its own.
    * Omitted means the packaged `dict-zh-pinyin`. */
   pinyin?: ModelPath;
+  /**
+   * Also propose the homophone family of a single character the lexicon does
+   * not know. Defaults to `false`: on name- and place-heavy text this flagged
+   * 41.9 characters per 1000 against 0 for prose and technical text, and for a
+   * rare character the alternatives are ordinary words (燚 -> 一/以/已/意/亦).
+   * Enable it when the question is "is this glyph right", not for proofreading.
+   */
+  unknownCharacterCandidates?: boolean;
   /** Required declaration: `lexicon+ngram` needs the NGRAM component. */
   ranking: CjkSpellRanking;
   /** Required when ranking is `lexicon+ngram`. */

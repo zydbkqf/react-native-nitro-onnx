@@ -103,6 +103,21 @@ struct SpellNgramScorer {
   size_t window = 0;
 };
 
+// Opt-in behaviours. Defaults keep `check()` quiet on correct text; every switch
+// here has a measured cost in `cpp/tests/cjk_spell_corpus_test.cpp`, so turning
+// one on is a decision with a number attached rather than a preference.
+struct CjkSpellOptions {
+  /**
+   * Propose the homophone family of a single character the lexicon does not
+   * know. Off by default on purpose: on name- and place-heavy text this flagged
+   * 41.9 characters per 1000 (燚 -> 一/以/已/意/亦, 犇 -> 本/锛/奔/苯), against 0
+   * on prose and technical text, and the alternatives it offers for a rare
+   * character are ordinary words. Enable it when the question is "is this glyph
+   * right", not when proofreading a paragraph.
+   */
+  bool unknownCharacterCandidates = false;
+};
+
 // §5.7 three stages, kept separate so the ordering rules are testable without
 // any n-gram backend: generate -> filter by lexicon/width -> rank. Passing
 // `ngram` adds the context term; omitting it is exactly `ranking: 'lexicon'`.
@@ -115,6 +130,7 @@ struct SpellNgramScorer {
 // that; the pinyin table refines suspects, it does not create them.
 SpellResult checkCjkSpell(const SpellLexicon& lexicon, const SpellConfusion& confusion,
                           const SpellPinyin* pinyin, std::string_view utf8,
-                          size_t maxCandidates, const SpellNgramScorer* ngram = nullptr);
+                          size_t maxCandidates, const SpellNgramScorer* ngram = nullptr,
+                          CjkSpellOptions options = {});
 
 }  // namespace nitro::onnx::text

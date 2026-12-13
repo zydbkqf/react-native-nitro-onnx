@@ -174,6 +174,15 @@ int main() {
   const SpellResult quiet = checkCjkSpell(lexicon, confusion, &pinyin, "加", 5);
   check(quiet.suggestions.empty(), "a known character on its own is not flagged");
 
+  // A name character the dictionary does not know is the case the opt-in switch
+  // exists for: silent by default, a homophone family when asked.
+  const SpellResult nameDefault = checkCjkSpell(lexicon, confusion, &pinyin, "燚", 5);
+  check(nameDefault.suggestions.empty(), "a rare name character is silent by default");
+  CjkSpellOptions optIn;
+  optIn.unknownCharacterCandidates = true;
+  const SpellResult nameOptIn = checkCjkSpell(lexicon, confusion, &pinyin, "燚", 5, nullptr, optIn);
+  check(!nameOptIn.suggestions.empty(), "opting in flags the rare name character");
+
   if (g_failures == 0) std::printf("zh_confusion_bundled_test: all checks passed\n");
   return g_failures == 0 ? 0 : 1;
 }
