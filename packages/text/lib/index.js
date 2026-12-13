@@ -1531,12 +1531,13 @@ class CjkSpellHandle {
         if (config.maxCandidates != null && (!Number.isSafeInteger(config.maxCandidates) || config.maxCandidates < 0)) {
             throw new TextError("CONFIG_INVALID", "maxCandidates must be a non-negative integer");
         }
-        assertModelPath(config.lexicon, "lexicon");
-        // Same rule as native: either source alone is enough, both absent is not.
-        // Mirrored here so the caller does not pay a Promise hop to learn it.
-        if (config.confusion == null && config.pinyin == null) {
-            throw new TextError("CONFIG_INVALID", "CjkSpellConfig needs a confusion set, a pinyin table, or both");
+        if (config.lexicon != null) {
+            assertModelPath(config.lexicon, "lexicon");
         }
+        // The packaged tables count as a candidate source, so "both absent" is not a
+        // config error by itself any more: native answers it, and only a build with
+        // no bundle and no paths ends in CONFIG_INVALID. Deciding it here would mean
+        // duplicating the manifest question into JS.
         if (config.confusion != null) {
             assertModelPath(config.confusion, "confusion");
         }

@@ -48,15 +48,13 @@
           "dimensions": {
             "check": [
               "dict-jieba"
+            ],
+            "suggest": [
+              "dict-jieba",
+              "dict-zh-confusion",
+              "dict-zh-pinyin"
             ]
-          },
-          "pending": [
-            {
-              "dimension": "suggest",
-              "kind": "host-supplied",
-              "reason": "混淆集已随包（dict-zh-confusion，166 行词级对照，全是「错写法→标准写法」），但 suggest 还缺另一半：候选要过 stage 2 的词表过滤并按词频排序，没有词频就没有候选。中文词频表不随包（jieba 的三列是分词权重，不是词频，直接当词频用会把候选排序弄错），所以 lexicon 仍由宿主传 ModelPath；随包资产单独跑 suggest 只会得到空结果，因此这一维记 host-supplied 而不是 available。"
-            }
-          ]
+          }
         },
         {
           "language": "en",
@@ -197,10 +195,5 @@
       ]
     }
   ],
-  "unreferencedUnits": [
-    {
-      "unit": "dict-zh-confusion",
-      "reason": "没有任何维度以它为单位：suggest 记为 host-supplied，因为它还缺宿主的词频表。这个单元仍然随包，作用是给宿主一份可直接传入 CjkSpellConfig.confusion 的默认文件；宿主想换成更大的集合（见 README 的 Chinese spelling 段）时整份替换。"
-    }
-  ]
+  "unreferencedUnits": []
 }

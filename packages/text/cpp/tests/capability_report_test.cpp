@@ -242,9 +242,15 @@ void testVerifiedBundle() {
       const DimensionCapability* check_dimension = dimensionOf(*spellZh, "check");
       check(check_dimension != nullptr && check_dimension->verification == Verification::Verified,
             "spell/zh check uses the same verified unit");
-      check(!spellZh->full(), "spell/zh is partial because suggest has no data");
-      check(spellZh->pending.size() == 1 && spellZh->pending[0].dimension == "suggest",
-            "the gap is reported as a pending dimension, not as a status");
+      // suggest is a live dimension now, not a pending one, but this fixture only
+      // carries dict-jieba: the confusion set and the pinyin table are absent
+      // units, so the dimension exists and is not full.
+      const DimensionCapability* suggest = dimensionOf(*spellZh, "suggest");
+      check(suggest != nullptr, "spell/zh suggest is a declared dimension");
+      check(suggest != nullptr && suggest->verification != Verification::Verified,
+            "suggest is not verified while two of its units are absent");
+      check(spellZh->pending.empty(), "spell/zh has no pending dimension left");
+      check(!spellZh->full(), "spell/zh is partial without all three units");
     }
   }
 }
@@ -334,21 +340,22 @@ void testShippedDimensionWithNoBundle() {
     check(!keywordZh->full(), "keyword/zh is partial without a bundle");
   }
 
-  // spell/zh keeps its gap, but the gap moved: the confusion set ships now
-  // (dict-zh-confusion), and what is still missing is the word-frequency lexicon,
-  // which is the host's to pass. So the dimension reads host-supplied, not
-  // unit-absent - and the shipped set must not appear as a dependency, which
-  // would read as "provide this file and suggest works".
+  // spell/zh no longer has a gap: the lexicon (dict-jieba, reused as the word
+  // list and the frequency table), the confusion set and the pinyin table all
+  // ship. A build with no bundle sees three disabled units and a partial row, not
+  // a pending one - "this install carries no data" and "the feature does not
+  // exist" stay distinguishable.
   const LanguageCapability* spellZh = languageOf(report, "spell", "zh");
   check(spellZh != nullptr, "spell/zh is declared");
   if (spellZh != nullptr) {
-    check(spellZh->pending.size() == 1, "spell/zh still has one gap");
-    check(spellZh->pending.size() == 1 && spellZh->pending[0].dimension == "suggest",
-          "and the gap is suggest, not check");
-    check(spellZh->pending.size() == 1 && spellZh->pending[0].kind == "host-supplied",
-          "the gap is the host's lexicon, not a shipped file that is missing");
-    check(unitOf(*spellZh, "dict-zh-confusion") == nullptr,
-          "the shipped confusion set is not claimed as a dimension dependency");
+    check(spellZh->pending.empty(), "spell/zh has no declared gap");
+    check(spellZh->dimensions.size() == 2, "spell/zh declares check and suggest");
+    for (const char* unitName : {"dict-jieba", "dict-zh-confusion", "dict-zh-pinyin"}) {
+      const UnitCapability* unit = unitOf(*spellZh, unitName);
+      check(unit != nullptr && unit->availability == BuildAvailability::Disabled,
+            std::string("no bundle disables ") + unitName);
+    }
+    check(!spellZh->full(), "spell/zh is partial without a bundle");
   }
 
   const LanguageCapability* lidMul = languageOf(report, "lid", "mul");

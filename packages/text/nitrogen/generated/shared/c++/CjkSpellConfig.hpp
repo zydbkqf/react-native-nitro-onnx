@@ -49,7 +49,7 @@ namespace margelo::nitro::onnx::text {
   struct CjkSpellConfig final {
   public:
     std::optional<std::string> language     SWIFT_PRIVATE;
-    ModelPath lexicon     SWIFT_PRIVATE;
+    std::optional<ModelPath> lexicon     SWIFT_PRIVATE;
     std::optional<ModelPath> confusion     SWIFT_PRIVATE;
     std::optional<ModelPath> pinyin     SWIFT_PRIVATE;
     CjkSpellRanking ranking     SWIFT_PRIVATE;
@@ -58,7 +58,7 @@ namespace margelo::nitro::onnx::text {
 
   public:
     CjkSpellConfig() = default;
-    explicit CjkSpellConfig(std::optional<std::string> language, ModelPath lexicon, std::optional<ModelPath> confusion, std::optional<ModelPath> pinyin, CjkSpellRanking ranking, std::optional<NgramConfig> ngram, std::optional<double> maxCandidates): language(language), lexicon(lexicon), confusion(confusion), pinyin(pinyin), ranking(ranking), ngram(ngram), maxCandidates(maxCandidates) {}
+    explicit CjkSpellConfig(std::optional<std::string> language, std::optional<ModelPath> lexicon, std::optional<ModelPath> confusion, std::optional<ModelPath> pinyin, CjkSpellRanking ranking, std::optional<NgramConfig> ngram, std::optional<double> maxCandidates): language(language), lexicon(lexicon), confusion(confusion), pinyin(pinyin), ranking(ranking), ngram(ngram), maxCandidates(maxCandidates) {}
 
   public:
     friend bool operator==(const CjkSpellConfig& lhs, const CjkSpellConfig& rhs) = default;
@@ -75,7 +75,7 @@ namespace margelo::nitro {
       jsi::Object obj = arg.asObject(runtime);
       return margelo::nitro::onnx::text::CjkSpellConfig(
         JSIConverter<std::optional<std::string>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "language"))),
-        JSIConverter<margelo::nitro::onnx::text::ModelPath>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "lexicon"))),
+        JSIConverter<std::optional<margelo::nitro::onnx::text::ModelPath>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "lexicon"))),
         JSIConverter<std::optional<margelo::nitro::onnx::text::ModelPath>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "confusion"))),
         JSIConverter<std::optional<margelo::nitro::onnx::text::ModelPath>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "pinyin"))),
         JSIConverter<margelo::nitro::onnx::text::CjkSpellRanking>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "ranking"))),
@@ -86,7 +86,7 @@ namespace margelo::nitro {
     static inline jsi::Value toJSI(jsi::Runtime& runtime, const margelo::nitro::onnx::text::CjkSpellConfig& arg) {
       jsi::Object obj(runtime);
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "language"), JSIConverter<std::optional<std::string>>::toJSI(runtime, arg.language));
-      obj.setProperty(runtime, PropNameIDCache::get(runtime, "lexicon"), JSIConverter<margelo::nitro::onnx::text::ModelPath>::toJSI(runtime, arg.lexicon));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "lexicon"), JSIConverter<std::optional<margelo::nitro::onnx::text::ModelPath>>::toJSI(runtime, arg.lexicon));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "confusion"), JSIConverter<std::optional<margelo::nitro::onnx::text::ModelPath>>::toJSI(runtime, arg.confusion));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "pinyin"), JSIConverter<std::optional<margelo::nitro::onnx::text::ModelPath>>::toJSI(runtime, arg.pinyin));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "ranking"), JSIConverter<margelo::nitro::onnx::text::CjkSpellRanking>::toJSI(runtime, arg.ranking));
@@ -103,7 +103,7 @@ namespace margelo::nitro {
         return false;
       }
       if (!JSIConverter<std::optional<std::string>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "language")))) return false;
-      if (!JSIConverter<margelo::nitro::onnx::text::ModelPath>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "lexicon")))) return false;
+      if (!JSIConverter<std::optional<margelo::nitro::onnx::text::ModelPath>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "lexicon")))) return false;
       if (!JSIConverter<std::optional<margelo::nitro::onnx::text::ModelPath>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "confusion")))) return false;
       if (!JSIConverter<std::optional<margelo::nitro::onnx::text::ModelPath>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "pinyin")))) return false;
       if (!JSIConverter<margelo::nitro::onnx::text::CjkSpellRanking>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "ranking")))) return false;

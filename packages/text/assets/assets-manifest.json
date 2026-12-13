@@ -1,5 +1,5 @@
 {
-  "assetsManifestDigest": "db8b135edc38e708b78c485b2f79de0411026285b5f5c1c08ca48d3b36832e9e",
+  "assetsManifestDigest": "d14082edcbc166a5baf817a1a02d24f00165c725b028914ae2cf7a8ba7bf4b24",
   "assetsManifestDigestVersion": 1,
   "schemaVersion": 1,
   "units": [
@@ -89,12 +89,35 @@
     },
     {
       "attributes": {},
+      "component": "spell",
+      "files": [
+        {
+          "bytes": 74711,
+          "path": "dict/zh/pinyin.bin",
+          "sha256": "fd5d949baecdd65c660d092bc0a62c3dda995a732a97d26196d5023f82b360ec"
+        }
+      ],
+      "languages": [
+        "zh"
+      ],
+      "license": {
+        "name": "Unicode License v3 (SPDX: Unicode-3.0)",
+        "notice": "Readings extracted from the Unicode Han Database (Unihan): the kTGHZ2013 character set and the kMandarin reading field. Copyright © 1991-2026 Unicode, Inc. Unicode and the Unicode Logo are registered trademarks of Unicode, Inc. in the U.S. and other countries. The licence text is reproduced in dict/zh/LICENSE-DATA.",
+        "redistribution": "allowed-with-notice",
+        "textPath": "dict/zh/LICENSE-DATA"
+      },
+      "sourceUrl": "https://www.unicode.org/Public/UCD/latest/ucd/Unihan.zip",
+      "sourceVersion": "Unihan 18.0.0 (2026-07-31); sha256(Unihan.zip) 4c93ea9c1f636451729a840978f1667a53886af37ba854fdcce109721c63d43e",
+      "unit": "dict-zh-pinyin"
+    },
+    {
+      "attributes": {},
       "component": "textrank",
       "files": [
         {
-          "bytes": 1795,
+          "bytes": 5479,
           "path": "dict/zh/LICENSE-DATA",
-          "sha256": "3108ff1bd7915db550e629cd36fb31cf8ba6561c1588c8e9c97b42ba55c01b41"
+          "sha256": "b8c54098d7d88cb76d741765cad6dda3527959d26cc76e7cd7ee57c11e4c1539"
         },
         {
           "bytes": 2196,

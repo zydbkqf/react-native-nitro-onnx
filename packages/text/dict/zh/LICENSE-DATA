@@ -1,8 +1,10 @@
 dict/zh/stopwords.txt
 dict/zh/confusion-zh-hans.bin
+dict/zh/pinyin.bin
 
-This file is not third-party data. Its contents are authored in this repository
-and distributed under the MIT licence of @react-native-nitro-onnx/text.
+Apart from dict/zh/pinyin.bin (third-party, see the end of this file), this file
+is not third-party data. Its contents are authored in this repository and
+distributed under the MIT licence of @react-native-nitro-onnx/text.
 
 Inclusion rule, applied by hand to every entry: the word carries structure, not
 topic. Particles, pronouns, conjunctions, prepositions, interjections,
@@ -28,3 +30,71 @@ file's header states why character-level rows are absent and how a row is
 admitted. 166 rows, written here rather than copied, so the list can be read and
 argued with. `CjkSpellConfig.confusion` replaces it wholesale, and README.md
 lists public sets worth comparing against.
+
+
+dict/zh/pinyin.bin is not authored here. Its readings come from the Unicode Han
+Database (Unihan), Unicode 18.0.0 dated 2026-07-31: the kTGHZ2013 character set
+(《通用规范汉字表》, 8105 characters) and, per character, kMandarin's first
+reading, falling back to kTGHZ2013's first reading. Both fields are from that one
+release; nothing is mixed across versions. The file's header carries the sha256
+of the Unihan_Readings.txt it was built from, and
+`node scripts/gen-zh-pinyin.mjs --readings <Unihan_Readings.txt>` rebuilds it
+byte for byte (`--check` compares without writing).
+
+Three decisions are visible in the data and are deliberate:
+  - one reading per character, because CjkSpellEngine keys a character to a
+    single syllable; a polyphonic character keeps its most usual reading, which
+    is what "sounds like" means for a spelling suggestion;
+  - tones are digits (1-4; a toneless reading keeps none) and u-umlaut is
+    written `v`, because the reader accepts ASCII letters plus an optional tone
+    digit only;
+  - the character set is the 通用规范汉字表, not all of Unihan: 8105 characters
+    cover modern text, and a rare character simply gets no homophone candidates.
+
+`CjkSpellConfig.pinyin` replaces the table wholesale. The word list and the
+frequency ranking are not here: the checker reuses dict/jieba/jieba.dict.utf8
+(the segmenter's dictionary, `word freq tag`) as its lexicon, which is why the
+lexicon reader tolerates the tag column.
+
+The Unicode data files are used under the licence below, reproduced verbatim
+from https://www.unicode.org/license.txt.
+
+UNICODE LICENSE V3
+
+COPYRIGHT AND PERMISSION NOTICE
+
+Copyright © 1991-2026 Unicode, Inc.
+
+NOTICE TO USER: Carefully read the following legal agreement. BY
+DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of data files and any associated documentation (the "Data Files") or
+software and any associated documentation (the "Software") to deal in the
+Data Files or Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, and/or sell
+copies of the Data Files or Software, and to permit persons to whom the
+Data Files or Software are furnished to do so, provided that either (a)
+this copyright and permission notice appear with all copies of the Data
+Files or Software, or (b) this copyright and permission notice appear in
+associated Documentation.
+
+THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+THIRD PARTY RIGHTS.
+
+IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+FILES OR SOFTWARE.
+
+Except as contained in this notice, the name of a copyright holder shall
+not be used in advertising or otherwise to promote the sale, use or other
+dealings in these Data Files or Software without prior written
+authorization of the copyright holder.

@@ -25,8 +25,11 @@ int spellErrorPriority(SpellErrorType type);
 bool spellTypeFromName(std::string_view name, SpellErrorType* out);
 const char* spellTypeName(SpellErrorType type);
 
-// `lexicon-zh.bin`: one `word<TAB>freq` per line, `#` comments, blank lines
-// ignored. Frequencies are positive integers; the total feeds `log10(freq/total)`.
+// `lexicon-zh.bin`: one `word<ws>freq[<ws>tag]` per line, `#` comments, blank
+// lines ignored. `<ws>` is a run of spaces or tabs; the optional third field is
+// a part-of-speech tag and is ignored. Frequencies are positive integers; the
+// total feeds `log10(freq/total)`. The bundled lexicon is jieba's
+// `dict/jieba/jieba.dict.utf8`, which is why the tag column is tolerated.
 struct SpellLexicon {
   std::unordered_map<std::string, double> frequency;
   double total = 0;
@@ -103,6 +106,13 @@ struct SpellNgramScorer {
 // §5.7 three stages, kept separate so the ordering rules are testable without
 // any n-gram backend: generate -> filter by lexicon/width -> rank. Passing
 // `ngram` adds the context term; omitting it is exactly `ranking: 'lexicon'`.
+//
+// A homophone is only a candidate for a span that is suspect on its own: a
+// curated confusion row, a character the lexicon does not know, or a
+// four-character span that becomes a word after one homophone swap. Proposing
+// every homophone of every character would report ordinary prose once per
+// character - almost every character has a homophone - so `check` never does
+// that; the pinyin table refines suspects, it does not create them.
 SpellResult checkCjkSpell(const SpellLexicon& lexicon, const SpellConfusion& confusion,
                           const SpellPinyin* pinyin, std::string_view utf8,
                           size_t maxCandidates, const SpellNgramScorer* ngram = nullptr);

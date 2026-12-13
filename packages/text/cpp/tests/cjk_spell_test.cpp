@@ -128,21 +128,24 @@ void testGeneration() {
   }();
   check(!hasZai, "an out-of-lexicon candidate is dropped");
 
-  // 再 and 仔 are both legal; 再 has the higher frequency plus equal weight.
-  check(at != nullptr && at->candidates.size() == 2, "two legal candidates survive");
-  check(at != nullptr && at->candidates[0].text == "再", "the higher log10 score ranks first");
-  check(at != nullptr && at->candidates[0].score > at->candidates[1].score,
-        "scores are strictly ordered");
-  check(at != nullptr && at->candidates[0].score < 0, "log10(freq/total) is negative");
-
-  // Same text from homophone + shape: one candidate, max score, homophone type.
-  int matches = 0;
-  if (at != nullptr) {
+  // 在 is a word: its homophone family (仔, ...) is not proposed just because it
+  // exists, otherwise every character of ordinary prose would be a suggestion.
+  const bool hasZi = [&] {
+    if (at == nullptr) return true;
     for (const auto& candidate : at->candidates) {
-      if (candidate.text == "再") ++matches;
+      if (candidate.text == "仔") return true;
     }
-  }
-  check(matches == 1, "a duplicate candidate text is merged");
+    return false;
+  }();
+  check(!hasZi, "a known character is not flagged through its homophone family");
+
+  // 再 comes from the homophone row and from the shape row; one candidate, the
+  // homophone weight wins the max, and the type is the higher-priority one.
+  check(at != nullptr && at->candidates.size() == 1, "one legal candidate survives");
+  check(at != nullptr && at->candidates[0].text == "再", "the confusion row drives it");
+  check(at != nullptr && at->candidates[0].score == std::log10(90.0 / 690.0),
+        "homophone weight 1.0 over wMax 1.0 adds nothing");
+  check(at != nullptr && at->candidates[0].score < 0, "log10(freq/total) is negative");
 
   // maxCandidates truncates inside the suggestion.
   const SpellResult single =
@@ -201,22 +204,63 @@ void testPinyinOnly() {
   const Datasets data = loadFixtures();
   SpellConfusion empty;
 
-  const SpellResult result = checkCjkSpell(data.lexicon, empty, &data.pinyin, "在", 5);
+  // 载 is in the pinyin table but not in the lexicon, so it is the character the
+  // homophone rule may rewrite; 在 and 再 survive the lexicon filter.
+  const SpellResult result = checkCjkSpell(data.lexicon, empty, &data.pinyin, "载", 5);
   check(result.status == SpellStatus::Ok, "an empty confusion set is not an error");
   check(!result.suggestions.empty(), "pinyin alone still produces a suggestion");
   if (!result.suggestions.empty()) {
-    check(result.suggestions.front().original == "在", "the pinyin hit covers the character");
+    check(result.suggestions.front().original == "载", "the pinyin hit covers the character");
     check(result.suggestions.front().errorType == SpellErrorType::Homophone,
           "a pinyin hit is reported as homophone");
     check(!result.suggestions.front().candidates.empty() &&
-              result.suggestions.front().candidates.front().text == "再",
-          "在 -> 再 survives the lexicon filter with no confusion set");
+              result.suggestions.front().candidates.front().text == "在",
+          "载 -> 在 survives the lexicon filter with no confusion set");
   }
+
+  // A character the lexicon knows is never rewritten through pinyin alone.
+  const SpellResult known = checkCjkSpell(data.lexicon, empty, &data.pinyin, "在", 5);
+  check(known.suggestions.empty(), "a known character stays quiet with no confusion set");
 
   // With neither source there is nothing to propose; the empty result is what
   // load() refuses to construct (see NitroTextCjkSpellChecker::load).
   const SpellResult none = checkCjkSpell(data.lexicon, empty, nullptr, "在", 5);
   check(none.suggestions.empty(), "no source at all yields no suggestions");
+}
+
+// The substitution rule: a four-character span the lexicon does not know becomes
+// a word after exactly one homophone swap. Four characters only - at two and
+// three the rule fires on cross-word boundaries (地把 -> 地霸), which a
+// segmenter would separate and this library does not run.
+void testSubstitution() {
+  SpellLexicon lexicon;
+  SpellPinyin pinyin;
+  SpellConfusion empty;
+  check(lexicon.load("按\t10\n步\t20\n就\t20\n般\t5\n班\t30\n按步就班\t80\n") ==
+            SpellDatasetStatus::Ok,
+        "substitution lexicon parses");
+  check(pinyin.load("按\tan4\n步\tbu4\n就\tjiu4\n般\tban1\n班\tban1\n") ==
+            SpellDatasetStatus::Ok,
+        "substitution pinyin parses");
+
+  const SpellResult result = checkCjkSpell(lexicon, empty, &pinyin, "按步就般", 5);
+  check(result.suggestions.size() == 1, "one span for the four-character span");
+  if (!result.suggestions.empty()) {
+    const CjkSpellSuggestion& suggestion = result.suggestions.front();
+    check(suggestion.start == 0 && suggestion.end == 4, "the span is the non-word, not one char");
+    check(suggestion.original == "按步就般", "the original is the non-word");
+    check(suggestion.errorType == SpellErrorType::Homophone, "the source is the pinyin table");
+    check(suggestion.candidates.size() == 1 && suggestion.candidates[0].text == "按步就班",
+          "only the swap that forms a word survives");
+  }
+
+  // A word always wins over substitution: the idiom itself produces nothing.
+  const SpellResult word = checkCjkSpell(lexicon, empty, &pinyin, "按步就班", 5);
+  check(word.suggestions.empty(), "a known word produces nothing");
+
+  // Two-character spans are out of scope by design.
+  const SpellResult shortSpan = checkCjkSpell(lexicon, empty, &pinyin, "按般", 5);
+  check(shortSpan.suggestions.empty(), "a two-character span is not rewritten");
 }
 
 void testBoundaries() {
@@ -244,6 +288,7 @@ int main() {
   testWordPath();
   testOrderingAndShape();
   testPinyinOnly();
+  testSubstitution();
   testBoundaries();
   if (g_failures != 0) {
     std::fprintf(stderr, "%d check(s) failed\n", g_failures);

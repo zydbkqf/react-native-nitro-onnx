@@ -99,6 +99,25 @@
       "files": [
         "dict/zh/confusion-zh-hans.bin"
       ]
+    },
+    {
+      "unit": "dict-zh-pinyin",
+      "component": "spell",
+      "languages": [
+        "zh"
+      ],
+      "attributes": {},
+      "license": {
+        "name": "Unicode License v3 (SPDX: Unicode-3.0)",
+        "textPath": "dict/zh/LICENSE-DATA",
+        "redistribution": "allowed-with-notice",
+        "notice": "Readings extracted from the Unicode Han Database (Unihan): the kTGHZ2013 character set and the kMandarin reading field. Copyright © 1991-2026 Unicode, Inc. Unicode and the Unicode Logo are registered trademarks of Unicode, Inc. in the U.S. and other countries. The licence text is reproduced in dict/zh/LICENSE-DATA."
+      },
+      "sourceUrl": "https://www.unicode.org/Public/UCD/latest/ucd/Unihan.zip",
+      "sourceVersion": "Unihan 18.0.0 (2026-07-31); sha256(Unihan.zip) 4c93ea9c1f636451729a840978f1667a53886af37ba854fdcce109721c63d43e",
+      "files": [
+        "dict/zh/pinyin.bin"
+      ]
     }
   ]
 }

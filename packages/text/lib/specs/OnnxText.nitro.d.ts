@@ -1099,18 +1099,27 @@ export interface CjkSuggestion {
 export interface CjkSpellConfig {
     /** v1 only supports `zh-Hans`; defaulted and validated at load. */
     language?: string;
-    /** `word<TAB>freq` UTF-8 list; frequencies are positive integers. */
-    lexicon: ModelPath;
+    /**
+     * `word<ws>freq[<ws>tag]` UTF-8 list; frequencies are positive integers. The
+     * optional third field (a POS tag) is ignored.
+     *
+     * Optional: omitted means the packaged Chinese dictionary, which is also the
+     * segmenter's `dict-jieba` - one file supplies both the word list and the
+     * frequencies. A build with no bundled assets requires an explicit path.
+     */
+    lexicon?: ModelPath;
     /**
      * `type<TAB>from<TAB>to<TAB>weight`, type = homophone / shape / word.
      *
-     * Optional, but `confusion` and `pinyin` cannot both be absent: with neither
-     * there is nothing to generate a candidate from, and a checker that loads and
-     * then always returns an empty list is a silent failure. `load()` rejects
-     * that combination with `CONFIG_INVALID` instead.
+     * Optional: omitted means the packaged `dict-zh-confusion`. `confusion` and
+     * `pinyin` cannot both be absent unless the build ships a bundled table for
+     * at least one of them: with neither there is nothing to generate a candidate
+     * from, and a checker that loads and then always returns an empty list is a
+     * silent failure. `load()` rejects that with `CONFIG_INVALID`.
      */
     confusion?: ModelPath;
-    /** `char<TAB>syllable` table; supplies homophone candidates on its own. */
+    /** `char<TAB>syllable` table; supplies homophone candidates on its own.
+     * Omitted means the packaged `dict-zh-pinyin`. */
     pinyin?: ModelPath;
     /** Required declaration: `lexicon+ngram` needs the NGRAM component. */
     ranking: CjkSpellRanking;

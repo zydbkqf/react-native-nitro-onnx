@@ -741,11 +741,16 @@ export interface CjkSuggestion {
 export interface CjkSpellConfig {
     /** v1 only supports `"zh-Hans"`; defaulted and validated at load. */
     language?: string;
-    /** `word<TAB>freq` UTF-8 list; frequencies are positive integers. */
-    lexicon: ModelPath;
-    /** `type<TAB>from<TAB>to<TAB>weight`; type = homophone / shape / word. */
+    /**
+     * `word<ws>freq[<ws>tag]` UTF-8 list; the optional tag column is ignored.
+     * Omitted means the packaged jieba dictionary (word list + frequencies).
+     */
+    lexicon?: ModelPath;
+    /** `type<TAB>from<TAB>to<TAB>weight`; type = homophone / shape / word.
+     * Omitted means the packaged zh-Hans confusion set. */
     confusion?: ModelPath;
-    /** `char<TAB>syllable` table; supplies homophone candidates on its own. */
+    /** `char<TAB>syllable` table; supplies homophone candidates on its own.
+     * Omitted means the packaged pinyin table. */
     pinyin?: ModelPath;
     /** `lexicon+ngram` needs the NGRAM component, which this build lacks. */
     ranking: CjkSpellRanking;

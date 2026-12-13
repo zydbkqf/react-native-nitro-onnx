@@ -124,8 +124,9 @@ Pod::Spec.new do |s|
   # bundle: a resource bundle is copied into the app as a directory, so a rooted
   # resolver can use the files in place - no extraction, no cache dir, and the
   # manifest and the bytes it lists cannot drift apart inside a release. That
-  # covers jieba, the English paradigm table, the en_US spell pair, the Chinese
-  # stopword table and the Chinese confusion set; the LID model, every frequency
+  # covers jieba (the segmenter's dictionary and the CJK spell lexicon), the
+  # English paradigm table, the en_US spell pair, the Chinese stopword table, the
+  # Chinese confusion set and the Chinese pinyin table; the LID model, every frequency
   # lexicon and every model weight stay runtime ModelPaths. Only the manifest is bundled, not the whole assets/
   # folder: goldens, schemas and capability data are build inputs, and packaging
   # them would be the "多打" case the asset policy rejects.

@@ -1063,11 +1063,16 @@ export interface CjkSuggestion {
 export interface CjkSpellConfig {
   /** v1 only supports `"zh-Hans"`; defaulted and validated at load. */
   language?: string;
-  /** `word<TAB>freq` UTF-8 list; frequencies are positive integers. */
-  lexicon: ModelPath;
-  /** `type<TAB>from<TAB>to<TAB>weight`; type = homophone / shape / word. */
+  /**
+   * `word<ws>freq[<ws>tag]` UTF-8 list; the optional tag column is ignored.
+   * Omitted means the packaged jieba dictionary (word list + frequencies).
+   */
+  lexicon?: ModelPath;
+  /** `type<TAB>from<TAB>to<TAB>weight`; type = homophone / shape / word.
+   * Omitted means the packaged zh-Hans confusion set. */
   confusion?: ModelPath;
-  /** `char<TAB>syllable` table; supplies homophone candidates on its own. */
+  /** `char<TAB>syllable` table; supplies homophone candidates on its own.
+   * Omitted means the packaged pinyin table. */
   pinyin?: ModelPath;
   /** `lexicon+ngram` needs the NGRAM component, which this build lacks. */
   ranking: CjkSpellRanking;
@@ -2650,15 +2655,13 @@ class CjkSpellHandle implements TextCjkSpellChecker {
     if (config.maxCandidates != null && (!Number.isSafeInteger(config.maxCandidates) || config.maxCandidates < 0)) {
       throw new TextError("CONFIG_INVALID", "maxCandidates must be a non-negative integer");
     }
-    assertModelPath(config.lexicon, "lexicon");
-    // Same rule as native: either source alone is enough, both absent is not.
-    // Mirrored here so the caller does not pay a Promise hop to learn it.
-    if (config.confusion == null && config.pinyin == null) {
-      throw new TextError(
-        "CONFIG_INVALID",
-        "CjkSpellConfig needs a confusion set, a pinyin table, or both",
-      );
+    if (config.lexicon != null) {
+      assertModelPath(config.lexicon, "lexicon");
     }
+    // The packaged tables count as a candidate source, so "both absent" is not a
+    // config error by itself any more: native answers it, and only a build with
+    // no bundle and no paths ends in CONFIG_INVALID. Deciding it here would mean
+    // duplicating the manifest question into JS.
     if (config.confusion != null) {
       assertModelPath(config.confusion, "confusion");
     }

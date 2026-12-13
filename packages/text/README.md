@@ -1,6 +1,6 @@
 # @react-native-nitro-onnx/text
 
-On-device text processing: tokenizer + word segmentation, embeddings, classification, NER / POS, language detection, spelling, autocomplete, and extractive summarization. The package ships the Chinese core (the jieba dictionaries used by `segment()`, plus a hand-curated Chinese stopword table and confusion set), the English irregular paradigm table, and an `en_US` Hunspell pair, all listed with sizes and hashes in `assets/assets-manifest.json` and all overridable. Every model, `lid.176.ftz`, and every remaining word list is supplied by the host at runtime as a `ModelPath`. Word-form data for Spanish, French, German and Russian is **not** shipped and not planned — `capabilities()` reports those dimensions as unavailable rather than shipping megabytes nobody asked for.
+On-device text processing: tokenizer + word segmentation, embeddings, classification, NER / POS, language detection, spelling, autocomplete, and extractive summarization. The package ships the Chinese core (the jieba dictionaries used by `segment()` - also the CJK spell checker's word list and frequency table - plus a hand-curated Chinese stopword table, a hand-curated confusion set and a pinyin table built from Unihan), the English irregular paradigm table, and an `en_US` Hunspell pair, all listed with sizes and hashes in `assets/assets-manifest.json` and all overridable. Every model, `lid.176.ftz`, and every remaining word list is supplied by the host at runtime as a `ModelPath`. Word-form data for Spanish, French, German and Russian is **not** shipped and not planned — `capabilities()` reports those dimensions as unavailable rather than shipping megabytes nobody asked for.
 
 Built on Nitro Modules; inference goes through the ONNX Runtime (CPU EP) provided by `@react-native-nitro-onnx/runtime-ios` / `runtime-android`.
 
@@ -16,7 +16,7 @@ Built on Nitro Modules; inference goes through the ONNX Runtime (CPU EP) provide
 | `TextPos` | `tag` / `tagIds` | an ONNX token-classification model |
 | `TextLanguageDetector` | `detect` / `detectSentences` | fastText `lid.176.ftz` |
 | `TextSpellChecker` | `check` | Hunspell `.aff` / `.dic`; `en_US` bundled, overridable |
-| `TextCjkSpellChecker` | `check` (zh-Hans, candidates from the confusion set) | a `word<TAB>freq` lexicon and a confusion set; ranking `lexicon+ngram` needs an ngram model and the NGRAM build |
+| `TextCjkSpellChecker` | `check` + `suggest` (zh-Hans, candidates from the confusion set and the pinyin table) | nothing: all three tables ship; `ranking: "lexicon+ngram"` needs an ngram model and the NGRAM build |
 | `TextCompleter` | `complete` | a plain-text word list |
 | `TextGrammarChecker` | `check` | a correction model (seq2seq pair, or a classification model with logits) plus `tokenizer.json` |
 | `TextReadabilityAnalyzer` | `analyze` | nothing for `en`; jieba for `zh` (bundled); a lid model for `language: "auto"`; an optional syllable table |
@@ -64,7 +64,7 @@ zh?.assets;      // [{ unit: "dict-jieba", serves: ["tokenize"], availability: "
 zh?.dimensions;  // [{ dimension: "tokenize", availability: "enabled", verification: "unverified", ... }]
 ```
 
-Dimension semantics are per call, not per pipeline: `spell/zh` declares `check` against `dict-jieba` and leaves `suggest` pending, because `check()` needs no confusion data while candidate generation is nothing but confusion data. What that split does and does not promise is spelled out under [Chinese spelling](#chinese-spelling).
+Dimension semantics are per call, not per pipeline: `spell/zh` declares `check` against `dict-jieba` and `suggest` against that same dictionary plus the confusion set and the pinyin table, because the three units answer different questions - segmentation, wrong-word lookup, and "what else sounds like this". What that split does and does not promise is spelled out under [Chinese spelling](#chinese-spelling).
 
 `rewrite/en` appears in the same report with one `host-supplied` pending dimension and no assets, for the same reason `lid` does: the three files arrive at `load()`, so there is no packaged unit to aggregate and the report cannot know whether a model is loaded. The row exists so that "no weights are packaged" is not read as "no rewriting here" — the capability is compiled in, and `rewrite()` throws `NOT_LOADED` until a caller supplies an artifact. Which artifact to supply is the caller's call, with `benchmarks/seq2seq-gec/` as the evidence.
 
@@ -523,22 +523,24 @@ Hunspell's suggestion ranking favours phonetic neighbours, so for a transpositio
 
 ### Chinese spelling
 
-`spell/zh` is a checker with caller-supplied data, not a turnkey Chinese corrector, and the report should be read that way:
+`spell/zh` ships what `suggest()` needs; what it does not do is decide what counts as an error in your text. All three tables are packaged - the pinyin table, the confusion set, and jieba's dictionary as the word list - so `load({ ranking: "lexicon" })` with no paths is a working checker on a device and `capabilities()` reports `suggest` as verified once the units resolve.
 
-- `check()` judges segmentation and lexicon membership. The only packaged byte it can use is the jieba dictionary, and only through the tokenizer of `ranking: "lexicon+ngram"` with `tokenization: "word:zh"` — which is why `check` lists `dict-jieba` and nothing else.
-- Candidates come from a confusion set, a pinyin table, or both. `confusion` and `pinyin` are each optional; **at least one is required**, and `load()` rejects the combination with `CONFIG_INVALID` rather than handing back an object that loads and then always answers "no errors". A pinyin table alone is enough to propose homophones (`在` → `再`, `载`), ranked by lexicon frequency, with no weights beyond the lexicon's own.
-- A confusion set ships: `dict-zh-confusion` is `dict/zh/confusion-zh-hans.bin`, 166 rows of `word<TAB>wrong<TAB>right<TAB>weight`. Every row is word-level on purpose. A character-level row fires on *every* occurrence of that character — including the correct ones — so a shipped default built from 在/再 or 的/地 would underline ordinary text. Hosts that want character-level coverage pass their own file; see the sources below.
-- `suggest` still is not turnkey, and the reason is not the confusion set any more. Generation is only half of the path: stage 2 drops any candidate the lexicon does not know, and stage 3 orders candidates by word frequency. No Chinese frequency table is packaged — the jieba file's second column is a segmentation weight, not a corpus frequency, and using it as one would rank candidates wrongly. So `lexicon` stays a caller's `ModelPath`, `capabilities()` reports `suggest` as `host-supplied`, and the packaged set is the file to pass as `confusion`, not a switch that turns the dimension on.
+- `check()` reports a span only when the span is suspect on its own: a curated confusion row, a character the lexicon does not know, or a four-character span that is not a word but becomes one after a single homophone swap (`按步就般` → `按步就班`). It never reports ordinary text character by character. Almost every Chinese character has a homophone, so the naive rule - propose the homophone family of every character - turned `他们按步就班地推进项目` into eleven suggestions and no errors; the pinyin table refines suspects, it does not create them.
+- The four-character limit is measured, not taste: at widths two and three the same rule fired on cross-word boundaries that happen to have a homophone twin (`地把` → `地霸`, `是一个` → `十一个`) and returned 517 suggestions over 431 KB of correct prose. From four characters up the same text returned six, two of them the `按步就般` mistake the rule exists for. A wider net needs a context model, which is `ranking: "lexicon+ngram"`, not more combinations.
+- `confusion` and `pinyin` are each optional and default to the packaged file. Both absent is `CONFIG_INVALID` only on a build with no bundle (the desktop test host, or a host that brings its own dictionary tree); it is refused there rather than handing back a checker that loads and then always answers "no errors".
+- `dict-zh-pinyin` is `dict/zh/pinyin.bin`: the 8105 characters of 《通用规范汉字表》, one reading each, tones as digits, `ü` written `v`. Readings come from Unihan 18.0.0 (`kTGHZ2013` for the character set, `kMandarin` for the reading) under the Unicode licence; `node scripts/gen-zh-pinyin.mjs --readings Unihan_Readings.txt` rebuilds it byte for byte. A character outside those 8105 gets no homophone candidates - the scope is modern text, not all of Unihan - and a polyphonic character keeps its most usual reading, because the engine keys a character to one syllable.
+- `dict-zh-confusion` is 166 rows of `word<TAB>wrong<TAB>right<TAB>weight`. Every row is word-level on purpose. A character-level row fires on *every* occurrence of that character - including the correct ones - so a shipped default built from 在/再 or 的/地 would underline ordinary text. Hosts that want character-level coverage pass their own file; see the sources below.
+- The lexicon is jieba's dictionary under its tokenizer name: one file, two readers, no second 3 MB copy. That is also where the ranking weight comes from. jieba's second column is a segmentation weight its author computed over a corpus and smoothed, not a per-million-word frequency: it orders candidates sensibly, and it must not be quoted as a corpus frequency. The reader takes two or three whitespace-separated columns and ignores the tag, so `CjkSpellConfig.lexicon` also accepts a plain `word<TAB>freq` file, which is how a host swaps in a documented frequency list.
 
-The shipped set is hand-maintained, not copied from a list nobody audited, and the inclusion rule is in the file's own header: the right-hand side must be a word the packaged jieba dictionary knows (otherwise the row can never reach stage 2), the left-hand side must be a form the standard dictionaries call wrong rather than a rarer synonym, and both sides keep the same code point count. `zh_confusion_bundled_test` enforces the first rule against the shipped dictionary and checks one sentence end to end, so a drifted row fails on the desktop instead of silently returning nothing on a phone.
+The shipped confusion set is hand-maintained, not copied from a list nobody audited, and the inclusion rule is in the file's own header: the right-hand side must be a word the packaged jieba dictionary knows (otherwise the row can never reach stage 2), the left-hand side must be a form the standard dictionaries call wrong rather than a rarer synonym, and both sides keep the same code point count. `zh_confusion_bundled_test` enforces the first rule against the shipped dictionary, checks one sentence end to end, and pins the pinyin path on real data (`按步就般` → `按步就班`, and a lone `加` staying quiet), so a drifted row or a broken table fails on the desktop instead of silently returning nothing on a phone.
 
-Public sets worth comparing against, if a larger or different trade-off is wanted (any of them replaces the packaged file wholesale via `CjkSpellConfig.confusion`; check each licence before redistributing):
+Replacing any of the three is a whole-file swap through `CjkSpellConfig` (`pinyin`, `confusion`, `lexicon`). Public sources worth comparing against, with licences to check before redistributing:
 
-- SIGHAN Chinese Spelling Check bake-offs (2013/2014/2015): character-level confusion sets and sentences with corrections, research licences, the usual baseline for CSC work.
-- OpenCC's dictionaries: conversion tables, not an error set, but useful as a reference for variant and traditional/simplified pairs that are commonly mistaken for each other.
-- Any in-house set built from your own correction logs is worth more than a public list: what people actually mistype in your domain is the only distribution that matters.
+- Pinyin readings: Unihan (`kTGHZ2013`, `kMandarin`, Unicode-3.0) is what ships; mozillazg/pinyin-data (MIT) wraps the same fields in a simpler file; CC-CEDICT is CC BY-SA 4.0 and word-level. libpinyin's data is GPL-3.0, so it cannot go into this package.
+- Frequency tables: SUBTLEX-CH (CC BY 4.0, film subtitles, ~63k words) suits "what people actually type" better than a newswire corpus; THUOCL (free for research and commercial use with a citation, document frequencies, split by domain) needs either a custom licence note or a pass over the rows; wordfreq's code is permissive but its data is CC BY-SA 4.0. An in-house table built from your own correction logs is worth more than any public list.
+- Confusion sets: SIGHAN CSC bake-offs (2013/2014/2015), character-level, research licences; OpenCC's dictionaries are conversion tables rather than error sets but a good reference for variant pairs; in-house logs again.
 
-Until a frequency table ships, `capabilities()` says `check` verified and `suggest` host-supplied, and the CJK checker must not be described as complete Chinese correction.
+What the package still does not claim: `suggest()` proposes candidates that are real words and ranks them; whether a particular sentence is wrong remains the caller's judgement, and a checker loaded with an empty or unrelated lexicon will propose nothing rather than guess.
 
 ## Development
 
@@ -573,43 +575,44 @@ An asset that was not in the baseline at all fails regardless of size: a new 12 
 
 Measured on the probe app (Release, arm64 only, RN 0.89, speech and vision installed as well). Both platforms built from the same commit, so the two tables describe one tree rather than two releases:
 
-**Android — `app-release.apk`, 61,650,096 bytes compressed (73,164,435 uncompressed):**
+**Android — `app-release.apk`, 61,706,507 bytes compressed (73,247,754 uncompressed):**
 
 | what | bytes |
 |---|---|
-| `lib/arm64-v8a/` — all native code, incl. `libonnxruntime.so` | 52,868,096 |
+| `lib/arm64-v8a/` — all native code, incl. `libonnxruntime.so` | 52,870,384 |
 | `classes*.dex` | 11,912,024 |
-| `assets/dict/**` — the whole text payload | 6,180,556 uncompressed, 2,328,591 deflated |
+| `assets/dict/**` — the whole text payload | 6,258,951 uncompressed, 2,366,570 deflated |
 | ↳ `dict/jieba/jieba.dict.utf8` | 5,071,204 |
 | ↳ `dict/jieba/hmm_model.utf8` | 519,739 |
 | ↳ `dict/en/en_US.dic` | 551,762 |
+| ↳ `dict/zh/pinyin.bin` | 74,711 |
 | ↳ `dict/en/README-en_US.txt` | 15,732 |
 | ↳ `dict/en/paradigm.bin` | 7,301 |
 | ↳ `dict/en/en_US.aff` | 3,205 |
 | ↳ `dict/zh/confusion-zh-hans.bin` | 6,629 |
 | ↳ `dict/zh/stopwords.txt` | 2,196 |
-| ↳ `dict/en/LICENSE-DATA` + `dict/zh/LICENSE-DATA` | 993 + 1,795 |
+| ↳ `dict/en/LICENSE-DATA` + `dict/zh/LICENSE-DATA` | 993 + 5,479 |
 
-**iOS — `test.app` for `iphoneos`, arm64, unsigned, 81,703,214 bytes:**
+**iOS — `test.app` for `iphoneos`, arm64, unsigned, 81,784,826 bytes:**
 
 | what | bytes |
 |---|---|
-| main binary `test` (all modules linked statically) | 57,007,208 |
+| main binary `test` (all modules linked statically) | 57,007,448 |
 | `Frameworks/` | 16,818,177 |
-| `NitroOnnxTextAssets.bundle` | 6,186,099 |
-| ↳ `dict/` | 6,180,556 |
-| ↳ `assets-manifest.json` | 4,756 |
+| `NitroOnnxTextAssets.bundle` | 6,265,566 |
+| ↳ `dict/` | 6,258,951 |
+| ↳ `assets-manifest.json` | 5,828 |
 | ↳ `Info.plist` (added by the toolchain, not by this package) | 787 |
-| `main.jsbundle` | 1,465,877 |
-| unsigned IPA (`ditto -c -k` of the `.app`) | 23,024,718 |
+| `main.jsbundle` | 1,467,782 |
+| unsigned IPA (`ditto -c -k` of the `.app`) | 23,067,176 |
 
 Three things about these numbers are worth stating rather than leaving to arithmetic:
 
-- **The container adds up exactly.** On both platforms the text payload is `6,180,556` bytes — the manifest's own `totalBytes` — plus the manifest itself. iOS also carries 787 bytes of `Info.plist` that CocoaPods generates, which is the only byte in `NitroOnnxTextAssets.bundle` this package does not own. A container that is a different size is either a stale `dict/` or a manifest that does not describe it.
-- **The asset side is 7.6% of the app.** The iOS total is dominated by native code (57.0 MB binary + 16.8 MB frameworks) because the probe links speech and vision as well; none of that is attributable to the text package alone, which is why the table stops instead of guessing.
+- **The container adds up exactly.** On both platforms the text payload is `6,258,951` bytes — the manifest's own `totalBytes` — plus the manifest itself. iOS also carries 787 bytes of `Info.plist` that CocoaPods generates, which is the only byte in `NitroOnnxTextAssets.bundle` this package does not own. A container that is a different size is either a stale `dict/` or a manifest that does not describe it.
+- **The asset side is 7.7% of the app.** The iOS total is dominated by native code (57.0 MB binary + 16.8 MB frameworks) because the probe links speech and vision as well; none of that is attributable to the text package alone, which is why the table stops instead of guessing.
 - **The IPA number is not an App Store download size.** No thinning, no LZFSE, no code signature; it is the zip of the unsigned bundle and exists to compare two builds of the same thing.
 
-Two jieba files are 90.4% of the text payload; the `en_US` pair adds 570,699 bytes before compression and 198,183 bytes to the APK, because an APK deflates a word list. The Chinese stopword table is the smallest unit in the package at 3,991 bytes, 2,380 of them after deflate (the confusion set is 6,629 and 3,160 - smaller than the stopword list was before its licence note grew). The container number in `volume-baseline.json` is this payload (`6,185,312` with the manifest), not the APK: 2% of 61 MB would be 1.2 MB of headroom, and no per-unit gate would ever fire.
+Two jieba files are 89.3% of the text payload; the `en_US` three files add 578,993 bytes before compression and 198,183 bytes to the APK, because an APK deflates a word list. The pinyin table is the largest Chinese unit at 74,711 bytes, 36,152 of them after deflate; the stopword unit is 7,675 (2,196 of text plus the 5,479-byte licence note it shares with the other two Chinese units), and the confusion set is 6,629. The container number in `volume-baseline.json` is this payload (`6,264,779` with the manifest), not the APK: 2% of 61 MB would be 1.2 MB of headroom, and no per-unit gate would ever fire.
 
 `npm run package-size -- --app <path>.app` / `--apk <path>.apk` prints the same kind of number for any artifact, with `--exclude <top-level-name>` for subtrees that are not this package's. It is a measurement, not a gate, and the number only means something next to its configuration: the simulator build of this same probe carries 135.8 MB of toy graphs and screening checkpoints under `dep/`, while the device build above carries no `dep/` at all. A threshold measured on either would describe the fixture, not the library. The gate that does exist is `check:asset-volume`, which compares the payload against the baseline.
 

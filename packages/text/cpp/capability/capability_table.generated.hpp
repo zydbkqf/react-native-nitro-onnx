@@ -27,7 +27,7 @@ inline constexpr CapabilityRow kCapabilityRows[] = {
     {"segment", "zh", "segment", "dict-jieba", "", ""},
     {"keyword", "zh", "extract", "dict-zh-stopwords", "", ""},
     {"spell", "zh", "check", "dict-jieba", "", ""},
-    {"spell", "zh", "suggest", "", "host-supplied", "混淆集已随包（dict-zh-confusion，166 行词级对照，全是「错写法→标准写法」），但 suggest 还缺另一半：候选要过 stage 2 的词表过滤并按词频排序，没有词频就没有候选。中文词频表不随包（jieba 的三列是分词权重，不是词频，直接当词频用会把候选排序弄错），所以 lexicon 仍由宿主传 ModelPath；随包资产单独跑 suggest 只会得到空结果，因此这一维记 host-supplied 而不是 available。"},
+    {"spell", "zh", "suggest", "dict-jieba,dict-zh-confusion,dict-zh-pinyin", "", ""},
     {"spell", "en", "check", "dict-spell-en", "", ""},
     {"spell", "en", "suggest", "dict-spell-en", "", ""},
     {"lid", "mul", "detect", "", "host-supplied", "lid.176.ftz 是 CC BY-SA 3.0 且不随包（§5.1 排除项），由宿主传 ModelPath；没有资产单元可以聚合，状态只能来自调用方是否提供了模型。"},

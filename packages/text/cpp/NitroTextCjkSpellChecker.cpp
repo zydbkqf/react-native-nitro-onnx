@@ -12,6 +12,7 @@
 #include "NgramSupport.hpp"
 #include "RunAdmission.hpp"
 #include "TextErrors.hpp"
+#include "assets/bundled_assets.hpp"
 #include "base/utf8_offset.hpp"
 #include "platform/ModelBytes.hpp"
 #include "ngram/NgramScoringEngine.hpp"
@@ -69,6 +70,22 @@ void throwDatasetFailure(SpellDatasetStatus status, const char* what) {
   }
 }
 
+// One packaged Chinese table. `declares()` separates "this build ships nothing"
+// (the caller must pass a path) from "the manifest promised the file and it is
+// unusable" (a packaging bug, which resolve() turns into AssetNotFound or
+// AssetIntegrityMismatch instead of degrading to an empty checker).
+std::string readBundledZhTable(std::string_view logicalPath, const char* what) {
+  using ::nitro::onnx::text::assets::BundledAssets;
+  if (!BundledAssets::declares(logicalPath)) {
+    throw TextException(TextErrorCode::ConfigInvalid,
+                        std::string("no bundled ") + what + "; pass it in CjkSpellConfig");
+  }
+  ModelPath absolute;
+  absolute.path = BundledAssets::resolve(std::string(logicalPath));
+  absolute.base = ModelPathBase::ABSOLUTE;
+  return readModelBytes(absolute);
+}
+
 ::margelo::nitro::onnx::text::CjkErrorType toSpecType(SpellErrorType type) {
   switch (type) {
     case SpellErrorType::Homophone:
@@ -120,26 +137,55 @@ std::shared_ptr<Promise<void>> NitroTextCjkSpellChecker::load(const CjkSpellConf
   }
   const size_t maxCandidates = resolveMaxCandidates(config.maxCandidates, TextErrorCode::ConfigInvalid);
 
+  // Candidate sources, in the order the caller's words beat the package: an
+  // explicit path always wins, an omitted one means "whatever this build ships".
+  // Both Chinese tables are packaged (dict-zh-confusion, dict-zh-pinyin), and so
+  // is the lexicon - jieba's dictionary, which already carries `word freq tag`,
+  // so the word list and the frequency ranking come from one file instead of a
+  // second 3 MB copy. A desktop build with no bundle still requires paths.
+  std::string lexiconBytes;
+  if (config.lexicon.has_value()) {
+    lexiconBytes = readModelBytes(config.lexicon.value());
+  } else {
+    lexiconBytes = readBundledZhTable(::nitro::onnx::text::assets::kBundledZhLexiconPath, "zh lexicon");
+  }
+
+  bool hasConfusion = false;
+  std::string confusionBytes;
+  if (config.confusion.has_value()) {
+    confusionBytes = readModelBytes(config.confusion.value());
+    hasConfusion = true;
+  } else if (::nitro::onnx::text::assets::BundledAssets::declares(
+                 ::nitro::onnx::text::assets::kBundledZhConfusionPath)) {
+    confusionBytes = readBundledZhTable(::nitro::onnx::text::assets::kBundledZhConfusionPath,
+                                        "zh confusion set");
+    hasConfusion = true;
+  }
+
+  bool hasPinyin = false;
+  std::string pinyinBytes;
+  if (config.pinyin.has_value()) {
+    pinyinBytes = readModelBytes(config.pinyin.value());
+    hasPinyin = true;
+  } else if (::nitro::onnx::text::assets::BundledAssets::declares(
+                 ::nitro::onnx::text::assets::kBundledZhPinyinPath)) {
+    pinyinBytes = readBundledZhTable(::nitro::onnx::text::assets::kBundledZhPinyinPath,
+                                     "zh pinyin table");
+    hasPinyin = true;
+  }
+
   // Both candidate sources are optional individually and together they are not:
   // with neither a confusion set nor a pinyin table there is nothing to propose,
-  // and the checker would load happily and then always answer "no errors". That
-  // is a silent failure, so the combination is refused here rather than being
+  // and the checker would load happily and then always answer "no errors". The
+  // packaged tables count as a source; only "the caller gave neither and the
+  // build ships neither" is refused, and it is refused here rather than being
   // discovered by an empty result.
-  if (!config.confusion.has_value() && !config.pinyin.has_value()) {
+  if (!hasConfusion && !hasPinyin) {
     throw TextException(TextErrorCode::ConfigInvalid,
                         "CjkSpellConfig needs a confusion set, a pinyin table, or both");
   }
 
-  std::string lexiconBytes = readModelBytes(config.lexicon);
-  std::string confusionBytes;
-  if (config.confusion.has_value()) {
-    confusionBytes = readModelBytes(config.confusion.value());
-  }
-  std::string pinyinBytes;
   std::string ngramBytes;
-  if (config.pinyin.has_value()) {
-    pinyinBytes = readModelBytes(config.pinyin.value());
-  }
   if (wantsNgram) ngramBytes = readModelBytes(config.ngram->model);
 
   auto task = Promise<void>::async(

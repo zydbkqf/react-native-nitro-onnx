@@ -15,6 +15,15 @@ namespace nitro::onnx::text {
 
 namespace {
 
+// Span widths the homophone-substitution rule rewrites. Four only, measured: at
+// two and three characters the rule fires on every cross-word boundary that
+// happens to have a homophone twin (地把 -> 地霸, 是一个 -> 十一个), 517 hits on
+// 431 KB of correct prose; at four it caught 按步就般 and produced four
+// suggestions on the same text. Narrow on purpose - a wider net needs a context
+// model, not more combinations.
+constexpr size_t kMinHomophoneSpan = 4;
+constexpr size_t kMaxHomophoneSpan = 4;
+
 bool isAsciiDigit(char character) { return character >= '0' && character <= '9'; }
 
 bool parsePositiveDouble(std::string_view field, double* out) {
@@ -140,15 +149,28 @@ SpellDatasetStatus SpellLexicon::load(std::string_view bytes) {
     lineStart = lineEnd + 1;
 
     if (line.empty() || line.front() == '#') continue;
-    const size_t tab = line.find('\t');
-    if (tab == std::string_view::npos) return SpellDatasetStatus::InvalidLine;
-    std::string_view word = line.substr(0, tab);
-    std::string_view freqField = line.substr(tab + 1);
-    if (word.empty() || word.find('\t') != std::string_view::npos) {
-      return SpellDatasetStatus::InvalidLine;
+
+    // Two or three fields, separated by a run of spaces or tabs: the third one
+    // is a part-of-speech tag that a dictionary file may carry and this reader
+    // has no use for. jieba's dictionary is `word freq tag` space-separated, and
+    // reusing it as the bundled lexicon is why the separator is not fixed to a
+    // tab; a word never contains whitespace, so splitting on any run is exact.
+    std::string_view fields[3];
+    size_t fieldCount = 0;
+    size_t cursor = 0;
+    while (cursor < line.size()) {
+      while (cursor < line.size() && (line[cursor] == ' ' || line[cursor] == '\t')) ++cursor;
+      if (cursor >= line.size()) break;
+      const size_t start = cursor;
+      while (cursor < line.size() && line[cursor] != ' ' && line[cursor] != '\t') ++cursor;
+      if (fieldCount == 3) return SpellDatasetStatus::InvalidLine;
+      fields[fieldCount++] = line.substr(start, cursor - start);
     }
+    if (fieldCount != 2 && fieldCount != 3) return SpellDatasetStatus::InvalidLine;
+
+    std::string_view word = fields[0];
     double freq = 0;
-    if (!parsePositiveDouble(freqField, &freq)) return SpellDatasetStatus::InvalidLine;
+    if (word.empty() || !parsePositiveDouble(fields[1], &freq)) return SpellDatasetStatus::InvalidLine;
 
     if (!frequency.emplace(std::string(word), freq).second) return SpellDatasetStatus::DuplicateEntry;
     total += freq;
@@ -290,7 +312,14 @@ SpellResult checkCjkSpell(const SpellLexicon& lexicon, const SpellConfusion& con
     const CodePoint& point = points[index];
     const std::string& character = point.utf8;
 
-    if (pinyin != nullptr) {
+    // A homophone is only a candidate for a span that is itself suspect. Almost
+    // every character has a homophone, so proposing them unconditionally would
+    // report ordinary prose once per character - "他们按步就班地推进项目" would
+    // come back with eleven suggestions, none of them an error. Two rules
+    // instead: a character the lexicon does not know may be the wrong character,
+    // and a wider span that is not a word but becomes one after a single
+    // homophone swap is the classic 别字 case.
+    if (pinyin != nullptr && lexicon.frequency.find(character) == lexicon.frequency.end()) {
       const std::vector<std::string>* group = pinyin->groupOf(character);
       if (group != nullptr) {
         for (const std::string& homophone : *group) {
@@ -324,6 +353,39 @@ SpellResult checkCjkSpell(const SpellLexicon& lexicon, const SpellConfusion& con
       const int32_t end = points[index + width - 1].end;
       for (const auto& entry : entries) {
         hits[{start, end}].push_back(Hit{entry.to, entry.type, entry.weight});
+      }
+    }
+
+    // Homophone substitution across a wider span: one character swapped for a
+    // homophone must turn a non-word into a word. The width is unchanged, so
+    // the replacement rule in stage 2 still holds.
+    if (pinyin == nullptr) continue;
+    for (size_t width = kMinHomophoneSpan; width <= kMaxHomophoneSpan; ++width) {
+      if (index + width > points.size()) break;
+
+      std::string span;
+      std::vector<size_t> offsets;
+      offsets.reserve(width);
+      for (size_t offset = 0; offset < width; ++offset) {
+        offsets.push_back(span.size());
+        span += points[index + offset].utf8;
+      }
+      if (lexicon.frequency.find(span) != lexicon.frequency.end()) continue;
+
+      const int32_t start = points[index].start;
+      const int32_t end = points[index + width - 1].end;
+      for (size_t position = 0; position < width; ++position) {
+        const std::string& original = points[index + position].utf8;
+        const std::vector<std::string>* group = pinyin->groupOf(original);
+        if (group == nullptr) continue;
+        for (const std::string& homophone : *group) {
+          if (homophone == original) continue;
+          std::string candidate = span;
+          candidate.replace(offsets[position], original.size(), homophone);
+          if (lexicon.frequency.find(candidate) != lexicon.frequency.end()) {
+            hits[{start, end}].push_back(Hit{std::move(candidate), SpellErrorType::Homophone, 1});
+          }
+        }
       }
     }
   }

@@ -75,6 +75,16 @@ inline constexpr std::string_view kHeadwordListPath = kBundledSpellEnDicPath;
 inline constexpr std::string_view kBundledZhStopwordsUnit = "dict-zh-stopwords";
 inline constexpr std::string_view kBundledZhStopwordsPath = "dict/zh/stopwords.txt";
 
+// The CJK spell checker's two Chinese tables and its lexicon. The lexicon is
+// jieba's dictionary under its tokenizer name: one file, two readers (segmenter
+// and spell word list), the same arrangement as the English headword list. Its
+// third column is a POS tag the lexicon reader ignores.
+inline constexpr std::string_view kBundledZhConfusionUnit = "dict-zh-confusion";
+inline constexpr std::string_view kBundledZhConfusionPath = "dict/zh/confusion-zh-hans.bin";
+inline constexpr std::string_view kBundledZhPinyinUnit = "dict-zh-pinyin";
+inline constexpr std::string_view kBundledZhPinyinPath = "dict/zh/pinyin.bin";
+inline constexpr std::string_view kBundledZhLexiconPath = kBundledJiebaDictPath;
+
 // The packaged asset tree, as one process-wide object.
 //
 // Process-wide because the extraction cache only serialises concurrent first

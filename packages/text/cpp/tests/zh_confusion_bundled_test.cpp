@@ -8,6 +8,7 @@
 // Build:  cmake -S packages/text -B /tmp/textbuild -DNITRO_ONNX_TEXT_BUILD_TESTS=ON
 // Run:    /tmp/textbuild/zh_confusion_bundled_test
 
+#include <algorithm>
 #include <cstdio>
 #include <fstream>
 #include <set>
@@ -47,20 +48,6 @@ std::string readFile(const std::string& path) {
 
 // jieba.dict.utf8 is `word freq tag`; the frequency column is what a candidate
 // needs to survive stage 2.
-std::unordered_map<std::string, double> readJiebaFrequencies() {
-  std::unordered_map<std::string, double> frequency;
-  std::ifstream file(std::string(NITRO_ONNX_TEXT_JIEBA_DICT_DIR) + "/jieba.dict.utf8");
-  std::string line;
-  while (std::getline(file, line)) {
-    const size_t first = line.find(' ');
-    if (first == std::string::npos) continue;
-    const size_t second = line.find(' ', first + 1);
-    if (second == std::string::npos) continue;
-    frequency.emplace(line.substr(0, first), std::stod(line.substr(first + 1, second - first - 1)));
-  }
-  return frequency;
-}
-
 size_t codePoints(const std::string& text) {
   size_t count = 0;
   for (unsigned char byte : text) {
@@ -100,13 +87,24 @@ int main() {
 
   // The lexicon half of the contract: stage 2 drops any candidate the word list
   // does not know, so a target word outside jieba makes its row unreachable.
-  const auto frequency = readJiebaFrequencies();
-  check(!frequency.empty(), "the packaged jieba dictionary is readable");
+  // This loads the shipped file through the real parser rather than a local one:
+  // the reader now tolerates jieba's `word freq tag` (space-separated, third
+  // column ignored), and that tolerance is exactly what has to be true for the
+  // packaged dictionary to double as the bundled lexicon.
+  SpellLexicon lexicon;
+  check(lexicon.load(readFile(std::string(NITRO_ONNX_TEXT_JIEBA_DICT_DIR) + "/jieba.dict.utf8")) ==
+            SpellDatasetStatus::Ok,
+        "the packaged jieba dictionary parses as a lexicon");
+  check(lexicon.frequency.size() > 300000,
+        "the lexicon keeps the whole dictionary (" + std::to_string(lexicon.frequency.size()) + " entries)");
+  check(lexicon.frequency.count("按部就班") == 1, "the lexicon knows the corrected form");
+  check(lexicon.total > 0, "lexicon total is usable");
+
   size_t unreachable = 0;
   for (const auto& [source, entries] : confusion.bySource) {
     for (const auto& entry : entries) {
-      const auto hit = frequency.find(entry.to);
-      if (hit == frequency.end() || hit->second <= 0) {
+      const auto hit = lexicon.frequency.find(entry.to);
+      if (hit == lexicon.frequency.end() || hit->second <= 0) {
         ++unreachable;
         std::printf("  UNREACHABLE %s -> %s\n", entry.from.c_str(), entry.to.c_str());
       }
@@ -116,11 +114,6 @@ int main() {
 
   // End to end: a wrong form in a sentence yields the correct one, and the
   // correct form yields nothing at the same span.
-  SpellLexicon lexicon;
-  for (const auto& [word, freq] : frequency) lexicon.frequency.emplace(word, freq);
-  lexicon.total = 0;
-  for (const auto& [word, freq] : lexicon.frequency) lexicon.total += freq;
-  check(lexicon.total > 0, "lexicon total is usable");
 
   const SpellResult wrong = checkCjkSpell(lexicon, confusion, nullptr, "他们按步就班地推进项目", 5);
   check(wrong.status == SpellStatus::Ok, "check ok on the wrong form");
@@ -138,6 +131,48 @@ int main() {
   const SpellResult correct = checkCjkSpell(lexicon, confusion, nullptr, "他们按部就班地推进项目", 5);
   check(correct.status == SpellStatus::Ok, "check ok on the correct form");
   check(correct.suggestions.empty(), "the correct spelling yields no suggestion");
+
+  // The pinyin table half: it ships so `suggest` has homophone candidates out of
+  // the box. The parser already refuses anything but one code point and an ASCII
+  // syllable; what is worth pinning here is that the file is the whole
+  // 通用规范汉字表 and that the spelling conventions survived the conversion.
+  SpellPinyin pinyin;
+  check(pinyin.load(readFile(std::string(NITRO_ONNX_TEXT_ZH_DICT_DIR) + "/pinyin.bin")) ==
+            SpellDatasetStatus::Ok,
+        "the packaged pinyin table parses");
+  check(pinyin.byChar.size() >= 8000,
+        "the table covers the 通用规范汉字表 (" + std::to_string(pinyin.byChar.size()) + " characters)");
+  const auto syllableOf = [&pinyin](const char* character) {
+    const auto found = pinyin.byChar.find(character);
+    return found == pinyin.byChar.end() ? std::string("<missing>") : found->second;
+  };
+  check(syllableOf("的") == "de", "a neutral tone keeps no digit, got " + syllableOf("的"));
+  check(syllableOf("女") == "nv3", "u-umlaut is written v, got " + syllableOf("女"));
+  check(syllableOf("嗯") == "ng4", "a syllabic nasal stays letters, got " + syllableOf("嗯"));
+  const std::vector<std::string>* group = pinyin.groupOf("她");
+  check(group != nullptr && std::find(group->begin(), group->end(), "他") != group->end(),
+        "a tone-free group is shared across tones");
+
+  // The pinyin path on real data: 按步就般 is not a word, and one homophone swap
+  // (般 -> 班) turns it into the dictionary word 按步就班. Both characters are
+  // known words on their own, so a per-character rule would flag them in every
+  // sentence; the substitution rule only fires on the non-word span.
+  const SpellResult homophone = checkCjkSpell(lexicon, confusion, &pinyin, "按步就般", 5);
+  check(homophone.status == SpellStatus::Ok, "check ok on a homophone-substituted span");
+  check(homophone.suggestions.size() == 1, "one span for one wrong word");
+  if (!homophone.suggestions.empty()) {
+    const auto& suggestion = homophone.suggestions.front();
+    check(suggestion.start == 0 && suggestion.end == 4, "the span covers the four characters");
+    check(suggestion.errorType == SpellErrorType::Homophone, "the source is the pinyin table");
+    check(std::any_of(suggestion.candidates.begin(), suggestion.candidates.end(),
+                      [](const SpellCandidate& candidate) { return candidate.text == "按步就班"; }),
+          "按步就般 -> 按步就班 is proposed");
+  }
+
+  // Ordinary prose with no curated row stays quiet: 加 is a word, so its
+  // homophone family (家, ...) is not a suggestion.
+  const SpellResult quiet = checkCjkSpell(lexicon, confusion, &pinyin, "加", 5);
+  check(quiet.suggestions.empty(), "a known character on its own is not flagged");
 
   if (g_failures == 0) std::printf("zh_confusion_bundled_test: all checks passed\n");
   return g_failures == 0 ? 0 : 1;
