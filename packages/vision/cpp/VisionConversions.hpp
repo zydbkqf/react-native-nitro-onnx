@@ -6,6 +6,11 @@
 // buried in three files. The generated enums are closed, so the switches are
 // exhaustive and a new spec value fails to compile rather than silently
 // falling through to a default.
+//
+// The generated headers are included by their `nitrogen/...` path, never by
+// bare name: text and vision both emit `DecodeOptions.hpp`, `DetectOptions.hpp`
+// and `SegmentOptions.hpp`, so an app with both packages installed would
+// otherwise pick whichever one the header map resolved first.
 // ------------------------------------------------------------------------------
 #pragma once
 
@@ -17,21 +22,21 @@
 #include <string>
 #include <vector>
 
-#include "AlphaAssociation.hpp"
-#include "AlphaMode.hpp"
-#include "ColorMatrix.hpp"
-#include "CropBox.hpp"
-#include "DecodeOptions.hpp"
-#include "ImageGeometry.hpp"
-#include "ImageSpec.hpp"
-#include "Interpolation.hpp"
-#include "NormalizeConfig.hpp"
-#include "PipelineConfig.hpp"
-#include "PipelineOutputSpec.hpp"
+#include "nitrogen/generated/shared/c++/AlphaAssociation.hpp"
+#include "nitrogen/generated/shared/c++/AlphaMode.hpp"
+#include "nitrogen/generated/shared/c++/ColorMatrix.hpp"
+#include "nitrogen/generated/shared/c++/CropBox.hpp"
+#include "nitrogen/generated/shared/c++/DecodeOptions.hpp"
+#include "nitrogen/generated/shared/c++/ImageGeometry.hpp"
+#include "nitrogen/generated/shared/c++/ImageSpec.hpp"
+#include "nitrogen/generated/shared/c++/Interpolation.hpp"
+#include "nitrogen/generated/shared/c++/NormalizeConfig.hpp"
+#include "nitrogen/generated/shared/c++/PipelineConfig.hpp"
+#include "nitrogen/generated/shared/c++/PipelineOutputSpec.hpp"
 #include <nitrogen/generated/shared/c++/PixelFormat.hpp>
 #include <nitrogen/generated/shared/c++/ResizeMode.hpp>
-#include "TensorDType.hpp"
-#include "TensorLayout.hpp"
+#include "nitrogen/generated/shared/c++/TensorDType.hpp"
+#include "nitrogen/generated/shared/c++/TensorLayout.hpp"
 
 #include "nitro_onnx/vision/decode.hpp"
 #include "nitro_onnx/vision/image_view.hpp"

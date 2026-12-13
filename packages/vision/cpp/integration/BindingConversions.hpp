@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-#include "TensorDType.hpp"
+#include "nitrogen/generated/shared/c++/TensorDType.hpp"
 
 #include "nitro_onnx/core/dtype.hpp"
 #include "nitro_onnx/vision/image_buffer.hpp"

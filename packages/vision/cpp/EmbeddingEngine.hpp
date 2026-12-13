@@ -7,9 +7,9 @@
 #include <string>
 #include <vector>
 
-#include "DetectorInput.hpp"
-#include "EmbeddingOutputConfig.hpp"
-#include "EmbeddingPooling.hpp"
+#include "nitrogen/generated/shared/c++/DetectorInput.hpp"
+#include "nitrogen/generated/shared/c++/EmbeddingOutputConfig.hpp"
+#include "nitrogen/generated/shared/c++/EmbeddingPooling.hpp"
 
 #include "nitro_onnx/core/session_options.hpp"
 #include "nitro_onnx/session/native_session.hpp"
