@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "nitro_onnx/core/dtype.hpp"
+#include "nitro_onnx/core/ep.hpp"
 #include "nitro_onnx/core/metadata.hpp"
 
 namespace nitro::onnx::text {
@@ -85,6 +86,11 @@ struct ModelConfig {
 
   /** `task: nli` only; absent means First. */
   std::optional<PremiseSide> premiseSide;
+
+  // Ordered EP preferences for the session. Empty means CPU only, matching the
+  // core default. Built from the spec's executionProviders list, then the
+  // `provider` shorthand when the list is empty.
+  std::vector<::nitro_onnx::core::EpPreference> executionProviders;
 };
 
 // What the metadata and the config agreed on. Every run uses this and never

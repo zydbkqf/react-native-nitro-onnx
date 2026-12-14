@@ -86,6 +86,33 @@ TypeIdsMode typeIdsModeFromSpec(const std::optional<spec::TypeIdsMode>& mode) {
   invalid("unknown dtype");
 }
 
+::nitro_onnx::core::EpPreference epPreferenceFromSpec(const spec::EpPreference& source) {
+  if (source.name.empty()) invalid("executionProviders entry has an empty provider name");
+  ::nitro_onnx::core::EpPreference native;
+  native.name = source.name;
+  native.required = source.required.value_or(false);
+  for (const auto& option : source.options.value_or(std::vector<spec::ProviderOption>{})) {
+    if (option.key.empty()) invalid("provider option has an empty key");
+    native.options.push_back({option.key, option.value});
+  }
+  return native;
+}
+
+std::vector<::nitro_onnx::core::EpPreference> epPreferencesFromSpec(
+    const std::optional<std::vector<spec::EpPreference>>& list,
+    const std::optional<std::string>& provider) {
+  std::vector<::nitro_onnx::core::EpPreference> result;
+  if (list.has_value()) {
+    for (const spec::EpPreference& preference : list.value()) {
+      result.push_back(epPreferenceFromSpec(preference));
+    }
+  }
+  if (result.empty() && provider.has_value() && !provider->empty()) {
+    result.push_back(::nitro_onnx::core::EpPreference{*provider, false, {}});
+  }
+  return result;
+}
+
 }  // namespace
 
 ModelConfig modelConfigFromSpec(const spec::TextModelConfig& source) {
@@ -148,6 +175,11 @@ ModelConfig modelConfigFromSpec(const spec::TextModelConfig& source) {
       config.dtypeOverride[entry.name] = dtypeFromSpec(entry.dtype);
     }
   }
+
+  // The executionProviders list wins; the `provider` shorthand fills in only
+  // when no list was supplied. Mirrors vision's toCoreOptions precedence.
+  config.executionProviders =
+      epPreferencesFromSpec(source.executionProviders, source.provider);
 
   // Padding id comes from the tokenizer half of the config: the model task
   // pads, but the id is a tokenizer fact.

@@ -162,7 +162,7 @@ std::shared_ptr<Promise<void>> NitroTextSemanticMatcher::load(const SemanticMatc
       // session never saw, which is exactly what provenance is meant to rule out.
       const std::string nliBytes = ::nitro::onnx::text::platform::readModelBytes(config.nli.model);
       nliDigest = ::nitro::onnx::text::sha256Hex(nliBytes);
-      const auto loaded = ::nitro::onnx::text::loadTextModelSession(nliBytes);
+      const auto loaded = ::nitro::onnx::text::loadTextModelSession(nliBytes, nativeConfig);
       const auto contract = ::nitro::onnx::text::resolveContract(nativeConfig, loaded.metadata);
 
       ::nitro::onnx::text::AdapterPtr adapter;

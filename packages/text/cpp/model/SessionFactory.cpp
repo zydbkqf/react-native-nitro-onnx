@@ -18,6 +18,15 @@ namespace ns = ::nitro_onnx::session;
 
 namespace {
 
+// Builds the core session options from the model config's EP preferences. An
+// empty list keeps the core default: CPU only. Thread-count and other session
+// tuning are not exposed by the text config yet, so this only forwards EPs.
+core::SessionOptions sessionOptionsFromConfig(const ModelConfig& config) {
+  core::SessionOptions options;
+  options.executionProviders = config.executionProviders;
+  return options;
+}
+
 // An artifact that keeps its weights in external files cannot be resolved from a
 // byte buffer, and the runtime says so in a way that sounds like a broken path.
 // The caller cannot fix a path here - it has to re-export - so it gets told that.
@@ -45,7 +54,7 @@ std::string resolveShippedPath(const std::string& path) {
 }  // namespace
 
 LoadedModelSession loadTextModelSessionFromFile(
-    const ::margelo::nitro::onnx::text::ModelPath& path) {
+    const ::margelo::nitro::onnx::text::ModelPath& path, const ModelConfig& config) {
   std::string resolved;
   switch (path.base) {
     case platform::ModelPathBase::RESOURCE:
@@ -64,7 +73,7 @@ LoadedModelSession loadTextModelSessionFromFile(
       break;
   }
 
-  const core::SessionOptions options;
+  const core::SessionOptions options = sessionOptionsFromConfig(config);
   LoadedModelSession loaded;
   try {
     auto session = std::make_shared<core::Session>(resolved, options);
@@ -78,11 +87,8 @@ LoadedModelSession loadTextModelSessionFromFile(
   return loaded;
 }
 
-LoadedModelSession loadTextModelSession(const std::string& bytes) {
-  // P0 text tasks run on the CPU provider only: an EP override would need a
-  // materialized path and a provider registry, neither of which the text
-  // config carries (design §6.2).
-  const core::SessionOptions options;
+LoadedModelSession loadTextModelSession(const std::string& bytes, const ModelConfig& config) {
+  const core::SessionOptions options = sessionOptionsFromConfig(config);
 
   LoadedModelSession loaded;
   try {

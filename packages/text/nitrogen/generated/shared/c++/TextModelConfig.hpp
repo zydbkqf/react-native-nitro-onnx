@@ -56,6 +56,8 @@ namespace margelo::nitro::onnx::text { enum class PremiseSide; }
 namespace margelo::nitro::onnx::text { enum class Truncation; }
 // Forward declaration of `DtypeOverrideEntry` to properly resolve imports.
 namespace margelo::nitro::onnx::text { struct DtypeOverrideEntry; }
+// Forward declaration of `EpPreference` to properly resolve imports.
+namespace margelo::nitro::onnx::text { struct EpPreference; }
 
 #include "TextTask.hpp"
 #include "TextTokenizerConfig.hpp"
@@ -74,6 +76,7 @@ namespace margelo::nitro::onnx::text { struct DtypeOverrideEntry; }
 #include "PremiseSide.hpp"
 #include "Truncation.hpp"
 #include "DtypeOverrideEntry.hpp"
+#include "EpPreference.hpp"
 
 namespace margelo::nitro::onnx::text {
 
@@ -102,10 +105,12 @@ namespace margelo::nitro::onnx::text {
     bool dynamicBatch     SWIFT_PRIVATE;
     bool dynamicSequence     SWIFT_PRIVATE;
     std::optional<std::vector<DtypeOverrideEntry>> dtypeOverride     SWIFT_PRIVATE;
+    std::optional<std::vector<EpPreference>> executionProviders     SWIFT_PRIVATE;
+    std::optional<std::string> provider     SWIFT_PRIVATE;
 
   public:
     TextModelConfig() = default;
-    explicit TextModelConfig(TextTask task, std::optional<TextTokenizerConfig> tokenizer, ModelPath model, ModelInputs inputs, ModelOutputs outputs, std::optional<PoolingKind> pooling, std::optional<bool> normalize, std::optional<ModelPrefix> prefix, std::optional<std::vector<std::string>> id2label, std::optional<NerLabelScheme> labelScheme, std::optional<PosScheme> tagset, std::optional<ActivationKind> activation, std::optional<ScoreMode> scoreMode, std::optional<PremiseSide> premiseSide, std::optional<double> maxSequenceLength, double maxBatchSize, std::optional<Truncation> truncation, bool dynamicBatch, bool dynamicSequence, std::optional<std::vector<DtypeOverrideEntry>> dtypeOverride): task(task), tokenizer(tokenizer), model(model), inputs(inputs), outputs(outputs), pooling(pooling), normalize(normalize), prefix(prefix), id2label(id2label), labelScheme(labelScheme), tagset(tagset), activation(activation), scoreMode(scoreMode), premiseSide(premiseSide), maxSequenceLength(maxSequenceLength), maxBatchSize(maxBatchSize), truncation(truncation), dynamicBatch(dynamicBatch), dynamicSequence(dynamicSequence), dtypeOverride(dtypeOverride) {}
+    explicit TextModelConfig(TextTask task, std::optional<TextTokenizerConfig> tokenizer, ModelPath model, ModelInputs inputs, ModelOutputs outputs, std::optional<PoolingKind> pooling, std::optional<bool> normalize, std::optional<ModelPrefix> prefix, std::optional<std::vector<std::string>> id2label, std::optional<NerLabelScheme> labelScheme, std::optional<PosScheme> tagset, std::optional<ActivationKind> activation, std::optional<ScoreMode> scoreMode, std::optional<PremiseSide> premiseSide, std::optional<double> maxSequenceLength, double maxBatchSize, std::optional<Truncation> truncation, bool dynamicBatch, bool dynamicSequence, std::optional<std::vector<DtypeOverrideEntry>> dtypeOverride, std::optional<std::vector<EpPreference>> executionProviders, std::optional<std::string> provider): task(task), tokenizer(tokenizer), model(model), inputs(inputs), outputs(outputs), pooling(pooling), normalize(normalize), prefix(prefix), id2label(id2label), labelScheme(labelScheme), tagset(tagset), activation(activation), scoreMode(scoreMode), premiseSide(premiseSide), maxSequenceLength(maxSequenceLength), maxBatchSize(maxBatchSize), truncation(truncation), dynamicBatch(dynamicBatch), dynamicSequence(dynamicSequence), dtypeOverride(dtypeOverride), executionProviders(executionProviders), provider(provider) {}
 
   public:
     friend bool operator==(const TextModelConfig& lhs, const TextModelConfig& rhs) = default;
@@ -140,7 +145,9 @@ namespace margelo::nitro {
         JSIConverter<std::optional<margelo::nitro::onnx::text::Truncation>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "truncation"))),
         JSIConverter<bool>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "dynamicBatch"))),
         JSIConverter<bool>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "dynamicSequence"))),
-        JSIConverter<std::optional<std::vector<margelo::nitro::onnx::text::DtypeOverrideEntry>>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "dtypeOverride")))
+        JSIConverter<std::optional<std::vector<margelo::nitro::onnx::text::DtypeOverrideEntry>>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "dtypeOverride"))),
+        JSIConverter<std::optional<std::vector<margelo::nitro::onnx::text::EpPreference>>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "executionProviders"))),
+        JSIConverter<std::optional<std::string>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "provider")))
       );
     }
     static inline jsi::Value toJSI(jsi::Runtime& runtime, const margelo::nitro::onnx::text::TextModelConfig& arg) {
@@ -165,6 +172,8 @@ namespace margelo::nitro {
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "dynamicBatch"), JSIConverter<bool>::toJSI(runtime, arg.dynamicBatch));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "dynamicSequence"), JSIConverter<bool>::toJSI(runtime, arg.dynamicSequence));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "dtypeOverride"), JSIConverter<std::optional<std::vector<margelo::nitro::onnx::text::DtypeOverrideEntry>>>::toJSI(runtime, arg.dtypeOverride));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "executionProviders"), JSIConverter<std::optional<std::vector<margelo::nitro::onnx::text::EpPreference>>>::toJSI(runtime, arg.executionProviders));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "provider"), JSIConverter<std::optional<std::string>>::toJSI(runtime, arg.provider));
       return obj;
     }
     static inline bool canConvert(jsi::Runtime& runtime, const jsi::Value& value) {
@@ -195,6 +204,8 @@ namespace margelo::nitro {
       if (!JSIConverter<bool>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "dynamicBatch")))) return false;
       if (!JSIConverter<bool>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "dynamicSequence")))) return false;
       if (!JSIConverter<std::optional<std::vector<margelo::nitro::onnx::text::DtypeOverrideEntry>>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "dtypeOverride")))) return false;
+      if (!JSIConverter<std::optional<std::vector<margelo::nitro::onnx::text::EpPreference>>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "executionProviders")))) return false;
+      if (!JSIConverter<std::optional<std::string>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "provider")))) return false;
       return true;
     }
   };

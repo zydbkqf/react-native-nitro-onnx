@@ -8,6 +8,8 @@
 #include "LoadState.hpp"
 #include "RunAdmission.hpp"
 #include "TextErrors.hpp"
+#include "model/ModelContract.hpp"
+#include "model/ConfigConversion.hpp"
 #include "model/Seq2SeqEngine.hpp"
 #include "platform/ModelBytes.hpp"
 #include "rewrite/RewriteProfile.hpp"
@@ -97,9 +99,13 @@ std::shared_ptr<Promise<void>> NitroTextRewriter::load(const RewriteConfig& conf
                                      ? static_cast<std::size_t>(config.memoryBudgetBytes.value())
                                      : 0;
 
+      ModelConfig rewriteConfig;
+      rewriteConfig.executionProviders =
+          ::nitro::onnx::text::epPreferencesFromSpec(config.executionProviders, config.provider);
       auto engine = std::make_shared<const Seq2SeqEngine>(
-          ::nitro::onnx::text::loadTextModelSessionFromFile(config.encoder),
-          ::nitro::onnx::text::loadTextModelSessionFromFile(config.decoder), limits);
+          ::nitro::onnx::text::loadTextModelSessionFromFile(config.encoder, rewriteConfig),
+          ::nitro::onnx::text::loadTextModelSessionFromFile(config.decoder, rewriteConfig),
+          limits);
 
       ::nitro::onnx::text::TokenizerError tokenizerError = ::nitro::onnx::text::TokenizerError::None;
       auto tokenizer = std::shared_ptr<const TokenizerAdapter>(

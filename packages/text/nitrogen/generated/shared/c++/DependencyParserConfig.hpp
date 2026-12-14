@@ -30,10 +30,14 @@
 
 // Forward declaration of `ModelPath` to properly resolve imports.
 namespace margelo::nitro::onnx::text { struct ModelPath; }
+// Forward declaration of `EpPreference` to properly resolve imports.
+namespace margelo::nitro::onnx::text { struct EpPreference; }
 
 #include <string>
 #include <optional>
 #include "ModelPath.hpp"
+#include "EpPreference.hpp"
+#include <vector>
 
 namespace margelo::nitro::onnx::text {
 
@@ -48,10 +52,12 @@ namespace margelo::nitro::onnx::text {
     ModelPath labels     SWIFT_PRIVATE;
     std::optional<double> maxTokens     SWIFT_PRIVATE;
     std::optional<double> maxBatchSize     SWIFT_PRIVATE;
+    std::optional<std::vector<EpPreference>> executionProviders     SWIFT_PRIVATE;
+    std::optional<std::string> provider     SWIFT_PRIVATE;
 
   public:
     DependencyParserConfig() = default;
-    explicit DependencyParserConfig(std::optional<std::string> language, ModelPath model, ModelPath tokenizer, ModelPath labels, std::optional<double> maxTokens, std::optional<double> maxBatchSize): language(language), model(model), tokenizer(tokenizer), labels(labels), maxTokens(maxTokens), maxBatchSize(maxBatchSize) {}
+    explicit DependencyParserConfig(std::optional<std::string> language, ModelPath model, ModelPath tokenizer, ModelPath labels, std::optional<double> maxTokens, std::optional<double> maxBatchSize, std::optional<std::vector<EpPreference>> executionProviders, std::optional<std::string> provider): language(language), model(model), tokenizer(tokenizer), labels(labels), maxTokens(maxTokens), maxBatchSize(maxBatchSize), executionProviders(executionProviders), provider(provider) {}
 
   public:
     friend bool operator==(const DependencyParserConfig& lhs, const DependencyParserConfig& rhs) = default;
@@ -72,7 +78,9 @@ namespace margelo::nitro {
         JSIConverter<margelo::nitro::onnx::text::ModelPath>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "tokenizer"))),
         JSIConverter<margelo::nitro::onnx::text::ModelPath>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "labels"))),
         JSIConverter<std::optional<double>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "maxTokens"))),
-        JSIConverter<std::optional<double>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "maxBatchSize")))
+        JSIConverter<std::optional<double>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "maxBatchSize"))),
+        JSIConverter<std::optional<std::vector<margelo::nitro::onnx::text::EpPreference>>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "executionProviders"))),
+        JSIConverter<std::optional<std::string>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "provider")))
       );
     }
     static inline jsi::Value toJSI(jsi::Runtime& runtime, const margelo::nitro::onnx::text::DependencyParserConfig& arg) {
@@ -83,6 +91,8 @@ namespace margelo::nitro {
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "labels"), JSIConverter<margelo::nitro::onnx::text::ModelPath>::toJSI(runtime, arg.labels));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "maxTokens"), JSIConverter<std::optional<double>>::toJSI(runtime, arg.maxTokens));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "maxBatchSize"), JSIConverter<std::optional<double>>::toJSI(runtime, arg.maxBatchSize));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "executionProviders"), JSIConverter<std::optional<std::vector<margelo::nitro::onnx::text::EpPreference>>>::toJSI(runtime, arg.executionProviders));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "provider"), JSIConverter<std::optional<std::string>>::toJSI(runtime, arg.provider));
       return obj;
     }
     static inline bool canConvert(jsi::Runtime& runtime, const jsi::Value& value) {
@@ -99,6 +109,8 @@ namespace margelo::nitro {
       if (!JSIConverter<margelo::nitro::onnx::text::ModelPath>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "labels")))) return false;
       if (!JSIConverter<std::optional<double>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "maxTokens")))) return false;
       if (!JSIConverter<std::optional<double>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "maxBatchSize")))) return false;
+      if (!JSIConverter<std::optional<std::vector<margelo::nitro::onnx::text::EpPreference>>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "executionProviders")))) return false;
+      if (!JSIConverter<std::optional<std::string>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "provider")))) return false;
       return true;
     }
   };

@@ -625,12 +625,24 @@ function assertModelConfig(config) {
         throw new TextError("CONFIG_INVALID", `task '${String(config.task)}' is not implemented yet`);
     }
 }
+function toSpecEpPreferences(config) {
+    return config.executionProviders == null
+        ? undefined
+        : config.executionProviders.map((preference) => ({
+            name: preference.name,
+            required: preference.required,
+            options: preference.options == null
+                ? undefined
+                : preference.options.map((option) => ({ key: option.key, value: option.value })),
+        }));
+}
 function toSpecModelConfig(config) {
     const dtypeOverride = config.dtypeOverride == null
         ? undefined
         : Object.entries(config.dtypeOverride)
             .filter(([, dtype]) => dtype != null)
             .map(([name, dtype]) => ({ name, dtype: dtype }));
+    const executionProviders = toSpecEpPreferences(config);
     const prefix = config.task === "embedding" && config.prefix != null
         ? { common: config.prefix.default, query: config.prefix.query, passage: config.prefix.passage }
         : undefined;
@@ -690,6 +702,8 @@ function toSpecModelConfig(config) {
         dynamicBatch: config.dynamicBatch,
         dynamicSequence: config.dynamicSequence,
         dtypeOverride,
+        executionProviders,
+        provider: config.provider,
     };
 }
 // ------------------------------------------------------------------------------
@@ -1125,6 +1139,8 @@ class PunctuatorHandle {
             outputs: config.outputs,
             jieba: config.jieba,
             maxChars: config.maxChars,
+            executionProviders: toSpecEpPreferences(config),
+            provider: config.provider,
         };
         try {
             await this.#native.load(nativeConfig);
@@ -1335,6 +1351,8 @@ class RewriterHandle {
             maxNewTokens: config.maxNewTokens,
             promptPrefix: config.promptPrefix,
             memoryBudgetBytes: config.memoryBudgetBytes,
+            executionProviders: toSpecEpPreferences(config),
+            provider: config.provider,
         };
         try {
             await this.#native.load(nativeConfig);
@@ -1736,8 +1754,18 @@ class DependencyParserHandle {
         if (config.maxBatchSize != null && (!Number.isSafeInteger(config.maxBatchSize) || config.maxBatchSize < 1)) {
             throw new TextError("CONFIG_INVALID", "maxBatchSize must be a positive integer");
         }
+        const nativeConfig = {
+            language: config.language,
+            model: config.model,
+            tokenizer: config.tokenizer,
+            labels: config.labels,
+            maxTokens: config.maxTokens,
+            maxBatchSize: config.maxBatchSize,
+            executionProviders: toSpecEpPreferences(config),
+            provider: config.provider,
+        };
         try {
-            await this.#native.load(config);
+            await this.#native.load(nativeConfig);
         }
         catch (error) {
             throw toTextError(error);

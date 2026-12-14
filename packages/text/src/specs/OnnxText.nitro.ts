@@ -494,6 +494,22 @@ export interface DtypeOverrideEntry {
   dtype: ModelDType;
 }
 
+/** A provider option forwarded verbatim to ONNX Runtime, e.g. QNN's "backend_path". */
+export interface ProviderOption {
+  key: string;
+  value: string;
+}
+
+/**
+ * Preference order, first entry wins. CPU is appended last when the list does
+ * not name it, so an unavailable accelerator degrades instead of failing.
+ */
+export interface EpPreference {
+  name: string;
+  required?: boolean;
+  options?: ProviderOption[];
+}
+
 export interface TextModelConfig {
   task: TextTask;
 
@@ -544,6 +560,15 @@ export interface TextModelConfig {
   dynamicSequence: boolean;
 
   dtypeOverride?: DtypeOverrideEntry[];
+
+  /**
+   * Ordered EP preferences. CPU is appended last when the list does not name
+   * it. Ignored when `provider` (shorthand) is set and this list is empty; use
+   * this list for provider options or multi-provider fallback.
+   */
+  executionProviders?: EpPreference[];
+  /** Shorthand for a single execution provider, e.g. "coreml" or "qnn". */
+  provider?: string;
 }
 
 /** Query / passage marker for prefix selection (design §8.2). Nitrogen cannot
@@ -815,6 +840,11 @@ export interface PunctuatorConfig {
   jieba?: JiebaDictionary;
   /** Chunk budget in code points; 480 by default, must be positive. */
   maxChars?: number;
+
+  /** Ordered EP preferences; ignored when `provider` is set and this list is empty. */
+  executionProviders?: EpPreference[];
+  /** Shorthand for a single execution provider, e.g. "coreml" or "qnn". */
+  provider?: string;
 }
 
 export interface TextPunctuator extends HybridObject<TextPlatforms> {
@@ -967,6 +997,11 @@ export interface DependencyParserConfig {
   maxTokens?: number;
   /** Sentences per run; default 8, `BATCH_TOO_LARGE` never leaves `parse()`. */
   maxBatchSize?: number;
+
+  /** Ordered EP preferences; ignored when `provider` is set and this list is empty. */
+  executionProviders?: EpPreference[];
+  /** Shorthand for a single execution provider, e.g. "coreml" or "qnn". */
+  provider?: string;
 }
 
 export interface DependencyToken {
@@ -1277,6 +1312,12 @@ export interface RewriteConfig {
   promptPrefix?: string;
   /** Peak activation bytes; 0 leaves the decode uncapped. */
   memoryBudgetBytes?: number;
+
+  /** Ordered EP preferences applied to both encoder and decoder; ignored when
+   * `provider` is set and this list is empty. */
+  executionProviders?: EpPreference[];
+  /** Shorthand for a single execution provider, e.g. "coreml" or "qnn". */
+  provider?: string;
 }
 
 /**

@@ -12,6 +12,7 @@
 #include "jieba/jieba_adapter.hpp"
 #include "jieba/jieba_config.hpp"
 #include "model/SessionFactory.hpp"
+#include "model/ConfigConversion.hpp"
 #include "platform/ModelBytes.hpp"
 #include "punctuation/PunctuationEngine.hpp"
 #include "punctuation/PunctuationVocab.hpp"
@@ -107,9 +108,11 @@ std::shared_ptr<Promise<void>> NitroTextPunctuator::load(const PunctuatorConfig&
       // By path: no result from this object carries a weight digest, so nothing
       // has to be the buffer that was hashed; ONNX Runtime then resolves an
       // external-data shard next to the `.onnx` itself.
-      auto loaded = ::nitro::onnx::text::loadTextModelSessionFromFile(config.model);
       ModelConfig native;
       native.task = TaskKind::Punctuation;
+      native.executionProviders =
+          ::nitro::onnx::text::epPreferencesFromSpec(config.executionProviders, config.provider);
+      const auto loaded = ::nitro::onnx::text::loadTextModelSessionFromFile(config.model, native);
       native.inputIds = config.inputs.inputIds;
       native.attentionMask = config.inputs.attentionMask.value_or("");
       native.typeIds = config.inputs.typeIds.value_or("");

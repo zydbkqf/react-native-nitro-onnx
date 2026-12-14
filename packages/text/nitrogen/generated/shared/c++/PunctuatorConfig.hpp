@@ -36,12 +36,17 @@ namespace margelo::nitro::onnx::text { struct ModelInputs; }
 namespace margelo::nitro::onnx::text { struct PunctuatorOutputs; }
 // Forward declaration of `JiebaDictionary` to properly resolve imports.
 namespace margelo::nitro::onnx::text { struct JiebaDictionary; }
+// Forward declaration of `EpPreference` to properly resolve imports.
+namespace margelo::nitro::onnx::text { struct EpPreference; }
 
 #include "ModelPath.hpp"
 #include "ModelInputs.hpp"
 #include "PunctuatorOutputs.hpp"
 #include "JiebaDictionary.hpp"
 #include <optional>
+#include "EpPreference.hpp"
+#include <vector>
+#include <string>
 
 namespace margelo::nitro::onnx::text {
 
@@ -56,10 +61,12 @@ namespace margelo::nitro::onnx::text {
     PunctuatorOutputs outputs     SWIFT_PRIVATE;
     std::optional<JiebaDictionary> jieba     SWIFT_PRIVATE;
     std::optional<double> maxChars     SWIFT_PRIVATE;
+    std::optional<std::vector<EpPreference>> executionProviders     SWIFT_PRIVATE;
+    std::optional<std::string> provider     SWIFT_PRIVATE;
 
   public:
     PunctuatorConfig() = default;
-    explicit PunctuatorConfig(ModelPath model, ModelPath vocab, ModelInputs inputs, PunctuatorOutputs outputs, std::optional<JiebaDictionary> jieba, std::optional<double> maxChars): model(model), vocab(vocab), inputs(inputs), outputs(outputs), jieba(jieba), maxChars(maxChars) {}
+    explicit PunctuatorConfig(ModelPath model, ModelPath vocab, ModelInputs inputs, PunctuatorOutputs outputs, std::optional<JiebaDictionary> jieba, std::optional<double> maxChars, std::optional<std::vector<EpPreference>> executionProviders, std::optional<std::string> provider): model(model), vocab(vocab), inputs(inputs), outputs(outputs), jieba(jieba), maxChars(maxChars), executionProviders(executionProviders), provider(provider) {}
 
   public:
     friend bool operator==(const PunctuatorConfig& lhs, const PunctuatorConfig& rhs) = default;
@@ -80,7 +87,9 @@ namespace margelo::nitro {
         JSIConverter<margelo::nitro::onnx::text::ModelInputs>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "inputs"))),
         JSIConverter<margelo::nitro::onnx::text::PunctuatorOutputs>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "outputs"))),
         JSIConverter<std::optional<margelo::nitro::onnx::text::JiebaDictionary>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "jieba"))),
-        JSIConverter<std::optional<double>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "maxChars")))
+        JSIConverter<std::optional<double>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "maxChars"))),
+        JSIConverter<std::optional<std::vector<margelo::nitro::onnx::text::EpPreference>>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "executionProviders"))),
+        JSIConverter<std::optional<std::string>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "provider")))
       );
     }
     static inline jsi::Value toJSI(jsi::Runtime& runtime, const margelo::nitro::onnx::text::PunctuatorConfig& arg) {
@@ -91,6 +100,8 @@ namespace margelo::nitro {
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "outputs"), JSIConverter<margelo::nitro::onnx::text::PunctuatorOutputs>::toJSI(runtime, arg.outputs));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "jieba"), JSIConverter<std::optional<margelo::nitro::onnx::text::JiebaDictionary>>::toJSI(runtime, arg.jieba));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "maxChars"), JSIConverter<std::optional<double>>::toJSI(runtime, arg.maxChars));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "executionProviders"), JSIConverter<std::optional<std::vector<margelo::nitro::onnx::text::EpPreference>>>::toJSI(runtime, arg.executionProviders));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "provider"), JSIConverter<std::optional<std::string>>::toJSI(runtime, arg.provider));
       return obj;
     }
     static inline bool canConvert(jsi::Runtime& runtime, const jsi::Value& value) {
@@ -107,6 +118,8 @@ namespace margelo::nitro {
       if (!JSIConverter<margelo::nitro::onnx::text::PunctuatorOutputs>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "outputs")))) return false;
       if (!JSIConverter<std::optional<margelo::nitro::onnx::text::JiebaDictionary>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "jieba")))) return false;
       if (!JSIConverter<std::optional<double>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "maxChars")))) return false;
+      if (!JSIConverter<std::optional<std::vector<margelo::nitro::onnx::text::EpPreference>>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "executionProviders")))) return false;
+      if (!JSIConverter<std::optional<std::string>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "provider")))) return false;
       return true;
     }
   };

@@ -32,11 +32,15 @@
 namespace margelo::nitro::onnx::text { struct ModelPath; }
 // Forward declaration of `Seq2SeqSpecialTokens` to properly resolve imports.
 namespace margelo::nitro::onnx::text { struct Seq2SeqSpecialTokens; }
+// Forward declaration of `EpPreference` to properly resolve imports.
+namespace margelo::nitro::onnx::text { struct EpPreference; }
 
 #include "ModelPath.hpp"
 #include "Seq2SeqSpecialTokens.hpp"
 #include <string>
 #include <optional>
+#include "EpPreference.hpp"
+#include <vector>
 
 namespace margelo::nitro::onnx::text {
 
@@ -54,10 +58,12 @@ namespace margelo::nitro::onnx::text {
     double maxNewTokens     SWIFT_PRIVATE;
     std::optional<std::string> promptPrefix     SWIFT_PRIVATE;
     std::optional<double> memoryBudgetBytes     SWIFT_PRIVATE;
+    std::optional<std::vector<EpPreference>> executionProviders     SWIFT_PRIVATE;
+    std::optional<std::string> provider     SWIFT_PRIVATE;
 
   public:
     RewriteConfig() = default;
-    explicit RewriteConfig(ModelPath encoder, ModelPath decoder, ModelPath tokenizer, Seq2SeqSpecialTokens specialTokens, double vocabSize, double maxLength, double maxNewTokens, std::optional<std::string> promptPrefix, std::optional<double> memoryBudgetBytes): encoder(encoder), decoder(decoder), tokenizer(tokenizer), specialTokens(specialTokens), vocabSize(vocabSize), maxLength(maxLength), maxNewTokens(maxNewTokens), promptPrefix(promptPrefix), memoryBudgetBytes(memoryBudgetBytes) {}
+    explicit RewriteConfig(ModelPath encoder, ModelPath decoder, ModelPath tokenizer, Seq2SeqSpecialTokens specialTokens, double vocabSize, double maxLength, double maxNewTokens, std::optional<std::string> promptPrefix, std::optional<double> memoryBudgetBytes, std::optional<std::vector<EpPreference>> executionProviders, std::optional<std::string> provider): encoder(encoder), decoder(decoder), tokenizer(tokenizer), specialTokens(specialTokens), vocabSize(vocabSize), maxLength(maxLength), maxNewTokens(maxNewTokens), promptPrefix(promptPrefix), memoryBudgetBytes(memoryBudgetBytes), executionProviders(executionProviders), provider(provider) {}
 
   public:
     friend bool operator==(const RewriteConfig& lhs, const RewriteConfig& rhs) = default;
@@ -81,7 +87,9 @@ namespace margelo::nitro {
         JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "maxLength"))),
         JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "maxNewTokens"))),
         JSIConverter<std::optional<std::string>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "promptPrefix"))),
-        JSIConverter<std::optional<double>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "memoryBudgetBytes")))
+        JSIConverter<std::optional<double>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "memoryBudgetBytes"))),
+        JSIConverter<std::optional<std::vector<margelo::nitro::onnx::text::EpPreference>>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "executionProviders"))),
+        JSIConverter<std::optional<std::string>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "provider")))
       );
     }
     static inline jsi::Value toJSI(jsi::Runtime& runtime, const margelo::nitro::onnx::text::RewriteConfig& arg) {
@@ -95,6 +103,8 @@ namespace margelo::nitro {
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "maxNewTokens"), JSIConverter<double>::toJSI(runtime, arg.maxNewTokens));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "promptPrefix"), JSIConverter<std::optional<std::string>>::toJSI(runtime, arg.promptPrefix));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "memoryBudgetBytes"), JSIConverter<std::optional<double>>::toJSI(runtime, arg.memoryBudgetBytes));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "executionProviders"), JSIConverter<std::optional<std::vector<margelo::nitro::onnx::text::EpPreference>>>::toJSI(runtime, arg.executionProviders));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "provider"), JSIConverter<std::optional<std::string>>::toJSI(runtime, arg.provider));
       return obj;
     }
     static inline bool canConvert(jsi::Runtime& runtime, const jsi::Value& value) {
@@ -114,6 +124,8 @@ namespace margelo::nitro {
       if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "maxNewTokens")))) return false;
       if (!JSIConverter<std::optional<std::string>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "promptPrefix")))) return false;
       if (!JSIConverter<std::optional<double>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "memoryBudgetBytes")))) return false;
+      if (!JSIConverter<std::optional<std::vector<margelo::nitro::onnx::text::EpPreference>>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "executionProviders")))) return false;
+      if (!JSIConverter<std::optional<std::string>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "provider")))) return false;
       return true;
     }
   };

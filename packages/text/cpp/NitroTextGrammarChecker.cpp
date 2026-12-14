@@ -66,7 +66,7 @@ std::shared_ptr<Promise<void>> NitroTextGrammarChecker::load(const TextModelConf
 
           // By path: nothing here publishes a weight digest, so ONNX Runtime can
           // open the graph itself and resolve an external-data shard next to it.
-          const auto loaded = ::nitro::onnx::text::loadTextModelSessionFromFile(config.model);
+          const auto loaded = ::nitro::onnx::text::loadTextModelSessionFromFile(config.model, nativeConfig);
           const auto contract = ::nitro::onnx::text::resolveContract(nativeConfig, loaded.metadata);
           if (contract.id2label.size() == 1 &&
               contract.activation != ::nitro::onnx::text::Activation::None) {

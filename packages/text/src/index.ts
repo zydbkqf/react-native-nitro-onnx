@@ -17,6 +17,7 @@ import type {
   CompleterConfig as CompleterConfigSpec,
   DtypeOverrideEntry as DtypeOverrideEntrySpec,
   EncodeKindOptions as EncodeKindOptionsSpec,
+  EpPreference as EpPreferenceSpec,
   EmbeddingResult as EmbeddingResultSpec,
   EntityResult as EntityResultSpec,
   ModelDType as ModelDTypeSpec,
@@ -261,6 +262,22 @@ export interface ModelPrefixConfig {
 
 export type DtypeOverride = Partial<Record<string, ModelDType>>;
 
+/** A provider option forwarded verbatim to ONNX Runtime, e.g. QNN's "backend_path". */
+export interface ProviderOptionConfig {
+  key: string;
+  value: string;
+}
+
+/**
+ * Ordered EP preference, first entry wins. CPU is appended last when the list
+ * does not name it, so an unavailable accelerator degrades instead of failing.
+ */
+export interface EpPreferenceConfig {
+  name: string;
+  required?: boolean;
+  options?: ProviderOptionConfig[];
+}
+
 interface ModelConfigBase {
   tokenizer: TextTokenizerConfig;
   model: ModelPath;
@@ -277,6 +294,15 @@ interface ModelConfigBase {
   dynamicBatch: boolean;
   dynamicSequence: boolean;
   dtypeOverride?: DtypeOverride;
+
+  /**
+   * Ordered EP preferences. CPU is appended last when the list does not name
+   * it. Ignored when `provider` is set and this list is empty; use this list
+   * for provider options or multi-provider fallback.
+   */
+  executionProviders?: EpPreferenceConfig[];
+  /** Shorthand for a single execution provider, e.g. "coreml" or "qnn". */
+  provider?: string;
 }
 
 export interface EmbeddingModelConfig extends ModelConfigBase {
@@ -545,6 +571,10 @@ export interface DependencyParserConfig {
   maxTokens?: number;
   /** Sentences per run; default 8. */
   maxBatchSize?: number;
+  /** Ordered EP preferences; ignored when `provider` is set and this list is empty. */
+  executionProviders?: EpPreferenceConfig[];
+  /** Shorthand for a single execution provider, e.g. "coreml" or "qnn". */
+  provider?: string;
 }
 
 export interface DependencyToken {
@@ -913,6 +943,11 @@ export interface RewriteConfig {
   promptPrefix?: string;
   /** Peak activation bytes; omitted or 0 leaves it uncapped. */
   memoryBudgetBytes?: number;
+  /** Ordered EP preferences applied to both encoder and decoder; ignored when
+   * `provider` is set and this list is empty. */
+  executionProviders?: EpPreferenceConfig[];
+  /** Shorthand for a single execution provider, e.g. "coreml" or "qnn". */
+  provider?: string;
 }
 
 /**
@@ -1689,6 +1724,21 @@ function assertModelConfig(config: TextModelConfig): void {
   }
 }
 
+function toSpecEpPreferences(
+  config: { executionProviders?: EpPreferenceConfig[]; provider?: string },
+): EpPreferenceSpec[] | undefined {
+  return config.executionProviders == null
+    ? undefined
+    : config.executionProviders.map((preference) => ({
+        name: preference.name,
+        required: preference.required,
+        options:
+          preference.options == null
+            ? undefined
+            : preference.options.map((option) => ({ key: option.key, value: option.value })),
+      }));
+}
+
 function toSpecModelConfig(config: TextModelConfig): TextModelConfigSpec {
   const dtypeOverride: DtypeOverrideEntrySpec[] | undefined =
     config.dtypeOverride == null
@@ -1696,6 +1746,8 @@ function toSpecModelConfig(config: TextModelConfig): TextModelConfigSpec {
       : Object.entries(config.dtypeOverride)
           .filter(([, dtype]) => dtype != null)
           .map(([name, dtype]) => ({ name, dtype: dtype as ModelDTypeSpec }));
+
+  const executionProviders = toSpecEpPreferences(config);
 
   const prefix: ModelPrefixSpec | undefined =
     config.task === "embedding" && config.prefix != null
@@ -1760,6 +1812,8 @@ function toSpecModelConfig(config: TextModelConfig): TextModelConfigSpec {
     dynamicBatch: config.dynamicBatch,
     dynamicSequence: config.dynamicSequence,
     dtypeOverride,
+    executionProviders,
+    provider: config.provider,
   } as TextModelConfigSpec;
 }
 
@@ -2236,6 +2290,8 @@ class PunctuatorHandle implements TextPunctuator {
       outputs: config.outputs,
       jieba: config.jieba,
       maxChars: config.maxChars,
+      executionProviders: toSpecEpPreferences(config),
+      provider: config.provider,
     };
     try {
       await this.#native.load(nativeConfig);
@@ -2455,6 +2511,8 @@ class RewriterHandle implements TextRewriter {
       maxNewTokens: config.maxNewTokens,
       promptPrefix: config.promptPrefix,
       memoryBudgetBytes: config.memoryBudgetBytes,
+      executionProviders: toSpecEpPreferences(config),
+      provider: config.provider,
     };
     try {
       await this.#native.load(nativeConfig);
@@ -2874,8 +2932,18 @@ class DependencyParserHandle implements TextDependencyParser {
     if (config.maxBatchSize != null && (!Number.isSafeInteger(config.maxBatchSize) || config.maxBatchSize < 1)) {
       throw new TextError("CONFIG_INVALID", "maxBatchSize must be a positive integer");
     }
+    const nativeConfig: DependencyParserConfigSpec = {
+      language: config.language,
+      model: config.model,
+      tokenizer: config.tokenizer,
+      labels: config.labels,
+      maxTokens: config.maxTokens,
+      maxBatchSize: config.maxBatchSize,
+      executionProviders: toSpecEpPreferences(config),
+      provider: config.provider,
+    };
     try {
-      await this.#native.load(config as DependencyParserConfigSpec);
+      await this.#native.load(nativeConfig);
     } catch (error) {
       throw toTextError(error);
     }

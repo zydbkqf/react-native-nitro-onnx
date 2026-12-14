@@ -92,6 +92,20 @@ export interface ModelPrefixConfig {
     passage?: string;
 }
 export type DtypeOverride = Partial<Record<string, ModelDType>>;
+/** A provider option forwarded verbatim to ONNX Runtime, e.g. QNN's "backend_path". */
+export interface ProviderOptionConfig {
+    key: string;
+    value: string;
+}
+/**
+ * Ordered EP preference, first entry wins. CPU is appended last when the list
+ * does not name it, so an unavailable accelerator degrades instead of failing.
+ */
+export interface EpPreferenceConfig {
+    name: string;
+    required?: boolean;
+    options?: ProviderOptionConfig[];
+}
 interface ModelConfigBase {
     tokenizer: TextTokenizerConfig;
     model: ModelPath;
@@ -108,6 +122,14 @@ interface ModelConfigBase {
     dynamicBatch: boolean;
     dynamicSequence: boolean;
     dtypeOverride?: DtypeOverride;
+    /**
+     * Ordered EP preferences. CPU is appended last when the list does not name
+     * it. Ignored when `provider` is set and this list is empty; use this list
+     * for provider options or multi-provider fallback.
+     */
+    executionProviders?: EpPreferenceConfig[];
+    /** Shorthand for a single execution provider, e.g. "coreml" or "qnn". */
+    provider?: string;
 }
 export interface EmbeddingModelConfig extends ModelConfigBase {
     task: "embedding";
@@ -329,6 +351,10 @@ export interface DependencyParserConfig {
     maxTokens?: number;
     /** Sentences per run; default 8. */
     maxBatchSize?: number;
+    /** Ordered EP preferences; ignored when `provider` is set and this list is empty. */
+    executionProviders?: EpPreferenceConfig[];
+    /** Shorthand for a single execution provider, e.g. "coreml" or "qnn". */
+    provider?: string;
 }
 export interface DependencyToken {
     /** 1-based inside the sentence. */
@@ -640,6 +666,11 @@ export interface RewriteConfig {
     promptPrefix?: string;
     /** Peak activation bytes; omitted or 0 leaves it uncapped. */
     memoryBudgetBytes?: number;
+    /** Ordered EP preferences applied to both encoder and decoder; ignored when
+     * `provider` is set and this list is empty. */
+    executionProviders?: EpPreferenceConfig[];
+    /** Shorthand for a single execution provider, e.g. "coreml" or "qnn". */
+    provider?: string;
 }
 /**
  * What the output guard did to a decode that finished.

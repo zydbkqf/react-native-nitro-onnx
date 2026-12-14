@@ -79,7 +79,7 @@ std::shared_ptr<Promise<void>> NitroTextPos::load(const TextModelConfig& config)
       // By path: this object publishes no digest of the weights, so nothing has
       // to be the one buffer that was hashed, and ONNX Runtime can then resolve
       // an artifact whose initializers live in an external-data shard.
-      const auto loaded = ::nitro::onnx::text::loadTextModelSessionFromFile(config.model);
+      const auto loaded = ::nitro::onnx::text::loadTextModelSessionFromFile(config.model, nativeConfig);
       const auto contract = ::nitro::onnx::text::resolveContract(nativeConfig, loaded.metadata);
 
       // Kept outside the guard: the engine constructor takes it in both builds.
