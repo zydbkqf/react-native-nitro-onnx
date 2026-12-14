@@ -483,7 +483,9 @@ void testXnnpack(const std::string& modelPath) {
 
   std::vector<Tensor> outputs = session.run(inputNames, inputs, {});
   check(outputs.size() == metadata.outputs.size(), "XNNPACK session returns all outputs");
-  check(!session.activeProviders().empty(), "XNNPACK session reports active providers");
+  // XNNPACK is a CPU-side kernel optimizer and registers no independent
+  // OrtEpDevice in ORT 1.28, so activeProviders() attribution may be empty
+  // (operator-assignment-not-verified, see doc §2.2/§4.1); do not require it.
 }
 
 void testQnnOptionMutex() {
