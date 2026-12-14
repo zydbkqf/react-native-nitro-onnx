@@ -579,6 +579,143 @@ void testExecutionClassification() {
         "not-verified label");
 }
 
+// Runs one session over the fixture inputs and returns per-output (sum, L2)
+// for the float32 outputs. Used to align a CoreML session against the CPU
+// baseline; floating-point EP results are compared on a task-level tolerance,
+// not bit equality.
+struct OutputStat {
+  double sum = 0.0;
+  double l2 = 0.0;
+  size_t values = 0;
+};
+
+std::vector<OutputStat> runStats(Session& session,
+                                 const std::vector<std::string>& names,
+                                 const std::vector<Tensor>& inputs) {
+  std::vector<Tensor> outputs = session.run(names, inputs, {});
+  std::vector<OutputStat> stats;
+  stats.reserve(outputs.size());
+  for (const Tensor& tensor : outputs) {
+    OutputStat stat;
+    if (tensor.dtype() != DType::Float32) {
+      stats.push_back(stat);
+      continue;
+    }
+    const size_t count = tensor.byteSize() / sizeof(float);
+    const float* raw = static_cast<const float*>(tensor.data());
+    for (size_t k = 0; k < count; ++k) {
+      stat.sum += raw[k];
+      stat.l2 += static_cast<double>(raw[k]) * raw[k];
+    }
+    stat.l2 = std::sqrt(stat.l2);
+    stat.values = count;
+    stats.push_back(stat);
+  }
+  return stats;
+}
+
+// Builds deterministic non-zero ramp float inputs borrowed from local
+// buffers. fromData borrows the caller's memory, so the returned storage must
+// outlive every run() call; the caller keeps it alive alongside tensors/names.
+void buildRampInputs(const ModelMetadata& metadata,
+                     std::vector<std::vector<uint8_t>>& storage,
+                     std::vector<std::string>& names,
+                     std::vector<Tensor>& inputs) {
+  storage.reserve(metadata.inputs.size());
+  names.reserve(metadata.inputs.size());
+  inputs.reserve(metadata.inputs.size());
+  for (const auto& info : metadata.inputs) {
+    std::vector<int64_t> shape = info.shape;
+    for (auto& dimension : shape) {
+      if (dimension < 0) {
+        dimension = 1;
+      }
+    }
+    size_t elements = 1;
+    for (int64_t dimension : shape) {
+      elements *= static_cast<size_t>(dimension);
+    }
+    std::vector<uint8_t> buffer(elements * elementSize(info.dtype), 0);
+    if (info.dtype == DType::Float32) {
+      float* values = reinterpret_cast<float*>(buffer.data());
+      for (size_t value = 0; value < elements; ++value) {
+        const float factor = static_cast<float>(static_cast<int>(value) % 5 - 2);
+        values[value] = factor * 0.25f;
+      }
+    }
+    storage.push_back(std::move(buffer));
+    names.push_back(info.name);
+    inputs.push_back(
+        Tensor::fromData(storage.back().data(), storage.back().size(), shape, info.dtype));
+  }
+}
+
+void testCoremlHost(const std::string& fixtureDir) {
+  bool compiled = false;
+  for (const auto& provider : listProviders()) {
+    if (provider.name == "CoreMLExecutionProvider") {
+      compiled = provider.available;
+    }
+  }
+  if (!compiled) {
+    std::printf("SKIP: CoreML host probe (provider not available in this build)\n");
+    return;
+  }
+
+  const std::string modelPath = fixtureDir + "/ep_supported.onnx";
+  if (readFile(modelPath).empty()) {
+    std::printf("SKIP: CoreML host probe (set NITRO_ONNX_TEST_FIXTURES)\n");
+    return;
+  }
+
+  // CPU baseline.
+  SessionOptions cpuOptions;
+  Session cpuSession(modelPath, cpuOptions);
+
+  std::vector<std::vector<uint8_t>> storage;
+  std::vector<std::string> names;
+  std::vector<Tensor> inputs;
+  buildRampInputs(cpuSession.metadata(), storage, names, inputs);
+  const auto cpuStats = runStats(cpuSession, names, inputs);
+
+  // CoreML preference, optional so a device-level gap still degrades to CPU
+  // instead of failing the host probe. The name-based append forwards the bare
+  // CoreML option keys on macOS; MLComputeUnits=ALL only states which units
+  // CoreML may use, it is not evidence of ANE execution (doc §2.3).
+  SessionOptions cmOptions;
+  cmOptions.executionProviders = {{"coreml", false, {{"MLComputeUnits", "ALL"}}}};
+  Session cmSession(modelPath, cmOptions);
+
+  // Separate borrowed buffers and tensors per session: an input OrtValue
+  // borrows its caller's memory, and reusing one set across two sessions is
+  // unsound.
+  std::vector<std::vector<uint8_t>> cmStorage;
+  std::vector<std::string> cmNames;
+  std::vector<Tensor> cmInputs;
+  buildRampInputs(cmSession.metadata(), cmStorage, cmNames, cmInputs);
+  const auto cmStats = runStats(cmSession, cmNames, cmInputs);
+
+  check(cpuStats.size() == cmStats.size(), "CoreML and CPU return the same output count");
+  for (size_t index = 0; index < std::min(cpuStats.size(), cmStats.size()); ++index) {
+    if (cpuStats[index].values == 0) {
+      continue;
+    }
+    const double l2Rel = cpuStats[index].l2 > 1e-6
+                            ? std::fabs(cpuStats[index].l2 - cmStats[index].l2) / cpuStats[index].l2
+                            : 0.0;
+    std::printf("CoreML host: output %zu values=%zu CPU L2=%.6f CoreML L2=%.6f rel=%.6f\n",
+                index, cpuStats[index].values, cpuStats[index].l2, cmStats[index].l2, l2Rel);
+    check(l2Rel <= 1e-3, "CoreML output aligns with the CPU baseline");
+  }
+
+  // Host dylibs on 1.28 do not expose a node-level partition report; the
+  // input/output attribution here is not an ANE or ep-only claim. Keep the
+  // active-provider snapshot recorded but do not promote it to ep-only.
+  for (const auto& provider : cmSession.activeProviders()) {
+    std::printf("CoreML host: active provider attributed: %s\n", provider.c_str());
+  }
+}
+
 void testFixtureSuite(const std::string& fixtureDir) {
   // The three EP-probe fixtures (supported / unsupported / mixed) all load and
   // run on the CPU baseline. The partition into target-EP vs CPU nodes is a
@@ -628,6 +765,7 @@ int main(int argc, char** argv) {
     const char* envFixtures = std::getenv("NITRO_ONNX_TEST_FIXTURES");
     if (envFixtures != nullptr && *envFixtures != '\0') {
       testFixtureSuite(envFixtures);
+      testCoremlHost(envFixtures);
     } else {
       std::printf("SKIP: EP fixture suite (set NITRO_ONNX_TEST_FIXTURES)\n");
     }

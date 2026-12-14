@@ -15,10 +15,10 @@
 #include <TargetConditionals.h>
 #endif
 
-#if defined(__APPLE__) && TARGET_OS_IPHONE
-// CoreML's provider factory predates the OrtEpDevice API, so iOS builds have to
-// reference it directly. macOS host builds leave it out: their ONNX Runtime has
-// no CoreML to link against.
+#if defined(__APPLE__)
+// CoreML's provider factory predates the OrtEpDevice API, so Apple builds
+// reference it directly. The macOS host runtime also exports this symbol; the
+// name-based append below keeps the provider options path available there.
 extern "C" OrtStatus* OrtSessionOptionsAppendExecutionProvider_CoreML(
     OrtSessionOptions* options, uint32_t coremlFlags);
 #endif
@@ -712,10 +712,20 @@ void appendProvider(const std::string& canonical, const EpPreference& preference
     return;
   }
 
-#if defined(__APPLE__) && TARGET_OS_IPHONE
+#if defined(__APPLE__)
   if (canonical == kCoreMl) {
+#if TARGET_OS_IPHONE
+    // iOS ships the legacy factory, which predates the OrtEpDevice API and takes
+    // flags rather than key/value options.
     throwStatus(OrtSessionOptionsAppendExecutionProvider_CoreML(options, 0),
                 Error::Code::ProviderInitializationFailed, "append CoreML", preference.name);
+#else
+    // macOS host has no OrtEpDevice but the name-based factory is compiled in
+    // and accepts the bare CoreML option keys (MLComputeUnits, ModelFormat, ...).
+    throwStatus(api().SessionOptionsAppendExecutionProvider(options, "CoreML", keys, values,
+                                                            optionCount),
+                Error::Code::ProviderInitializationFailed, "append CoreML", preference.name);
+#endif
     return;
   }
 #endif
