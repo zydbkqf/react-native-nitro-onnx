@@ -97,11 +97,28 @@ def _mixed_graph():
     return graph
 
 
-def _build(graph, out_dir, name):
+def _qnn_unsupported_graph():
+    """MatMulInteger int8 x int8 -> int32: QNN HTP does not register this
+    kernel. Used by the strict-CPU-fallback probe to force a CPU-assigned node,
+    so disabling CPU fallback fails Session creation. IR 8 because the int8
+    integer-domain graph is saved against an older IR."""
+    x = helper.make_tensor_value_info("x", TensorProto.INT8, [1, 4])
+    y = helper.make_tensor_value_info("y", TensorProto.INT32, [1, 3])
+
+    w = _tensor("w", np.full((4, 3), -2, dtype=np.int8))
+
+    nodes = [
+        _node("MatMulInteger", ["x", "w"], ["y"]),
+    ]
+    graph = helper.make_graph(nodes, "qnn-unsupported", [x], [y], [w])
+    return graph
+
+
+def _build(graph, out_dir, name, ir_version=IR_VERSION):
     model = helper.make_model(
         graph,
         opset_imports=[helper.make_opsetid("", OPSET)],
-        ir_version=IR_VERSION,
+        ir_version=ir_version,
     )
     onnx.checker.check_model(model)
     path = os.path.join(out_dir, f"{name}.onnx")
@@ -115,12 +132,14 @@ def main():
     args = parser.parse_args()
 
     os.makedirs(args.out, exist_ok=True)
-    for graph, name in (
-        (_supported_graph(), "ep_supported"),
-        (_unsupported_graph(), "ep_unsupported"),
-        (_mixed_graph(), "ep_mixed"),
+    for graph, name, ir in (
+        (_supported_graph(), "ep_supported", IR_VERSION),
+        (_unsupported_graph(), "ep_unsupported", IR_VERSION),
+        (_mixed_graph(), "ep_mixed", IR_VERSION),
+        # Integer-domain graph predates the current IR; IR 8 on save.
+        (_qnn_unsupported_graph(), "ep_qnn_unsupported", 8),
     ):
-        path = _build(graph, args.out, name)
+        path = _build(graph, args.out, name, ir)
         print(f"wrote {path}")
 
 
