@@ -32,6 +32,9 @@ struct ProviderInfo {
   std::string vendor;
   std::string device;
   // Available on this device right now, not merely compiled into the runtime.
+  // A provider the binary did not compile in also reports available=false.
+  // The separate build vs runtime split lives in the internal ProviderProbe;
+  // P3 does not expose the compiled flag on this public struct (see §12).
   bool available = false;
   // Human-readable cause when available is false.
   std::string reason;

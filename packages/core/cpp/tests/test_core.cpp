@@ -1,5 +1,7 @@
 #include "nitro_onnx/core/core.hpp"
 
+#include "internal/ep_registry.hpp"
+#include "internal/evidence.hpp"
 #include "internal/fallback.hpp"
 
 #include <algorithm>
@@ -202,6 +204,19 @@ void testProviderList() {
   check(cpuAvailable, "CPU is available");
   check(sawXnnpack, "XNNPACK is listed");
   check(sawNames, "every provider has a name");
+
+  // The internal probe's runtime state must agree with its availability flag:
+  // probe-passed resolves to Ready, any registration/device/init gap to
+  // RegistrationFailed. Registered/InitializationFailed stay for the real
+  // session-creation path and the standalone probe cannot produce them yet.
+  const auto cpuProbe = detail::probeProvider("CPUExecutionProvider");
+  check(cpuProbe.runtimeState == detail::EpRuntimeState::Ready,
+        "CPU probe reports Ready");
+  check(cpuProbe.available, "CPU probe reports available");
+  const auto qnnProbe = detail::probeProvider("QNNExecutionProvider");
+  check(!qnnProbe.available, "QNN probe unavailable on host");
+  check(qnnProbe.runtimeState == detail::EpRuntimeState::RegistrationFailed,
+        "unavailable probe reports RegistrationFailed, not Ready");
 }
 
 std::vector<uint8_t> makeBuffer(DType dtype, const std::vector<int64_t>& shape, float floatValue,
@@ -471,6 +486,121 @@ void testXnnpack(const std::string& modelPath) {
   check(!session.activeProviders().empty(), "XNNPACK session reports active providers");
 }
 
+void testQnnOptionMutex() {
+  // backend_type and backend_path are mutually exclusive in ORT's QNN EP.
+  EpPreference conflict;
+  conflict.name = "qnn";
+  conflict.options = {{"backend_type", "htp"}, {"backend_path", "libQnnHtp.so"}};
+  check(throwsWithCode([&] { detail::validateQnnOptions(conflict); }, Error::Code::InvalidArgument),
+        "QNN backend_type + backend_path conflict is rejected");
+
+  EpPreference byType;
+  byType.name = "QNNExecutionProvider";
+  byType.options = {{"backend_type", "htp"}};
+  check(throwsWithCode([&] { detail::validateQnnOptions(byType); }, Error::Code::InvalidArgument) ==
+                false,
+        "QNN backend_type alone is accepted");
+
+  EpPreference byPath;
+  byPath.name = "qnn";
+  byPath.options = {{"backend_path", "/vendor/lib64/libQnnHtp.so"}};
+  check(throwsWithCode([&] { detail::validateQnnOptions(byPath); }, Error::Code::InvalidArgument) ==
+                false,
+        "QNN backend_path alone is accepted");
+
+  EpPreference otherEp;
+  otherEp.name = "xnnpack";
+  otherEp.options = {{"backend_type", "htp"}, {"backend_path", "libQnnHtp.so"}};
+  check(throwsWithCode([&] { detail::validateQnnOptions(otherEp); }, Error::Code::InvalidArgument) ==
+                false,
+        "non-QNN options are not checked for the QNN mutex");
+}
+
+void testStrictModeOptions() {
+  SessionOptions relaxed;
+  check(!cpuFallbackDisabled(relaxed), "normal mode keeps CPU fallback enabled");
+
+  SessionOptions strict;
+  strict.sessionConfigEntries = {{"session.disable_cpu_ep_fallback", "1"}};
+  check(cpuFallbackDisabled(strict), "disable_cpu_ep_fallback=1 selects strict mode");
+
+  SessionOptions strictZero;
+  strictZero.sessionConfigEntries = {{"session.disable_cpu_ep_fallback", "0"}};
+  check(!cpuFallbackDisabled(strictZero), "disable_cpu_ep_fallback=0 is not strict");
+
+  // Strict mode + explicit CPU EP is the configuration ORT rejects outright.
+  SessionOptions strictCpu;
+  strictCpu.sessionConfigEntries = {{"session.disable_cpu_ep_fallback", "1"}};
+  strictCpu.executionProviders = {{"cpu", false, {}}};
+  check(throwsWithCode([&] { detail::validateStrictCpuConflict(strictCpu); },
+                       Error::Code::InvalidArgument),
+        "strict mode with an explicit CPU EP is rejected");
+
+  // Strict mode without CPU listed is a valid configuration (target EP only).
+  SessionOptions strictOnly;
+  strictOnly.sessionConfigEntries = {{"session.disable_cpu_ep_fallback", "1"}};
+  strictOnly.executionProviders = {{"qnn", false, {}}};
+  check(throwsWithCode([&] { detail::validateStrictCpuConflict(strictOnly); },
+                       Error::Code::InvalidArgument) == false,
+        "strict mode with a target EP only is accepted");
+
+  // A failed strict-mode session must not be retried in a relaxed configuration.
+  check(!detail::planFallback("Failed to initialize QNN backend", strictOnly, {}).retry,
+        "strict mode never retries after dropping a provider");
+}
+
+void testExecutionClassification() {
+  using detail::EpExecutionState;
+  const std::string qnn = "QNNExecutionProvider";
+  const std::string cpu = "CPUExecutionProvider";
+
+  // Target absent: ran CPU-only.
+  check(detail::classifyExecution({cpu}, qnn) == EpExecutionState::CpuOnly,
+        "target absent is cpu-only");
+
+  // Both listed: conservative mixed reading.
+  check(detail::classifyExecution({qnn, cpu}, qnn) == EpExecutionState::Mixed,
+        "target and CPU listed is mixed");
+
+  // Target present alone: input/output attribution is not node-level evidence,
+  // so this must not be promoted to ep-only.
+  check(detail::classifyExecution({qnn}, qnn) == EpExecutionState::AssignmentNotVerified,
+        "target-only attribution stays assignment-not-verified");
+
+  // No device attribution at all: cannot read the partition.
+  check(detail::classifyExecution({}, qnn) == EpExecutionState::AssignmentNotVerified,
+        "empty attribution is assignment-not-verified");
+
+  // String round-trip for the report layer.
+  check(std::string(detail::toString(EpExecutionState::CpuOnly)) == "cpu-only",
+        "cpu-only label");
+  check(std::string(detail::toString(EpExecutionState::AssignmentNotVerified)) ==
+            "operator-assignment-not-verified",
+        "not-verified label");
+}
+
+void testFixtureSuite(const std::string& fixtureDir) {
+  // The three EP-probe fixtures (supported / unsupported / mixed) all load and
+  // run on the CPU baseline. The partition into target-EP vs CPU nodes is a
+  // device/EP concern; here we only verify the graphs are valid and executable.
+  const std::vector<std::string> fixtures = {"ep_supported", "ep_unsupported", "ep_mixed"};
+  for (const auto& stem : fixtures) {
+    const std::string path = fixtureDir + "/" + stem + ".onnx";
+    SessionOptions options;
+    Session session(path, options);
+    const ModelMetadata& metadata = session.metadata();
+
+    std::vector<std::vector<uint8_t>> buffers;
+    std::vector<std::string> names;
+    std::vector<Tensor> inputs;
+    buildInputs(metadata, buffers, names, inputs, false);
+
+    std::vector<Tensor> outputs = session.run(names, inputs, {});
+    check(outputs.size() == metadata.outputs.size(),
+          stem + " fixture returns all outputs");
+  }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -480,6 +610,9 @@ int main(int argc, char** argv) {
     testBuffersOnly();
     testProviderList();
     testFallbackPolicy();
+    testQnnOptionMutex();
+    testStrictModeOptions();
+    testExecutionClassification();
 
     const char* envModel = std::getenv("NITRO_ONNX_TEST_MODEL");
     const std::string modelPath = argc > 1 ? argv[1] : (envModel != nullptr ? envModel : "");
@@ -490,6 +623,13 @@ int main(int argc, char** argv) {
       testRequiredQnn();
       testXnnpack(modelPath);
       testProviderValidation(modelPath);
+    }
+
+    const char* envFixtures = std::getenv("NITRO_ONNX_TEST_FIXTURES");
+    if (envFixtures != nullptr && *envFixtures != '\0') {
+      testFixtureSuite(envFixtures);
+    } else {
+      std::printf("SKIP: EP fixture suite (set NITRO_ONNX_TEST_FIXTURES)\n");
     }
   } catch (const std::exception& error) {
     std::fprintf(stderr, "FATAL: %s\n", error.what());

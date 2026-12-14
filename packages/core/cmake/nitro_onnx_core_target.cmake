@@ -40,6 +40,7 @@ add_library(NitroOnnxCore ${NITRO_ONNX_CORE_LIBRARY_TYPE}
   ${_core_dir}/cpp/Dtype.cpp
   ${_core_dir}/cpp/Environment.cpp
   ${_core_dir}/cpp/EpRegistry.cpp
+  ${_core_dir}/cpp/Evidence.cpp
   ${_core_dir}/cpp/Metadata.cpp
   ${_core_dir}/cpp/Session.cpp
   ${_core_dir}/cpp/Tensor.cpp
@@ -126,8 +127,14 @@ if(NITRO_ONNX_CORE_BUILD_TESTS)
   add_executable(nitro_onnx_serialized_session_tests
                  ${_core_dir}/cpp/tests/test_serialized_session.cpp)
   target_link_libraries(nitro_onnx_serialized_session_tests PRIVATE nitro_onnx_core)
+
+  add_executable(nitro_onnx_concurrency_tests
+                 ${_core_dir}/cpp/tests/test_concurrency.cpp)
+  target_link_libraries(nitro_onnx_concurrency_tests PRIVATE nitro_onnx_core)
+
   if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(nitro_onnx_serialized_session_tests PRIVATE -Wall -Wextra)
+    target_compile_options(nitro_onnx_concurrency_tests PRIVATE -Wall -Wextra)
   endif()
   target_include_directories(nitro_onnx_core_tests PRIVATE
     ${_core_dir}/cpp
@@ -156,4 +163,5 @@ if(NITRO_ONNX_CORE_BUILD_TESTS)
   enable_testing()
   add_test(NAME nitro_onnx_core_tests COMMAND nitro_onnx_core_tests)
   add_test(NAME nitro_onnx_serialized_session_tests COMMAND nitro_onnx_serialized_session_tests)
+  add_test(NAME nitro_onnx_concurrency_tests COMMAND nitro_onnx_concurrency_tests)
 endif()

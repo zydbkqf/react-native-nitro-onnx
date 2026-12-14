@@ -201,6 +201,13 @@ FallbackPlan planFallback(const std::string& error, const SessionOptions& option
   FallbackPlan plan;
   plan.skip = alreadySkipped;
 
+  // Strict mode forbids CPU takeover and forbids silently dropping a failing
+  // provider to retry in a relaxed configuration: a failed session stays failed
+  // instead of being retried as normal mode.
+  if (cpuFallbackDisabled(options)) {
+    return plan;
+  }
+
   struct Optional {
     std::string canonical;
     std::vector<std::string> tokens;

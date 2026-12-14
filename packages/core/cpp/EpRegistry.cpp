@@ -452,6 +452,14 @@ struct Availability {
 };
 
 #if defined(__ANDROID__)
+std::string siblingLibrary(const std::string& library, const std::string& name) {
+  const size_t slash = library.rfind('/');
+  if (slash == std::string::npos) {
+    return name;
+  }
+  return library.substr(0, slash + 1) + name;
+}
+
 std::string optionValue(const std::vector<ProviderOption>& options, const std::string& key) {
   for (const auto& option : options) {
     if (option.key == key) {
@@ -460,16 +468,7 @@ std::string optionValue(const std::vector<ProviderOption>& options, const std::s
   }
   return {};
 }
-
-std::string siblingLibrary(const std::string& library, const std::string& name) {
-  const size_t slash = library.rfind('/');
-  if (slash == std::string::npos) {
-    return name;
-  }
-  return library.substr(0, slash + 1) + name;
-}
 #endif
-
 // XNNPACK has no dedicated factory symbol and 1.28 does not expose an
 // OrtEpDevice for it, so the only runtime evidence is whether the append call
 // succeeds. Appending to a throwaway session options creates no device and no
@@ -745,8 +744,47 @@ void appendProvider(const std::string& canonical, const EpPreference& preference
 
 }  // namespace
 
+// QNN rejects both `backend_type` and `backend_path` in one session (ORT throws
+// "Only one of ... should be set"). Validates a single QNN preference's options
+// up front and throws InvalidArgument on a conflict, so the bad configuration is
+// reported before availability probing instead of surfacing as an opaque QNN
+// initialization failure. Other providers are not inspected.
+void validateQnnOptions(const EpPreference& preference) {
+  const std::string canonical = canonicalProviderName(preference.name);
+  if (canonical != "QNNExecutionProvider") {
+    return;
+  }
+  bool hasType = false;
+  bool hasPath = false;
+  for (const auto& option : preference.options) {
+    hasType = hasType || option.key == "backend_type";
+    hasPath = hasPath || option.key == "backend_path";
+  }
+  if (hasType && hasPath) {
+    throw Error(Error::Code::InvalidArgument,
+                "QNN options set both \"backend_type\" and \"backend_path\"; ORT accepts only "
+                "one. Pick backend_type=\"htp\" or an explicit backend_path.",
+                preference.name);
+  }
+}
+
+void validateStrictCpuConflict(const SessionOptions& options) {
+  if (!cpuFallbackDisabled(options)) {
+    return;
+  }
+  for (const auto& preference : options.executionProviders) {
+    if (canonicalProviderName(preference.name) == "CPUExecutionProvider") {
+      throw Error(Error::Code::InvalidArgument,
+                  "CPU execution provider is listed but session.disable_cpu_ep_fallback=1; the two "
+                  "conflict. Strict mode keeps CPU off the EP list so unsupported nodes fail "
+                  "session creation.");
+    }
+  }
+}
+
 ProviderProbe probeProvider(const std::string& canonicalName) {
   ProviderProbe probe;
+  probe.compiled = isCompiled(canonicalName);
   const Availability availability = availabilityFor(canonicalName, {});
   probe.available = availability.available;
   probe.reason = availability.reason;
@@ -759,6 +797,22 @@ ProviderProbe probeProvider(const std::string& canonicalName) {
   }
   if (canonicalName == kXnnpack && probe.device.empty()) {
     probe.device = "CPU";
+  }
+
+  // Dimension B mapping. The probe only reaches availability (append to
+  // throwaway options) or device/library discovery; a real Init happens at
+  // session creation, which the probe does not drive. So:
+  //  - not compiled: the provider factory is absent -> registration failed.
+  //  - compiled but this device cannot satisfy it (device/library missing,
+  //    wrong platform, probe append rejected) -> registration failed.
+  //  - probe passed: provider is registered and initialized by the probe path;
+  //    "Ready" means ready to append to a session, not that a node ran on it.
+  if (!probe.compiled) {
+    probe.runtimeState = EpRuntimeState::RegistrationFailed;
+  } else if (probe.available) {
+    probe.runtimeState = EpRuntimeState::Ready;
+  } else {
+    probe.runtimeState = EpRuntimeState::RegistrationFailed;
   }
   return probe;
 }
@@ -773,6 +827,8 @@ std::string canonicalProviderName(const std::string& name) {
 
 void appendExecutionProviders(const SessionOptions& options, OrtSessionOptions* ortOptions,
                               const std::vector<std::string>& skipped) {
+  const bool strict = cpuFallbackDisabled(options);
+
   std::unordered_set<std::string> seen;
   for (const auto& preference : options.executionProviders) {
     const std::string canonical = canonicalProviderName(preference.name);
@@ -780,7 +836,9 @@ void appendExecutionProviders(const SessionOptions& options, OrtSessionOptions* 
       throw Error(Error::Code::InvalidArgument,
                   "execution provider " + canonical + " is configured twice");
     }
+    validateQnnOptions(preference);
   }
+  validateStrictCpuConflict(options);
 
   bool cpuAppended = false;
 
@@ -820,7 +878,10 @@ void appendExecutionProviders(const SessionOptions& options, OrtSessionOptions* 
     }
   }
 
-  if (!cpuAppended) {
+  // Normal mode appends CPU as the final fallback. Strict mode leaves CPU off
+  // the list: any node the target EP cannot take must fail session creation
+  // rather than run on the CPU EP.
+  if (!cpuAppended && !strict) {
     appendCpu(ortOptions);
   }
 }

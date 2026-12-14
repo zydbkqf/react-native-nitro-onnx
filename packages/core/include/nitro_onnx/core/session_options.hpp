@@ -47,7 +47,25 @@ struct SessionOptions {
   // failing. An empty list means CPU only.
   std::vector<EpPreference> executionProviders;
 
+  // Session-wide ONNX Runtime config entries (AddSessionConfigEntry), e.g.
+  // "session.intra_op.allow_spinning". Provider options do not belong here.
+  // Setting "session.disable_cpu_ep_fallback"="1" enables strict mode: CPU is not
+  // appended as a fallback and a failed session is not retried in relaxed mode.
   std::vector<ConfigEntry> sessionConfigEntries;
 };
+
+// ORT rejects an explicit CPU EP together with `session.disable_cpu_ep_fallback=1`
+// ("Conflicting session configuration"). Strict mode therefore keeps CPU off the
+// EP list and lets any unsupported node fail session creation instead of being
+// handed to the CPU EP. Detected from the config entry so no extra public field
+// is needed.
+inline bool cpuFallbackDisabled(const SessionOptions& options) {
+  for (const auto& entry : options.sessionConfigEntries) {
+    if (entry.key == "session.disable_cpu_ep_fallback" && entry.value == "1") {
+      return true;
+    }
+  }
+  return false;
+}
 
 }  // namespace nitro_onnx::core

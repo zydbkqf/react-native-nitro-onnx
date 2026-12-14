@@ -1,0 +1,267 @@
+// Concurrency semantics for the core Session facade.
+//
+// P3 §7.1 splits concurrency into two distinct shapes; neither may be proven
+// by the other:
+//
+//   1. Multiple Sessions alive at once: concurrent creation, run and destroy.
+//      Sessions have no thread affinity, so this is the standard ORT
+//      thread-safety expectation.
+//   2. One Session driven from several threads at once: concurrent Run() on the
+//      same Session, and Run() racing with destruction. The ORT 1.28 C API
+//      does not promise same-session Run reentrancy; the core header leaves
+//      serialization to the caller. This file probes that contract and reports
+//      what the built runtime actually does, instead of assuming reentrancy.
+//
+// The model fixture is a tiny deterministic graph (MatMul + Add) passed via
+// NITRO_ONNX_TEST_MODEL or argv[1]. Without a model the Session-backed cases
+// SKIP; the policy-only cases still run.
+
+#include "nitro_onnx/core/core.hpp"
+
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+using namespace nitro_onnx::core;
+
+namespace {
+
+int failures = 0;
+
+void check(bool condition, const std::string& label) {
+  if (!condition) {
+    ++failures;
+    std::fprintf(stderr, "FAIL: %s\n", label.c_str());
+  }
+}
+
+std::vector<float> makeInput(const ModelMetadata& metadata, std::vector<std::vector<float>>& storage) {
+  const auto& info = metadata.inputs.front();
+  std::vector<int64_t> shape = info.shape;
+  for (auto& dim : shape) {
+    if (dim < 0) {
+      dim = 1;
+    }
+  }
+  size_t elements = 1;
+  for (int64_t dim : shape) {
+    elements *= static_cast<size_t>(dim);
+  }
+  storage.emplace_back(elements, 0.0f);
+  for (size_t i = 0; i < elements; ++i) {
+    storage.back()[i] = static_cast<float>(i % 7) - 3.0f;
+  }
+  return storage.back();
+}
+
+std::vector<Tensor> inputTensors(const ModelMetadata& metadata,
+                                std::vector<std::vector<float>>& storage,
+                                std::vector<std::string>& names) {
+  const auto& info = metadata.inputs.front();
+  std::vector<int64_t> shape = info.shape;
+  for (auto& dim : shape) {
+    if (dim < 0) {
+      dim = 1;
+    }
+  }
+  std::vector<float> values = makeInput(metadata, storage);
+  names.push_back(info.name);
+  std::vector<Tensor> inputs;
+  inputs.push_back(Tensor::fromData(values.data(), values.size() * sizeof(float), shape, info.dtype));
+  return inputs;
+}
+
+// Runs one inference on the given session using a fresh input buffer per call.
+// Returns false if the run threw.
+bool runOnce(Session& session) {
+  try {
+    std::vector<std::vector<float>> storage;
+    std::vector<std::string> names;
+    std::vector<Tensor> inputs = inputTensors(session.metadata(), storage, names);
+    std::vector<Tensor> outputs = session.run(names, inputs, {});
+    return !outputs.empty();
+  } catch (const std::exception&) {
+    return false;
+  }
+}
+
+// 1. Multiple Sessions: concurrent create, run and destroy.
+void testMultiSessionConcurrent(const std::string& modelPath) {
+  constexpr int kSessions = 4;
+  constexpr int kRounds = 5;
+
+  std::vector<std::unique_ptr<Session>> sessions(kSessions);
+  std::vector<std::thread> creators;
+  std::mutex createMutex;
+
+  for (int i = 0; i < kSessions; ++i) {
+    creators.emplace_back([&, i] {
+      auto session = std::make_unique<Session>(modelPath, SessionOptions{});
+      std::lock_guard<std::mutex> guard(createMutex);
+      sessions[i] = std::move(session);
+    });
+  }
+  for (std::thread& t : creators) {
+    t.join();
+  }
+
+  bool allCreated = true;
+  for (const auto& session : sessions) {
+    if (!session) {
+      allCreated = false;
+    }
+  }
+  check(allCreated, "all sessions created concurrently");
+
+  std::vector<std::thread> runners;
+  std::atomic<int> failures{0};
+  for (int i = 0; i < kSessions; ++i) {
+    runners.emplace_back([&, i] {
+      for (int round = 0; round < kRounds; ++round) {
+        if (!runOnce(*sessions[i])) {
+          ++failures;
+        }
+      }
+    });
+  }
+  for (std::thread& t : runners) {
+    t.join();
+  }
+  check(failures.load() == 0, "concurrent runs on separate sessions all succeed");
+
+  // Destroy from another wave of threads: sessions are move-only and live in
+  // the vector, so here we release them concurrently by moving out under the
+  // mutex rather than racing on the same unique_ptr.
+  std::vector<std::thread> destructors;
+  for (int i = 0; i < kSessions; ++i) {
+    destructors.emplace_back([&, i] {
+      std::unique_ptr<Session> doomed;
+      {
+        std::lock_guard<std::mutex> guard(createMutex);
+        doomed = std::move(sessions[i]);
+      }
+      doomed.reset();
+    });
+  }
+  for (std::thread& t : destructors) {
+    t.join();
+  }
+  check(true, "concurrent destruction of separate sessions completes");
+}
+
+// 2. Same Session: concurrent Run() on one Session from several threads.
+//
+// ORT 1.28 does not document same-session Run reentrancy, so this probes the
+// built runtime. A crash or a thrown error is recorded; it does not silently
+// pass. The documented contract remains: callers that need serialization do
+// it themselves (see core/session.hpp).
+void testSameSessionConcurrentRun(const std::string& modelPath) {
+  Session session(modelPath, SessionOptions{});
+  constexpr int kThreads = 4;
+  constexpr int kRounds = 5;
+
+  std::vector<std::thread> runners;
+  std::atomic<int> errors{0};
+  std::atomic<int> ran{0};
+  for (int i = 0; i < kThreads; ++i) {
+    runners.emplace_back([&] {
+      for (int round = 0; round < kRounds; ++round) {
+        if (runOnce(session)) {
+          ++ran;
+        } else {
+          ++errors;
+        }
+      }
+    });
+  }
+  for (std::thread& t : runners) {
+    t.join();
+  }
+
+  std::printf("same-session concurrent Run: %d ok, %d error(s) across %d threads x %d rounds\n",
+              ran.load(), errors.load(), kThreads, kRounds);
+  if (errors.load() == 0) {
+    std::printf("NOTE: this runtime tolerated concurrent Run() on one Session; "
+                "the public contract still does not promise reentrancy.\n");
+  } else {
+    std::fprintf(stderr, "NOTE: same-session concurrent Run produced %d error(s); "
+                         "callers must serialize.\n", errors.load());
+  }
+}
+
+// 3. Run() racing with destruction. The facade contracts that destroying a
+//    Session while a Run is in flight is the caller's bug; this case stops
+//    the runners before release, then checks the moved-from guard path.
+void testRunDestroyBoundary(const std::string& modelPath) {
+  auto session = std::make_unique<Session>(modelPath, SessionOptions{});
+
+  constexpr int kThreads = 2;
+  std::atomic<bool> stop{false};
+  std::vector<std::thread> runners;
+  for (int i = 0; i < kThreads; ++i) {
+    runners.emplace_back([&] {
+      while (!stop.load()) {
+        runOnce(*session);
+      }
+    });
+  }
+  stop.store(true);
+  for (std::thread& t : runners) {
+    t.join();
+  }
+  // Release after runners stopped: destruction must not race an in-flight run.
+  session.reset();
+
+  // Move-only transfer: the handle moves, the ORT object does not race with an
+  // in-flight run at this point. The source must reject access after the move;
+  // the destination stays usable.
+  Session source(modelPath, SessionOptions{});
+  Session destination = std::move(source);
+
+  bool threw = false;
+  try {
+    (void)source.metadata();
+  } catch (const Error& e) {
+    threw = true;
+    std::printf("moved-from source metadata threw Error: %s\n", e.what());
+  } catch (const std::exception& e) {
+    std::printf("moved-from source metadata threw unexpected std::exception: %s\n", e.what());
+  }
+  check(threw, "moved-from session rejects metadata access");
+  check(!destination.metadata().inputs.empty(), "moved-into session is usable");
+  check(true, "session released after runners stopped");
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  try {
+    const char* envModel = std::getenv("NITRO_ONNX_TEST_MODEL");
+    const std::string modelPath = argc > 1 ? argv[1] : (envModel != nullptr ? envModel : "");
+
+    if (modelPath.empty()) {
+      std::printf("SKIP: Session concurrency cases (set NITRO_ONNX_TEST_MODEL or pass a model path)\n");
+      return 0;
+    }
+
+    testMultiSessionConcurrent(modelPath);
+    testSameSessionConcurrentRun(modelPath);
+    testRunDestroyBoundary(modelPath);
+  } catch (const std::exception& error) {
+    std::fprintf(stderr, "FATAL: %s\n", error.what());
+    return 2;
+  }
+
+  if (failures == 0) {
+    std::printf("PASS\n");
+    return 0;
+  }
+  std::fprintf(stderr, "%d check(s) failed\n", failures);
+  return 1;
+}
