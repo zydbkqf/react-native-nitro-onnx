@@ -91,6 +91,11 @@ struct ModelConfig {
   // core default. Built from the spec's executionProviders list, then the
   // `provider` shorthand when the list is empty.
   std::vector<::nitro_onnx::core::EpPreference> executionProviders;
+
+  // EP names the host requested but the text guard dropped before session
+  // creation (e.g. XNNPACK on Transformer/quantized text graphs). Kept native
+  // side for a future provider-info report; does not reach JS yet.
+  std::vector<std::string> excludedProviders;
 };
 
 // What the metadata and the config agreed on. Every run uses this and never

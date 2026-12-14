@@ -3,6 +3,7 @@
 #include <cmath>
 #include <limits>
 
+#include "EpTextGuard.hpp"
 #include "TextErrors.hpp"
 
 namespace nitro::onnx::text {
@@ -98,19 +99,34 @@ TypeIdsMode typeIdsModeFromSpec(const std::optional<spec::TypeIdsMode>& mode) {
   return native;
 }
 
-std::vector<::nitro_onnx::core::EpPreference> epPreferencesFromSpec(
+std::vector<::nitro_onnx::core::EpPreference> convertEpPreferences(
     const std::optional<std::vector<spec::EpPreference>>& list,
-    const std::optional<std::string>& provider) {
+    const std::optional<std::string>& provider,
+    std::vector<std::string>* excluded) {
   std::vector<::nitro_onnx::core::EpPreference> result;
   if (list.has_value()) {
     for (const spec::EpPreference& preference : list.value()) {
+      if (isXnnpackEp(preference.name)) {
+        if (excluded != nullptr) excluded->push_back(preference.name);
+        continue;
+      }
       result.push_back(epPreferenceFromSpec(preference));
     }
   }
   if (result.empty() && provider.has_value() && !provider->empty()) {
-    result.push_back(::nitro_onnx::core::EpPreference{*provider, false, {}});
+    if (isXnnpackEp(*provider)) {
+      if (excluded != nullptr) excluded->push_back(*provider);
+    } else {
+      result.push_back(::nitro_onnx::core::EpPreference{*provider, false, {}});
+    }
   }
   return result;
+}
+
+std::vector<::nitro_onnx::core::EpPreference> epPreferencesFromSpec(
+    const std::optional<std::vector<spec::EpPreference>>& list,
+    const std::optional<std::string>& provider) {
+  return convertEpPreferences(list, provider, nullptr);
 }
 
 }  // namespace
@@ -179,7 +195,7 @@ ModelConfig modelConfigFromSpec(const spec::TextModelConfig& source) {
   // The executionProviders list wins; the `provider` shorthand fills in only
   // when no list was supplied. Mirrors vision's toCoreOptions precedence.
   config.executionProviders =
-      epPreferencesFromSpec(source.executionProviders, source.provider);
+      convertEpPreferences(source.executionProviders, source.provider, &config.excludedProviders);
 
   // Padding id comes from the tokenizer half of the config: the model task
   // pads, but the id is a tokenizer fact.

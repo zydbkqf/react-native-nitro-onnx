@@ -503,6 +503,9 @@ export interface ProviderOption {
 /**
  * Preference order, first entry wins. CPU is appended last when the list does
  * not name it, so an unavailable accelerator degrades instead of failing.
+ * XNNPACK is dropped for text models: on Transformer/quantized text graphs its
+ * only claimed nodes are attention Softmax, and that path segfaults on the
+ * real BERT-NER (see P3-end §6.3). Other providers pass through unchanged.
  */
 export interface EpPreference {
   name: string;

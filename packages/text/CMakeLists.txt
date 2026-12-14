@@ -348,6 +348,7 @@ if(NITRO_ONNX_TEXT_BUILD_TESTS)
       morph_rules_test paradigm_table_test morph_engine_test dic_word_lexicon_test ud_features_test
       load_claim_test zh_confusion_bundled_test cjk_spell_corpus_test
       dependency_test grammar_rules_test sha256_test sentence_spans_test
+      ep_guard_test
       error_codes_test assets_json_test asset_manifest_test asset_resolver_test
       extracted_asset_cache_test materialized_assets_test bundled_assets_test
       capability_report_test seq2seq_decode_test seq2seq_contract_test rewrite_guard_test ort_error_text_test
