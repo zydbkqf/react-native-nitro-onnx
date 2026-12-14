@@ -191,6 +191,17 @@ bool probeAbsoluteLibrary(const std::string& path) {
   return true;
 }
 
+// NNAPI is absent from the generic provider factory table; the Android ORT build
+// only exposes it through its legacy C symbol. Resolve it lazily so a closure
+// built without NNAPI (e.g. the QNN closure) does not take a link-time reference
+// to a symbol it does not export.
+using NnapiAppendFn = OrtStatus* (*)(OrtSessionOptions*, uint32_t);
+NnapiAppendFn nnapiAppendSymbol() {
+  static NnapiAppendFn fn = reinterpret_cast<NnapiAppendFn>(
+      dlsym(RTLD_DEFAULT, "OrtSessionOptionsAppendExecutionProvider_Nnapi"));
+  return fn;
+}
+
 bool fileExists(const std::string& path) {
   FILE* file = std::fopen(path.c_str(), "rb");
   if (file == nullptr) {
@@ -523,7 +534,7 @@ Availability availabilityFor(const std::string& canonical,
 
   if (canonical == kNnapi) {
 #if defined(__ANDROID__)
-    if (!compiled && !hasDevice) {
+    if (nnapiAppendSymbol() == nullptr) {
       return {false, "NNAPI is not compiled into this ONNX Runtime build"};
     }
     if (!probeLibrary("libneuralnetworks.so")) {
@@ -730,18 +741,28 @@ void appendProvider(const std::string& canonical, const EpPreference& preference
   }
 #endif
 #if defined(__ANDROID__)
-  if (canonical == kNnapi || canonical == kQnn) {
-    // Neither NNAPI nor a statically linked QNN exports a legacy factory symbol
-    // or registers an OrtEpDevice. ONNX Runtime still exposes them through the
-    // name-based append: it maps "Nnapi" / "QNN" onto the provider factory and
-    // prefixes the options with "ep.<name>.", which the QNN factory unwraps.
-    // This path is only reached when the runtime listed no device above, so a
-    // plugin-EP build keeps using OrtEpDevice.
-    const char* const name = canonical == kQnn ? "QNN" : "Nnapi";
-    throwStatus(api().SessionOptionsAppendExecutionProvider(options, name, keys, values,
+  if (canonical == kNnapi) {
+    // The generic factory table does not list NNAPI, so a name-based append is
+    // rejected as an unknown provider. The legacy C symbol is the only working
+    // entry point; it takes flags rather than key/value options.
+    if (auto append = nnapiAppendSymbol()) {
+      throwStatus(append(options, 0), Error::Code::ProviderInitializationFailed,
+                  "append NNAPI", preference.name);
+    } else {
+      throwStatus(api().SessionOptionsAppendExecutionProvider(options, "Nnapi", keys, values,
+                                                              optionCount),
+                  Error::Code::ProviderInitializationFailed, "append NNAPI", preference.name);
+    }
+    return;
+  }
+
+  if (canonical == kQnn) {
+    // QNN is a statically linked EP with no legacy factory symbol or OrtEpDevice
+    // in this build; ONNX Runtime exposes it through the name-based append, which
+    // prefixes the options with "ep.<name>." for the QNN factory to unwrap.
+    throwStatus(api().SessionOptionsAppendExecutionProvider(options, "QNN", keys, values,
                                                             optionCount),
-                Error::Code::ProviderInitializationFailed, "append " + canonical,
-                preference.name);
+                Error::Code::ProviderInitializationFailed, "append QNN", preference.name);
     return;
   }
 #endif
