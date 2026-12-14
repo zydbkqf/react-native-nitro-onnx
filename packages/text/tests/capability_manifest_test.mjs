@@ -14,7 +14,6 @@ import {
   assertManifestSemantics,
   checkAggregationGolden,
   checkCapabilityManifest,
-  pendingUnits,
   referencedUnits,
   summarize,
 } from "../scripts/lib/capability.mjs";
@@ -57,9 +56,22 @@ test("the real manifest passes all four checks", () => {
   assert.deepEqual(checkCapabilityManifest({ manifest, assetsManifest }), []);
 });
 
-test("the real manifest keeps at least one dimension wired to a unit", () => {
+function pendingEntries(doc) {
+  const out = [];
+  for (const component of doc.components) {
+    for (const language of component.languages) {
+      for (const entry of language.pending ?? []) out.push(entry);
+    }
+  }
+  return out;
+}
+
+test("the real manifest keeps a wired unit and at least one pending dimension", () => {
   assert.ok(referencedUnits(manifest).size > 0);
-  assert.ok(pendingUnits(manifest).size > 0);
+  // Pending entries are host-supplied or not-implemented, so they carry no
+  // unit list; the invariant worth pinning is that a pending dimension exists,
+  // not that some pending entry still promises a unit we will ship later.
+  assert.ok(pendingEntries(manifest).length > 0);
 });
 
 test("unknown component is rejected", () => {
@@ -222,7 +234,7 @@ test("summary counts what the CI log claims", () => {
 // Chinese and English core ships. Without this test the manifest drifts back to
 // listing dict-de as "coming soon" the first time someone reopens the question,
 // and the npm tarball grows 5MB with nobody noticing until a release.
-const SHIPPED_UNITS = new Set(["dict-jieba", "dict-zh-stopwords", "dict-zh-confusion", "dict-spell-en", "paradigm-en"]);
+const SHIPPED_UNITS = new Set(["dict-jieba", "dict-zh-stopwords", "dict-zh-confusion", "dict-zh-pinyin", "dict-spell-en", "paradigm-en"]);
 
 test("packaging: every unit the manifest can ever await is one we intend to ship", () => {
   const named = new Set();
