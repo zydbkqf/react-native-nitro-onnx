@@ -207,12 +207,15 @@ pub extern "C" fn nt_tokenizer_encode(
     out: *mut NtEncodeResult,
 ) -> i32 {
     match catch_unwind(AssertUnwindSafe(|| {
-        let (Some(t), Some(out)) = (unsafe { t.as_ref() }, unsafe { out.as_mut() }) else {
+        let Some(out) = (unsafe { out.as_mut() }) else {
             return 1;
         };
         // Every failure path returns a struct the caller may free safely; zero
         // it up front so no early return leaves a stale/garbage pointer behind.
         *out = NtEncodeResult::empty();
+        let Some(t) = (unsafe { t.as_ref() }) else {
+            return 1;
+        };
         if text.is_null() && len > 0 {
             return 1;
         }
@@ -532,7 +535,13 @@ pub extern "C" fn nt_tokenizer_decode(
     out: *mut NtDecodeResult,
 ) -> i32 {
     match catch_unwind(AssertUnwindSafe(|| {
-        let (Some(t), Some(out)) = (unsafe { t.as_ref() }, unsafe { out.as_mut() }) else {
+        let Some(out) = (unsafe { out.as_mut() }) else {
+            return 1;
+        };
+        // Every failure path returns a struct the caller may free safely; zero
+        // it up front so no early return leaves a stale/garbage pointer behind.
+        *out = NtDecodeResult::empty();
+        let Some(t) = (unsafe { t.as_ref() }) else {
             return 1;
         };
         if ids.is_null() && len > 0 {
@@ -546,7 +555,6 @@ pub extern "C" fn nt_tokenizer_decode(
         let Ok(text) = t.inner.decode(ids, skip_special_tokens != 0) else {
             return 4;
         };
-        *out = NtDecodeResult::empty();
         let (p, l) = leak(text.into_bytes());
         out.text = p;
         out.len = l;
@@ -804,11 +812,33 @@ mod tests {
         out.len = 1;
     }
 
+    fn decode_is_empty(out: &NtDecodeResult) -> bool {
+        out.len == 0 && out.text.is_null()
+    }
+
+    fn prefill_decode(out: &mut NtDecodeResult) {
+        out.text = 0x1 as *mut u8;
+        out.len = 1;
+    }
+
     /// A rejection (overflow guard, bad UTF-8) must leave the output struct
     /// empty: no partially allocated pointer that the caller would later free.
     #[test]
     fn rejection_leaves_output_empty() {
         let handle = create();
+
+        // Null handle (code 1) still zeros the resolved output struct.
+        let mut bad_handle = NtEncodeResult::empty();
+        prefill_encode(&mut bad_handle);
+        let code = nt_tokenizer_encode(
+            ptr::null(),
+            b"x".as_ptr() as *const c_char,
+            1,
+            1,
+            &mut bad_handle,
+        );
+        assert_eq!(code, 1, "null tokenizer handle is rejected");
+        assert!(encode_is_empty(&bad_handle), "null handle leaves encode output empty");
 
         // Length overflow (code 5) is checked before any result allocation.
         let huge = u32::MAX as usize + 1;
@@ -839,6 +869,34 @@ mod tests {
         let code = nt_tokenizer_encode(handle, bad.as_ptr() as *const c_char, bad.len(), 1, &mut out_bad);
         assert_eq!(code, 3, "invalid UTF-8 is rejected");
         assert!(encode_is_empty(&out_bad), "invalid UTF-8 leaves the result empty");
+
+        nt_tokenizer_free(handle);
+    }
+
+    /// Decode rejection paths mirror encode/pair: a null handle or a null id
+    /// slice with a non-zero length must leave the output struct empty, with a
+    /// prefilled sentinel proving the entry cleared stale caller state.
+    ///
+    /// Note: the tokenizers crate drops unknown ids via `filter_map` instead of
+    /// erroring, so code 4 is reserved for a decoder-internal failure that normal
+    /// public inputs cannot trigger.
+    #[test]
+    fn decode_rejection_leaves_output_empty() {
+        let handle = create();
+
+        // Null handle (code 1) still zeros the resolved output struct.
+        let mut bad_handle = NtDecodeResult::empty();
+        prefill_decode(&mut bad_handle);
+        let code = nt_tokenizer_decode(ptr::null(), [].as_ptr(), 0, 0, &mut bad_handle);
+        assert_eq!(code, 1, "null tokenizer handle is rejected");
+        assert!(decode_is_empty(&bad_handle), "null handle leaves decode output empty");
+
+        // Null id slice with a declared length (code 1) allocates nothing.
+        let mut bad_slice = NtDecodeResult::empty();
+        prefill_decode(&mut bad_slice);
+        let code = nt_tokenizer_decode(handle, ptr::null(), 3, 0, &mut bad_slice);
+        assert_eq!(code, 1, "null ids with non-zero length are rejected");
+        assert!(decode_is_empty(&bad_slice), "null ids leave decode output empty");
 
         nt_tokenizer_free(handle);
     }

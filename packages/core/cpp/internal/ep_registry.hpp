@@ -38,8 +38,11 @@ struct ProviderProbe {
   // A. Build capability: compiled into the runtime binary.
   bool compiled = false;
   // B. Factory registered: the compiled runtime exposes an append entry for
-  // this EP (factory symbol or name-based factory resolvable). Distinct from
-  // `compiled`: compilation lists the EP, registration resolves its entry point.
+  // this EP. Evidence strength varies by EP: NNAPI resolves its append symbol,
+  // XNNPACK's real append proves registration, but CoreML/QNN mirror `compiled`
+  // (the GetAvailableProviders list) and do not probe the factory entry
+  // independently. These are staged availability signals, not per-EP
+  // independently verified registration results.
   bool factoryRegistered = false;
   // C. Device/library/platform present: required vendor libraries load and the
   // platform matches (QNN also checks the HTP skeleton dir). No device is
