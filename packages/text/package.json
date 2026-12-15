@@ -45,7 +45,6 @@
     "!android/build",
     "!android/.cxx",
     "thirdparty/utf8proc",
-    "thirdparty/utf8proc/LICENSE.md",
     "thirdparty/rust-licenses",
     "thirdparty/cppjieba",
     "thirdparty/fasttext",
@@ -60,7 +59,8 @@
     "CMakeLists.txt",
     "NitroOnnxText.podspec",
     "README.md",
-    "NOTICE"
+    "NOTICE",
+    "THIRD_PARTY_LICENSES"
   ],
   "scripts": {
     "build": "tsc",

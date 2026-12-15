@@ -5,6 +5,13 @@ tokenizer path always need utf8proc; the JIEBA component (default build) adds
 cppjieba plus its limonp dependency; the LID and spell components (default
 build) add fastText and Hunspell.
 
+## 0. Generated nitrogen binding
+
+The `nitrogen/` directory and the native glue this package binds to come from
+`react-native-nitro-modules` (MIT, Copyright (c) 2024 Marc Rousavy). Its
+license text is reproduced in
+`THIRD_PARTY_LICENSES/react-native-nitro-modules-MIT.txt`.
+
 ## 1. Vendored C sources (`thirdparty/`)
 
 | Component | Version | License | Location |
