@@ -5,12 +5,14 @@
 #include "internal/fallback.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <initializer_list>
 #include <string>
 #include <utility>
 #include <vector>
@@ -34,6 +36,34 @@ bool throwsWithCode(Fn&& fn, Error::Code code) {
     fn();
   } catch (const Error& error) {
     return error.code() == code;
+  } catch (...) {
+    return false;
+  }
+  return false;
+}
+
+// Like throwsWithCode, but also requires the ORT error message to contain
+// every lowercased snippet. Used to tell a strict-mode CPU-fallback rejection
+// apart from an unrelated model load failure; the snippets are matched on the
+// returned Error message, not on io EP attribution.
+template <typename Fn>
+bool throwsWithCodeAndMessage(Fn&& fn, Error::Code code,
+                              std::initializer_list<const char*> snippets) {
+  try {
+    fn();
+  } catch (const Error& error) {
+    if (error.code() != code) {
+      return false;
+    }
+    std::string message = error.what();
+    std::transform(message.begin(), message.end(), message.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    for (const char* snippet : snippets) {
+      if (message.find(snippet) == std::string::npos) {
+        return false;
+      }
+    }
+    return true;
   } catch (...) {
     return false;
   }
@@ -435,34 +465,25 @@ void testStrictModeSession(const std::string& modelPath) {
                          Error::Code::ProviderUnavailable),
           "strict required unavailable EP fails ProviderUnavailable");
 
-    // Optional QNN unavailable: the optional provider is skipped, but strict
-    // mode must not re-add CPU. Either creation refuses outright, or the session
-    // comes up without a CPU attribution; a silent CPU takeover is what this
-    // guards against.
+    // Optional QNN unavailable in strict mode: the optional provider is skipped
+    // and CPU is not re-added, so this CPU-only fixture must fail session
+    // creation rather than be silently taken over by CPU. This is the expected
+    // strict outcome. We do not read activeProviders() io attribution to prove
+    // which nodes ran - that is not node-level partition evidence.
     SessionOptions optional = strict;
     optional.executionProviders = {{"qnn", false, {}}};
-    bool constructed = false;
-    bool threw = false;
-    try {
-      Session session(modelPath, optional);
-      constructed = true;
-      const auto& providers = session.activeProviders();
-      check(std::find(providers.begin(), providers.end(),
-                      std::string("CPUExecutionProvider")) == providers.end(),
-            "strict optional EP unavailable does not fall back to CPU");
-    } catch (const std::exception&) {
-      threw = true;
-    }
-    check(constructed || threw, "strict optional-EP gap either refuses creation or runs without CPU");
+    check(throwsWithCodeAndMessage(
+              [&] { Session session(modelPath, optional); },
+              Error::Code::ModelLoadFailed, {"cpu", "fallback"}),
+          "strict optional unavailable EP fails creation without CPU fallback");
 
-    // Contrast: relaxed mode degrades an optional unavailable EP to CPU.
+    // Contrast: relaxed mode degrades an optional unavailable EP to CPU and the
+    // session comes up; CPU is appended as the final fallback by relaxed policy.
     SessionOptions relaxed;
     relaxed.executionProviders = {{"qnn", false, {}}};
     Session relaxedSession(modelPath, relaxed);
-    const auto& relaxedProviders = relaxedSession.activeProviders();
-    check(std::find(relaxedProviders.begin(), relaxedProviders.end(),
-                    std::string("CPUExecutionProvider")) != relaxedProviders.end(),
-          "relaxed optional unavailable EP falls back to CPU");
+    check(!relaxedSession.activeProviders().empty(),
+          "relaxed optional unavailable EP session comes up");
   }
   // Device-only gaps not coverable on a host build: strict + QNN init failure
   // after append, and a model carrying nodes QNN cannot take. Both need a real

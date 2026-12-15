@@ -41,45 +41,34 @@ void check(bool condition, const std::string& label) {
   }
 }
 
-// Builds the input buffer in `storage` and returns its index. fromData()
-// borrows the caller's memory without copying, so the tensor must reference the
-// storage vector itself; a local copy would be gone before session.run().
-size_t makeInput(const ModelMetadata& metadata, std::vector<std::vector<float>>& storage) {
-  const auto& info = metadata.inputs.front();
-  std::vector<int64_t> shape = info.shape;
-  for (auto& dim : shape) {
-    if (dim < 0) {
-      dim = 1;
-    }
-  }
-  size_t elements = 1;
-  for (int64_t dim : shape) {
-    elements *= static_cast<size_t>(dim);
-  }
-  storage.emplace_back(elements, 0.0f);
-  std::vector<float>& values = storage.back();
-  for (size_t i = 0; i < elements; ++i) {
-    values[i] = static_cast<float>(i % 7) - 3.0f;
-  }
-  return storage.size() - 1;
-}
-
+// Builds one input buffer per model input in `storage` and binds the tensors
+// to those buffers. fromData() borrows the caller's memory without copying, so
+// the tensor must reference the storage vector itself; a local copy would be
+// gone before session.run(). The concurrency fixture uses float inputs.
 std::vector<Tensor> inputTensors(const ModelMetadata& metadata,
                                 std::vector<std::vector<float>>& storage,
                                 std::vector<std::string>& names) {
-  const auto& info = metadata.inputs.front();
-  std::vector<int64_t> shape = info.shape;
-  for (auto& dim : shape) {
-    if (dim < 0) {
-      dim = 1;
-    }
-  }
-  const size_t index = makeInput(metadata, storage);
-  const std::vector<float>& values = storage[index];
-  names.push_back(info.name);
   std::vector<Tensor> inputs;
-  inputs.push_back(
-      Tensor::fromData(values.data(), values.size() * sizeof(float), shape, info.dtype));
+  for (const auto& info : metadata.inputs) {
+    std::vector<int64_t> shape = info.shape;
+    for (auto& dim : shape) {
+      if (dim < 0) {
+        dim = 1;
+      }
+    }
+    size_t elements = 1;
+    for (int64_t dim : shape) {
+      elements *= static_cast<size_t>(dim);
+    }
+    storage.emplace_back(elements, 0.0f);
+    std::vector<float>& values = storage.back();
+    for (size_t i = 0; i < elements; ++i) {
+      values[i] = static_cast<float>(i % 7) - 3.0f;
+    }
+    names.push_back(info.name);
+    inputs.push_back(
+        Tensor::fromData(values.data(), values.size() * sizeof(float), shape, info.dtype));
+  }
   return inputs;
 }
 
@@ -163,10 +152,12 @@ void testMultiSessionConcurrent(const std::string& modelPath) {
 
 // 2. Same Session: concurrent Run() on one Session from several threads.
 //
-// ORT 1.28 does not document same-session Run reentrancy, so this probes the
-// built runtime. A crash or a thrown error is recorded; it does not silently
-// pass. The documented contract remains: callers that need serialization do
-// it themselves (see core/session.hpp).
+// This is a runtime probe, not a pass/fail concurrency guarantee. ORT 1.28
+// does not document same-session Run reentrancy, so we record successes and
+// errors for the built runtime without turning errors into test failures. The
+// documented contract remains: callers that need serialization do it
+// themselves (see core/session.hpp). A crash here would surface as a process
+// failure rather than a counted error.
 void testSameSessionConcurrentRun(const std::string& modelPath) {
   Session session(modelPath, SessionOptions{});
   constexpr int kThreads = 4;
@@ -190,21 +181,26 @@ void testSameSessionConcurrentRun(const std::string& modelPath) {
     t.join();
   }
 
-  std::printf("same-session concurrent Run: %d ok, %d error(s) across %d threads x %d rounds\n",
+  std::printf("PROBE (non-blocking) same-session concurrent Run: %d ok, %d error(s) "
+              "across %d threads x %d rounds\n",
               ran.load(), errors.load(), kThreads, kRounds);
   if (errors.load() == 0) {
     std::printf("NOTE: this runtime tolerated concurrent Run() on one Session; "
                 "the public contract still does not promise reentrancy.\n");
   } else {
     std::fprintf(stderr, "NOTE: same-session concurrent Run produced %d error(s); "
-                         "callers must serialize.\n", errors.load());
+                         "callers must serialize. Probe result only, not a failure.\n",
+                 errors.load());
   }
 }
 
-// 3. Run() racing with destruction. The facade contracts that destroying a
-//    Session while a Run is in flight is the caller's bug; this case stops
-//    the runners before release, then checks the moved-from guard path.
-void testRunDestroyBoundary(const std::string& modelPath) {
+// 3. Run completion before destruction, plus the move-only boundary. The
+//    facade contracts that destroying a Session while a Run is in flight is
+//    the caller's bug, so this case does NOT race destruction with an in-flight
+//    Run: runners are stopped and joined before release. It then checks the
+//    moved-from guard path. Do not read this as concurrent Run/Destroy
+//    coverage - that shape is undefined by the ORT C API.
+void testRunCompletionBeforeDestroy(const std::string& modelPath) {
   auto session = std::make_unique<Session>(modelPath, SessionOptions{});
 
   constexpr int kThreads = 2;
@@ -258,7 +254,7 @@ int main(int argc, char** argv) {
 
     testMultiSessionConcurrent(modelPath);
     testSameSessionConcurrentRun(modelPath);
-    testRunDestroyBoundary(modelPath);
+    testRunCompletionBeforeDestroy(modelPath);
   } catch (const std::exception& error) {
     std::fprintf(stderr, "FATAL: %s\n", error.what());
     return 2;

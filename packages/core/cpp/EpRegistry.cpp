@@ -457,6 +457,13 @@ const QnnPaths& qnnPaths() {
 }
 #endif
 
+// `available` currently mixes three distinct meanings consumed together by the
+// probe and the append path: (a) the device/vendor library is present,
+// (b) the EP factory registered via the probe path, (c) it is ready to append
+// to a real session. These are not split yet; a follow-up should separate
+// device presence, registration and append-to-session success so a missing
+// device, an uncompiled build and an init failure can be reported distinctly
+// instead of collapsing into one boolean.
 struct Availability {
   bool available = false;
   std::string reason;
