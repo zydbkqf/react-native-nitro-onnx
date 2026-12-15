@@ -1,6 +1,7 @@
 #include "SessionFactory.hpp"
 
 #include "TextErrors.hpp"
+#include "model/CoreErrorMapping.hpp"
 #include "base/ort_error_text.hpp"
 #include "platform/ModelBytes.hpp"
 #include "platform/TextResource.hpp"
@@ -80,7 +81,8 @@ LoadedModelSession loadTextModelSessionFromFile(
     loaded.metadata = session->metadata();
     loaded.session = ns::serializedSession(ns::coreBackedSession(std::move(session)));
   } catch (const core::Error& error) {
-    throw TextException(TextErrorCode::ModelLoadFailed, explainLoadFailure(error.what()));
+    throw TextException(textCodeForCoreError(error.code(), ErrorStage::Load),
+                        explainLoadFailure(error.what()));
   } catch (const std::exception& error) {
     throw TextException(TextErrorCode::ModelLoadFailed, explainLoadFailure(error.what()));
   }
@@ -96,7 +98,8 @@ LoadedModelSession loadTextModelSession(const std::string& bytes, const ModelCon
     loaded.metadata = session->metadata();
     loaded.session = ns::serializedSession(ns::coreBackedSession(std::move(session)));
   } catch (const core::Error& error) {
-    throw TextException(TextErrorCode::ModelLoadFailed, explainLoadFailure(error.what()));
+    throw TextException(textCodeForCoreError(error.code(), ErrorStage::Load),
+                        explainLoadFailure(error.what()));
   } catch (const std::exception& error) {
     throw TextException(TextErrorCode::ModelLoadFailed, explainLoadFailure(error.what()));
   }

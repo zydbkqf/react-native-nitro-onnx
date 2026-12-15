@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "TextErrors.hpp"
+#include "model/CoreErrorMapping.hpp"
 #include "base/sentence_break.hpp"
 #include "base/utf8_offset.hpp"
 #include "dependency/DependencyAligner.hpp"
@@ -242,7 +243,7 @@ void DependencyParserEngine::runBatch(const std::vector<FlatSentence>& batch,
 
   const auto result = session_->run({kInputName}, {view}, outputNames);
   if (const core::NativeError* error = std::get_if<core::NativeError>(&result)) {
-    throw TextException(TextErrorCode::InferenceFailed, error->message);
+    throwCoreRunError(*error);
   }
   const std::vector<core::Tensor>& outputs = std::get<std::vector<core::Tensor>>(result);
 

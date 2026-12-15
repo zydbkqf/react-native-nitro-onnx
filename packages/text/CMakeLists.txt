@@ -352,7 +352,7 @@ if(NITRO_ONNX_TEXT_BUILD_TESTS)
       error_codes_test assets_json_test asset_manifest_test asset_resolver_test
       extracted_asset_cache_test materialized_assets_test bundled_assets_test
       capability_report_test seq2seq_decode_test seq2seq_contract_test rewrite_guard_test ort_error_text_test
-      word_id_sentinel_test)
+      word_id_sentinel_test core_error_mapping_test)
   if(NITRO_ONNX_TEXT_WITH_NGRAM)
     list(APPEND NITRO_TEXT_TESTS ngram_test)
   endif()
@@ -496,7 +496,7 @@ if(NITRO_ONNX_TEXT_BUILD_TESTS)
            test_name STREQUAL "match_decision_test" OR test_name STREQUAL "pair_budget_test" OR
            test_name STREQUAL "nli_scoring_test" OR test_name STREQUAL "seq2seq_decode_test" OR
            test_name STREQUAL "seq2seq_contract_test" OR test_name STREQUAL "rewrite_guard_test" OR
-           test_name STREQUAL "word_id_sentinel_test")
+           test_name STREQUAL "word_id_sentinel_test" OR test_name STREQUAL "core_error_mapping_test")
       target_link_libraries(${test_name} PRIVATE nitro_onnx_text_model_pure)
     else()
       target_link_libraries(${test_name} PRIVATE nitro_onnx_text_base)

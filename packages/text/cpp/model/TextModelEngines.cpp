@@ -12,6 +12,7 @@
 #include "WordId.hpp"
 #include "tokenizer/tokenizer_adapter.hpp"
 #include "TextErrors.hpp"
+#include "model/CoreErrorMapping.hpp"
 #include "model/CheckedSize.hpp"
 
 #include "nitro_onnx/core/native_result.hpp"
@@ -41,10 +42,11 @@ std::vector<std::string> inputNames(const ModelContract& contract) {
   return names;
 }
 
-// A run failure is INFERENCE_FAILED; the detail is whatever the runtime said,
-// which is the only place that names the failing node.
+// A run failure is mapped from the core taxonomy (see CoreErrorMapping.hpp);
+// the detail is whatever the runtime said, the only place that names the failing
+// node.
 [[noreturn]] void runFailed(const core::NativeError& error) {
-  throw TextException(TextErrorCode::InferenceFailed, error.message);
+  throwCoreRunError(error);
 }
 
 // TextBatchBuilder writes `config.padTokenId` straight into the id tensor, so

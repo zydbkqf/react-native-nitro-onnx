@@ -8,6 +8,7 @@
 #include "RerankScoring.hpp"
 #include "SessionFeeder.hpp"
 #include "TextErrors.hpp"
+#include "model/CoreErrorMapping.hpp"
 #include "model/CheckedSize.hpp"
 
 #include "nitro_onnx/core/native_result.hpp"
@@ -24,7 +25,7 @@ namespace ns = ::nitro_onnx::session;
 namespace {
 
 [[noreturn]] void runFailed(const core::NativeError& error) {
-  throw TextException(TextErrorCode::InferenceFailed, error.message);
+  throwCoreRunError(error);
 }
 
 const core::Tensor& selectOutput(const std::vector<core::Tensor>& outputs,

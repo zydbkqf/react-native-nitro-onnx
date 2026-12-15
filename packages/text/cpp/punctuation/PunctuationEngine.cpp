@@ -8,6 +8,7 @@
 #include "base/utf8_offset.hpp"
 #include "punctuation/PunctuationChunker.hpp"
 #include "TextErrors.hpp"
+#include "model/CoreErrorMapping.hpp"
 #include "utf8proc.h"
 
 namespace nitro::onnx::text {
@@ -184,7 +185,7 @@ std::vector<int32_t> PunctuationEngine::predict(std::string_view chunk, std::siz
 
   const auto result = session_->run(inputNames(contract_), views, {});
   if (const core::NativeError* error = std::get_if<core::NativeError>(&result)) {
-    throw TextException(TextErrorCode::InferenceFailed, error->message);
+    throwCoreRunError(*error);
   }
   const std::vector<core::Tensor>& outputs = std::get<std::vector<core::Tensor>>(result);
   const core::Tensor& logits = selectOutput(outputs, session_->outputs(), contract_.logits);

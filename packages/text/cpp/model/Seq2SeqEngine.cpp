@@ -4,6 +4,7 @@
 #include <utility>
 
 #include "TextErrors.hpp"
+#include "model/CoreErrorMapping.hpp"
 #include "model/CheckedSize.hpp"
 #include "model/Seq2SeqContract.hpp"
 
@@ -19,7 +20,7 @@ namespace ns = ::nitro_onnx::session;
 namespace {
 
 [[noreturn]] void runFailed(const core::NativeError& error) {
-  throw TextException(TextErrorCode::InferenceFailed, error.message);
+  throwCoreRunError(error);
 }
 
 [[noreturn]] void contractBroken(const std::string& detail) {
