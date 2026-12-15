@@ -4,6 +4,35 @@ On-device text processing: tokenizer + word segmentation, embeddings, classifica
 
 Built on Nitro Modules; inference goes through the ONNX Runtime (CPU EP) provided by `@react-native-nitro-onnx/runtime-ios` / `runtime-android`.
 
+## Documentation
+
+Docs are kept in the repository and are not shipped in the npm tarball:
+
+- [Examples](https://github.com/zydbkqf/react-native-nitro-onnx/blob/main/packages/text/docs/examples/README.md)
+- [Components and capability report](#components)
+- [Installation](#installation)
+- [Runtime data and bundled assets](#runtime-data)
+- [Tokenizer compile flag](#tokenizer-compile-flag)
+- [Errors](#errors)
+- [One artifact, one file](#one-artifact-one-file--or-a-path-if-nothing-hashes-it)
+
+## Table of Contents
+
+- [Components](#components)
+- [What works right now: `capabilities()`](#what-works-right-now-capabilities)
+- [Installation](#installation)
+- [Quick start](#quick-start)
+- [Examples](#examples)
+- [Semantic matching](#semantic-matching)
+- [Morphology: `createInflector()`](#morphology-createinflector)
+- [Rewriting: `createRewriter()`](#rewriting-createrewriter)
+- [Tokenizer compile flag](#tokenizer-compile-flag)
+- [Runtime data](#runtime-data)
+- [Development](#development)
+- [Errors](#errors)
+- [One artifact, one file](#one-artifact-one-file--or-a-path-if-nothing-hashes-it)
+- [Notes](#notes)
+
 ## Components
 
 | Object | Capability | Requires |
@@ -98,7 +127,7 @@ import { getOnnxText } from "@react-native-nitro-onnx/text";
 
 const text = getOnnxText();
 
-// tokenizer: offsets and wordIds are what downstream tasks build on
+// Tokenizer: offsets and wordIds are what downstream tasks build on.
 const tokenizer = text.createTokenizer();
 await tokenizer.load({
   tokenizer: { path: "/data/tokenizer.json", base: "absolute" },
@@ -107,9 +136,8 @@ await tokenizer.load({
   maxTokenLength: 128,
 });
 const batch = await tokenizer.encode(["on-device inference means bundling the model into the app"]);
-const words = await tokenizer.segment(["on-device"]);
 
-// embeddings + similarity
+// Embeddings + similarity
 const encoder = text.createEncoder();
 await encoder.load({
   task: "embedding",
@@ -124,69 +152,7 @@ await encoder.load({
   dynamicBatch: true,
   dynamicSequence: true,
 });
-const embedding = await encoder.encode(["hello world"]);
 const score = await encoder.similarity("hello world", "goodbye world");
-
-// classification
-const classifier = text.createClassifier();
-await classifier.load({
-  task: "classification",
-  model: { path: "/data/cls.onnx", base: "absolute" },
-  tokenizer: { tokenizer: { path: "/data/tokenizer.json", base: "absolute" } },
-  inputs: { inputIds: "input_ids", attentionMask: "attention_mask" },
-  outputs: { logits: "logits" },
-  id2label: ["negative", "positive"],
-  maxSequenceLength: 128,
-  maxBatchSize: 8,
-  dynamicBatch: true,
-  dynamicSequence: true,
-});
-const labels = await classifier.classify(["I love this movie"], { topK: 2 });
-
-// NER: results are UTF-16 slices of the input
-const ner = text.createNer();
-await ner.load({
-  task: "ner",
-  model: { path: "/data/ner.onnx", base: "absolute" },
-  tokenizer: { tokenizer: { path: "/data/tokenizer.json", base: "absolute" } },
-  inputs: { inputIds: "input_ids", attentionMask: "attention_mask" },
-  outputs: { logits: "logits" },
-  id2label: ["O", "B-PER", "I-PER"],
-  labelScheme: "bio",
-  maxSequenceLength: 128,
-  maxBatchSize: 4,
-  dynamicBatch: true,
-  dynamicSequence: true,
-});
-const entities = await ner.extractEntities(["Alice Smith founded Acme"]);
-
-// language detection / spelling / autocomplete / summarization
-const lid = text.createLanguageDetector();
-// minLength counts extended grapheme clusters (visible characters) and defaults to 10.
-await lid.load({ model: { path: "/data/lid.176.ftz", base: "absolute" } });
-const language = await lid.detect("今天天气不错");
-
-// per sentence: the segmenter owns sentence bounds, the detector only classifies
-const segmenter = text.createSentenceSegmenter();
-await segmenter.load({ language: "en" });
-const spans = (await segmenter.segment(["Hello there. ¿Cómo estás?"]))[0];
-const perSentence = await lid.detectSentences("Hello there. ¿Cómo estás?", spans);
-// perSentence.sentences[0].text === "Hello there." and .language === "en"
-// .status tells you why a row has no language: "below-min-length" or "no-prediction"
-
-const spell = text.createSpellChecker();
-// No paths: the packaged en_US pair is the default. Pass `dictionaries` to use
-// your own .aff/.dic instead; an empty array is CONFIG_INVALID, not "none".
-await spell.load({ language: "en" });
-const suggestions = await spell.check("speling");
-
-const completer = text.createCompleter();
-await completer.load({ dictionary: { path: "/data/words.txt", base: "absolute" }, maxCandidates: 10 });
-const candidates = await completer.complete("on-dev", { limit: 5 });
-
-const summarizer = text.createSummarizer();
-await summarizer.load({ maxSentences: 3 });
-const summary = await summarizer.summarize(article, { maxLength: 120 });
 ```
 
 Every object exposes `load()` / `isLoaded()` / `unload()`; after `unload()`, `isLoaded()` is `false` and task methods reject with `NOT_LOADED`. The state is decided before the arguments: `load()` on a loaded object rejects `ALREADY_LOADED` and `load()` during an unload rejects `LOAD_IN_PROGRESS`, whatever config the call carries, so a second `load()` is not a config validator. Config errors (`CONFIG_INVALID`, `FEATURE_UNAVAILABLE`, `LANGUAGE_UNAVAILABLE`) belong to a call that could actually load, and a load that throws one leaves the object `Idle` and retryable. The two exceptions have no `ALREADY_LOADED` at all: `TextSummarizer.load()` re-commits config and is idempotent, and the tokenizer stub rejects every call in a build without the tokenizer.
@@ -194,6 +160,22 @@ Every object exposes `load()` / `isLoaded()` / `unload()`; after `unload()`, `is
 The TypeScript facade hedges the same configs a second time, before the native call, to keep an obviously bad argument from paying a Promise hop. That is a second validator with the same failure mode, so all twenty handles open `load()` with `assertNotLoaded()`; `npm run check:load-order` enforces both sides. The hedge cannot see `Loading` or `Unloading`, so an invalid config plus an in-flight load still surfaces as `CONFIG_INVALID` instead of `LOAD_IN_PROGRESS` — the native side is authoritative, and the facade only ever shortens the path to an answer the native side would give.
 
 `detect()` keeps its document-level shape: a ranked list of `{ code, score, lowConfidence }`. `detectSentences()` returns one row per span plus a `provenance` object (`modelArtifactDigest`, `minLength`, `graphemeRevision`, `algorithm`) so a recorded result can be traced back to the exact model bytes and counting rules that produced it.
+
+## Examples
+
+Walkthroughs per task, from model load to result, live in
+[`docs/examples/`](https://github.com/zydbkqf/react-native-nitro-onnx/blob/main/packages/text/docs/examples/README.md):
+
+| # | Example | Covers |
+| --- | --- | --- |
+| 1 | [Tokenizer](https://github.com/zydbkqf/react-native-nitro-onnx/blob/main/packages/text/docs/examples/01-tokenizer.md) | `encode` / `decode` / `segment`, UTF-16 offsets, ids entry points |
+| 2 | [Embeddings, classification and NER](https://github.com/zydbkqf/react-native-nitro-onnx/blob/main/packages/text/docs/examples/02-embeddings-and-classification.md) | Encoder similarity, classifier, NER extraction |
+| 3 | [Language detection](https://github.com/zydbkqf/react-native-nitro-onnx/blob/main/packages/text/docs/examples/03-language-detection.md) | Document `detect()`, per-sentence `detectSentences()` |
+| 4 | [Spelling and completion](https://github.com/zydbkqf/react-native-nitro-onnx/blob/main/packages/text/docs/examples/04-spelling-and-completion.md) | Hunspell spell checker, CJK spell, completer |
+| 5 | [Semantic matcher](https://github.com/zydbkqf/react-native-nitro-onnx/blob/main/packages/text/docs/examples/05-semantic-matcher.md) | NLI cross-encoder match against references |
+| 6 | [Inflector](https://github.com/zydbkqf/react-native-nitro-onnx/blob/main/packages/text/docs/examples/06-inflector.md) | `analyze` / `generate` / `paradigm` |
+| 7 | [Rewriter](https://github.com/zydbkqf/react-native-nitro-onnx/blob/main/packages/text/docs/examples/07-rewriter.md) | Fixed seq2seq GEC encoder-decoder pair |
+| 8 | [Summarizer](https://github.com/zydbkqf/react-native-nitro-onnx/blob/main/packages/text/docs/examples/08-summarizer.md) | TextRank extractive summarization |
 
 ### Language detection semantics
 
@@ -211,32 +193,7 @@ Spans must fall on **code point** boundaries, not just inside the string: a span
 
 ## Semantic matching
 
-`createSemanticMatcher()` answers "does this answer say the same thing as any of these references?" with a cross-encoder NLI model. It is not an embedding comparison: every (answer, reference) pair runs through the model in both directions, and the worse direction wins, so a one-sided entailment cannot pass as a match.
-
-```ts
-const matcher = text.createSemanticMatcher();
-
-await matcher.load({
-  references: ['The cat sat on the mat.', 'The dog ran on the mat.'],
-  nli: {
-    task: 'nli',
-    model: { base: 'bundle', path: 'dep/nli.onnx' },
-    tokenizer: { tokenizer: { base: 'bundle', path: 'dep/tokenizer.json' }, padding: { tokenId: 0 } },
-    inputs: { inputIds: 'input_ids', attentionMask: 'attention_mask' },
-    outputs: { logits: 'logits' },
-    id2label: ['entailment', 'neutral', 'contradiction'],
-    maxBatchSize: 2,
-    dynamicBatch: false,
-    dynamicSequence: true,
-    maxSequenceLength: 256,
-  },
-});
-
-const result = await matcher.match('A cat was sitting on the mat.');
-// result.label            'equivalent' | 'partial' | 'contradiction' | 'unrelated'
-// result.bestReferenceIndex  absent when nothing was judged
-// result.perReference     one row per reference, in the order you passed them
-```
+`createSemanticMatcher()` answers "does this answer say the same thing as any of these references?" with a cross-encoder NLI model. It is not an embedding comparison: every (answer, reference) pair runs through the model in both directions, and the worse direction wins, so a one-sided entailment cannot pass as a match. Full load and result shape: [Semantic matcher example](https://github.com/zydbkqf/react-native-nitro-onnx/blob/main/packages/text/docs/examples/05-semantic-matcher.md).
 
 Three things the result says about itself:
 
@@ -250,19 +207,7 @@ A blank answer is not an error: it returns `label: 'unrelated'`, `score: 0`, no 
 
 ## Morphology: `createInflector()`
 
-`createInflector()` answers two separate questions for English: what readings does a surface form have (`analyze`), and what is the surface form for a lemma plus a set of grammatical features (`generate`).
-
-```ts
-const inflector = text.createInflector();
-await inflector.load({});                       // packaged dict/en/paradigm.bin
-
-await inflector.analyze('The heroes walked.');
-// [{ text: 'heroes', start: 4, end: 10, analyses: [
-//     { lemma: 'hero', upos: 'NOUN', features: { Number: 'Plur' }, source: 'dict' } ] },
-//  { text: 'walked', ... two rule readings, Tense=Past with VerbForm=Fin and Part }]
-
-await inflector.generate('walk', { Tense: 'Past', VerbForm: 'Fin' });   // 'walked'
-```
+`createInflector()` answers two separate questions for English: what readings does a surface form have (`analyze`), and what is the surface form for a lemma plus a set of grammatical features (`generate`). Load, `analyze` and `generate` examples: [Inflector example](https://github.com/zydbkqf/react-native-nitro-onnx/blob/main/packages/text/docs/examples/06-inflector.md).
 
 **This is not a morphological analyzer, and the rules are not a model of English orthography.** Irregular forms come from a table of 225 lemmas that ships with the package. Everything else is generated by suffix rules: `-s` / `-es`, `-ed`, `-ing`, `-er` / `-est`, with a CVC consonant-doubling heuristic, a silent-`e` drop, and `y → ies`.
 
@@ -281,20 +226,7 @@ Two structural limits worth knowing before reading a result:
 
 ### `paradigm(lemma)`
 
-`paradigm()` returns the form table for **one lemma**, grouped by part of speech, one entry per slot. This is the actual output for `go`, rule-synthesised group included:
-
-```ts
-await inflector.paradigm('go');
-// [{ upos: 'NOUN', basis: 'rule', forms: [
-//     { features: { Number: 'Sing' }, form: 'go',  source: 'rule' },
-//     { features: { Number: 'Plur' }, form: 'gos', source: 'rule' } ] },
-//  { upos: 'VERB', basis: 'dict', forms: [
-//     { features: { VerbForm: 'Inf' },                     form: 'go',    source: 'dict' },
-//     { features: { Tense: 'Past', VerbForm: 'Fin' },      form: 'went',  source: 'dict' },
-//     { features: { Tense: 'Past', VerbForm: 'Part' },     form: 'gone',  source: 'dict' },
-//     { features: { VerbForm: 'Ger' },                     form: 'going', source: 'rule' },
-//     { features: { Number: 'Sing', Person: '3', ... },    form: 'goes',  source: 'rule' } ] }]
-```
+`paradigm()` returns the form table for **one lemma**, grouped by part of speech, one entry per slot. The actual `go` output (rule-synthesised group included) is in the [Inflector example](https://github.com/zydbkqf/react-native-nitro-onnx/blob/main/packages/text/docs/examples/06-inflector.md#paradigmlemma).
 
 - **Keyed by lemma, not by surface form.** `paradigm('better')` is `[]`, not the paradigm of `good`; `paradigm('went')` is `[]` too. `analyze()` is the way to get from a surface form to a lemma, and it is the caller's job to chain the two.
 - **Merged per slot, not per string.** For each slot the table entry wins if one exists, otherwise the rule output is used — so each `form` is exactly what `generate()` returns for those features, which the tests assert slot by slot.
@@ -307,28 +239,7 @@ await inflector.paradigm('go');
 
 `createRewriter()` runs one fixed seq2seq task — sentence rewriting, the shape a GEC model needs — through an encoder-decoder pair. It is **not** a text generator: there is no `generate(prompt)`, no sampling, no temperature and no top-k. The caller passes a sentence, not a prompt.
 
-There are **no plans to support autoregressive LLMs** in this package: no chat-completion API, no prompt-based free-form generation, no beam/sampling decoder beyond this fixed rewriter, and no retained multi-turn KV-cache. The encoder-decoder path exists for this single task; larger generative models are out of scope.
-
-```ts
-const rewriter = text.createRewriter();
-await rewriter.load({
-  encoder: { path: '/models/gec-t5-small/encoder.onnx', base: 'ABSOLUTE' },
-  decoder: { path: '/models/gec-t5-small/decoder.onnx', base: 'ABSOLUTE' },
-  tokenizer: { path: '/models/gec-t5-small/tokenizer.json', base: 'ABSOLUTE' },
-  // From the model catalog. None of these has a default: `decoderStart: 0` is
-  // correct for T5 and wrong for models that start from a bos id.
-  specialTokens: { decoderStart: 0, eos: 1, pad: 0 },
-  vocabSize: 32128,
-  maxLength: 128,
-  maxNewTokens: 32,
-  // No prefix: a GEC fine-tune takes the bare sentence. This field exists for
-  // checkpoints like mT5-small that need a task tag, not for every model.
-});
-
-await rewriter.rewrite('She go to school every day .');
-// { text: 'She goes to school every day.', truncated: false, decodeFailed: false,
-//   guard: 'none' }
-```
+There are **no plans to support autoregressive LLMs** in this package: no chat-completion API, no prompt-based free-form generation, no beam/sampling decoder beyond this fixed rewriter, and no retained multi-turn KV-cache. The encoder-decoder path exists for this single task; larger generative models are out of scope. Load and `rewrite()` example: [Rewriter example](https://github.com/zydbkqf/react-native-nitro-onnx/blob/main/packages/text/docs/examples/07-rewriter.md).
 
 `promptPrefix` is concatenated to the sentence verbatim, with no separator added: `''` means the bare sentence, and `'grammar:'` would need its own trailing space. A prefix on a model that was not trained with one turns the correction into a translation of a task tag — measured on `Unbabel/gec-t5_small`, prefixing produced `'Grammar: She goes to school every day.'` where the plain input produced the correction.
 
@@ -441,22 +352,7 @@ To re-baseline after a reviewed config change, delete `assets/gec-baseline.json`
 - Android reads it during Gradle configuration (`ONNX_TEXT_TOKENIZER=off ./gradlew assembleDebug`).
 - Desktop CMake: `-DNITRO_ONNX_TEXT_TOKENIZER=off`.
 
-With the tokenizer compiled out, the host tokenizes on its own and uses the ids entry points:
-
-```ts
-// every row must be the same length; attentionMask can be omitted (all ones by default)
-await encoder.encodeIds({ ids: [[5, 200, 3, 102]], attentionMask: [[1, 1, 1, 1]] });
-await classifier.classifyIds({ ids: [[5, 200, 3, 102]] }, { all: true });
-
-// NER / POS results are slices of the input text, so they also need the text,
-// word boundaries, and UTF-16 offsets
-const spans = new Int32Array([0, 5, 6, 11]); // [batch, seq, 2], UTF-16 units
-await ner.extractEntitiesIds(
-  { ids: [[5, 200]], wordIds: [[0, 1]], texts: ["Alice Smith"], offsets: spans.buffer },
-  { aggregation: "first" },
-);
-await pos.tagIds({ ids: [[5, 200]], wordIds: [[0, 1]], texts: ["Alice Smith"], offsets: spans.buffer });
-```
+With the tokenizer compiled out, the host tokenizes on its own and uses the ids entry points (`encodeIds` / `classifyIds` / `extractEntitiesIds` / `tagIds`); signatures and buffer layout: [Tokenizer example](https://github.com/zydbkqf/react-native-nitro-onnx/blob/main/packages/text/docs/examples/01-tokenizer.md#ids-entry-points).
 
 `-1` in `wordIds` marks a special or padding position and is skipped wholesale; real words are numbered from 0, so the same buffer `TextTokenizer.encode()` produced can be passed in unchanged. Consecutive positions sharing a `wordId` are aggregated into one word according to `aggregation`.
 
