@@ -123,13 +123,13 @@ std::vector<::nitro_onnx::core::EpPreference> convertEpPreferences(
   return result;
 }
 
+}  // namespace
+
 std::vector<::nitro_onnx::core::EpPreference> epPreferencesFromSpec(
     const std::optional<std::vector<spec::EpPreference>>& list,
     const std::optional<std::string>& provider) {
   return convertEpPreferences(list, provider, nullptr);
 }
-
-}  // namespace
 
 ModelConfig modelConfigFromSpec(const spec::TextModelConfig& source) {
   ModelConfig config;

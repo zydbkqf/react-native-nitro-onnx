@@ -19,6 +19,7 @@ namespace margelo::nitro::onnx::text {
 
 namespace {
 
+using ::nitro::onnx::text::ModelConfig;
 using ::nitro::onnx::text::RewriteProfile;
 using ::nitro::onnx::text::Seq2SeqEngine;
 using ::nitro::onnx::text::TextErrorCode;

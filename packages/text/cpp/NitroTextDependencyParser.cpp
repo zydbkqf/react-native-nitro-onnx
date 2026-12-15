@@ -24,6 +24,7 @@ namespace margelo::nitro::onnx::text {
 
 namespace {
 
+using ::nitro::onnx::text::ModelConfig;
 using ::nitro::onnx::text::DependencyLabelStatus;
 using ::nitro::onnx::text::DependencyParserEngine;
 using ::nitro::onnx::text::DependencyParserOptions;

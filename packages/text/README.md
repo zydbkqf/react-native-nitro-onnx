@@ -307,6 +307,8 @@ await inflector.paradigm('go');
 
 `createRewriter()` runs one fixed seq2seq task — sentence rewriting, the shape a GEC model needs — through an encoder-decoder pair. It is **not** a text generator: there is no `generate(prompt)`, no sampling, no temperature and no top-k. The caller passes a sentence, not a prompt.
 
+There are **no plans to support autoregressive LLMs** in this package: no chat-completion API, no prompt-based free-form generation, no beam/sampling decoder beyond this fixed rewriter, and no retained multi-turn KV-cache. The encoder-decoder path exists for this single task; larger generative models are out of scope.
+
 ```ts
 const rewriter = text.createRewriter();
 await rewriter.load({
@@ -665,5 +667,7 @@ Costs are stated where they apply: a single-file artifact is capped by memory an
 - `minLength` is measured in extended grapheme clusters, not code points or UTF-16 units: `é` written as `e` + combining accent counts once, and a ZWJ emoji family counts once. The default is 10 (`0` disables the gate). Before 0.3.19 the native side counted code points with a default of 0, so a `< 10` cluster input now yields `lowConfidence: true` (`detect`) or `language: null` (`detectSentences`); pass `minLength: 0` to restore the old gate-free behavior.
 - Text longer than the window is re-encoded with the §4.3 two-pass rule that drops **whole words**, so no entity can end up half a word; the ids entry points do not truncate — padding is the caller's job.
 - Inference defaults to the CPU EP; an `executionProviders` / `provider` preference passes through to ORT, except XNNPACK, which the text layer drops (on Transformer/quantized text models its only claimed nodes are attention Softmax, and that path segfaults on the real BERT-NER). The tokenizer's Rust archive is a prebuilt artifact distributed with the package.
+- Vendor EP runtime libraries are supplied by the integrator, not shipped here. The QNN `libQnnHtp*.so`, `libQnnSystem.so`, Stub/Skel and the FastRPC `libcdsprpc.so` come from the integrator's own QAIRT SDK, copied at build time by `@react-native-nitro-onnx/runtime-android-qnn` (bring-your-own-SDK; its README documents the distribution boundary, the redistribution license terms, and the FastRPC declaration). This package ships no QAIRT binaries; when those libraries are absent or version-incompatible, a `qnn` request degrades to CPU — it does not fall back to NNAPI.
+- No autoregressive language-model support is planned. The only encoder-decoder path is `createRewriter()` with greedy decoding for a fixed sentence-rewrite task; there is no chat completion, prompt-based generation, general beam/sampling decoding, or multi-turn KV-cache retained across calls.
 - The tokenizer's regex backend is `fancy-regex` (pure Rust). The `onig` backend was dropped in 0.3.18: Oniguruma stopped development in April 2025, and the engine compiles the pattern found in whatever `tokenizer.json` the host loads, so a frozen C parser was the one component taking untrusted input. The archive no longer contains Oniguruma code and the Rust build no longer invokes a C compiler.
 - Third-party licenses: see [NOTICE](./NOTICE).
