@@ -35,10 +35,20 @@ void validateQnnOptions(const EpPreference& preference);
 void validateStrictCpuConflict(const SessionOptions& options);
 
 struct ProviderProbe {
-  // Compiled into the runtime binary (build capability, dimension A).
+  // A. Build capability: compiled into the runtime binary.
   bool compiled = false;
-  // Available on this device right now (runtime state, dimension B). Distinct
-  // from compiled: a provider can be compiled in but unavailable on this device.
+  // B. Factory registered: the compiled runtime exposes an append entry for
+  // this EP (factory symbol or name-based factory resolvable). Distinct from
+  // `compiled`: compilation lists the EP, registration resolves its entry point.
+  bool factoryRegistered = false;
+  // C. Device present: vendor device enumerated, required libraries loadable and
+  // the platform matches. An environment fact, not a registration or init result.
+  bool devicePresent = false;
+  // D. Append-ready: proven appendable to a throwaway SessionOptions. XNNPACK
+  // runs a real append here; the other EPs infer readiness from B and C.
+  bool appendReady = false;
+  // Derived overall readiness: B && C && D. Kept for the listProviders / append
+  // contract; the staged fields above distinguish why readiness is false.
   bool available = false;
   // Registration/init state for this device. The C API exposes only free-form
   // failure text, so this is the staged probe result, not a per-node report.

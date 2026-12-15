@@ -163,15 +163,6 @@ const std::vector<DeviceSnapshot>& epDevices() {
   return devices;
 }
 
-bool hasDeviceFor(const std::string& canonical) {
-  for (const auto& device : epDevices()) {
-    if (device.canonicalName == canonical) {
-      return true;
-    }
-  }
-  return false;
-}
-
 #if defined(__ANDROID__)
 bool probeLibrary(const char* name) {
   void* handle = dlopen(name, RTLD_LAZY | RTLD_LOCAL);
@@ -457,17 +448,30 @@ const QnnPaths& qnnPaths() {
 }
 #endif
 
-// `available` currently mixes three distinct meanings consumed together by the
-// probe and the append path: (a) the device/vendor library is present,
-// (b) the EP factory registered via the probe path, (c) it is ready to append
-// to a real session. These are not split yet; a follow-up should separate
-// device presence, registration and append-to-session success so a missing
-// device, an uncompiled build and an init failure can be reported distinctly
-// instead of collapsing into one boolean.
-struct Availability {
-  bool available = false;
+// Availability is staged rather than one boolean. The three stages answer
+// different questions and can fail independently:
+//  - factoryRegistered: the compiled runtime exposes an append entry for this EP;
+//  - devicePresent: the vendor device / libraries are present and loadable here;
+//  - appendReady: the EP can be appended to options (probe append passed, or
+//    inferred from the two stages above for the legacy-factory EPs).
+// `available()` is the derived conjunction kept for the existing probe and
+// append path; the staged flags record which stage failed so an uncompiled
+// build, a missing device/library and an init failure are not collapsed.
+struct EpAvailability {
+  bool factoryRegistered = false;
+  bool devicePresent = false;
+  bool appendReady = false;
   std::string reason;
+
+  bool available() const { return factoryRegistered && devicePresent && appendReady; }
 };
+
+// Records the first failing stage's message; later failures do not overwrite it.
+void recordReason(EpAvailability& availability, std::string reason) {
+  if (availability.reason.empty()) {
+    availability.reason = std::move(reason);
+  }
+}
 
 #if defined(__ANDROID__)
 std::string siblingLibrary(const std::string& library, const std::string& name) {
@@ -492,33 +496,45 @@ std::string optionValue(const std::vector<ProviderOption>& options, const std::s
 // succeeds. Appending to a throwaway session options creates no device and no
 // session, which makes it a safe probe. It reports the runtime build, not a
 // per-device capability: XNNPACK runs on the CPU.
-Availability xnnpackAvailability() {
-  static const Availability availability = [] {
+EpAvailability xnnpackAvailability() {
+  static const EpAvailability availability = [] {
+    EpAvailability result;
+    // XNNPACK runs on the CPU; it has no vendor device, so device presence holds.
+    result.devicePresent = true;
+
     OrtSessionOptions* options = nullptr;
     OrtStatus* status = api().CreateSessionOptions(&options);
     if (status != nullptr) {
-      const std::string reason = api().GetErrorMessage(status);
+      recordReason(result,
+                   std::string("could not create session options: ") + api().GetErrorMessage(status));
       api().ReleaseStatus(status);
-      return Availability{false, "could not create session options: " + reason};
+      return result;
     }
 
     status = api().SessionOptionsAppendExecutionProvider(options, "XNNPACK", nullptr, nullptr, 0);
     api().ReleaseSessionOptions(options);
     if (status != nullptr) {
-      std::string reason = api().GetErrorMessage(status);
+      recordReason(result, api().GetErrorMessage(status));
       api().ReleaseStatus(status);
-      return Availability{false, std::move(reason)};
+      return result;
     }
-    return Availability{true, {}};
+    // The real append to throwaway options proves both registration and readiness.
+    result.factoryRegistered = true;
+    result.appendReady = true;
+    return result;
   }();
   return availability;
 }
 
-Availability availabilityFor(const std::string& canonical,
-                             const std::vector<ProviderOption>& options) {
+EpAvailability availabilityFor(const std::string& canonical,
+                               const std::vector<ProviderOption>& options) {
   (void)options;  // only QNN inspects provider options, and only on Android
   if (canonical == kCpu) {
-    return {true, {}};
+    EpAvailability a;
+    a.factoryRegistered = true;
+    a.devicePresent = true;
+    a.appendReady = true;
+    return a;
   }
 
   if (canonical == kXnnpack) {
@@ -526,40 +542,55 @@ Availability availabilityFor(const std::string& canonical,
   }
 
   const bool compiled = isCompiled(canonical);
-  const bool hasDevice = hasDeviceFor(canonical);
 
   if (canonical == kCoreMl) {
+    EpAvailability a;
 #if defined(__APPLE__)
-    if (!compiled && !hasDevice) {
-      return {false, "CoreML is not compiled into this ONNX Runtime build"};
+    a.devicePresent = true;
+    a.factoryRegistered = compiled;
+    if (!compiled) {
+      recordReason(a, "CoreML is not compiled into this ONNX Runtime build");
+      return a;
     }
-    return {true, {}};
+    a.appendReady = true;
 #else
-    return {false, "CoreML is only available on Apple platforms"};
+    recordReason(a, "CoreML is only available on Apple platforms");
 #endif
+    return a;
   }
 
   if (canonical == kNnapi) {
+    EpAvailability a;
 #if defined(__ANDROID__)
-    if (nnapiAppendSymbol() == nullptr) {
-      return {false, "NNAPI is not compiled into this ONNX Runtime build"};
+    a.factoryRegistered = nnapiAppendSymbol() != nullptr;
+    if (!a.factoryRegistered) {
+      recordReason(a, "NNAPI is not compiled into this ONNX Runtime build");
+      return a;
     }
-    if (!probeLibrary("libneuralnetworks.so")) {
-      return {false, "libneuralnetworks.so is not loadable on this device"};
+    a.devicePresent = probeLibrary("libneuralnetworks.so");
+    if (!a.devicePresent) {
+      recordReason(a, "libneuralnetworks.so is not loadable on this device");
+      return a;
     }
-    return {true, {}};
+    a.appendReady = true;
 #else
-    return {false, "NNAPI is only available on Android"};
+    recordReason(a, "NNAPI is only available on Android");
 #endif
+    return a;
   }
 
   if (canonical == kQnn) {
+    EpAvailability a;
 #if defined(__ANDROID__)
-    if (!compiled && !hasDevice) {
-      return {false, "QNN is not compiled into this ONNX Runtime build"};
+    a.factoryRegistered = compiled;
+    if (!compiled) {
+      recordReason(a, "QNN is not compiled into this ONNX Runtime build");
+      return a;
     }
     if (!fastRpcAvailable()) {
-      return {false, "libcdsprpc.so is missing, this is not a Qualcomm device"};
+      a.devicePresent = false;
+      recordReason(a, "libcdsprpc.so is missing, this is not a Qualcomm device");
+      return a;
     }
 
     // A caller-provided backend_path is authoritative: probe the library the
@@ -567,9 +598,11 @@ Availability availabilityFor(const std::string& canonical,
     const std::string customBackend = optionValue(options, "backend_path");
     if (!customBackend.empty()) {
       if (!probeAbsoluteLibrary(customBackend)) {
-        return {false, "QNN backend_path \"" + customBackend +
+        a.devicePresent = false;
+        recordReason(a, "QNN backend_path \"" + customBackend +
                            "\" cannot be loaded by this process (vendor namespace or SELinux "
-                           "restriction)"};
+                           "restriction)");
+        return a;
       }
       // ORT derives the system library from backend_path: an absolute path is read
       // as "same directory, then load", a bare soname is handed to the linker
@@ -578,16 +611,22 @@ Availability availabilityFor(const std::string& canonical,
       if (customBackend.find('/') != std::string::npos) {
         const std::string customSystem = siblingLibrary(customBackend, "libQnnSystem.so");
         if (!fileExists(customSystem)) {
-          return {false, "libQnnSystem.so was not found next to the provided backend_path \"" +
-                             customBackend + "\""};
+          a.devicePresent = false;
+          recordReason(a, "libQnnSystem.so was not found next to the provided backend_path \"" +
+                             customBackend + "\"");
+          return a;
         }
         if (!probeAbsoluteLibrary(customSystem)) {
-          return {false, customSystem + " cannot be loaded by this process"};
+          a.devicePresent = false;
+          recordReason(a, customSystem + " cannot be loaded by this process");
+          return a;
         }
       } else if (!probeLibrary("libQnnSystem.so")) {
-        return {false,
+        a.devicePresent = false;
+        recordReason(a,
                 "libQnnSystem.so cannot be resolved by soname; pass an absolute backend_path "
-                "next to a bundled libQnnSystem.so"};
+                "next to a bundled libQnnSystem.so");
+        return a;
       }
       // Pair the caller's backend with an app-bundled skel when one exists: the
       // vendor skel belongs to whatever version the image shipped. A backend
@@ -605,44 +644,58 @@ Availability availabilityFor(const std::string& canonical,
       }
       const bool skelFound = !appDir.empty() || environmentHasHtpSkel() || !findSkelDir().empty();
       if (!skelFound) {
-        return {false,
+        a.devicePresent = false;
+        recordReason(a,
                 "no HTP skel found; set ADSP_LIBRARY_PATH to a directory holding "
-                "libQnnHtpV*Skel.so"};
+                "libQnnHtpV*Skel.so");
+        return a;
       }
       std::fprintf(stderr,
                    "[nitro-onnx] QNN ready (caller-provided backend_path %s); QNN version "
                    "compatibility is not verified\n",
                    customBackend.c_str());
-      return {true, {}};
+      a.devicePresent = true;
+      a.appendReady = true;
+      return a;
     }
 
     const QnnPaths& paths = qnnPaths();
     if (!paths.ok()) {
-      return {false,
-              "libQnnHtp.so / libQnnSystem.so were not found; bundle QAIRT or use the vendor image"};
+      a.devicePresent = false;
+      recordReason(a,
+              "libQnnHtp.so / libQnnSystem.so were not found; bundle QAIRT or use the vendor image");
+      return a;
     }
     if (!paths.librariesLoadable) {
-      return {false,
+      a.devicePresent = false;
+      recordReason(a,
               "QNN libraries exist at " + paths.backend +
-                  " but this process cannot load them (vendor namespace or SELinux restriction)"};
+                  " but this process cannot load them (vendor namespace or SELinux restriction)");
+      return a;
     }
     if (!paths.skelFromSystem && !paths.skelFromEnvironment) {
-      return {false,
+      a.devicePresent = false;
+      recordReason(a,
               "no HTP skel found (libQnnHtpV*Skel.so); bundle QAIRT in the APK or set "
-              "ADSP_LIBRARY_PATH"};
+              "ADSP_LIBRARY_PATH");
+      return a;
     }
     std::fprintf(stderr,
                  "[nitro-onnx] QNN ready (%s); QNN version compatibility is not verified\n",
                  paths.sameDirectoryLocated
                      ? "backend/system located in one vendor directory"
                      : "backend/system resolved by soname, common origin unknown");
-    return {true, {}};
+    a.devicePresent = true;
+    a.appendReady = true;
 #else
-    return {false, "QNN is only available on Android"};
+    recordReason(a, "QNN is only available on Android");
 #endif
+    return a;
   }
 
-  return {false, "unsupported execution provider"};
+  EpAvailability a;
+  recordReason(a, "unsupported execution provider");
+  return a;
 }
 
 void warnDowngrade(const std::string& requested, const std::string& reason) {
@@ -823,8 +876,11 @@ void validateStrictCpuConflict(const SessionOptions& options) {
 ProviderProbe probeProvider(const std::string& canonicalName) {
   ProviderProbe probe;
   probe.compiled = isCompiled(canonicalName);
-  const Availability availability = availabilityFor(canonicalName, {});
-  probe.available = availability.available;
+  const EpAvailability availability = availabilityFor(canonicalName, {});
+  probe.factoryRegistered = availability.factoryRegistered;
+  probe.devicePresent = availability.devicePresent;
+  probe.appendReady = availability.appendReady;
+  probe.available = availability.available();
   probe.reason = availability.reason;
   for (const auto& device : epDevices()) {
     if (device.canonicalName != canonicalName) {
@@ -837,18 +893,20 @@ ProviderProbe probeProvider(const std::string& canonicalName) {
     probe.device = "CPU";
   }
 
-  // Two independent dimensions: `compiled` records build capability only, and
-  // `runtimeState` records registration/availability on this device. They must
-  // not contradict each other: a provider can be compiled in but unavailable
-  // here, and availabilityFor may report a device as present even when the
-  // factory was not compiled into this build. The probe only reaches
-  // availability (append to throwaway options) or device/library discovery; a
-  // real Init happens at session creation, which the probe does not drive.
-  //  - probe passed: provider registered by the probe path; "Ready" means ready
-  //    to append to a session, not that a node ran on it.
-  //  - device/library/platform gap or append rejected: registration failed.
-  probe.runtimeState = probe.available ? EpRuntimeState::Ready
-                                       : EpRuntimeState::RegistrationFailed;
+  // The staged gates map to the runtime state. A missing factory or a device/
+  // library/platform gap is registration failure; an append that the probe ran
+  // but rejected is initialization failure; all gates pass means ready to append
+  // to a session (not that a node ran on it). The probe does not drive a real
+  // session Init, so Registered / InitializationFailed stay for that path.
+  if (!probe.factoryRegistered) {
+    probe.runtimeState = EpRuntimeState::RegistrationFailed;
+  } else if (!probe.devicePresent) {
+    probe.runtimeState = EpRuntimeState::RegistrationFailed;
+  } else if (!probe.appendReady) {
+    probe.runtimeState = EpRuntimeState::InitializationFailed;
+  } else {
+    probe.runtimeState = EpRuntimeState::Ready;
+  }
   return probe;
 }
 
@@ -891,8 +949,8 @@ void appendExecutionProviders(const SessionOptions& options, OrtSessionOptions* 
       continue;
     }
 
-    const Availability availability = availabilityFor(canonical, preference.options);
-    if (!availability.available) {
+    const EpAvailability availability = availabilityFor(canonical, preference.options);
+    if (!availability.available()) {
       if (preference.required) {
         throw Error(Error::Code::ProviderUnavailable,
                     canonical + " is not available: " + availability.reason, preference.name);

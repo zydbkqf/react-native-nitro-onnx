@@ -247,6 +247,29 @@ void testProviderList() {
   check(!qnnProbe.available, "QNN probe unavailable on host");
   check(qnnProbe.runtimeState == detail::EpRuntimeState::RegistrationFailed,
         "unavailable probe reports RegistrationFailed, not Ready");
+
+  // The staged gates must agree with the derived availability and runtime state.
+  // `available` is the conjunction of factory registration, device presence and
+  // append readiness; an enumerated vendor device must not rescue a provider whose
+  // factory was not compiled in (the old !compiled && hasDevice = available
+  // collapse). Each unavailable probe also carries a non-empty reason.
+  const std::vector<std::string> stagedNames = {"CPUExecutionProvider", "XNNPACKExecutionProvider",
+                                                "CoreMLExecutionProvider", "NnapiExecutionProvider",
+                                                "QNNExecutionProvider"};
+  for (const auto& name : stagedNames) {
+    const auto probe = detail::probeProvider(name);
+    const bool stagesReady = probe.factoryRegistered && probe.devicePresent && probe.appendReady;
+    check(probe.available == stagesReady,
+          "probe availability equals the staged gates for " + name);
+    if (!probe.available) {
+      check(!probe.reason.empty(), "unavailable probe " + name + " carries a reason");
+      check(probe.runtimeState != detail::EpRuntimeState::Ready,
+            "unavailable probe " + name + " is not Ready");
+    } else {
+      check(probe.runtimeState == detail::EpRuntimeState::Ready,
+            "ready probe " + name + " reports Ready");
+    }
+  }
 }
 
 std::vector<uint8_t> makeBuffer(DType dtype, const std::vector<int64_t>& shape, float floatValue,
