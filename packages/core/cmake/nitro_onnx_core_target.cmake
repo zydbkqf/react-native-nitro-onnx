@@ -141,7 +141,10 @@ if(NITRO_ONNX_CORE_BUILD_TESTS)
     ${NITRO_ONNX_ORT_INCLUDE_DIR})
   if(APPLE)
     # ONNX Runtime's bundled abseil time zone code touches CoreFoundation.
-    foreach(_test nitro_onnx_core_tests nitro_onnx_serialized_session_tests)
+    foreach(_test
+        nitro_onnx_core_tests
+        nitro_onnx_serialized_session_tests
+        nitro_onnx_concurrency_tests)
       target_link_libraries(${_test} PRIVATE "-framework CoreFoundation"
                           "-framework Foundation")
     endforeach()

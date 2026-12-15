@@ -830,21 +830,18 @@ ProviderProbe probeProvider(const std::string& canonicalName) {
     probe.device = "CPU";
   }
 
-  // Dimension B mapping. The probe only reaches availability (append to
-  // throwaway options) or device/library discovery; a real Init happens at
-  // session creation, which the probe does not drive. So:
-  //  - not compiled: the provider factory is absent -> registration failed.
-  //  - compiled but this device cannot satisfy it (device/library missing,
-  //    wrong platform, probe append rejected) -> registration failed.
-  //  - probe passed: provider is registered and initialized by the probe path;
-  //    "Ready" means ready to append to a session, not that a node ran on it.
-  if (!probe.compiled) {
-    probe.runtimeState = EpRuntimeState::RegistrationFailed;
-  } else if (probe.available) {
-    probe.runtimeState = EpRuntimeState::Ready;
-  } else {
-    probe.runtimeState = EpRuntimeState::RegistrationFailed;
-  }
+  // Two independent dimensions: `compiled` records build capability only, and
+  // `runtimeState` records registration/availability on this device. They must
+  // not contradict each other: a provider can be compiled in but unavailable
+  // here, and availabilityFor may report a device as present even when the
+  // factory was not compiled into this build. The probe only reaches
+  // availability (append to throwaway options) or device/library discovery; a
+  // real Init happens at session creation, which the probe does not drive.
+  //  - probe passed: provider registered by the probe path; "Ready" means ready
+  //    to append to a session, not that a node ran on it.
+  //  - device/library/platform gap or append rejected: registration failed.
+  probe.runtimeState = probe.available ? EpRuntimeState::Ready
+                                       : EpRuntimeState::RegistrationFailed;
   return probe;
 }
 

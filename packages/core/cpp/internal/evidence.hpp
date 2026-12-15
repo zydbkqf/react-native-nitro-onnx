@@ -56,15 +56,19 @@ const char* toString(EpBuildState state) noexcept;
 const char* toString(EpRuntimeState state) noexcept;
 const char* toString(EpExecutionState state) noexcept;
 
-// Classifies the active providers reported for a session's inputs/outputs.
+// Classifies the execution state for one EP on one model.
 //
 // `active` is the EP names ORT attributes to inputs/outputs (the existing
-// activeProviders() snapshot). `target` is the canonical target EP name.
+// activeProviders() snapshot); `target` is the canonical target EP name.
 //
 // The C API exposes input/output device attribution only, not a node partition
-// report. When the target EP appears, the honest result is Mixed unless a
-// separate node-level evidence source says otherwise; EpOnly is never returned
-// here. When the target is absent the session ran CPU-only.
+// report. Endpoint attribution cannot prove node-level assignment: the target
+// appearing on an endpoint does not establish ep-only or mixed execution, and
+// its absence does not establish cpu-only. This classifier therefore returns
+// AssignmentNotVerified until a node-level evidence source (profiling, EP log)
+// is wired in. The io attribution snapshot stays available through
+// activeProviders() as a separate, independent record. CpuOnly / EpOnly /
+// Mixed remain enum values for that future evidence path.
 EpExecutionState classifyExecution(const std::vector<std::string>& active,
                                    const std::string& target);
 

@@ -50,12 +50,20 @@ void noSubstringMatch() {
   check(!isXnnpackEp("xnnpackfork"), "suffix lookalike is kept");
 }
 
+void excludedEntryKeepsNameAndReason() {
+  const ExcludedProvider entry = excludedEntry("XNNPACKExecutionProvider");
+  check(entry.name == "XNNPACKExecutionProvider", "excluded entry keeps requested name");
+  check(std::string(entry.reason) == kXnnpackTextGuardReason, "excluded entry carries policy reason");
+  check(!std::string(entry.reason).empty(), "reason is not a bare marker");
+}
+
 }  // namespace
 
 int main() {
   xnnpackAliasesRejected();
   otherProvidersKept();
   noSubstringMatch();
+  excludedEntryKeepsNameAndReason();
   if (g_failures == 0) {
     std::printf("ep_guard_test: ok\n");
     return 0;

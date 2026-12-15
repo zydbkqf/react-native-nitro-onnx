@@ -102,12 +102,12 @@ TypeIdsMode typeIdsModeFromSpec(const std::optional<spec::TypeIdsMode>& mode) {
 std::vector<::nitro_onnx::core::EpPreference> convertEpPreferences(
     const std::optional<std::vector<spec::EpPreference>>& list,
     const std::optional<std::string>& provider,
-    std::vector<std::string>* excluded) {
+    std::vector<ExcludedProvider>* excluded) {
   std::vector<::nitro_onnx::core::EpPreference> result;
   if (list.has_value()) {
     for (const spec::EpPreference& preference : list.value()) {
       if (isXnnpackEp(preference.name)) {
-        if (excluded != nullptr) excluded->push_back(preference.name);
+        if (excluded != nullptr) excluded->push_back(excludedEntry(preference.name));
         continue;
       }
       result.push_back(epPreferenceFromSpec(preference));
@@ -115,7 +115,7 @@ std::vector<::nitro_onnx::core::EpPreference> convertEpPreferences(
   }
   if (result.empty() && provider.has_value() && !provider->empty()) {
     if (isXnnpackEp(*provider)) {
-      if (excluded != nullptr) excluded->push_back(*provider);
+      if (excluded != nullptr) excluded->push_back(excludedEntry(*provider));
     } else {
       result.push_back(::nitro_onnx::core::EpPreference{*provider, false, {}});
     }

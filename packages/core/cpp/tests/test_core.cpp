@@ -412,6 +412,64 @@ void testRequiredQnn() {
         "required unavailable provider fails with ProviderUnavailable");
 }
 
+// Real Session-level strict-mode cases (the policy-only checks live in
+// testStrictModeOptions). Strict mode leaves CPU off the EP list, so a failing
+// or unavailable provider must not be retried onto CPU.
+void testStrictModeSession(const std::string& modelPath) {
+  bool qnnAvailable = false;
+  for (const auto& provider : listProviders()) {
+    if (provider.name == "QNNExecutionProvider") {
+      qnnAvailable = provider.available;
+    }
+  }
+
+  SessionOptions strict;
+  strict.sessionConfigEntries = {{"session.disable_cpu_ep_fallback", "1"}};
+
+  if (!qnnAvailable) {
+    // Required QNN unavailable on this device: creation must fail with
+    // ProviderUnavailable at the append step, with no relaxed CPU retry.
+    SessionOptions required = strict;
+    required.executionProviders = {{"qnn", true, {}}};
+    check(throwsWithCode([&] { Session session(modelPath, required); },
+                         Error::Code::ProviderUnavailable),
+          "strict required unavailable EP fails ProviderUnavailable");
+
+    // Optional QNN unavailable: the optional provider is skipped, but strict
+    // mode must not re-add CPU. Either creation refuses outright, or the session
+    // comes up without a CPU attribution; a silent CPU takeover is what this
+    // guards against.
+    SessionOptions optional = strict;
+    optional.executionProviders = {{"qnn", false, {}}};
+    bool constructed = false;
+    bool threw = false;
+    try {
+      Session session(modelPath, optional);
+      constructed = true;
+      const auto& providers = session.activeProviders();
+      check(std::find(providers.begin(), providers.end(),
+                      std::string("CPUExecutionProvider")) == providers.end(),
+            "strict optional EP unavailable does not fall back to CPU");
+    } catch (const std::exception&) {
+      threw = true;
+    }
+    check(constructed || threw, "strict optional-EP gap either refuses creation or runs without CPU");
+
+    // Contrast: relaxed mode degrades an optional unavailable EP to CPU.
+    SessionOptions relaxed;
+    relaxed.executionProviders = {{"qnn", false, {}}};
+    Session relaxedSession(modelPath, relaxed);
+    const auto& relaxedProviders = relaxedSession.activeProviders();
+    check(std::find(relaxedProviders.begin(), relaxedProviders.end(),
+                    std::string("CPUExecutionProvider")) != relaxedProviders.end(),
+          "relaxed optional unavailable EP falls back to CPU");
+  }
+  // Device-only gaps not coverable on a host build: strict + QNN init failure
+  // after append, and a model carrying nodes QNN cannot take. Both need a real
+  // QNN device; the host path above only exercises the unavailable-append and
+  // CPU-takeover boundaries.
+}
+
 void testProviderValidation(const std::string& modelPath) {
   for (const char* bad : {"notqnn", "qnn_custom", "my_cpu_provider", "xnnpack_extra"}) {
     SessionOptions options;
@@ -556,26 +614,23 @@ void testExecutionClassification() {
   const std::string qnn = "QNNExecutionProvider";
   const std::string cpu = "CPUExecutionProvider";
 
-  // Target absent: ran CPU-only.
-  check(detail::classifyExecution({cpu}, qnn) == EpExecutionState::CpuOnly,
-        "target absent is cpu-only");
-
-  // Both listed: conservative mixed reading.
-  check(detail::classifyExecution({qnn, cpu}, qnn) == EpExecutionState::Mixed,
-        "target and CPU listed is mixed");
-
-  // Target present alone: input/output attribution is not node-level evidence,
-  // so this must not be promoted to ep-only.
+  // Input/output attribution is not a node partition report, so none of these
+  // snapshots may be promoted to CpuOnly / EpOnly / Mixed: every combination
+  // stays AssignmentNotVerified until a node-level evidence source exists.
+  check(detail::classifyExecution({cpu}, qnn) == EpExecutionState::AssignmentNotVerified,
+        "target absent is not inferred cpu-only");
+  check(detail::classifyExecution({qnn, cpu}, qnn) == EpExecutionState::AssignmentNotVerified,
+        "target and CPU listed is not inferred mixed");
   check(detail::classifyExecution({qnn}, qnn) == EpExecutionState::AssignmentNotVerified,
         "target-only attribution stays assignment-not-verified");
-
-  // No device attribution at all: cannot read the partition.
   check(detail::classifyExecution({}, qnn) == EpExecutionState::AssignmentNotVerified,
         "empty attribution is assignment-not-verified");
 
   // String round-trip for the report layer.
   check(std::string(detail::toString(EpExecutionState::CpuOnly)) == "cpu-only",
         "cpu-only label");
+  check(std::string(detail::toString(EpExecutionState::Mixed)) == "mixed",
+        "mixed label");
   check(std::string(detail::toString(EpExecutionState::AssignmentNotVerified)) ==
             "operator-assignment-not-verified",
         "not-verified label");
@@ -760,6 +815,7 @@ int main(int argc, char** argv) {
     } else {
       testModel(modelPath);
       testRequiredQnn();
+      testStrictModeSession(modelPath);
       testXnnpack(modelPath);
       testProviderValidation(modelPath);
     }

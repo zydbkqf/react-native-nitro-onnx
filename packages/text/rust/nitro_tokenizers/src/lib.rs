@@ -713,4 +713,65 @@ mod tests {
 
         nt_tokenizer_free(handle);
     }
+
+    fn encode_is_empty(out: &NtEncodeResult) -> bool {
+        out.len == 0
+            && out.ids.is_null()
+            && out.offsets.is_null()
+            && out.word_ids.is_null()
+            && out.type_ids.is_null()
+            && out.special_mask.is_null()
+            && out.tokens_blob.is_null()
+            && out.tokens_blob_len == 0
+            && out.token_offsets.is_null()
+    }
+
+    fn pair_is_empty(out: &NtEncodePairResult) -> bool {
+        out.len == 0
+            && out.ids.is_null()
+            && out.offsets.is_null()
+            && out.word_ids.is_null()
+            && out.type_ids.is_null()
+            && out.sequence_ids.is_null()
+            && out.special_mask.is_null()
+            && out.tokens_blob.is_null()
+            && out.tokens_blob_len == 0
+            && out.token_offsets.is_null()
+    }
+
+    /// A rejection (overflow guard, bad UTF-8) must leave the output struct
+    /// empty: no partially allocated pointer that the caller would later free.
+    #[test]
+    fn rejection_leaves_output_empty() {
+        let handle = create();
+
+        // Length overflow (code 5) is checked before any result allocation.
+        let huge = u32::MAX as usize + 1;
+        let mut out = NtEncodeResult::empty();
+        let code = nt_tokenizer_encode(handle, b"x".as_ptr() as *const c_char, huge, 1, &mut out);
+        assert_eq!(code, 5, "oversized input length is rejected");
+        assert!(encode_is_empty(&out), "encode overflow leaves the result empty");
+
+        let mut pair = NtEncodePairResult::empty();
+        let code = nt_tokenizer_encode_pair(
+            handle,
+            b"a".as_ptr() as *const c_char,
+            huge,
+            b"b".as_ptr() as *const c_char,
+            1,
+            1,
+            &mut pair,
+        );
+        assert_eq!(code, 5, "pair oversized input length is rejected");
+        assert!(pair_is_empty(&pair), "pair overflow leaves the result empty");
+
+        // Invalid UTF-8 (code 3) likewise allocates nothing in the result.
+        let bad: &[u8] = &[0xff, 0xfe];
+        let mut out_bad = NtEncodeResult::empty();
+        let code = nt_tokenizer_encode(handle, bad.as_ptr() as *const c_char, bad.len(), 1, &mut out_bad);
+        assert_eq!(code, 3, "invalid UTF-8 is rejected");
+        assert!(encode_is_empty(&out_bad), "invalid UTF-8 leaves the result empty");
+
+        nt_tokenizer_free(handle);
+    }
 }

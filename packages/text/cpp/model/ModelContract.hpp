@@ -12,6 +12,15 @@
 
 namespace nitro::onnx::text {
 
+// An EP the host requested but the text guard dropped before session creation
+// (e.g. XNNPACK on Transformer/quantized text graphs). `reason` is a stable
+// machine-readable tag so the future provider-info report / diagnostics can
+// say why a requested EP did not run. Kept native side; does not reach JS yet.
+struct ExcludedProvider {
+  std::string name;
+  std::string reason;
+};
+
 // Plain description of one loaded model task. The nitro-generated config type
 // lives in the object layer; the engines and the pure tests only see this, so
 // the contract checks can run without NitroModules or ONNX Runtime.
@@ -92,10 +101,10 @@ struct ModelConfig {
   // `provider` shorthand when the list is empty.
   std::vector<::nitro_onnx::core::EpPreference> executionProviders;
 
-  // EP names the host requested but the text guard dropped before session
-  // creation (e.g. XNNPACK on Transformer/quantized text graphs). Kept native
-  // side for a future provider-info report; does not reach JS yet.
-  std::vector<std::string> excludedProviders;
+  // EPs the host requested but the text guard dropped before session creation
+  // (e.g. XNNPACK on Transformer/quantized text graphs). Kept native side for
+  // a future provider-info report; does not reach JS yet.
+  std::vector<ExcludedProvider> excludedProviders;
 };
 
 // What the metadata and the config agreed on. Every run uses this and never

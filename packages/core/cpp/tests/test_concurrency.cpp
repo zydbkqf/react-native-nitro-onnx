@@ -41,7 +41,10 @@ void check(bool condition, const std::string& label) {
   }
 }
 
-std::vector<float> makeInput(const ModelMetadata& metadata, std::vector<std::vector<float>>& storage) {
+// Builds the input buffer in `storage` and returns its index. fromData()
+// borrows the caller's memory without copying, so the tensor must reference the
+// storage vector itself; a local copy would be gone before session.run().
+size_t makeInput(const ModelMetadata& metadata, std::vector<std::vector<float>>& storage) {
   const auto& info = metadata.inputs.front();
   std::vector<int64_t> shape = info.shape;
   for (auto& dim : shape) {
@@ -54,10 +57,11 @@ std::vector<float> makeInput(const ModelMetadata& metadata, std::vector<std::vec
     elements *= static_cast<size_t>(dim);
   }
   storage.emplace_back(elements, 0.0f);
+  std::vector<float>& values = storage.back();
   for (size_t i = 0; i < elements; ++i) {
-    storage.back()[i] = static_cast<float>(i % 7) - 3.0f;
+    values[i] = static_cast<float>(i % 7) - 3.0f;
   }
-  return storage.back();
+  return storage.size() - 1;
 }
 
 std::vector<Tensor> inputTensors(const ModelMetadata& metadata,
@@ -70,10 +74,12 @@ std::vector<Tensor> inputTensors(const ModelMetadata& metadata,
       dim = 1;
     }
   }
-  std::vector<float> values = makeInput(metadata, storage);
+  const size_t index = makeInput(metadata, storage);
+  const std::vector<float>& values = storage[index];
   names.push_back(info.name);
   std::vector<Tensor> inputs;
-  inputs.push_back(Tensor::fromData(values.data(), values.size() * sizeof(float), shape, info.dtype));
+  inputs.push_back(
+      Tensor::fromData(values.data(), values.size() * sizeof(float), shape, info.dtype));
   return inputs;
 }
 

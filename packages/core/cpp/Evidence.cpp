@@ -1,7 +1,5 @@
 #include "internal/evidence.hpp"
 
-#include <algorithm>
-
 namespace nitro_onnx::core::detail {
 
 const char* toString(EpBuildState state) noexcept {
@@ -46,39 +44,19 @@ const char* toString(EpExecutionState state) noexcept {
   return "unknown";
 }
 
-namespace {
-
-bool contains(const std::vector<std::string>& providers, const std::string& target) {
-  return std::find(providers.begin(), providers.end(), target) != providers.end();
-}
-
-}  // namespace
-
 EpExecutionState classifyExecution(const std::vector<std::string>& active,
                                    const std::string& target) {
-  // No device attribution at all: the runtime exposed no device for the
-  // session. Node assignment cannot be read, so do not guess.
-  if (active.empty()) {
-    return EpExecutionState::AssignmentNotVerified;
-  }
-
-  const bool targetPresent = contains(active, target);
-  const bool cpuPresent = contains(active, "CPUExecutionProvider");
-
-  if (targetPresent && cpuPresent) {
-    // Input/output attribution lists both: by the conservative reading this is
-    // a mixed split. EpOnly would need node-level evidence the C API does not
-    // provide, so it is never returned from here.
-    return EpExecutionState::Mixed;
-  }
-  if (targetPresent) {
-    // Target attributed, CPU not listed for these endpoints. Still not proof
-    // every node went to the EP; mark the partition unverified rather than
-    // promoting this to EpOnly.
-    return EpExecutionState::AssignmentNotVerified;
-  }
-  // Target absent: endpoints are attributed to CPU, so the model ran CPU-only.
-  return EpExecutionState::CpuOnly;
+  // The ORT 1.28 C API exposes only input/output device attribution, not a
+  // node-level partition report. Attribution on the endpoints cannot prove
+  // which EP computed the internal nodes: a target EP on an endpoint does not
+  // mean the graph ran ep-only or mixed, and its absence does not mean
+  // cpu-only. Until profiling, an EP log, or another node-level evidence
+  // source is wired in, do not produce CpuOnly / EpOnly / Mixed from this
+  // snapshot; the io attribution itself is recorded separately through
+  // activeProviders().
+  (void)active;
+  (void)target;
+  return EpExecutionState::AssignmentNotVerified;
 }
 
 }  // namespace nitro_onnx::core::detail
