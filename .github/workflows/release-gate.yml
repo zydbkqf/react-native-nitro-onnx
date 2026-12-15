@@ -1,0 +1,42 @@
+name: release gate
+
+# Static release gate: version pin invariants and tarball manifest hygiene.
+#
+# This job does NOT build native code or run device E2E. Per docs/§9, hardware
+# and EP-partition checks stay on the manual/Release gate: tag a release only
+# after those are green on the reference devices (see docs/release-validation.md).
+#
+# Publish itself is still manual: this repo has no root workspace, the binary
+# packages (runtime-*, speech-android*) must be published before the code
+# packages that pin them, and the npm token / protected environment is not
+# wired here yet.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      # Deliberately no install step: both scripts use node built-ins only.
+      - name: internal pins are exact and self-consistent
+        run: node scripts/check-versions.mjs
+
+      # On a tag, also check that every pinned sibling is already on npm, so a
+      # code package cannot be published against a missing binary package.
+      - name: pinned versions are published on npm (tag only)
+        if: startsWith(github.ref, 'refs/tags/')
+        run: node scripts/check-versions.mjs --registry
+
+      - name: tarball manifests are clean
+        run: node scripts/check-pack-manifest.mjs
