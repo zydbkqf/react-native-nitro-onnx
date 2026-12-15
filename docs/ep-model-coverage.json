@@ -1,0 +1,239 @@
+{
+  "meta": {
+    "schemaVersion": "1.0",
+    "generatedFrom": "dev/P3-end.md",
+    "ortVersion": "1.28.2",
+    "qairtVersion": "2.40.0",
+    "qnnApiVersion": "2.30.0",
+    "sherpaOnnxVersion": "2.0.3",
+    "statusLegend": ["passed", "failed", "not-verified", "not-applicable"],
+    "notes": [
+      "Synthetic fixture inputs are dummy values and validate wiring, shape/dtype and alignment only; they are not task-accuracy evidence.",
+      "Partition counts come from ORT VERBOSE/INFO placement logs, not an independent kernel-level or HTP profiling report.",
+      "Where activeProviders() reports CPUExecutionProvider, the accelerator EP was mounted but the nodes stayed on CPU.",
+      "Evidence section numbers refer to dev/P3-end.md."
+    ]
+  },
+  "models": [
+    {
+      "id": "ep_supported",
+      "kind": "core fixture",
+      "opset": 13,
+      "irVersion": 7,
+      "modelVariant": "fp32",
+      "weightType": "fp32 constant",
+      "activationType": "fp32",
+      "inputs": "MatMul 1x8 -> 1x4",
+      "outputs": "fp32 1x4",
+      "epResults": [
+        { "ep": "cpu", "device": "sm8750", "status": "passed", "partition": "1/1 CPU", "alignment": "rel=0", "evidence": "P3-end.md §2.2, §2.4" },
+        { "ep": "xnnpack", "device": "sm8750", "status": "passed", "partition": "1/1 XNNPACK", "alignment": "rel=0 (L2 0.375000)", "evidence": "P3-end.md §2.2" },
+        { "ep": "nnapi", "device": "sm8750", "status": "passed", "partition": "1/1 NNAPI CPU reference device", "alignment": "rel=0", "evidence": "P3-end.md §2.5" },
+        { "ep": "qnn", "device": "sm8750", "status": "passed", "partition": "1/1 HTP", "alignment": "rel=0.000000", "evidence": "P3-end.md §2.4, §13.10" }
+      ]
+    },
+    {
+      "id": "ep_mixed",
+      "kind": "core fixture",
+      "opset": 13,
+      "irVersion": 7,
+      "modelVariant": "fp32",
+      "weightType": "fp32 constant",
+      "activationType": "fp32",
+      "inputs": "MatMul -> Transpose",
+      "outputs": "fp32",
+      "epResults": [
+        { "ep": "cpu", "device": "sm8750", "status": "passed", "alignment": "rel=0", "evidence": "P3-end.md §2.2" },
+        { "ep": "xnnpack", "device": "sm8750", "status": "passed", "partition": "1 XNNPACK / 1 CPU", "alignment": "rel=0", "evidence": "P3-end.md §2.2" },
+        { "ep": "qnn", "device": "sm8750", "status": "passed", "partition": "1 QNN / 1 CPU", "alignment": "rel=0", "evidence": "P3-end.md §2.4, §13.10" }
+      ]
+    },
+    {
+      "id": "ep_unsupported",
+      "kind": "core fixture",
+      "opset": 13,
+      "irVersion": 7,
+      "modelVariant": "fp32",
+      "weightType": "fp32 constant",
+      "activationType": "fp32",
+      "inputs": "Transpose -> Cast -> Reshape",
+      "outputs": "fp32",
+      "epResults": [
+        { "ep": "cpu", "device": "sm8750", "status": "passed", "alignment": "rel=0", "evidence": "P3-end.md §2.2" },
+        { "ep": "xnnpack", "device": "sm8750", "status": "passed", "partition": "2/2 CPU", "alignment": "rel=0", "evidence": "P3-end.md §2.2" },
+        { "ep": "nnapi", "device": "sm8750", "status": "passed", "partition": "1 NNAPI / rest CPU", "alignment": "rel=0", "evidence": "P3-end.md §2.5" },
+        { "ep": "qnn", "device": "sm8750", "status": "passed", "alignment": "rel=0", "note": "relaxed mode; io attribution not node-level evidence", "evidence": "P3-end.md §2.4" }
+      ]
+    },
+    {
+      "id": "ep_qnn_unsupported",
+      "kind": "core fixture",
+      "opset": 13,
+      "irVersion": 7,
+      "modelVariant": "int8",
+      "weightType": "INT8",
+      "activationType": "INT32",
+      "inputs": "MatMulInteger INT8 -> INT32",
+      "outputs": "INT32",
+      "epResults": [
+        { "ep": "cpu", "device": "sm8750", "status": "passed", "note": "int8 input zero-padded, CPU runs it", "evidence": "P3-end.md §13.5, §13.10" },
+        { "ep": "qnn", "device": "sm8750", "status": "failed", "note": "strict + required qnn: Session creation fails ModelLoadFailed (nodes on CPU EP, fallback disabled); relaxed mode falls back to CPU", "evidence": "P3-end.md §2.4, §13.10" }
+      ]
+    },
+    {
+      "id": "text-synthetic-set",
+      "kind": "text toy graphs",
+      "graphs": ["nli(5)", "cls(21, external data shard)", "ner(9)", "pos(9)", "rerank(16)", "encoder(6)", "dep(57)"],
+      "modelVariant": "fp32 graph / INT64 ids",
+      "inputs": "INT64 ids=1, mask=1, batch=1, seq=8, dummy 0 / 0.01",
+      "epResults": [
+        { "ep": "cpu", "device": "sm8750", "status": "passed", "partition": "7/7 CPU", "alignment": "rel=0", "evidence": "P3-end.md §6.3" },
+        { "ep": "xnnpack", "device": "sm8750", "status": "passed", "partition": "7/7 CPU attributed", "alignment": "rel=0", "evidence": "P3-end.md §6.3" },
+        { "ep": "nnapi", "device": "sm8750", "status": "passed", "partition": "7/7 CPU attributed", "alignment": "rel=0", "evidence": "P3-end.md §6.3" },
+        { "ep": "qnn", "device": "sm8750", "status": "passed", "partition": "7/7 CPU attributed", "alignment": "rel=0", "evidence": "P3-end.md §6.3, §13.10" }
+      ],
+      "boundary": "Integer-id graphs are not taken over by NNAPI / QNN / XNNPACK; activeProviders() is CPUExecutionProvider. Tiny graphs: warm latency 0.01-0.03 ms, not a performance reference."
+    },
+    {
+      "id": "bert_ner",
+      "kind": "text token classification",
+      "source": "Xenova bert-base-NER (quantized), 109 MB, 1516 nodes",
+      "modelVariant": "int8 quantized",
+      "weightType": "quantized (MatMulInteger 73 / DynamicQuantizeLinear 49)",
+      "activationType": "fp32 logits",
+      "inputs": "input_ids / attention_mask / token_type_ids INT64[1,16]",
+      "outputs": "logits F[1,16,9]",
+      "epResults": [
+        { "ep": "cpu", "device": "sm8750", "status": "passed", "alignment": "rel=0; real tokenizer input aligned rel=0", "timing": "create 302.0 ms, warm p50 6.79 ms", "evidence": "P3-end.md §6.3, §6.4" },
+        { "ep": "xnnpack", "device": "sm8750", "status": "failed", "note": "SIGSEGV on first Run; 12 attention Softmax nodes partitioned to XNNPACK, crash in rmax reduction ukernel. Text config layer filters XNNPACK for text models.", "evidence": "P3-end.md §6.3" },
+        { "ep": "nnapi", "device": "sm8750", "status": "passed", "partition": "CPU fallback", "alignment": "rel=0; real tokenizer input rel=0", "evidence": "P3-end.md §6.3" },
+        { "ep": "qnn", "device": "sm8750", "status": "passed", "partition": "CPU fallback", "alignment": "rel=0; real tokenizer input rel=0", "evidence": "P3-end.md §6.3, §6.4" }
+      ],
+      "boundary": "Entity-label F1 not judged. Lifecycle / RSS / fd covered in §6.4 for CPU and QNN closures."
+    },
+    {
+      "id": "coreml-iphone-set",
+      "kind": "text task fixtures",
+      "device": "iPhone 17 Pro Max, iOS 27.2.1",
+      "graphs": [
+        { "task": "classifier", "fixture": "toy-cls", "alignment": "score 0.7310585975646973, rel=0" },
+        { "task": "encoder", "fixture": "toy-encoder", "alignment": "cos=1.000000, maxAbs=0, l2rel=0" },
+        { "task": "reranker", "fixture": "toy-rerank", "alignment": "order 0,1; scores 0.881/0.881" },
+        { "task": "matcher", "fixture": "nli-toy", "alignment": "unrelated, bestRef=1, scores equal" },
+        { "task": "grammar", "fixture": "toy-cls", "alignment": "OK, score equal" },
+        { "task": "rewriter", "fixture": "gec-tiny", "alignment": "rewrite text equal; truncated=false, decodeFailed=false" }
+      ],
+      "epResults": [
+        { "ep": "cpu", "device": "iphone-17-pro-max", "status": "passed", "evidence": "P3-end.md §2.3" },
+        { "ep": "coreml", "device": "iphone-17-pro-max", "status": "passed", "alignment": "six tasks aligned rel=0; lifecycle 5 load/unload rounds and dual-session concurrency pass", "boundary": "CPU/GPU/ANE partition not-verified; RSS/peak memory, CoreML artifact cleanup and same-session concurrent Run not-verified", "evidence": "P3-end.md §2.3" }
+      ]
+    },
+    {
+      "id": "gec-tiny",
+      "kind": "seq2seq (no KV cache)",
+      "encoderDecoder": "encoder 11.5 MB / decoder 21.0 MB, decoder 1134 nodes, hidden 256, vocab 32128, 6 steps",
+      "modelVariant": "fp32",
+      "epResults": [
+        { "ep": "cpu", "device": "sm8750", "status": "passed", "alignment": "hidden-rel 0, logits-rel 0, ids equal", "evidence": "P3-end.md §6.5" },
+        { "ep": "nnapi", "device": "sm8750", "status": "passed", "alignment": "hidden-rel 0, logits-rel 0, ids equal", "evidence": "P3-end.md §6.5" },
+        { "ep": "qnn", "device": "sm8750", "status": "passed", "alignment": "hidden-rel 0, logits-rel 0, ids equal", "evidence": "P3-end.md §6.5" }
+      ],
+      "boundary": "Toy / quantized weights; output near-copy of input, GEC task quality not judged. Nodes fall back to CPU on NNAPI/QNN."
+    },
+    {
+      "id": "gec",
+      "kind": "seq2seq (no KV cache)",
+      "encoderDecoder": "encoder 35.6 MB / decoder 58.5 MB, decoder 1622 nodes, hidden 512, 6 steps",
+      "modelVariant": "fp32",
+      "epResults": [
+        { "ep": "cpu", "device": "sm8750", "status": "passed", "alignment": "hidden-rel 0, logits-rel 0, ids equal", "evidence": "P3-end.md §6.5" },
+        { "ep": "nnapi", "device": "sm8750", "status": "passed", "alignment": "hidden-rel 0, logits-rel 0, ids equal", "evidence": "P3-end.md §6.5" },
+        { "ep": "qnn", "device": "sm8750", "status": "passed", "alignment": "hidden-rel 0, logits-rel 0, ids equal", "evidence": "P3-end.md §6.5" }
+      ],
+      "boundary": "Same as gec-tiny; encoder external-data shard gec-ext not included in this link."
+    },
+    {
+      "id": "kv-cache-toy",
+      "kind": "core encoder-decoder KV-cache tensor path",
+      "shape": "vocab 16, hidden 8, encoder S=4, head_dim 8; past/present K/V FLOAT[1,*,8]",
+      "epResults": [
+        { "ep": "cpu", "device": "sm8750", "status": "passed", "alignment": "hidden/logits/key/value rel=0, cache length 1->2->3, ids equal", "evidence": "P3-end.md §6.5" },
+        { "ep": "nnapi", "device": "sm8750", "status": "passed", "alignment": "rel=0, ids equal", "evidence": "P3-end.md §6.5" },
+        { "ep": "qnn", "device": "sm8750", "status": "passed", "alignment": "rel=0, ids equal", "evidence": "P3-end.md §6.5" }
+      ],
+      "boundary": "Deterministic constant weights, not a real language model. Text Seq2SeqEngine still uses the no-cache export link; real cached-model reuse and long-context memory out of scope."
+    },
+    {
+      "id": "joiner-fp32",
+      "kind": "speech transducer joiner",
+      "size": "1.0 MB",
+      "sha256Prefix": "343e17df",
+      "modelVariant": "fp32",
+      "epResults": [
+        { "ep": "cpu", "device": "sm8750", "status": "passed", "partition": "3/0", "alignment": "rel=0", "evidence": "P3-end.md §6.1" },
+        { "ep": "xnnpack", "device": "sm8750", "status": "passed", "partition": "1/2", "alignment": "rel=0", "note": "warm 0.10 ms vs CPU 0.03 ms; not a win", "evidence": "P3-end.md §6.1" },
+        { "ep": "qnn", "device": "sm8750", "status": "passed", "partition": "0/3", "alignment": "rel=0", "evidence": "P3-end.md §6.1" }
+      ]
+    },
+    {
+      "id": "joiner-int8",
+      "kind": "speech transducer joiner",
+      "size": "253 KB",
+      "sha256Prefix": "e085d73b",
+      "modelVariant": "int8",
+      "epResults": [
+        { "ep": "cpu", "device": "sm8750", "status": "passed", "alignment": "aligned", "evidence": "P3-end.md §6.1" },
+        { "ep": "xnnpack", "device": "sm8750", "status": "passed", "partition": "0/3", "alignment": "aligned", "evidence": "P3-end.md §6.1" },
+        { "ep": "qnn", "device": "sm8750", "status": "passed", "partition": "1/7", "alignment": "rel=0", "evidence": "P3-end.md §6.1" }
+      ]
+    },
+    {
+      "id": "vad",
+      "kind": "speech VAD",
+      "size": "213 KB",
+      "sha256Prefix": "c36d490a",
+      "modelVariant": "int8/uint8 internal quantized",
+      "epResults": [
+        { "ep": "cpu", "device": "sm8750", "status": "passed", "partition": "151/0", "alignment": "aligned", "evidence": "P3-end.md §6.1" },
+        { "ep": "xnnpack", "device": "sm8750", "status": "passed", "partition": "0/151", "alignment": "aligned", "evidence": "P3-end.md §6.1" },
+        { "ep": "qnn", "device": "sm8750", "status": "failed", "partition": "18/35 of 154 nodes (119 reported supported)", "alignment": "diverged: prob rel=39.68, new_h rel=2.61, new_c rel=2.32", "boundary": "Dummy zero initial state is out of distribution; cannot be judged a precision regression without real audio and real initial state", "evidence": "P3-end.md §6.1" }
+      ]
+    },
+    {
+      "id": "whisper-enc-fp32",
+      "kind": "speech encoder",
+      "size": "36.7 MB",
+      "sha256Prefix": "dc7de696",
+      "modelVariant": "fp32",
+      "epResults": [
+        { "ep": "cpu", "device": "sm8750", "status": "passed", "partition": "186/0", "alignment": "rel=0", "evidence": "P3-end.md §6.1" },
+        { "ep": "xnnpack", "device": "sm8750", "status": "passed", "partition": "3/194", "alignment": "rel≈1e-6", "evidence": "P3-end.md §6.1" },
+        { "ep": "qnn", "device": "sm8750", "status": "failed", "partition": "9/168", "alignment": "execution-failed", "boundary": "Mixed-partition dynamic Reshape shape mismatch {1,15,6,64} -> {1,15,6}; load succeeded, inference failed", "evidence": "P3-end.md §6.1" }
+      ]
+    },
+    {
+      "id": "whisper-enc-int8",
+      "kind": "speech encoder",
+      "size": "12.6 MB",
+      "sha256Prefix": "0ce578b8",
+      "modelVariant": "int8",
+      "epResults": [
+        { "ep": "cpu", "device": "sm8750", "status": "passed", "partition": "167/0", "alignment": "aligned", "evidence": "P3-end.md §6.1" },
+        { "ep": "xnnpack", "device": "sm8750", "status": "passed", "partition": "0/167", "alignment": "aligned", "evidence": "P3-end.md §6.1" },
+        { "ep": "qnn", "device": "sm8750", "status": "failed", "partition": "26/250", "alignment": "execution-failed", "evidence": "P3-end.md §6.1" }
+      ]
+    },
+    {
+      "id": "campplus",
+      "kind": "speaker embedding encoder",
+      "size": "27.6 MB",
+      "sha256Prefix": "e6af4d4c",
+      "modelVariant": "fp32",
+      "epResults": [
+        { "ep": "cpu", "device": "sm8750", "status": "passed", "partition": "1621/0", "alignment": "rel=0", "timing": "warm 6.83 ms", "evidence": "P3-end.md §6.1" },
+        { "ep": "xnnpack", "device": "sm8750", "status": "passed", "partition": "0/1621", "alignment": "rel=0", "timing": "warm 9.14 ms", "evidence": "P3-end.md §6.1" },
+        { "ep": "qnn", "device": "sm8750", "status": "passed", "partition": "54/1142", "alignment": "rel=0", "timing": "warm 169.90 ms (~25x CPU)", "boundary": "Aligned but significantly slower; mixed-partition descriptor/copy and fallback overhead dominate. Not an HTP acceleration win.", "evidence": "P3-end.md §6.1" }
+      ]
+    }
+  ]
+}

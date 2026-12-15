@@ -1,0 +1,120 @@
+# Release validation record
+
+Status of the P3 acceptance list (`dev/P3-end.md` §10) at release preparation
+time. Items are split into: **confirmed** (evidence on hand, can be written into
+the release record), **publish-time process** (capability already verified, run
+once when cutting the release), **open** (must be done or marked `not-verified`
+before shipping), and **deferred** (explicitly `not-verified` / `unsupported`, do
+not block the CPU release).
+
+## Baseline
+
+- Local package versions: 10 packages at `0.3.19`; umbrella
+  `react-native-nitro-onnx` and `runtime-ios` at `0.3.18`.
+- Registry: `@react-native-nitro-onnx/text` does not exist yet (first publish);
+  the others resolve to `0.3.18`. Git tags stop at `v0.3.16`.
+- Pinned third-party: ONNX Runtime **1.28.2**; QAIRT **2.40.0** / QNN API
+  **2.30.0**; sherpa-onnx **v2.0.3**.
+- Internal dependency pins are exact versions; `scripts/check-versions.mjs`
+  enforces the invariant (binary packages publish before code packages that pin
+  them). On a tag it also checks every pinned version is already on npm.
+
+## A. Confirmed (evidence on hand)
+
+| # | Item | Evidence |
+| --- | --- | --- |
+| A1 | CPU baseline on host, iOS simulator, iOS device, SM8750, SM6435 | `ep-test-results/host-macos.md`, `ios-device.md`, `android-sm8750.md`, `android-sm6435.md` |
+| A2 | CPU-only package does not depend on optional EPs | Plain `libonnxruntime.so` `NEEDED` only `libc/libdl/libm/liblog`; NNAPI/`libQnn*` only string/dlopen references; `P3-end.md` §8.1 |
+| A3 | XNNPACK compiled and registered in Android plain, Android QNN variant, iOS | `P3-end.md` §2.2, §8.1 |
+| A4 | CoreML compiled and registered; iPhone six tasks aligned rel=0; lifecycle + dual-session concurrency pass | `ep-test-results/ios-device.md` |
+| A5 | NNAPI link, API 27 gate / 24–26 downgrade, dlopen-fail unavailable path; dlsym direct-symbol fix | `P3-end.md` §2.5, §6.3 |
+| A6 | NNAPI ↔ QNN variant mutual exclusion (current build constraint) | QNN closure has no NNAPI factory symbol; `runtime-android-qnn/README.md`; `P3-end.md` §8.1 |
+| A7 | QNN build and dependency closure; SM8750 full HTP init chain; `ep_supported` 1/1 on HTP rel=0 | `ep-test-results/android-sm8750.md`; `P3-end.md` §2.4, §13.10 |
+| A8 | QNN `backend_type` / `backend_path` mutual exclusion; strict-mode unsupported-node rejection | `P3-end.md` §2.4, §13.10 |
+| A9 | EP ↔ CPU numeric alignment: small fixtures rel=0; bert_ner real tokenizer input CPU/NNAPI/QNN rel=0 | `ep-model-coverage.json` |
+| A10 | Mixed execution / fallback / preference order; unknown provider reject; no retry from strict to relaxed | `P3-end.md` §5, §6.2 |
+| A11 | Session lifecycle, RSS, fd ownership: bert_ner CPU and QNN closures, repeated load/unload, 4-session concurrency, same-session Run | `P3-end.md` §6.4 |
+| A12 | Packaging manifest scan: no `build/`/`.cxx/`/`target/`/runtime-lib leak; only designed-in small assets ship; version checker clean | `scripts/check-pack-manifest.mjs`, `scripts/check-versions.mjs`, `P3-end.md` §8.1 |
+| A13 | QNN responsibility boundary: integrator supplies QAIRT at build time; npm does not redistribute QAIRT; QTI license in THIRD_PARTY | `runtime-android-qnn/README.md`; `P3-end.md` §8 |
+
+## B. Publish-time process items (run once at release, no missing capability)
+
+- [ ] Re-cut the iOS x86_64 simulator half from the same source snapshot and
+  refresh `manifest.json` url / sha256 / size (current x86 assets reference
+  v0.3.16 ORT / v0.3.15 Sherpa); verify postinstall download + `lipo -create`
+  merge on a clean machine. Host link path already verified (`P3-end.md` §8.1 F1).
+- [ ] Re-run `tsc` to refresh text `lib/` + `.d.ts`; reconcile umbrella vs
+  children versions and dependency ranges.
+- [ ] `npm pack` per package at the final version number and re-check the tarball
+  manifest.
+- [ ] Confirm the release gate CI is green before cutting the tag (see C2).
+- [ ] Publish order: binary packages (`runtime-*`, `speech-android*`) first, then
+  code packages that pin them (`speech`, `text`, `vision`, `vision-camera`).
+
+## C. Open items
+
+### C1. Clean-environment tarball dependency closure — **after publish**
+
+Existing evidence is host static `NEEDED` / Mach-O scan plus a workspace-linked
+RN app, `/data/local/tmp` standalone binaries, and a statically packaged `.app`.
+Still missing: install the final npm product in a clean environment and verify
+`DT_NEEDED` / Mach-O load commands, dynamic library load paths, framework
+signature, APK `.so`, tarball manifest, CocoaPods resource bundle, and absence of
+duplicate ORT. Coverage: Android arm64, QNN arm64, other ABIs, iOS device, iOS
+simulator, macOS arm64. This is a post-publish validation step, not a
+pre-publish blocker for the CPU closure.
+
+### C2. Release / publish pipeline — static gate landed; automated publish still manual
+
+`.github/workflows/release-gate.yml` runs on PR, push to `main`, tag `v*`, and
+manual dispatch: `scripts/check-versions.mjs` (exact internal pins, self-
+consistent versions), `scripts/check-pack-manifest.mjs` (per-package `npm pack
+--dry-run` leak scan), and on a tag `--registry` that every pinned version is
+already published. It deliberately does not build native code or run device E2E;
+those remain the manual/Release gate per §9.
+
+Automatic `npm publish` is **not** wired yet: no root workspace, binary
+packages must publish before the code packages that pin them, and the npm token
+/ protected environment are not configured. Until that is set up, publish stays
+manual in the order listed in section B.
+
+### C3. Release deliverables — assembled
+
+`ep-support-matrix.md`, `ep-model-coverage.json`, `ep-test-results/`,
+`ep-profiling/`, this file. Evidence originally lived in `dev/P3-end.md` and
+scratch logs; pointers are kept in each record.
+
+### C4. Declaration downgrade aligned to evidence — done
+
+README claims match the tiers in `ep-support-matrix.md`: no ANE claim for
+CoreML; QNN scope limited to SM8750/v79; NNAPI accelerator execution
+`not-verified`; vision device EP baseline `not-verified`; no public claim of
+querying excluded providers or fallback node counts.
+
+## D. Deferred (mark `not-verified` / `unsupported`; do not block the CPU release)
+
+- Strict + QNN init-failure path (factory registered, HTP backend init fails) —
+  needs a partial-closure real device.
+- bert_ner entity-label F1; real audio / real mel task metrics; VAD divergence
+  pending real audio and real initial state.
+- Long-run stress, thermal throttling, heat observation; NNAPI session memory;
+  HTP-resident model context memory.
+- Real long-context KV-cache reuse and memory; beam/sampling/long-output memory
+  accepted on constant-weight toy graphs only.
+- Vision real-model EP baseline (fixtures not on disk, not reproducible here).
+- XNNPACK bytes-construction path availability conclusion backfill.
+- Provider observability three-tier report: append state, excluded-providers to
+  JS, node-level evidence.
+- Rust panic boundary driven by a real exported FFI function (currently a
+  standalone `catch_unwind` panic test).
+- SM6435 / v73 HTP; other Snapdragon SoCs not on the QAIRT allowlist.
+
+## Packaging conventions recorded
+
+- Each package carries `NOTICE` + `THIRD_PARTY_LICENSES/`; the package manifest
+  declares `license: MIT`. No standalone LICENSE file is shipped in the tarball,
+  matching the already-published 0.3.18 packages.
+- No large language model or vision model weights ship in any package; the only
+  bundled weights are designed-in small assets (silero VAD 208 KiB; text
+  dictionaries).
+- QAIRT / QNN SDK and HTP backend libraries are never redistributed through npm.
