@@ -556,7 +556,7 @@ on CPU.
 The same holds for NNAPI: on an SM6435 / Android 16 device the streaming int8
 zipformer took **12.4 s on `cpu`** and **51.7 s on `nnapi`** for one end-to-end
 pass — 4× slower. CoreML on iOS has the same failure mode (partitioned graph,
-ANESharedEvents and per-call copies), so treat it as unverified until measured.
+CoreML cross-boundary events and per-call copies), so treat it as unverified until measured.
 
 Before shipping an NPU backend, take a CPU baseline:
 
@@ -673,16 +673,16 @@ See [`docs/examples/punctuation.md`](docs/examples/punctuation.md).
 The default provider is **`cpu` on every platform**. Accelerators are opt-in, because they are either unavailable on the device or slower than CPU for this workload — measure before enabling one:
 
 - **`cpu`** (default) — ONNX Runtime CPU EP. Works on every device and every model.
-- **`nnapi`** — Android, arm64-v8a. Compiled into the default prebuilts, so nothing to enable at build time; see [NNAPI Support](#nnapi-support). Falls back to CPU for unsupported operators, and to CPU outright when the device has no NNAPI driver. Deprecated from Android 15 on, but the vendor HAL still exists and it is the only accelerator on MediaTek phones.
+- **`nnapi`** — Android, arm64-v8a. Compiled into the default prebuilts, so nothing to enable at build time; see [NNAPI Support](#nnapi-support). Falls back to CPU for unsupported operators, and to CPU outright when the device has no NNAPI driver. Deprecated from Android 15 on. On the reference device only the NNAPI CPU reference device enumerates; GPU/NPU accelerator execution is `not-verified` in this release.
 - **`qnn`** — Android, arm64-v8a only, and only usable when the app was built with `QNN_ROOT`. Qualcomm HTP; unsupported operators fall back to CPU. Never selected automatically.
-- **`coreml`** — iOS; Apple Neural Engine via CoreML, unsupported operators fall back to CPU.
+- **`coreml`** — iOS; the CoreML EP. CoreML may place a subgraph on CPU, GPU, or the Neural Engine, but this release has no device-level partition report, so ANE execution is not verified; unsupported operators fall back to CPU.
 
 > ⚠️ **Every accelerator here can be a pessimisation, not just NNAPI.** `qnn`, `nnapi` and `coreml` all partition the graph, and the cost of crossing a partition boundary (tensor copy + quant/dequant + per-step driver dispatch) can exceed what the accelerator saves — especially for a streaming transducer, where the joiner runs once per frame and the encoder re-runs on every chunk. A device that "supports" the EP says nothing about whether it wins for this model. Treat every EP as guilty until a benchmark on the actual device says otherwise; see [NPU acceleration can be slower than CPU](#npu-acceleration-can-be-slower-than-cpu--measure-first) for the measured numbers and the method.
 
 | SoC | Starting point |
 | --- | --- |
 | Apple A-series / M-series (iOS) | `cpu`; try `coreml` and benchmark against it |
-| Qualcomm Snapdragon 8-series | `cpu`; try `qnn` (`QNN_ROOT` at build time) and benchmark against it |
+| Qualcomm Snapdragon 8-series | `cpu`; `qnn` verified only on SM8750 / v79 in this release — benchmark any other SoC before relying on it |
 | MediaTek Dimensity and other vendors with an NNAPI driver | `cpu`; try `nnapi` (ships in the arm64-v8a prebuilts) and benchmark against it |
 | Anything else, or a model the EP rejects | `cpu` |
 

@@ -52,13 +52,14 @@ once after installing, or merge by hand from the release asset.
 
 This package builds `coreml` in, but it is opt-in and it is not a default win. CoreML is
 partition-based: unsupported operators stay on CPU, and every partition boundary costs a
-tensor copy plus an `ANESharedEvents` round trip on the main session. A streaming model
+tensor copy plus a CoreML cross-boundary round trip on the main session. A streaming model
 crosses those boundaries many times per second, so the fixed cost per call can dwarf the
 compute it offloads — the same failure mode as QNN on Android.
 
-Apple recommends MLProgram / float16 for ANE work, and ANE is happiest with large batches,
-which a streaming decoder never has. Treat every CoreML number as unverified until you measure
-it on the target device — the simulator does not run the Neural Engine at all.
+If you do target the ANE, Apple recommends MLProgram / float16, and the ANE is happiest
+with large batches, which a streaming decoder never has. Treat every CoreML number as
+unverified until you measure it on the target device — the simulator does not run the
+Neural Engine at all.
 
 Before shipping `provider: "coreml"`, take a CPU baseline:
 
@@ -71,9 +72,9 @@ Before shipping `provider: "coreml"`, take a CPU baseline:
    latency). If the per-call overhead dominates the total, whole-model offload is the wrong
    choice; consider encoder-only offload, and only if the encoder's CoreML per-call latency
    really beats CPU.
-4. Warm up before timing: the first session creation compiles the CoreML graph (and the ANE
-   caches per-process), which adds noticeable start-up time that must not be averaged into
-   steady-state latency.
+4. Warm up before timing: the first session creation compiles the CoreML graph (and
+   CoreML caches the compiled graph per-process), which adds noticeable start-up time
+   that must not be averaged into steady-state latency.
 5. Keep the verdict in the app — make the provider an explicit constant with the measured
    numbers and the device name in a comment, so nobody re-runs the same experiment later.
 

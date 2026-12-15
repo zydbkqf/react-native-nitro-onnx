@@ -105,7 +105,7 @@ await detector.loadFromFile(modelPath, {
   labels: ["person", "bicycle", /* ... */],
   input: { width: 640, height: 640 }, // only needed for static-shape overrides
   scoreThreshold: 0.25,
-  provider: "coreml", // optional shorthand; omit to keep the ORT default
+  provider: "coreml", // optional shorthand; vision EPs are not device-verified in this release — benchmark on the target device
 });
 
 const detections = await detector.detectFromFile(imagePath);
