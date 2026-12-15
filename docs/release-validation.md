@@ -68,16 +68,45 @@ not block the CPU release).
 
 ## C. Open items
 
-### C1. Clean-environment tarball dependency closure — **after publish**
+### C1. Clean-environment tarball dependency closure — verified 2026-12-15
 
-Existing evidence is host static `NEEDED` / Mach-O scan plus a workspace-linked
-RN app, `/data/local/tmp` standalone binaries, and a statically packaged `.app`.
-Still missing: install the final npm product in a clean environment and verify
-`DT_NEEDED` / Mach-O load commands, dynamic library load paths, framework
-signature, APK `.so`, tarball manifest, CocoaPods resource bundle, and absence of
-duplicate ORT. Coverage: Android arm64, QNN arm64, other ABIs, iOS device, iOS
-simulator, macOS arm64. This is a post-publish validation step, not a
-pre-publish blocker for the CPU closure.
+Fresh `/tmp` project, official registry, `--ignore-scripts`, all 10 published
+packages installed together.
+
+- **Versions / manifest**: installed versions match the release pins; installed
+  file counts match the dry-run baseline exactly (core 63, runtime-android 13,
+  runtime-android-qnn 13, runtime-ios 47, speech 195, speech-android 14,
+  speech-android-qnn 8, text 620, vision 1088, vision-camera 150).
+- **Android ELF closure**: plain ORT ships arm64-v8a / armeabi-v7a / x86_64 /
+  x86; QNN variant ships arm64-v8a only. Every `libonnxruntime.so` and sherpa
+  `.so` `DT_NEEDED` is system libs (`libc/libdl/libm/liblog/libandroid`) plus
+  `libonnxruntime.so` for sherpa; no direct `NEEDED` on `libQnn*`,
+  `libneuralnetworks.so`, `libcdsprpc`/`libhexagon`/`libadsprpc` — those EP
+  backends are dlopen'd by string. ELF Class/Machine match each ABI.
+- **No duplicate ORT**: `libonnxruntime.so` exists only under `runtime-android`
+  (4 ABI) and `runtime-android-qnn` (arm64); speech / text / vision carry no ORT
+  `.so`. The sherpa iOS archive (328 members) contains no ORT objects; ORT links
+  from `runtime-ios` at app build. Plain and QNN runtime packages are mutually
+  exclusive variants; an app links one ORT closure.
+- **iOS xcframework**: both `ios-arm64` and `ios-arm64_x86_64-simulator` slices
+  carry Headers, `module.modulemap`, `Info.plist` and the binary; device slice
+  arm64, simulator slice arm64 (the x86_64 Intel half is restored by the
+  runtime-ios / speech `sim-x86_64.cjs` postinstall, see B; both postinstalls
+  were skipped in this clean-env run via `--ignore-scripts`). Frameworks are
+  unsigned at rest and are re-signed when the host app is built.
+- **text**: 620 files; six Rust tokenizer archives (four Android ABIs, iOS
+  device arm64, iOS simulator universal `x86_64 arm64`); no dynamic runtime
+  leak; `main`/`types` resolve.
+- **Notices**: `NOTICE` ships in every package. `vision-camera` has no
+  `THIRD_PARTY_LICENSES/` by design — it vendors no third-party source or binary;
+  its NOTICE records the Gradle/npm dependency licenses that arrive in the app
+  graph.
+
+Still outside this host check (require a real Xcode / Gradle build or device
+run, per §9): final app-binary Mach-O load commands and rpaths, framework
+signature after host signing, packaged APK `.so` layout and ABI dedupe, and the
+simulator x86_64 postinstall lipo merge on a generic destination. The shipped
+xcframeworks are iOS-only; there is no macOS arm64 native slice to verify.
 
 ### C2. Release / publish pipeline — static gate landed; automated publish still manual
 
