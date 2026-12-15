@@ -13,8 +13,10 @@ namespace nitro::onnx::text {
 ModelConfig modelConfigFromSpec(const ::margelo::nitro::onnx::text::TextModelConfig& spec);
 
 // Shared EP-preference mapping for the other load configs (punctuator, parser,
-// rewrite). The list wins; the `provider` shorthand fills in only when the list
-// is absent or empty. Mirrors the precedence in modelConfigFromSpec.
+// rewrite). The list wins: the `provider` shorthand fills in only when no list
+// was supplied or the list is explicitly empty. A supplied list whose entries
+// the text guard strips still wins, leaving the session on CPU rather than
+// falling through to the shorthand. Mirrors the precedence in modelConfigFromSpec.
 std::vector<::nitro_onnx::core::EpPreference> epPreferencesFromSpec(
     const std::optional<std::vector<::margelo::nitro::onnx::text::EpPreference>>& list,
     const std::optional<std::string>& provider);

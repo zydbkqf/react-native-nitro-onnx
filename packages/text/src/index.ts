@@ -274,6 +274,12 @@ export interface ProviderOptionConfig {
  */
 export interface EpPreferenceConfig {
   name: string;
+  /**
+   * Whether the EP must successfully append to the session; otherwise load
+   * fails with ProviderUnavailable. Note the text guard strips XNNPACK entries
+   * before they reach core, so `required: true` on a stripped XNNPACK entry is
+   * not honored — the session falls back to CPU by design.
+   */
   required?: boolean;
   options?: ProviderOptionConfig[];
 }
@@ -296,9 +302,10 @@ interface ModelConfigBase {
   dtypeOverride?: DtypeOverride;
 
   /**
-   * Ordered EP preferences. CPU is appended last when the list does not name
-   * it. Ignored when `provider` is set and this list is empty; use this list
-   * for provider options or multi-provider fallback.
+   * Ordered EP preferences. When supplied (non-empty) this list wins over the
+   * `provider` shorthand; the shorthand applies only when this list is absent
+   * or explicitly empty. CPU is appended last when the list does not name it.
+   * XNNPACK entries are stripped by the text guard (see `required`).
    */
   executionProviders?: EpPreferenceConfig[];
   /** Shorthand for a single execution provider, e.g. "coreml" or "qnn". */
@@ -571,7 +578,7 @@ export interface DependencyParserConfig {
   maxTokens?: number;
   /** Sentences per run; default 8. */
   maxBatchSize?: number;
-  /** Ordered EP preferences; ignored when `provider` is set and this list is empty. */
+  /** Ordered EP preferences; the list wins over the `provider` shorthand, which applies only when the list is absent or empty. */
   executionProviders?: EpPreferenceConfig[];
   /** Shorthand for a single execution provider, e.g. "coreml" or "qnn". */
   provider?: string;
@@ -943,8 +950,8 @@ export interface RewriteConfig {
   promptPrefix?: string;
   /** Peak activation bytes; omitted or 0 leaves it uncapped. */
   memoryBudgetBytes?: number;
-  /** Ordered EP preferences applied to both encoder and decoder; ignored when
-   * `provider` is set and this list is empty. */
+  /** Ordered EP preferences applied to both encoder and decoder; the list wins
+   * over the `provider` shorthand, which applies only when the list is absent or empty. */
   executionProviders?: EpPreferenceConfig[];
   /** Shorthand for a single execution provider, e.g. "coreml" or "qnn". */
   provider?: string;

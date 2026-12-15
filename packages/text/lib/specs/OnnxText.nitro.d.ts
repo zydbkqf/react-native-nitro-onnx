@@ -392,9 +392,18 @@ export interface ProviderOption {
 /**
  * Preference order, first entry wins. CPU is appended last when the list does
  * not name it, so an unavailable accelerator degrades instead of failing.
+ * XNNPACK is dropped for text models: on Transformer/quantized text graphs its
+ * only claimed nodes are attention Softmax, and that path segfaults on the
+ * real BERT-NER (see P3-end §6.3). Other providers pass through unchanged.
  */
 export interface EpPreference {
     name: string;
+    /**
+     * Whether the EP must successfully append to the session; otherwise load
+     * fails with ProviderUnavailable. The text guard strips XNNPACK entries
+     * before they reach core, so `required: true` on a stripped XNNPACK entry
+     * is not honored — the session falls back to CPU by design.
+     */
     required?: boolean;
     options?: ProviderOption[];
 }
@@ -440,9 +449,9 @@ export interface TextModelConfig {
     dynamicSequence: boolean;
     dtypeOverride?: DtypeOverrideEntry[];
     /**
-     * Ordered EP preferences. CPU is appended last when the list does not name
-     * it. Ignored when `provider` (shorthand) is set and this list is empty; use
-     * this list for provider options or multi-provider fallback.
+     * Ordered EP preferences. When supplied (non-empty) this list wins over the
+     * `provider` shorthand; the shorthand applies only when this list is absent
+     * or explicitly empty. CPU is appended last when the list does not name it.
      */
     executionProviders?: EpPreference[];
     /** Shorthand for a single execution provider, e.g. "coreml" or "qnn". */
@@ -673,7 +682,7 @@ export interface PunctuatorConfig {
     jieba?: JiebaDictionary;
     /** Chunk budget in code points; 480 by default, must be positive. */
     maxChars?: number;
-    /** Ordered EP preferences; ignored when `provider` is set and this list is empty. */
+    /** Ordered EP preferences; the list wins over the `provider` shorthand, which applies only when the list is absent or empty. */
     executionProviders?: EpPreference[];
     /** Shorthand for a single execution provider, e.g. "coreml" or "qnn". */
     provider?: string;
@@ -795,7 +804,7 @@ export interface DependencyParserConfig {
     maxTokens?: number;
     /** Sentences per run; default 8, `BATCH_TOO_LARGE` never leaves `parse()`. */
     maxBatchSize?: number;
-    /** Ordered EP preferences; ignored when `provider` is set and this list is empty. */
+    /** Ordered EP preferences; the list wins over the `provider` shorthand, which applies only when the list is absent or empty. */
     executionProviders?: EpPreference[];
     /** Shorthand for a single execution provider, e.g. "coreml" or "qnn". */
     provider?: string;
@@ -1051,8 +1060,8 @@ export interface RewriteConfig {
     promptPrefix?: string;
     /** Peak activation bytes; 0 leaves the decode uncapped. */
     memoryBudgetBytes?: number;
-    /** Ordered EP preferences applied to both encoder and decoder; ignored when
-     * `provider` is set and this list is empty. */
+    /** Ordered EP preferences applied to both encoder and decoder; the list wins
+     * over the `provider` shorthand, which applies only when the list is absent or empty. */
     executionProviders?: EpPreference[];
     /** Shorthand for a single execution provider, e.g. "coreml" or "qnn". */
     provider?: string;

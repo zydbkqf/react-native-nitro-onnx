@@ -243,10 +243,18 @@ void testProviderList() {
   check(cpuProbe.runtimeState == detail::EpRuntimeState::Ready,
         "CPU probe reports Ready");
   check(cpuProbe.available, "CPU probe reports available");
+  // The QNN probe is environment-dependent: a QNN closure on a Qualcomm device
+  // reports Ready, a host/CPU closure reports RegistrationFailed. Do not hardcode
+  // "unavailable" — that would fail on a real QNN device. The staged gate / state
+  // consistency for every provider is checked in the loop below.
   const auto qnnProbe = detail::probeProvider("QNNExecutionProvider");
-  check(!qnnProbe.available, "QNN probe unavailable on host");
-  check(qnnProbe.runtimeState == detail::EpRuntimeState::RegistrationFailed,
-        "unavailable probe reports RegistrationFailed, not Ready");
+  if (qnnProbe.available) {
+    check(qnnProbe.runtimeState == detail::EpRuntimeState::Ready,
+          "available QNN probe reports Ready");
+  } else {
+    check(qnnProbe.runtimeState == detail::EpRuntimeState::RegistrationFailed,
+          "unavailable probe reports RegistrationFailed, not Ready");
+  }
 
   // The staged gates must agree with the derived availability and runtime state.
   // `available` is the conjunction of factory registration, device presence and

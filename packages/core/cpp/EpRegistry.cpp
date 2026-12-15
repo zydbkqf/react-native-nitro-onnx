@@ -426,19 +426,26 @@ const QnnPaths& qnnPaths() {
                      result.adsp.c_str());
       }
     } else if (result.ok()) {
-      const char* existing = std::getenv("ADSP_LIBRARY_PATH");
-      if (existing != nullptr && *existing != '\0') {
+      std::string existing;
+      {
+        const std::lock_guard<std::recursive_mutex> lock(envMutex());
+        const char* env = std::getenv("ADSP_LIBRARY_PATH");
+        if (env != nullptr) {
+          existing = env;
+        }
+      }
+      if (!existing.empty()) {
         // A set variable is not a usable skel path: at least one entry must
         // actually contain a libQnnHtpV*Skel.so.
         if (environmentHasHtpSkel()) {
           result.skelFromEnvironment = true;
           std::fprintf(stderr,
                        "[nitro-onnx] no vendor HTP skel found, relying on ADSP_LIBRARY_PATH=%s\n",
-                       existing);
+                       existing.c_str());
         } else {
           std::fprintf(stderr,
                        "[nitro-onnx] ADSP_LIBRARY_PATH=%s contains no libQnnHtpV*Skel.so\n",
-                       existing);
+                       existing.c_str());
         }
       }
     }
@@ -804,8 +811,15 @@ void appendProvider(const std::string& canonical, const EpPreference& preference
   if (canonical == kNnapi) {
     // The generic factory table does not list NNAPI, so a name-based append is
     // rejected as an unknown provider. The legacy C symbol is the only working
-    // entry point; it takes flags rather than key/value options.
+    // entry point; it takes flags rather than key/value options, so any caller
+    // options are dropped on this path.
     if (auto append = nnapiAppendSymbol()) {
+      if (!preference.options.empty()) {
+        std::fprintf(stderr,
+                     "[nitro-onnx] NNAPI legacy append ignores %zu option(s); the legacy "
+                     "C symbol accepts flags only\n",
+                     preference.options.size());
+      }
       throwStatus(append(options, 0), Error::Code::ProviderInitializationFailed,
                   "append NNAPI", preference.name);
     } else {

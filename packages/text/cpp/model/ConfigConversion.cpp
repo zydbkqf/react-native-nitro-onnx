@@ -104,6 +104,10 @@ std::vector<::nitro_onnx::core::EpPreference> convertEpPreferences(
     const std::optional<std::string>& provider,
     std::vector<ExcludedProvider>* excluded) {
   std::vector<::nitro_onnx::core::EpPreference> result;
+  // A non-empty list was supplied, even if the guard strips every entry: the
+  // shorthand must not take over in that case. Only an absent or explicitly
+  // empty list falls back to the `provider` shorthand.
+  const bool listSupplied = list.has_value() && !list->empty();
   if (list.has_value()) {
     for (const spec::EpPreference& preference : list.value()) {
       if (isXnnpackEp(preference.name)) {
@@ -113,7 +117,7 @@ std::vector<::nitro_onnx::core::EpPreference> convertEpPreferences(
       result.push_back(epPreferenceFromSpec(preference));
     }
   }
-  if (result.empty() && provider.has_value() && !provider->empty()) {
+  if (!listSupplied && provider.has_value() && !provider->empty()) {
     if (isXnnpackEp(*provider)) {
       if (excluded != nullptr) excluded->push_back(excludedEntry(*provider));
     } else {

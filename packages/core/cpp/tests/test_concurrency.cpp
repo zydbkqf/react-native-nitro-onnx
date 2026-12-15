@@ -150,7 +150,9 @@ void testMultiSessionConcurrent(const std::string& modelPath) {
   for (std::thread& t : destructors) {
     t.join();
   }
-  check(true, "concurrent destruction of separate sessions completes");
+  for (const auto& session : sessions) {
+    check(session == nullptr, "session was moved out and destructed");
+  }
 }
 
 // 2. Same Session: concurrent Run() on one Session from several threads.
@@ -259,7 +261,6 @@ void testRunCompletionBeforeDestroy(const std::string& modelPath) {
   }
   check(threw, "moved-from session rejects metadata access");
   check(!destination.metadata().inputs.empty(), "moved-into session is usable");
-  check(true, "session released after runners stopped");
 }
 
 }  // namespace
