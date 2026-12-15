@@ -39,16 +39,31 @@ not block the CPU release).
 
 ## B. Publish-time process items (run once at release, no missing capability)
 
+- [x] `tsc` refresh for text `lib/` + `.d.ts` (2026-12-15): rebuild produces no
+  diff against the committed `lib/`; `tsc --noEmit` clean; `test:assets` 157/157,
+  `test:punctuation` 7/7, `test:errors` 8/8. Umbrella facade `lib/` regenerates
+  from its single re-export and is current. Umbrella version lag (0.3.18 vs
+  children 0.3.19) is accepted per `P3-end.md` §8.1 F3; the version checker
+  allows per-package versions.
+- [x] `npm pack` review at final versions: gate scanner clean for all 11
+  packages; text `0.3.19` real tarball 620 files / 25 MB packed, no ORT/QNN/
+  NNAPI/fastrpc vendor lib, no test/build/target leak; `lib/index.js` 71,898 B,
+  `lib/index.d.ts` 34,046 B, `main` resolves.
+- [x] Release gate CI green before tag (see C2).
 - [ ] Re-cut the iOS x86_64 simulator half from the same source snapshot and
-  refresh `manifest.json` url / sha256 / size (current x86 assets reference
-  v0.3.16 ORT / v0.3.15 Sherpa); verify postinstall download + `lipo -create`
-  merge on a clean machine. Host link path already verified (`P3-end.md` §8.1 F1).
-- [ ] Re-run `tsc` to refresh text `lib/` + `.d.ts`; reconcile umbrella vs
-  children versions and dependency ranges.
-- [ ] `npm pack` per package at the final version number and re-check the tarball
-  manifest.
-- [ ] Confirm the release gate CI is green before cutting the tag (see C2).
-- [ ] Publish order: binary packages (`runtime-*`, `speech-android*`) first, then
+  refresh `manifest.json` url / sha256 / size — **optional hardening, not a
+  blocker**. Re-verified 2026-12-15 through the tunnel: both legacy Release
+  assets are HTTP 200, sizes and sha256 match the shipped manifests, and the
+  x86_64 slices carry the same pinned upstream versions as the packaged arm64
+  slices (ORT 1.28.2, sherpa-onnx 2.0.3); host `lipo -create` merge was
+  verified in `P3-end.md` §8.1 F1. A full same-snapshot x86_64 cross-rebuild
+  can still be scheduled if the ORT/sherpa source configuration changes.
+- Registry state at this check: binary packages, `speech`, `vision`,
+  `vision-camera` already published at `0.3.19`; `runtime-ios` at `0.3.18`;
+  `@react-native-nitro-onnx/text` is the first-publish package; the umbrella
+  `react-native-nitro-onnx` follows its own version line (`0.1.8` on npm,
+  `0.3.18` locally).
+- Publish order: binary packages (`runtime-*`, `speech-android*`) first, then
   code packages that pin them (`speech`, `text`, `vision`, `vision-camera`).
 
 ## C. Open items
