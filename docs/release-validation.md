@@ -111,9 +111,10 @@ querying excluded providers or fallback node counts.
 
 ## Packaging conventions recorded
 
-- Each package carries `NOTICE` + `THIRD_PARTY_LICENSES/`; the package manifest
-  declares `license: MIT`. No standalone LICENSE file is shipped in the tarball,
-  matching the already-published 0.3.18 packages.
+- The repository root carries a MIT `LICENSE`; each package's manifest declares
+  `license: MIT` and ships `NOTICE` + `THIRD_PARTY_LICENSES/`. The per-package
+  tarball itself does not copy a standalone LICENSE file, matching the
+  already-published 0.3.18 packages.
 - No large language model or vision model weights ship in any package; the only
   bundled weights are designed-in small assets (silero VAD 208 KiB; text
   dictionaries).

@@ -116,7 +116,7 @@ Prebuilt binaries are committed inside the packages that publish them. To rebuil
 
 ## License
 
-MIT for this repository's own code. Third-party notices are kept per package — each one that
+MIT for this repository's own code (see `LICENSE`). Third-party notices are kept per package — each one that
 vendors something ships a `NOTICE` beside a `THIRD_PARTY_LICENSES/` directory holding the license
 texts, so an installed package carries its own attribution. sherpa-onnx and ONNX Runtime keep their
 upstream licenses; the Qualcomm QAIRT runtime is not redistributed.
