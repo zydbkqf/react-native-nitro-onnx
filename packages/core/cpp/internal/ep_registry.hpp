@@ -41,17 +41,19 @@ struct ProviderProbe {
   // this EP (factory symbol or name-based factory resolvable). Distinct from
   // `compiled`: compilation lists the EP, registration resolves its entry point.
   bool factoryRegistered = false;
-  // C. Device present: vendor device enumerated, required libraries loadable and
-  // the platform matches. An environment fact, not a registration or init result.
+  // C. Device/library/platform present: required vendor libraries load and the
+  // platform matches (QNN also checks the HTP skeleton dir). No device is
+  // enumerated; this is an environment fact, not a registration or init result.
   bool devicePresent = false;
-  // D. Append-ready: proven appendable to a throwaway SessionOptions. XNNPACK
-  // runs a real append here; the other EPs infer readiness from B and C.
+  // D. Append-ready: accepted by a throwaway SessionOptions. XNNPACK runs a real
+  // append here; the other EPs infer readiness from B and C.
   bool appendReady = false;
   // Derived overall readiness: B && C && D. Kept for the listProviders / append
   // contract; the staged fields above distinguish why readiness is false.
   bool available = false;
-  // Registration/init state for this device. The C API exposes only free-form
-  // failure text, so this is the staged probe result, not a per-node report.
+  // Probe-level state. The standalone probe resolves only Ready or
+  // RegistrationFailed; Registered / InitializationFailed are left for the real
+  // session-creation path (see evidence.hpp). Not a per-node execution report.
   EpRuntimeState runtimeState = EpRuntimeState::RegistrationFailed;
   std::string reason;
   std::string vendor;

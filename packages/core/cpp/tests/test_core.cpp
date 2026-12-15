@@ -510,19 +510,23 @@ void testStrictModeSession(const std::string& modelPath, const std::string& fixt
 
     // Contrast: relaxed mode degrades an optional unavailable EP to CPU and the
     // session comes up; CPU is appended as the final fallback by relaxed policy.
+    // activeProviders() records io-side attribution only and can be empty even
+    // on CPU-only fallback, so this checks session health (metadata readable),
+    // not that any node landed on CPU.
     SessionOptions relaxed;
     relaxed.executionProviders = {{"qnn", false, {}}};
     Session relaxedSession(modelPath, relaxed);
-    check(!relaxedSession.activeProviders().empty(),
+    check(relaxedSession.metadata().inputs.size() > 0,
           "relaxed optional unavailable EP session comes up");
   }
   if (qnnAvailable) {
-    // QNN is registered and its backend initializes on this device. The
-    // MatMulInteger probe carries nodes the QNN EP cannot take; in strict mode
-    // CPU fallback is disabled, so those nodes must not be silently retried on
-    // CPU. Creation fails with ModelLoadFailed (CPU fallback message) even though
-    // the append itself succeeded. Not coverable on a CPU closure, where this
-    // branch skips.
+    // qnnAvailable only gates on the presence probe: compiled-in, host
+    // libraries locatable and fastrpc/skel present. It does not prove the HTP
+    // backend initialized on this device. The MatMulInteger probe carries nodes
+    // the QNN EP cannot take; in strict mode CPU fallback is disabled, so those
+    // nodes must not be silently retried on CPU. Creation fails with
+    // ModelLoadFailed (CPU fallback message) even though the append itself
+    // succeeded. Not coverable on a CPU closure, where this branch skips.
     const std::string unsupportedPath = fixtureDir + "/ep_qnn_unsupported.onnx";
     if (fixtureDir.empty() || readFile(unsupportedPath).empty()) {
       std::printf("SKIP: strict QNN unsupported-node case (fixture missing)\n");
@@ -780,14 +784,17 @@ void buildRampInputs(const ModelMetadata& metadata,
 }
 
 void testCoremlHost(const std::string& fixtureDir) {
-  bool compiled = false;
+  // The public ProviderInfo collapses the build-vs-runtime split (no compiled
+  // flag, see §12); `available` here can be false either because CoreML was not
+  // compiled in or because the runtime gap applies on this host.
+  bool available = false;
   for (const auto& provider : listProviders()) {
     if (provider.name == "CoreMLExecutionProvider") {
-      compiled = provider.available;
+      available = provider.available;
     }
   }
-  if (!compiled) {
-    std::printf("SKIP: CoreML host probe (provider not available in this build)\n");
+  if (!available) {
+    std::printf("SKIP: CoreML host probe (provider unavailable: not compiled or runtime gap)\n");
     return;
   }
 

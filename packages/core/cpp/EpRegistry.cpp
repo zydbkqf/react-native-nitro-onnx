@@ -256,17 +256,10 @@ std::recursive_mutex& envMutex() {
 
 // ADSP_LIBRARY_PATH lists several search directories separated by ';' on
 // Android. A non-empty value only proves the variable was set, so every entry
-// is checked for an actual HTP skel instead of trusting the string.
-bool environmentHasHtpSkel() {
-  std::string value;
-  {
-    std::lock_guard<std::recursive_mutex> lock(envMutex());
-    const char* adsp = std::getenv("ADSP_LIBRARY_PATH");
-    if (adsp == nullptr) {
-      return false;
-    }
-    value = adsp;
-  }
+// is checked for an actual HTP skel instead of trusting the string. This scans a
+// value already copied under the env lock; environmentHasHtpSkel is the wrapper
+// that reads the variable first.
+bool skelInAdspValue(const std::string& value) {
   size_t start = 0;
   while (start <= value.size()) {
     const size_t separator = value.find(';', start);
@@ -281,6 +274,19 @@ bool environmentHasHtpSkel() {
     start = separator + 1;
   }
   return false;
+}
+
+bool environmentHasHtpSkel() {
+  std::string value;
+  {
+    std::lock_guard<std::recursive_mutex> lock(envMutex());
+    const char* adsp = std::getenv("ADSP_LIBRARY_PATH");
+    if (adsp == nullptr) {
+      return false;
+    }
+    value = adsp;
+  }
+  return skelInAdspValue(value);
 }
 
 std::string findSkelDir() {
@@ -436,8 +442,9 @@ const QnnPaths& qnnPaths() {
       }
       if (!existing.empty()) {
         // A set variable is not a usable skel path: at least one entry must
-        // actually contain a libQnnHtpV*Skel.so.
-        if (environmentHasHtpSkel()) {
+        // actually contain a libQnnHtpV*Skel.so. Scan the value copied under
+        // the lock, so no second getenv races with a concurrent setenv.
+        if (skelInAdspValue(existing)) {
           result.skelFromEnvironment = true;
           std::fprintf(stderr,
                        "[nitro-onnx] no vendor HTP skel found, relying on ADSP_LIBRARY_PATH=%s\n",
@@ -512,6 +519,9 @@ EpAvailability xnnpackAvailability() {
     OrtSessionOptions* options = nullptr;
     OrtStatus* status = api().CreateSessionOptions(&options);
     if (status != nullptr) {
+      // An env/API error opening options is collapsed into the same probe-failure
+      // slot: the C API exposes no distinct "factory gap" vs "init/API error"
+      // state, so the ORT message stays in `reason` and the coarse state holds.
       recordReason(result,
                    std::string("could not create session options: ") + api().GetErrorMessage(status));
       api().ReleaseStatus(status);
@@ -907,19 +917,17 @@ ProviderProbe probeProvider(const std::string& canonicalName) {
     probe.device = "CPU";
   }
 
-  // The staged gates map to the runtime state. A missing factory or a device/
-  // library/platform gap is registration failure; an append that the probe ran
-  // but rejected is initialization failure; all gates pass means ready to append
-  // to a session (not that a node ran on it). The probe does not drive a real
-  // session Init, so Registered / InitializationFailed stay for that path.
-  if (!probe.factoryRegistered) {
-    probe.runtimeState = EpRuntimeState::RegistrationFailed;
-  } else if (!probe.devicePresent) {
-    probe.runtimeState = EpRuntimeState::RegistrationFailed;
-  } else if (!probe.appendReady) {
-    probe.runtimeState = EpRuntimeState::InitializationFailed;
-  } else {
+  // The standalone probe only resolves two reachable levels: all gates pass
+  // (Ready) or some gate failed (RegistrationFailed). The C API exposes no
+  // structured registration/init status, so it cannot tell a missing factory
+  // from a present-but-rejected append or a present-but-uninitialized backend;
+  // that distinction stays with the real session-creation path, which is the
+  // only place Registered / InitializationFailed are produced. Ready means
+  // ready to append to a session, not that a node ran on the accelerator.
+  if (probe.factoryRegistered && probe.devicePresent && probe.appendReady) {
     probe.runtimeState = EpRuntimeState::Ready;
+  } else {
+    probe.runtimeState = EpRuntimeState::RegistrationFailed;
   }
   return probe;
 }
