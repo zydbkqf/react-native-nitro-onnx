@@ -20,6 +20,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -44,7 +45,9 @@ void check(bool condition, const std::string& label) {
 // Builds one input buffer per model input in `storage` and binds the tensors
 // to those buffers. fromData() borrows the caller's memory without copying, so
 // the tensor must reference the storage vector itself; a local copy would be
-// gone before session.run(). The concurrency fixture uses float inputs.
+// gone before session.run(). This helper is fixture-only: it assumes every
+// input is Float32. A model with Int64/Bool or other inputs would need a
+// per-dtype buffer here; do not reuse it as a general input constructor.
 std::vector<Tensor> inputTensors(const ModelMetadata& metadata,
                                 std::vector<std::vector<float>>& storage,
                                 std::vector<std::string>& names) {
@@ -205,18 +208,37 @@ void testRunCompletionBeforeDestroy(const std::string& modelPath) {
 
   constexpr int kThreads = 2;
   std::atomic<bool> stop{false};
+  std::atomic<int> completed{0};
+  std::mutex cvMutex;
+  std::condition_variable completedCv;
   std::vector<std::thread> runners;
   for (int i = 0; i < kThreads; ++i) {
     runners.emplace_back([&] {
       while (!stop.load()) {
-        runOnce(*session);
+        if (runOnce(*session)) {
+          const int now = completed.fetch_add(1, std::memory_order_relaxed) + 1;
+          std::lock_guard<std::mutex> guard(cvMutex);
+          if (now == 1) {
+            completedCv.notify_one();
+          }
+        }
       }
     });
+  }
+
+  // Wait until at least one Run has actually completed before stopping the
+  // runners; otherwise the test could tear the session down before any Run ran.
+  // Bounded so a failing fixture cannot hang the suite.
+  {
+    std::unique_lock<std::mutex> lock(cvMutex);
+    completedCv.wait_for(lock, std::chrono::seconds(5),
+                         [&] { return completed.load() > 0; });
   }
   stop.store(true);
   for (std::thread& t : runners) {
     t.join();
   }
+  check(completed.load() > 0, "at least one Run completed before session destruction");
   // Release after runners stopped: destruction must not race an in-flight run.
   session.reset();
 
