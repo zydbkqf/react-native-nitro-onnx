@@ -17,6 +17,7 @@
     "android/build.gradle",
     "android/src/main/java",
     "android/qnn-libs.gradle",
+    "android/qnn-variant.gradle",
     "android/src/main/jniLibs",
     "android/src/main/AndroidManifest.xml",
     "manifest.json",

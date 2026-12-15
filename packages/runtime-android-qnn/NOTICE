@@ -21,11 +21,13 @@ runtime binary. The QNN runtime is resolved on-device at run time:
 
 If you choose to redistribute the QAIRT runtime libraries with your own
 application, you are the one bound by the Qualcomm AI Engine Direct SDK
-license that ships as LICENSE.pdf inside the SDK. Its redistributable form
-allows shipping the runtime as part of your product for use on Qualcomm
-chips only; it does not allow distributing the SDK itself as a standalone
-product, and it keeps any notice contained in the binaries. Read that
-document rather than this summary - it is the authoritative text.
+license. A reference copy is reproduced in
+`THIRD_PARTY_LICENSES/QTI AI Stack License.pdf`; the authoritative text is
+the license that ships inside the SDK. Its redistributable form allows
+shipping the runtime as part of your product for use on Qualcomm chips only;
+it does not allow distributing the SDK itself as a standalone product, and
+it keeps any notice contained in the binaries. Read that document rather
+than this summary.
 
 Qualcomm, Snapdragon, Hexagon and QNN are trademarks of Qualcomm
 Incorporated. Use of these names here is descriptive only and does not imply

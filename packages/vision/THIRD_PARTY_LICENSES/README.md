@@ -10,6 +10,7 @@ whole source tree.
 | libjpeg-turbo | 3.2.1 | IJG + Modified BSD (3-clause) | `libjpeg-turbo/LICENSE.md`, `libjpeg-turbo/README.ijg` |
 | libpng | 1.6.59 | libpng-2.0 | `libpng/LICENSE` |
 | libwebp | 1.6.0 | BSD (3-clause) + PATENTS grant | `libwebp/COPYING`, `libwebp/PATENTS` |
+| react-native-nitro-modules | `>=0.35.8` | MIT, Copyright (c) Marc Rousavy | `react-native-nitro-modules-MIT.txt` |
 
 ## Scope
 
