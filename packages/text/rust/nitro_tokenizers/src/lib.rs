@@ -89,7 +89,7 @@ unsafe fn reclaim<T>(p: *mut T, len: usize) {
     if p.is_null() {
         return;
     }
-    drop(Box::from_raw(slice::from_raw_parts_mut(p, len) as *mut [T]));
+    drop(Box::from_raw(slice::from_raw_parts_mut(p, len)));
 }
 
 /// Shared truncation implementation for the v1 and v2 entry points.
@@ -106,12 +106,8 @@ fn set_truncation(t: *mut NtTokenizer, max_length: usize, strategy: TruncationSt
             ..Default::default()
         })
     };
-    let mut rebuilt = t.inner.clone();
-    match rebuilt.with_truncation(params) {
-        Ok(_) => {
-            t.inner = rebuilt;
-            0
-        }
+    match t.inner.with_truncation(params) {
+        Ok(_) => 0,
         Err(_) => 2,
     }
 }
@@ -121,7 +117,7 @@ pub extern "C" fn nt_tokenizer_create(json: *const u8, len: usize) -> *mut NtTok
     if json.is_null() {
         return ptr::null_mut();
     }
-    let bytes = unsafe { slice::from_raw_parts(json, len) }.to_vec();
+    let bytes = unsafe { slice::from_raw_parts(json, len) };
     match Tokenizer::from_bytes(bytes) {
         // A `tokenizer.json` saved by `save_pretrained` after any `set_format`
         // call carries that call's padding and truncation. Honouring them here
@@ -192,6 +188,9 @@ pub extern "C" fn nt_tokenizer_encode(
     if text.is_null() && len > 0 {
         return 1;
     }
+    if len > u32::MAX as usize {
+        return 5;
+    }
     let raw: &[u8] = if len == 0 {
         &[]
     } else {
@@ -207,13 +206,20 @@ pub extern "C" fn nt_tokenizer_encode(
 
     *out = NtEncodeResult::empty();
     let n = encoding.len();
+    if n > (isize::MAX as usize) / 8 || n > u32::MAX as usize {
+        return 5;
+    }
 
-    let mut tokens_blob: Vec<u8> = Vec::new();
+    let estimated_blob: usize = encoding.get_tokens().iter().map(|t| t.len()).sum();
+    let mut tokens_blob: Vec<u8> = Vec::with_capacity(estimated_blob);
     let mut token_offsets: Vec<u32> = Vec::with_capacity(n + 1);
     token_offsets.push(0);
     for tok in encoding.get_tokens() {
         tokens_blob.extend_from_slice(tok.as_bytes());
         token_offsets.push(tokens_blob.len() as u32);
+    }
+    if tokens_blob.len() > u32::MAX as usize {
+        return 5;
     }
 
     let mut offsets: Vec<u32> = Vec::with_capacity(2 * n);
@@ -247,22 +253,11 @@ pub extern "C" fn nt_tokenizer_encode(
 /// at A's max + 1" (continuous numbering, B shifted down by its first id).
 /// Anything else is a contract violation, not something to paper over.
 fn normalise_word_ids(word_ids: &mut [i32], sequence_ids: &[i8]) -> Result<(), i32> {
-    let first_a = sequence_ids
-        .iter()
-        .zip(word_ids.iter())
-        .find(|(seq, w)| **seq == 0 && **w >= 0)
-        .map(|(_, w)| *w);
-    let last_a = sequence_ids
-        .iter()
-        .zip(word_ids.iter())
-        .rev()
-        .find(|(seq, w)| **seq == 0 && **w >= 0)
-        .map(|(_, w)| *w);
-    let first_b = sequence_ids
-        .iter()
-        .zip(word_ids.iter())
-        .find(|(seq, w)| **seq == 1 && **w >= 0)
-        .map(|(_, w)| *w);
+    let mut first_a: Option<i32> = None;
+    let mut last_a: Option<i32> = None;
+    let mut first_b: Option<i32> = None;
+    // Most recent non-negative word id per side (0 = A, 1 = B).
+    let mut last: [Option<i32>; 2] = [None, None];
 
     for (i, w) in word_ids.iter().enumerate() {
         if *w < 0 {
@@ -272,17 +267,21 @@ fn normalise_word_ids(word_ids: &mut [i32], sequence_ids: &[i8]) -> Result<(), i
         if side < 0 {
             continue;
         }
+        let side = side as usize;
         // Non-decreasing within one side.
-        let prev = word_ids[..i]
-            .iter()
-            .zip(sequence_ids[..i].iter())
-            .rev()
-            .find(|(_, s)| **s == side)
-            .map(|(w, _)| *w);
-        if let Some(prev) = prev {
-            if prev >= 0 && prev > *w {
+        if let Some(prev) = last[side] {
+            if prev > *w {
                 return Err(4);
             }
+        }
+        last[side] = Some(*w);
+        if side == 0 {
+            if first_a.is_none() {
+                first_a = Some(*w);
+            }
+            last_a = Some(*w);
+        } else if first_b.is_none() {
+            first_b = Some(*w);
         }
     }
 
@@ -361,7 +360,8 @@ pub extern "C" fn nt_tokenizer_encode_pair(
         return 5;
     }
 
-    let mut tokens_blob: Vec<u8> = Vec::new();
+    let estimated_blob: usize = encoding.get_tokens().iter().map(|t| t.len()).sum();
+    let mut tokens_blob: Vec<u8> = Vec::with_capacity(estimated_blob);
     let mut token_offsets: Vec<u32> = Vec::with_capacity(n + 1);
     token_offsets.push(0);
     for tok in encoding.get_tokens() {
