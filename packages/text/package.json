@@ -50,6 +50,7 @@
     "thirdparty/cppjieba",
     "thirdparty/fasttext",
     "thirdparty/hunspell",
+    "!thirdparty/**/Makefile.am",
     "assets",
     "dict",
     "scripts",
