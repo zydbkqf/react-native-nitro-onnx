@@ -110,8 +110,8 @@ std::shared_ptr<Promise<void>> NitroTextPunctuator::load(const PunctuatorConfig&
       // external-data shard next to the `.onnx` itself.
       ModelConfig native;
       native.task = TaskKind::Punctuation;
-      native.executionProviders =
-          ::nitro::onnx::text::epPreferencesFromSpec(config.executionProviders, config.provider);
+      native.executionProviders = ::nitro::onnx::text::epPreferencesFromSpec(
+          config.executionProviders, config.provider, &native.excludedProviders);
       const auto loaded = ::nitro::onnx::text::loadTextModelSessionFromFile(config.model, native);
       native.inputIds = config.inputs.inputIds;
       native.attentionMask = config.inputs.attentionMask.value_or("");

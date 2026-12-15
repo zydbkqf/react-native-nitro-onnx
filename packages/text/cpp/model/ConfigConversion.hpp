@@ -17,8 +17,11 @@ ModelConfig modelConfigFromSpec(const ::margelo::nitro::onnx::text::TextModelCon
 // was supplied or the list is explicitly empty. A supplied list whose entries
 // the text guard strips still wins, leaving the session on CPU rather than
 // falling through to the shorthand. Mirrors the precedence in modelConfigFromSpec.
+// When `excluded` is non-null, EPs the guard strips are recorded there, the
+// same as the main model path.
 std::vector<::nitro_onnx::core::EpPreference> epPreferencesFromSpec(
     const std::optional<std::vector<::margelo::nitro::onnx::text::EpPreference>>& list,
-    const std::optional<std::string>& provider);
+    const std::optional<std::string>& provider,
+    std::vector<ExcludedProvider>* excluded = nullptr);
 
 }  // namespace nitro::onnx::text

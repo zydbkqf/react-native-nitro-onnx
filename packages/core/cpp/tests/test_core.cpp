@@ -476,7 +476,7 @@ void testRequiredQnn() {
 // Real Session-level strict-mode cases (the policy-only checks live in
 // testStrictModeOptions). Strict mode leaves CPU off the EP list, so a failing
 // or unavailable provider must not be retried onto CPU.
-void testStrictModeSession(const std::string& modelPath) {
+void testStrictModeSession(const std::string& modelPath, const std::string& fixtureDir) {
   bool qnnAvailable = false;
   for (const auto& provider : listProviders()) {
     if (provider.name == "QNNExecutionProvider") {
@@ -516,10 +516,30 @@ void testStrictModeSession(const std::string& modelPath) {
     check(!relaxedSession.activeProviders().empty(),
           "relaxed optional unavailable EP session comes up");
   }
-  // Device-only gaps not coverable on a host build: strict + QNN init failure
-  // after append, and a model carrying nodes QNN cannot take. Both need a real
-  // QNN device; the host path above only exercises the unavailable-append and
-  // CPU-takeover boundaries.
+  if (qnnAvailable) {
+    // QNN is registered and its backend initializes on this device. The
+    // MatMulInteger probe carries nodes the QNN EP cannot take; in strict mode
+    // CPU fallback is disabled, so those nodes must not be silently retried on
+    // CPU. Creation fails with ModelLoadFailed (CPU fallback message) even though
+    // the append itself succeeded. Not coverable on a CPU closure, where this
+    // branch skips.
+    const std::string unsupportedPath = fixtureDir + "/ep_qnn_unsupported.onnx";
+    if (fixtureDir.empty() || readFile(unsupportedPath).empty()) {
+      std::printf("SKIP: strict QNN unsupported-node case (fixture missing)\n");
+      return;
+    }
+    SessionOptions strictQnn = strict;
+    strictQnn.executionProviders = {{"qnn", true, {}}};
+    check(throwsWithCodeAndMessage(
+              [&] { Session session(unsupportedPath, strictQnn); },
+              Error::Code::ModelLoadFailed, {"cpu", "fallback"}),
+          "strict QNN unsupported nodes fail without CPU fallback");
+  }
+
+  // Device-only gap still not coverable: strict + QNN init failure after append
+  // (factory registered but backend HTP init fails). That needs a real QNN device
+  // with a partial closure; the host/CPU-closure path above only exercises the
+  // unavailable-append and CPU-takeover boundaries.
 }
 
 void testProviderValidation(const std::string& modelPath) {
@@ -817,19 +837,30 @@ void testCoremlHost(const std::string& fixtureDir) {
     check(l2Rel <= 1e-3, "CoreML output aligns with the CPU baseline");
   }
 
-  // Host dylibs on 1.28 do not expose a node-level partition report; the
-  // input/output attribution here is not an ANE or ep-only claim. Keep the
-  // active-provider snapshot recorded but do not promote it to ep-only.
+  // Evidence boundary (measured on the 1.28 host dylib): this probe cannot tell
+  // "CoreML attached and ran" apart from "silently degraded to CPU". Two gaps
+  // keep it that way:
+  //   1. CoreML's legacy factory predates the OrtEpDevice API, so it exposes no
+  //      input/output device; activeProviders() comes back empty for the CoreML
+  //      session even when the append succeeded.
+  //   2. ORT's C API has no session-level list of appended execution providers,
+  //      so there is no weaker "did the EP append" signal to assert on.
+  // The output L2 alignment above holds for both cases and is not an ANE or
+  // ep-only claim. Real attachment / node-partition evidence waits for the
+  // provider observable plane (node-level partition report); do not add an
+  // activeProviders-contains-CoreML assertion here — it would fail on this build.
   for (const auto& provider : cmSession.activeProviders()) {
     std::printf("CoreML host: active provider attributed: %s\n", provider.c_str());
   }
 }
 
 void testFixtureSuite(const std::string& fixtureDir) {
-  // The three EP-probe fixtures (supported / unsupported / mixed) all load and
-  // run on the CPU baseline. The partition into target-EP vs CPU nodes is a
-  // device/EP concern; here we only verify the graphs are valid and executable.
-  const std::vector<std::string> fixtures = {"ep_supported", "ep_unsupported", "ep_mixed"};
+  // The EP-probe fixtures (supported / unsupported / mixed) plus the QNN
+  // MatMulInteger probe all load and run on the CPU baseline. The partition into
+  // target-EP vs CPU nodes is a device/EP concern; here we only verify the graphs
+  // are valid and executable (the int8/int32 qnn probe is zero-filled on input).
+  const std::vector<std::string> fixtures = {
+      "ep_supported", "ep_unsupported", "ep_mixed", "ep_qnn_unsupported"};
   for (const auto& stem : fixtures) {
     const std::string path = fixtureDir + "/" + stem + ".onnx";
     SessionOptions options;
@@ -862,20 +893,21 @@ int main(int argc, char** argv) {
 
     const char* envModel = std::getenv("NITRO_ONNX_TEST_MODEL");
     const std::string modelPath = argc > 1 ? argv[1] : (envModel != nullptr ? envModel : "");
+    const char* envFixtures = std::getenv("NITRO_ONNX_TEST_FIXTURES");
+    const std::string fixtureDir = envFixtures != nullptr ? envFixtures : "";
     if (modelPath.empty()) {
       std::printf("SKIP: model tests (set NITRO_ONNX_TEST_MODEL or pass a model path)\n");
     } else {
       testModel(modelPath);
       testRequiredQnn();
-      testStrictModeSession(modelPath);
+      testStrictModeSession(modelPath, fixtureDir);
       testXnnpack(modelPath);
       testProviderValidation(modelPath);
     }
 
-    const char* envFixtures = std::getenv("NITRO_ONNX_TEST_FIXTURES");
-    if (envFixtures != nullptr && *envFixtures != '\0') {
-      testFixtureSuite(envFixtures);
-      testCoremlHost(envFixtures);
+    if (!fixtureDir.empty()) {
+      testFixtureSuite(fixtureDir);
+      testCoremlHost(fixtureDir);
     } else {
       std::printf("SKIP: EP fixture suite (set NITRO_ONNX_TEST_FIXTURES)\n");
     }

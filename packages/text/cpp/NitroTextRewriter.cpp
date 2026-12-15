@@ -101,8 +101,8 @@ std::shared_ptr<Promise<void>> NitroTextRewriter::load(const RewriteConfig& conf
                                      : 0;
 
       ModelConfig rewriteConfig;
-      rewriteConfig.executionProviders =
-          ::nitro::onnx::text::epPreferencesFromSpec(config.executionProviders, config.provider);
+      rewriteConfig.executionProviders = ::nitro::onnx::text::epPreferencesFromSpec(
+          config.executionProviders, config.provider, &rewriteConfig.excludedProviders);
       auto engine = std::make_shared<const Seq2SeqEngine>(
           ::nitro::onnx::text::loadTextModelSessionFromFile(config.encoder, rewriteConfig),
           ::nitro::onnx::text::loadTextModelSessionFromFile(config.decoder, rewriteConfig),

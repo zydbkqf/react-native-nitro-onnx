@@ -1,7 +1,9 @@
-// The capability manifest is the only place that states which asset unit serves
-// which capability dimension, so these tests concentrate on the ways that
-// mapping can lie: an unknown unit, an orphaned unit, a unit that already landed
-// but is still declared pending, and an aggregation that quietly reports
+// The capability manifest records which asset unit serves which capability
+// dimension; the semantic rules behind that mapping (unknown/duplicate
+// component, allowed dimension, unit reference) are enforced by
+// assertManifestSemantics(). These tests concentrate on the ways the mapping
+// can lie: an unknown unit, an orphaned unit, a unit that already landed but
+// is still declared pending, and an aggregation that quietly reports
 // verified while one file is broken.
 
 import assert from "node:assert/strict";

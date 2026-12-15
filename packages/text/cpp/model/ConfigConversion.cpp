@@ -131,8 +131,9 @@ std::vector<::nitro_onnx::core::EpPreference> convertEpPreferences(
 
 std::vector<::nitro_onnx::core::EpPreference> epPreferencesFromSpec(
     const std::optional<std::vector<spec::EpPreference>>& list,
-    const std::optional<std::string>& provider) {
-  return convertEpPreferences(list, provider, nullptr);
+    const std::optional<std::string>& provider,
+    std::vector<ExcludedProvider>* excluded) {
+  return convertEpPreferences(list, provider, excluded);
 }
 
 ModelConfig modelConfigFromSpec(const spec::TextModelConfig& source) {

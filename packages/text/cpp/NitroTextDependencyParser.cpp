@@ -126,8 +126,8 @@ std::shared_ptr<Promise<void>> NitroTextDependencyParser::load(const DependencyP
       // By path: nothing here publishes a weight digest, so ONNX Runtime can open
       // the graph itself and resolve an external-data shard next to it.
       ModelConfig parserConfig;
-      parserConfig.executionProviders =
-          ::nitro::onnx::text::epPreferencesFromSpec(config.executionProviders, config.provider);
+      parserConfig.executionProviders = ::nitro::onnx::text::epPreferencesFromSpec(
+          config.executionProviders, config.provider, &parserConfig.excludedProviders);
       const auto loaded =
           ::nitro::onnx::text::loadTextModelSessionFromFile(config.model, parserConfig);
       ::nitro::onnx::text::TokenizerError tokenizerError = ::nitro::onnx::text::TokenizerError::None;

@@ -15,7 +15,9 @@ crate-type = ["staticlib"]
 tokenizers = { version = "0.21", default-features = false, features = ["fancy-regex"] }
 
 [profile.release]
-panic = "abort"
+# unwind, not abort: every extern "C" entry wraps its body in catch_unwind, so a
+# Rust panic is contained at the FFI boundary and never unwinds into C/ObjC.
+panic = "unwind"
 opt-level = 3
 lto = true
 codegen-units = 1

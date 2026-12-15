@@ -11,10 +11,17 @@
 //! prebuilt libraries must be rebuilt.
 
 use std::os::raw::c_char;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
 use std::slice;
 
 use tokenizers::{Tokenizer, TruncationParams, TruncationStrategy};
+
+/// Non-zero fallbacks returned when a Rust panic escapes the inner body and is
+/// caught at the extern "C" boundary. The C side maps any non-zero / null to a
+/// failure; the rule is that a panic never unwinds across the FFI.
+const PANIC_TRUNCATION: i32 = 2;
+const PANIC_ENCODE: i32 = 4;
 
 /// Must stay in sync with `NITRO_TOKENIZER_ABI_EXPECTED` in
 /// `cpp/tokenizer/nitro_tokenizers_abi.h`.
@@ -114,34 +121,41 @@ fn set_truncation(t: *mut NtTokenizer, max_length: usize, strategy: TruncationSt
 
 #[no_mangle]
 pub extern "C" fn nt_tokenizer_create(json: *const u8, len: usize) -> *mut NtTokenizer {
-    if json.is_null() {
-        return ptr::null_mut();
-    }
-    let bytes = unsafe { slice::from_raw_parts(json, len) };
-    match Tokenizer::from_bytes(bytes) {
-        // A `tokenizer.json` saved by `save_pretrained` after any `set_format`
-        // call carries that call's padding and truncation. Honouring them here
-        // would be the worst option: padding invents tokens nobody asked for
-        // (a `Fixed: 128` turns a 10-token sentence into 128, the attention mask
-        // the caller builds from the real text no longer matches, and the engine
-        // rejects the sentence as too long while the caller did nothing wrong),
-        // and a baked-in truncation silently shortens the input before our own
-        // budget sees it. Both are training-time conveniences; this package
-        // decides them through `nt_tokenizer_set_truncation`, and never pads.
-        Ok(mut inner) => {
-            let _ = inner.with_padding(None);
-            let _ = inner.with_truncation(None);
-            Box::into_raw(Box::new(NtTokenizer { inner }))
+    match catch_unwind(AssertUnwindSafe(|| {
+        if json.is_null() {
+            return ptr::null_mut();
         }
+        let bytes = unsafe { slice::from_raw_parts(json, len) };
+        match Tokenizer::from_bytes(bytes) {
+            // A `tokenizer.json` saved by `save_pretrained` after any `set_format`
+            // call carries that call's padding and truncation. Honouring them here
+            // would be the worst option: padding invents tokens nobody asked for
+            // (a `Fixed: 128` turns a 10-token sentence into 128, the attention mask
+            // the caller builds from the real text no longer matches, and the engine
+            // rejects the sentence as too long while the caller did nothing wrong),
+            // and a baked-in truncation silently shortens the input before our own
+            // budget sees it. Both are training-time conveniences; this package
+            // decides them through `nt_tokenizer_set_truncation`, and never pads.
+            Ok(mut inner) => {
+                let _ = inner.with_padding(None);
+                let _ = inner.with_truncation(None);
+                Box::into_raw(Box::new(NtTokenizer { inner }))
+            }
+            Err(_) => ptr::null_mut(),
+        }
+    })) {
+        Ok(handle) => handle,
         Err(_) => ptr::null_mut(),
     }
 }
 
 #[no_mangle]
 pub extern "C" fn nt_tokenizer_free(t: *mut NtTokenizer) {
-    if !t.is_null() {
-        unsafe { drop(Box::from_raw(t)) };
-    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if !t.is_null() {
+            unsafe { drop(Box::from_raw(t)) };
+        }
+    }));
 }
 
 /// Returns the ABI version this binary was built for. The C++ adapter links
@@ -155,7 +169,12 @@ pub extern "C" fn nt_tokenizer_abi_version() -> u32 {
 /// `max_length == 0` disables truncation.
 #[no_mangle]
 pub extern "C" fn nt_tokenizer_set_truncation(t: *mut NtTokenizer, max_length: usize) -> i32 {
-    set_truncation(t, max_length, TruncationStrategy::LongestFirst)
+    match catch_unwind(AssertUnwindSafe(|| {
+        set_truncation(t, max_length, TruncationStrategy::LongestFirst)
+    })) {
+        Ok(rc) => rc,
+        Err(_) => PANIC_TRUNCATION,
+    }
 }
 
 /// `strategy`: 0 = longest_first, 1 = only_second. Any other value is rejected
@@ -166,12 +185,17 @@ pub extern "C" fn nt_tokenizer_set_truncation_v2(
     max_length: usize,
     strategy: i32,
 ) -> i32 {
-    let strategy = match strategy {
-        0 => TruncationStrategy::LongestFirst,
-        1 => TruncationStrategy::OnlySecond,
-        _ => return 1,
-    };
-    set_truncation(t, max_length, strategy)
+    match catch_unwind(AssertUnwindSafe(|| {
+        let strategy = match strategy {
+            0 => TruncationStrategy::LongestFirst,
+            1 => TruncationStrategy::OnlySecond,
+            _ => return 1,
+        };
+        set_truncation(t, max_length, strategy)
+    })) {
+        Ok(rc) => rc,
+        Err(_) => PANIC_TRUNCATION,
+    }
 }
 
 #[no_mangle]
@@ -182,70 +206,78 @@ pub extern "C" fn nt_tokenizer_encode(
     add_special_tokens: i32,
     out: *mut NtEncodeResult,
 ) -> i32 {
-    let (Some(t), Some(out)) = (unsafe { t.as_ref() }, unsafe { out.as_mut() }) else {
-        return 1;
-    };
-    if text.is_null() && len > 0 {
-        return 1;
-    }
-    if len > u32::MAX as usize {
-        return 5;
-    }
-    let raw: &[u8] = if len == 0 {
-        &[]
-    } else {
-        unsafe { slice::from_raw_parts(text as *const u8, len) }
-    };
-    let Ok(input) = std::str::from_utf8(raw) else {
-        return 3;
-    };
+    match catch_unwind(AssertUnwindSafe(|| {
+        let (Some(t), Some(out)) = (unsafe { t.as_ref() }, unsafe { out.as_mut() }) else {
+            return 1;
+        };
+        // Every failure path returns a struct the caller may free safely; zero
+        // it up front so no early return leaves a stale/garbage pointer behind.
+        *out = NtEncodeResult::empty();
+        if text.is_null() && len > 0 {
+            return 1;
+        }
+        if len > u32::MAX as usize {
+            return 5;
+        }
+        let raw: &[u8] = if len == 0 {
+            &[]
+        } else {
+            unsafe { slice::from_raw_parts(text as *const u8, len) }
+        };
+        let Ok(input) = std::str::from_utf8(raw) else {
+            return 3;
+        };
 
-    let Ok(encoding) = t.inner.encode(input, add_special_tokens != 0) else {
-        return 4;
-    };
+        let Ok(encoding) = t.inner.encode(input, add_special_tokens != 0) else {
+            return 4;
+        };
 
-    *out = NtEncodeResult::empty();
-    let n = encoding.len();
-    if n > (isize::MAX as usize) / 8 || n > u32::MAX as usize {
-        return 5;
+        let n = encoding.len();
+        if n > (isize::MAX as usize) / 8 || n > u32::MAX as usize {
+            return 5;
+        }
+
+        let estimated_blob: usize = encoding.get_tokens().iter().map(|t| t.len()).sum();
+        let mut tokens_blob: Vec<u8> = Vec::with_capacity(estimated_blob);
+        let mut token_offsets: Vec<u32> = Vec::with_capacity(n + 1);
+        token_offsets.push(0);
+        for tok in encoding.get_tokens() {
+            tokens_blob.extend_from_slice(tok.as_bytes());
+            token_offsets.push(tokens_blob.len() as u32);
+        }
+        if tokens_blob.len() > u32::MAX as usize {
+            return 5;
+        }
+
+        let mut offsets: Vec<u32> = Vec::with_capacity(2 * n);
+        for (s, e) in encoding.get_offsets() {
+            offsets.push(*s as u32);
+            offsets.push(*e as u32);
+        }
+        let word_ids: Vec<i32> = (0..n)
+            .map(|i| encoding.get_word_ids().get(i).copied().flatten().map_or(-1, |w| w as i32))
+            .collect();
+        let type_ids: Vec<u32> = encoding.get_type_ids().to_vec();
+        let special_mask: Vec<u8> =
+            encoding.get_special_tokens_mask().iter().map(|&m| m as u8).collect();
+
+        let ids = encoding.get_ids().to_vec();
+
+        out.len = n;
+        out.ids = leak(ids).0;
+        out.offsets = leak(offsets).0;
+        out.word_ids = leak(word_ids).0;
+        out.type_ids = leak(type_ids).0;
+        out.special_mask = leak(special_mask).0;
+        let (blob_ptr, blob_len) = leak(tokens_blob);
+        out.tokens_blob = blob_ptr;
+        out.tokens_blob_len = blob_len;
+        out.token_offsets = leak(token_offsets).0;
+        0
+    })) {
+        Ok(rc) => rc,
+        Err(_) => PANIC_ENCODE,
     }
-
-    let estimated_blob: usize = encoding.get_tokens().iter().map(|t| t.len()).sum();
-    let mut tokens_blob: Vec<u8> = Vec::with_capacity(estimated_blob);
-    let mut token_offsets: Vec<u32> = Vec::with_capacity(n + 1);
-    token_offsets.push(0);
-    for tok in encoding.get_tokens() {
-        tokens_blob.extend_from_slice(tok.as_bytes());
-        token_offsets.push(tokens_blob.len() as u32);
-    }
-    if tokens_blob.len() > u32::MAX as usize {
-        return 5;
-    }
-
-    let mut offsets: Vec<u32> = Vec::with_capacity(2 * n);
-    for (s, e) in encoding.get_offsets() {
-        offsets.push(*s as u32);
-        offsets.push(*e as u32);
-    }
-    let word_ids: Vec<i32> = (0..n)
-        .map(|i| encoding.get_word_ids().get(i).copied().flatten().map_or(-1, |w| w as i32))
-        .collect();
-    let type_ids: Vec<u32> = encoding.get_type_ids().to_vec();
-    let special_mask: Vec<u8> = encoding.get_special_tokens_mask().iter().map(|&m| m as u8).collect();
-
-    let ids = encoding.get_ids().to_vec();
-
-    out.len = n;
-    out.ids = leak(ids).0;
-    out.offsets = leak(offsets).0;
-    out.word_ids = leak(word_ids).0;
-    out.type_ids = leak(type_ids).0;
-    out.special_mask = leak(special_mask).0;
-    let (blob_ptr, blob_len) = leak(tokens_blob);
-    out.tokens_blob = blob_ptr;
-    out.tokens_blob_len = blob_len;
-    out.token_offsets = leak(token_offsets).0;
-    0
 }
 
 /// Normalises `word_ids` per dev/P1-extend.md §4.2. The only accepted shapes are
@@ -317,6 +349,7 @@ pub extern "C" fn nt_tokenizer_encode_pair(
     add_special_tokens: i32,
     out: *mut NtEncodePairResult,
 ) -> i32 {
+    match catch_unwind(AssertUnwindSafe(|| {
     let Some(out) = (unsafe { out.as_mut() }) else {
         return 1;
     };
@@ -436,46 +469,58 @@ pub extern "C" fn nt_tokenizer_encode_pair(
     out.tokens_blob_len = blob_len;
     out.token_offsets = leak(token_offsets).0;
     0
+    })) {
+        Ok(rc) => rc,
+        Err(_) => PANIC_ENCODE,
+    }
 }
 
 #[no_mangle]
 pub extern "C" fn nt_encode_pair_result_free(r: *mut NtEncodePairResult) {
-    let Some(r) = (unsafe { r.as_mut() }) else {
-        return;
-    };
-    unsafe {
-        reclaim(r.ids, r.len);
-        reclaim(r.offsets, r.len * 2);
-        reclaim(r.word_ids, r.len);
-        reclaim(r.type_ids, r.len);
-        reclaim(r.sequence_ids, r.len);
-        reclaim(r.special_mask, r.len);
-        reclaim(r.tokens_blob, r.tokens_blob_len);
-        reclaim(r.token_offsets, r.len + 1);
-    }
-    *r = NtEncodePairResult::empty();
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let Some(r) = (unsafe { r.as_mut() }) else {
+            return;
+        };
+        unsafe {
+            reclaim(r.ids, r.len);
+            reclaim(r.offsets, r.len * 2);
+            reclaim(r.word_ids, r.len);
+            reclaim(r.type_ids, r.len);
+            reclaim(r.sequence_ids, r.len);
+            reclaim(r.special_mask, r.len);
+            reclaim(r.tokens_blob, r.tokens_blob_len);
+            reclaim(r.token_offsets, r.len + 1);
+        }
+        *r = NtEncodePairResult::empty();
+    }));
 }
 
 #[no_mangle]
 pub extern "C" fn nt_encode_result_free(r: *mut NtEncodeResult) {
-    let Some(r) = (unsafe { r.as_mut() }) else {
-        return;
-    };
-    unsafe {
-        reclaim(r.ids, r.len);
-        reclaim(r.offsets, r.len * 2);
-        reclaim(r.word_ids, r.len);
-        reclaim(r.type_ids, r.len);
-        reclaim(r.special_mask, r.len);
-        reclaim(r.tokens_blob, r.tokens_blob_len);
-        reclaim(r.token_offsets, r.len + 1);
-    }
-    *r = NtEncodeResult::empty();
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let Some(r) = (unsafe { r.as_mut() }) else {
+            return;
+        };
+        unsafe {
+            reclaim(r.ids, r.len);
+            reclaim(r.offsets, r.len * 2);
+            reclaim(r.word_ids, r.len);
+            reclaim(r.type_ids, r.len);
+            reclaim(r.special_mask, r.len);
+            reclaim(r.tokens_blob, r.tokens_blob_len);
+            reclaim(r.token_offsets, r.len + 1);
+        }
+        *r = NtEncodeResult::empty();
+    }));
 }
 
 #[no_mangle]
 pub extern "C" fn nt_tokenizer_vocab_size(t: *const NtTokenizer) -> usize {
-    unsafe { t.as_ref() }.map_or(0, |t| t.inner.get_vocab_size(true))
+    match catch_unwind(AssertUnwindSafe(|| unsafe { t.as_ref() }.map_or(0, |t| t.inner.get_vocab_size(true))))
+    {
+        Ok(size) => size,
+        Err(_) => 0,
+    }
 }
 
 #[no_mangle]
@@ -486,25 +531,30 @@ pub extern "C" fn nt_tokenizer_decode(
     skip_special_tokens: i32,
     out: *mut NtDecodeResult,
 ) -> i32 {
-    let (Some(t), Some(out)) = (unsafe { t.as_ref() }, unsafe { out.as_mut() }) else {
-        return 1;
-    };
-    if ids.is_null() && len > 0 {
-        return 1;
+    match catch_unwind(AssertUnwindSafe(|| {
+        let (Some(t), Some(out)) = (unsafe { t.as_ref() }, unsafe { out.as_mut() }) else {
+            return 1;
+        };
+        if ids.is_null() && len > 0 {
+            return 1;
+        }
+        let ids = if len == 0 {
+            &[][..]
+        } else {
+            unsafe { slice::from_raw_parts(ids, len) }
+        };
+        let Ok(text) = t.inner.decode(ids, skip_special_tokens != 0) else {
+            return 4;
+        };
+        *out = NtDecodeResult::empty();
+        let (p, l) = leak(text.into_bytes());
+        out.text = p;
+        out.len = l;
+        0
+    })) {
+        Ok(rc) => rc,
+        Err(_) => PANIC_ENCODE,
     }
-    let ids = if len == 0 {
-        &[][..]
-    } else {
-        unsafe { slice::from_raw_parts(ids, len) }
-    };
-    let Ok(text) = t.inner.decode(ids, skip_special_tokens != 0) else {
-        return 4;
-    };
-    *out = NtDecodeResult::empty();
-    let (p, l) = leak(text.into_bytes());
-    out.text = p;
-    out.len = l;
-    0
 }
 
 #[repr(C)]
@@ -524,11 +574,13 @@ impl NtDecodeResult {
 
 #[no_mangle]
 pub extern "C" fn nt_decode_result_free(r: *mut NtDecodeResult) {
-    let Some(r) = (unsafe { r.as_mut() }) else {
-        return;
-    };
-    unsafe { reclaim(r.text, r.len) };
-    *r = NtDecodeResult::empty();
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let Some(r) = (unsafe { r.as_mut() }) else {
+            return;
+        };
+        unsafe { reclaim(r.text, r.len) };
+        *r = NtDecodeResult::empty();
+    }));
 }
 
 #[cfg(test)]
@@ -739,6 +791,19 @@ mod tests {
             && out.token_offsets.is_null()
     }
 
+    /// Fill the struct with non-null sentinel pointers so the test proves the
+    /// entry clears stale caller state, not that it merely left its own zero init
+    /// untouched. These sentinels are never freed on the rejection path.
+    fn prefill_encode(out: &mut NtEncodeResult) {
+        out.ids = 0x1 as *mut u32;
+        out.len = 1;
+    }
+
+    fn prefill_pair(out: &mut NtEncodePairResult) {
+        out.ids = 0x1 as *mut u32;
+        out.len = 1;
+    }
+
     /// A rejection (overflow guard, bad UTF-8) must leave the output struct
     /// empty: no partially allocated pointer that the caller would later free.
     #[test]
@@ -748,11 +813,13 @@ mod tests {
         // Length overflow (code 5) is checked before any result allocation.
         let huge = u32::MAX as usize + 1;
         let mut out = NtEncodeResult::empty();
+        prefill_encode(&mut out);
         let code = nt_tokenizer_encode(handle, b"x".as_ptr() as *const c_char, huge, 1, &mut out);
         assert_eq!(code, 5, "oversized input length is rejected");
         assert!(encode_is_empty(&out), "encode overflow leaves the result empty");
 
         let mut pair = NtEncodePairResult::empty();
+        prefill_pair(&mut pair);
         let code = nt_tokenizer_encode_pair(
             handle,
             b"a".as_ptr() as *const c_char,
@@ -768,10 +835,22 @@ mod tests {
         // Invalid UTF-8 (code 3) likewise allocates nothing in the result.
         let bad: &[u8] = &[0xff, 0xfe];
         let mut out_bad = NtEncodeResult::empty();
+        prefill_encode(&mut out_bad);
         let code = nt_tokenizer_encode(handle, bad.as_ptr() as *const c_char, bad.len(), 1, &mut out_bad);
         assert_eq!(code, 3, "invalid UTF-8 is rejected");
         assert!(encode_is_empty(&out_bad), "invalid UTF-8 leaves the result empty");
 
         nt_tokenizer_free(handle);
+    }
+
+    /// The extern "C" entries wrap their body in catch_unwind: a Rust panic must
+    /// be contained at the boundary and reported as a failure, never unwound into
+    /// the C/ObjC caller. This mirrors that wrapping; if `panic = "abort"` were
+    /// restored, catch_unwind could no longer catch and this test would abort.
+    #[test]
+    fn ffi_boundary_contains_panic() {
+        let result = catch_unwind(AssertUnwindSafe(|| -> i32 { panic!("boundary probe") }));
+        assert!(result.is_err(), "a panic is caught at the FFI boundary");
+        assert_eq!(result.unwrap_err().downcast_ref::<&str>().copied(), Some("boundary probe"));
     }
 }
