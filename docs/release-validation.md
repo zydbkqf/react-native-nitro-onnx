@@ -73,10 +73,10 @@ consistent versions), `scripts/check-pack-manifest.mjs` (per-package `npm pack
 already published. It deliberately does not build native code or run device E2E;
 those remain the manual/Release gate per §9.
 
-Automatic `npm publish` is **not** wired yet: no root workspace, binary
-packages must publish before the code packages that pin them, and the npm token
-/ protected environment are not configured. Until that is set up, publish stays
-manual in the order listed in section B.
+Automatic `npm publish` is **not** wired and stays manual: this repo has no root
+workspace, binary packages must publish before the code packages that pin them,
+and no npm token / protected environment is configured. Publish in the order
+listed in section B.
 
 ### C3. Release deliverables — assembled
 

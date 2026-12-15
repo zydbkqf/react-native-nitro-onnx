@@ -6,10 +6,9 @@ name: release gate
 # and EP-partition checks stay on the manual/Release gate: tag a release only
 # after those are green on the reference devices (see docs/release-validation.md).
 #
-# Publish itself is still manual: this repo has no root workspace, the binary
-# packages (runtime-*, speech-android*) must be published before the code
-# packages that pin them, and the npm token / protected environment is not
-# wired here yet.
+# Publish itself is manual by choice: this repo has no root workspace, the binary
+# packages (runtime-*, speech-android*) publish before the code packages that pin
+# them, and no npm token / protected environment is configured in CI.
 
 on:
   pull_request:
