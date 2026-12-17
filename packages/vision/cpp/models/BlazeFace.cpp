@@ -67,27 +67,26 @@ std::string shapeString(const std::vector<std::int64_t>& shape) {
   return result + "]";
 }
 
-// Short-range SSD anchors: one 16x16 layer with two anchors, then three 8x8
-// layers with two anchors each. Anchor size is fixed at one input pixel, so only
-// the centres differ between the three 16-stride layers.
+// Short-range SSD anchors: one 16x16 grid with two anchors per cell (512),
+// then a single 8x8 grid with six anchors per cell (384). Anchor size is fixed
+// at one input pixel, so the anchors of a cell share its centre.
 std::vector<vision::PointF> anchorCenters() {
   std::vector<vision::PointF> centers;
   centers.reserve(kAnchors);
-  const auto append = [&centers](std::int32_t grid) {
+  const auto append = [&centers](std::int32_t grid, std::int32_t anchorsPerCell) {
     const float step = static_cast<float>(kInput) / static_cast<float>(grid);
     for (std::int32_t y = 0; y < grid; ++y) {
       for (std::int32_t x = 0; x < grid; ++x) {
         const float cx = (static_cast<float>(x) + 0.5f) * step;
         const float cy = (static_cast<float>(y) + 0.5f) * step;
-        centers.push_back({cx, cy});
-        centers.push_back({cx, cy});
+        for (std::int32_t a = 0; a < anchorsPerCell; ++a) {
+          centers.push_back({cx, cy});
+        }
       }
     }
   };
-  append(16);
-  append(8);
-  append(8);
-  append(8);
+  append(16, 2);
+  append(8, 6);
   return centers;
 }
 
