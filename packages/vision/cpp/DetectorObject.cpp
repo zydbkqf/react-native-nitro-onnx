@@ -383,6 +383,21 @@ std::shared_ptr<Promise<void>> DetectorObject::load(std::vector<std::uint8_t> by
                              ? nitro_onnx::models::DocumentMaskRegion::Largest
                              : nitro_onnx::models::DocumentMaskRegion::All;
   }
+  models::BlazeFaceScoreActivation blazeActivation = models::BlazeFaceScoreActivation::Auto;
+  if (effective.blazeface.has_value()) {
+    const BlazeFaceConfig& blaze = *effective.blazeface;
+    switch (blaze.activation.value_or(BlazeFaceScoreActivation::AUTO)) {
+      case BlazeFaceScoreActivation::SIGMOID:
+        blazeActivation = models::BlazeFaceScoreActivation::Sigmoid;
+        break;
+      case BlazeFaceScoreActivation::IDENTITY:
+        blazeActivation = models::BlazeFaceScoreActivation::Identity;
+        break;
+      default:
+        blazeActivation = models::BlazeFaceScoreActivation::Auto;
+        break;
+    }
+  }
 
   const auto state = state_;
   std::uint64_t generation = 0;
@@ -399,7 +414,8 @@ std::shared_ptr<Promise<void>> DetectorObject::load(std::vector<std::uint8_t> by
   return wire::asyncWireVoid([bytes = std::move(bytes), path = std::move(path),
                                sessionOptions = std::move(sessionOptions), effective, inputName,
                                outputName, scoreThreshold, iouThreshold, maxDetections,
-                               type, endToEnd, maskOptions, classes, generation, state]() {
+                               type, endToEnd, maskOptions, blazeActivation, classes,
+                               generation, state]() {
     try {
       std::shared_ptr<core::Session> session;
       if (!bytes.empty()) {
@@ -440,6 +456,7 @@ std::shared_ptr<Promise<void>> DetectorObject::load(std::vector<std::uint8_t> by
       loaded->normalizedCoordinates =
           !effective.coordinates.has_value() || *effective.coordinates == CoordinateSpace::NORMALIZED;
       loaded->documentMask = maskOptions;
+      loaded->blazefaceActivation = blazeActivation;
       loaded->scoreThreshold = scoreThreshold;
       loaded->iouThreshold = iouThreshold;
       loaded->maxDetections = maxDetections;
@@ -607,6 +624,7 @@ core::NativeResult<std::vector<models::Detection>> DetectorObject::decodeDetecti
   native.blazeface.scoreThreshold = params.scoreThreshold;
   native.blazeface.iouThreshold = params.iouThreshold;
   native.blazeface.maxDetections = params.maxDetections;
+  native.blazeface.activation = loaded->blazefaceActivation;
   switch (loaded->type) {
     case DetectorType::PADDLE_DB:
       native.mode = ni::NativeDetectOptions::Mode::PaddleDb;

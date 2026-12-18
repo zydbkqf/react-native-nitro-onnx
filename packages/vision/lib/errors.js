@@ -14,6 +14,8 @@ const ERROR_CODES = new Set([
     "decode_failed",
     "out_of_memory",
     "internal",
+    "timeout",
+    "cancelled",
 ]);
 /** A rejected vision call. `code` classifies the failure; `message` says why. */
 export class VisionError extends Error {

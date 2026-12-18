@@ -10,6 +10,7 @@
 #include "HybridDetectorSpec.hpp"
 
 #include "nitro_onnx/integration/detector_stage.hpp"
+#include "nitro_onnx/models/blazeface.hpp"
 #include "nitro_onnx/models/document.hpp"
 #include "nitro_onnx/session/native_session.hpp"
 #include "nitro_onnx/vision/native_access.hpp"
@@ -61,6 +62,10 @@ class DetectorObject final : public HybridDetectorSpec {
     std::string auxOutputName;
     bool normalizedCoordinates = true;
     nitro_onnx::models::DocumentMaskOptions documentMask;
+    // How the blazeface classificator score is interpreted. Resolved at load
+    // time: omitted config means Auto, matching the pre-existing JS heuristic.
+    nitro_onnx::models::BlazeFaceScoreActivation blazefaceActivation =
+        nitro_onnx::models::BlazeFaceScoreActivation::Auto;
     float scoreThreshold = 0.25f;
     float iouThreshold = 0.45f;
     std::int32_t maxDetections = 300;

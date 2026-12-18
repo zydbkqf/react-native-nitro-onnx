@@ -383,6 +383,19 @@ export interface DetectorInput {
 export type DocumentMaskActivation = "auto" | "none" | "sigmoid";
 export type DocumentMaskRegion = "all" | "largest";
 
+/** How the BlazeFace classificator head's score is interpreted. */
+export type BlazeFaceScoreActivation = "auto" | "sigmoid" | "identity";
+
+/** Decoder options for `blazeface`; only that model reads this group. */
+export interface BlazeFaceConfig {
+  /**
+   * Default "auto": apply sigmoid only when the head's maximum looks like a
+   * logit. "sigmoid" for the MediaPipe short-range logit export; "identity"
+   * when the head already emits probabilities.
+   */
+  activation?: BlazeFaceScoreActivation;
+}
+
 /** Decoder options for `document-mask`, mainly for DocTR / DB exports. */
 export interface DocumentMaskConfig {
   /** Foreground probability threshold. Default 0.5. */
@@ -423,6 +436,8 @@ export interface DetectorConfig {
   coordinates?: CoordinateSpace;
   /** Only read by `document-mask`. */
   documentMask?: DocumentMaskConfig;
+  /** Only read by `blazeface`. */
+  blazeface?: BlazeFaceConfig;
   /** Second output name for a two-head graph. BlazeFace: classificators. */
   auxOutputName?: string;
 }

@@ -38,6 +38,8 @@ namespace margelo::nitro::onnx::vision { struct SessionConfig; }
 namespace margelo::nitro::onnx::vision { enum class CoordinateSpace; }
 // Forward declaration of `DocumentMaskConfig` to properly resolve imports.
 namespace margelo::nitro::onnx::vision { struct DocumentMaskConfig; }
+// Forward declaration of `BlazeFaceConfig` to properly resolve imports.
+namespace margelo::nitro::onnx::vision { struct BlazeFaceConfig; }
 
 #include "DetectorType.hpp"
 #include <string>
@@ -47,6 +49,7 @@ namespace margelo::nitro::onnx::vision { struct DocumentMaskConfig; }
 #include "SessionConfig.hpp"
 #include "CoordinateSpace.hpp"
 #include "DocumentMaskConfig.hpp"
+#include "BlazeFaceConfig.hpp"
 
 namespace margelo::nitro::onnx::vision {
 
@@ -69,11 +72,12 @@ namespace margelo::nitro::onnx::vision {
     std::optional<std::vector<double>> classes     SWIFT_PRIVATE;
     std::optional<CoordinateSpace> coordinates     SWIFT_PRIVATE;
     std::optional<DocumentMaskConfig> documentMask     SWIFT_PRIVATE;
+    std::optional<BlazeFaceConfig> blazeface     SWIFT_PRIVATE;
     std::optional<std::string> auxOutputName     SWIFT_PRIVATE;
 
   public:
     DetectorConfig() = default;
-    explicit DetectorConfig(DetectorType type, std::optional<std::vector<std::string>> labels, std::optional<DetectorInput> input, std::optional<SessionConfig> session, std::optional<std::string> provider, std::optional<std::string> inputName, std::optional<std::string> outputName, std::optional<double> scoreThreshold, std::optional<double> iouThreshold, std::optional<double> maxDetections, std::optional<bool> endToEnd, std::optional<std::vector<double>> classes, std::optional<CoordinateSpace> coordinates, std::optional<DocumentMaskConfig> documentMask, std::optional<std::string> auxOutputName): type(type), labels(labels), input(input), session(session), provider(provider), inputName(inputName), outputName(outputName), scoreThreshold(scoreThreshold), iouThreshold(iouThreshold), maxDetections(maxDetections), endToEnd(endToEnd), classes(classes), coordinates(coordinates), documentMask(documentMask), auxOutputName(auxOutputName) {}
+    explicit DetectorConfig(DetectorType type, std::optional<std::vector<std::string>> labels, std::optional<DetectorInput> input, std::optional<SessionConfig> session, std::optional<std::string> provider, std::optional<std::string> inputName, std::optional<std::string> outputName, std::optional<double> scoreThreshold, std::optional<double> iouThreshold, std::optional<double> maxDetections, std::optional<bool> endToEnd, std::optional<std::vector<double>> classes, std::optional<CoordinateSpace> coordinates, std::optional<DocumentMaskConfig> documentMask, std::optional<BlazeFaceConfig> blazeface, std::optional<std::string> auxOutputName): type(type), labels(labels), input(input), session(session), provider(provider), inputName(inputName), outputName(outputName), scoreThreshold(scoreThreshold), iouThreshold(iouThreshold), maxDetections(maxDetections), endToEnd(endToEnd), classes(classes), coordinates(coordinates), documentMask(documentMask), blazeface(blazeface), auxOutputName(auxOutputName) {}
 
   public:
     friend bool operator==(const DetectorConfig& lhs, const DetectorConfig& rhs) = default;
@@ -103,6 +107,7 @@ namespace margelo::nitro {
         JSIConverter<std::optional<std::vector<double>>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "classes"))),
         JSIConverter<std::optional<margelo::nitro::onnx::vision::CoordinateSpace>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "coordinates"))),
         JSIConverter<std::optional<margelo::nitro::onnx::vision::DocumentMaskConfig>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "documentMask"))),
+        JSIConverter<std::optional<margelo::nitro::onnx::vision::BlazeFaceConfig>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "blazeface"))),
         JSIConverter<std::optional<std::string>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "auxOutputName")))
       );
     }
@@ -122,6 +127,7 @@ namespace margelo::nitro {
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "classes"), JSIConverter<std::optional<std::vector<double>>>::toJSI(runtime, arg.classes));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "coordinates"), JSIConverter<std::optional<margelo::nitro::onnx::vision::CoordinateSpace>>::toJSI(runtime, arg.coordinates));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "documentMask"), JSIConverter<std::optional<margelo::nitro::onnx::vision::DocumentMaskConfig>>::toJSI(runtime, arg.documentMask));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "blazeface"), JSIConverter<std::optional<margelo::nitro::onnx::vision::BlazeFaceConfig>>::toJSI(runtime, arg.blazeface));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "auxOutputName"), JSIConverter<std::optional<std::string>>::toJSI(runtime, arg.auxOutputName));
       return obj;
     }
@@ -147,6 +153,7 @@ namespace margelo::nitro {
       if (!JSIConverter<std::optional<std::vector<double>>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "classes")))) return false;
       if (!JSIConverter<std::optional<margelo::nitro::onnx::vision::CoordinateSpace>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "coordinates")))) return false;
       if (!JSIConverter<std::optional<margelo::nitro::onnx::vision::DocumentMaskConfig>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "documentMask")))) return false;
+      if (!JSIConverter<std::optional<margelo::nitro::onnx::vision::BlazeFaceConfig>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "blazeface")))) return false;
       if (!JSIConverter<std::optional<std::string>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "auxOutputName")))) return false;
       return true;
     }
