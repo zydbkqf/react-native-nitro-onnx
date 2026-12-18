@@ -545,7 +545,7 @@ EpAvailability xnnpackAvailability() {
 
 EpAvailability availabilityFor(const std::string& canonical,
                                const std::vector<ProviderOption>& options) {
-  (void)options;  // only QNN inspects provider options, and only on Android
+  (void)options;  // QNN (Android) and the iOS CoreML option gate inspect options
   if (canonical == kCpu) {
     EpAvailability a;
     a.factoryRegistered = true;
@@ -569,6 +569,25 @@ EpAvailability availabilityFor(const std::string& canonical,
       recordReason(a, "CoreML is not compiled into this ONNX Runtime build");
       return a;
     }
+#if TARGET_OS_IPHONE
+    // The iOS legacy factory takes a flags integer only; key/value CoreML options
+    // cannot be translated to flags here, so reject them instead of dropping
+    // them silently. The append path rejects the same set, so the standalone
+    // probe and real session creation agree on the unsupported configuration.
+    if (!options.empty()) {
+      std::string keys;
+      for (const auto& option : options) {
+        if (!keys.empty()) {
+          keys += ", ";
+        }
+        keys += option.key;
+      }
+      a.appendReady = false;
+      recordReason(a, "legacy CoreML factory on iOS accepts a flags integer only; "
+                      "key/value option(s) " + keys + " are not supported");
+      return a;
+    }
+#endif
     a.appendReady = true;
 #else
     recordReason(a, "CoreML is only available on Apple platforms");
@@ -804,12 +823,22 @@ void appendProvider(const std::string& canonical, const EpPreference& preference
   if (canonical == kCoreMl) {
 #if TARGET_OS_IPHONE
     // iOS ships the legacy factory, which predates the OrtEpDevice API and takes
-    // flags rather than key/value options, so any caller options are dropped here.
+    // a flags integer rather than key/value options. Reject unsupported
+    // options up front instead of dropping them: the standalone probe applies
+    // the same availabilityFor check, so an unsupported CoreML option is
+    // reported unavailable there before the session reaches this append.
     if (!preference.options.empty()) {
-      std::fprintf(stderr,
-                   "[nitro-onnx] CoreML legacy append ignores %zu option(s); the legacy "
-                   "C symbol accepts a flags integer only\n",
-                   preference.options.size());
+      std::string keys;
+      for (const auto& option : preference.options) {
+        if (!keys.empty()) {
+          keys += ", ";
+        }
+        keys += option.key;
+      }
+      throw Error(Error::Code::InvalidArgument,
+                  "CoreML legacy factory on iOS accepts a flags integer only; "
+                  "key/value option(s) " + keys + " are not supported",
+                  preference.name);
     }
     throwStatus(OrtSessionOptionsAppendExecutionProvider_CoreML(options, 0),
                 Error::Code::ProviderInitializationFailed, "append CoreML", preference.name);

@@ -663,6 +663,18 @@ void testPublicProbeProviderOptions() {
   auto qnn = probeProvider("qnn", {{"backend_path", "/vendor/lib64/libQnnHtp.so"}});
   check(qnn.name == "QNNExecutionProvider", "public probe canonicalizes qnn");
 
+  // The iOS legacy factory rejects key/value CoreML options; that branch is
+  // TARGET_OS_IPHONE and is not exercised on this macOS host. On macOS the
+  // name-based factory accepts the bare CoreML option keys, so probing with
+  // one does not throw here.
+  bool coreMlProbeThrew = false;
+  try {
+    probeProvider("coreml", {{"MLComputeUnits", "CPUAndNeuralEngine"}});
+  } catch (...) {
+    coreMlProbeThrew = true;
+  }
+  check(!coreMlProbeThrew, "CoreML probe does not throw on the macOS accepted options");
+
   bool threw = false;
   try {
     probeProvider("not-a-provider", {});

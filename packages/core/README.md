@@ -95,6 +95,10 @@ destruction that are not defined yet. Cancellation lands together with the threa
   throwaway session options and checks the status.
   Option: `intra_op_num_threads` (`0` keeps the session thread count).
 - `CoreMLExecutionProvider` — Apple only, requires a build that compiled CoreML in.
+  On iOS the legacy factory takes a flags integer only; a caller key/value
+  CoreML option is rejected up front (`InvalidArgument`), and the standalone
+  probe reports the provider unavailable with the unsupported keys in `reason`.
+  The macOS name-based factory applies the bare CoreML option keys.
 - `NnapiExecutionProvider` — Android only, requires the provider compiled in and
   `libneuralnetworks.so` loadable.
 - `QNNExecutionProvider` — Android only. The probe is staged rather than a

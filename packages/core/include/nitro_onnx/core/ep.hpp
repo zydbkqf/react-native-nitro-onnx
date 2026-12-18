@@ -51,6 +51,9 @@ NITRO_ONNX_CORE_API std::vector<ProviderInfo> listProviders();
 // configured backend rather than relying on the runtime's vendor discovery, so
 // a bundled QAIRT that vendor discovery would miss is reported correctly.
 // Leave options empty for the system-level enumeration used by listProviders().
+// On iOS the legacy CoreML factory accepts a flags integer only: a key/value
+// CoreML option there is rejected up front, so the probe reports
+// available=false with the unsupported keys in `reason`.
 NITRO_ONNX_CORE_API ProviderInfo probeProvider(const std::string& name,
                                                const std::vector<ProviderOption>& options = {});
 
