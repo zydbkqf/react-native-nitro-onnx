@@ -159,23 +159,34 @@ std::vector<Detection> detectBlazeFace(const core::TensorView& regressors,
   constexpr std::array<const char*, kKeypoints> names = {
       "right_eye", "left_eye", "nose", "mouth", "right_ear", "left_ear"};
 
-  // The classificator head is a probability in some exports and a raw logit in
-  // others — the MediaPipe tflite graph itself ships logits. Only a logit can
-  // exceed 1, so one such value means the whole head needs a sigmoid; without
-  // it the scores leak above 1 and `scoreThreshold` measures the wrong thing.
-  float scoreMax = -std::numeric_limits<float>::infinity();
-  for (std::int32_t i = 0; i < kAnchors; ++i) {
-    const float raw = scoreData[static_cast<std::size_t>(i) * scoreStride];
-    if (std::isfinite(raw) && raw > scoreMax) {
-      scoreMax = raw;
+  // The head's output semantics are declared up front, not inferred from the
+  // current frame: a logit head that happens to stay within 0..1 on a poor-input
+  // image would otherwise be read as a probability and filtered by the wrong
+  // threshold. Auto retains the legacy max>1 heuristic for unknown exports.
+  const bool applySigmoid = [&] {
+    switch (options.activation) {
+      case BlazeFaceScoreActivation::Sigmoid:
+        return true;
+      case BlazeFaceScoreActivation::Identity:
+        return false;
+      case BlazeFaceScoreActivation::Auto: {
+        float scoreMax = -std::numeric_limits<float>::infinity();
+        for (std::int32_t i = 0; i < kAnchors; ++i) {
+          const float raw = scoreData[static_cast<std::size_t>(i) * scoreStride];
+          if (std::isfinite(raw) && raw > scoreMax) {
+            scoreMax = raw;
+          }
+        }
+        return scoreMax > 1.0f;
+      }
     }
-  }
-  const bool headHoldsLogits = scoreMax > 1.0f;
+    return true;
+  }();
 
   std::vector<Detection> candidates;
   for (std::int32_t i = 0; i < kAnchors; ++i) {
     const float rawScore = scoreData[static_cast<std::size_t>(i) * scoreStride];
-    const float score = headHoldsLogits ? 1.0f / (1.0f + std::exp(-rawScore)) : rawScore;
+    const float score = applySigmoid ? 1.0f / (1.0f + std::exp(-rawScore)) : rawScore;
     if (!std::isfinite(score) || score < options.scoreThreshold) {
       continue;
     }

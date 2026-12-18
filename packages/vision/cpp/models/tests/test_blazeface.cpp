@@ -10,6 +10,7 @@
 namespace {
 
 using nitro_onnx::models::BlazeFaceOptions;
+using nitro_onnx::models::BlazeFaceScoreActivation;
 using nitro_onnx::models::detectBlazeFace;
 using nitro_onnx::models::blazeFaceAnchorCentersForTesting;
 using nitro_onnx::vision::ImageGeometry;
@@ -111,10 +112,11 @@ void testDecodeAlignsToAnchor() {
   const auto result = detectBlazeFace(
       viewOf(regressors, {1, 896, 16}), viewOf(scores, {1, 896, 1}),
       ImageGeometry::fromAffine(128, 128, 128, 128, 1.0f, 1.0f, 0.0f, 0.0f),
-      BlazeFaceOptions{0.5f, 0.45f, 100});
+      BlazeFaceOptions{0.5f, 0.45f, 100, BlazeFaceScoreActivation::Identity});
 
   check(result.size() == 1, "one face survives NMS");
   check(result[0].classId == 0, "face class is zero");
+  check(near(result[0].score, 0.9f), "probability head score passes through");
   check(near(result[0].box.x0, 0.0f) && near(result[0].box.x1, 20.0f),
         "box x-range follows anchor centre and width");
   check(near(result[0].box.y0, 0.0f) && near(result[0].box.y1, 15.0f),
@@ -136,11 +138,50 @@ void testDecodeAlignsToAnchor() {
   }
 }
 
+// A score of 0.8 sits within 0..1, so the legacy max>1 heuristic reads it as a
+// probability. The explicit activation must decide the semantics on its own:
+// Sigmoid keeps applying the activation even when every logit stays <= 1.
+void testScoreActivationIsExplicit() {
+  const float raw = 0.8f;
+  const auto build = [&](BlazeFaceScoreActivation activation) {
+    std::vector<float> regressors(896 * 16, 0.0f);
+    std::vector<float> scores(896, 0.0f);
+    float* row = regressors.data() + static_cast<std::size_t>(512) * 16;
+    row[0] = 2.0f;
+    row[1] = -1.0f;
+    row[2] = 20.0f;
+    row[3] = 16.0f;
+    scores[512] = raw;
+    BlazeFaceOptions opts;
+    opts.scoreThreshold = 0.5f;
+    opts.iouThreshold = 0.45f;
+    opts.maxDetections = 100;
+    opts.activation = activation;
+    return detectBlazeFace(
+        viewOf(regressors, {1, 896, 16}), viewOf(scores, {1, 896, 1}),
+        ImageGeometry::fromAffine(128, 128, 128, 128, 1.0f, 1.0f, 0.0f, 0.0f), opts);
+  };
+
+  const auto identity = build(BlazeFaceScoreActivation::Identity);
+  check(identity.size() == 1 && near(identity[0].score, raw),
+        "Identity keeps the raw probability");
+
+  const auto sigmoid = build(BlazeFaceScoreActivation::Sigmoid);
+  const float expected = 1.0f / (1.0f + std::exp(-raw));
+  check(sigmoid.size() == 1 && near(sigmoid[0].score, expected),
+        "Sigmoid activates even when all logits stay <= 1");
+
+  const auto legacy = build(BlazeFaceScoreActivation::Auto);
+  check(legacy.size() == 1 && near(legacy[0].score, raw),
+        "Auto keeps the legacy max>1 heuristic");
+}
+
 }  // namespace
 
 int main() {
   testAnchorLayoutAndOrdering();
   testDecodeAlignsToAnchor();
+  testScoreActivationIsExplicit();
 
   // Anchor 0 sits at (4, 4) in the 128-pixel input. A 32-pixel square there and
   // a 0.9 score should produce one clipped face box.
@@ -159,7 +200,7 @@ int main() {
   const auto result = detectBlazeFace(
       viewOf(regressors, {1, 896, 16}), viewOf(scores, {1, 896, 1}),
       ImageGeometry::fromAffine(128, 128, 128, 128, 1.0f, 1.0f, 0.0f, 0.0f),
-      BlazeFaceOptions{0.5f, 0.45f, 100});
+      BlazeFaceOptions{0.5f, 0.45f, 100, BlazeFaceScoreActivation::Identity});
   check(result.size() == 1, "one face survives NMS");
   check(result[0].classId == 0, "face class is zero");
   std::printf("face box %.3f %.3f %.3f %.3f\n", result[0].box.x0, result[0].box.y0,
