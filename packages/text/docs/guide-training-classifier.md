@@ -27,8 +27,15 @@ for the load shape.
 ## Fine-tune
 
 ```python
+import numpy as np
 from datasets import load_dataset
-from transformers import AutoTokenizer, AutoModelForSequenceClassification, Trainer
+from transformers import (
+    AutoTokenizer,
+    AutoModelForSequenceClassification,
+    Trainer,
+    TrainingArguments,
+)
+from sklearn.metrics import accuracy_score, f1_score
 
 ckpt = "distilbert-base-uncased"
 labels = ["billing", "greeting", "refund", "shipping"]
@@ -42,13 +49,41 @@ model = AutoModelForSequenceClassification.from_pretrained(
 def tokenize(batch):
     return tokenizer(batch["text"], truncation=True, max_length=128)
 
+def compute_metrics(eval_pred):
+    logits, labels = eval_pred
+    preds = np.argmax(logits, axis=-1)
+    return {
+        "accuracy": accuracy_score(labels, preds),
+        "f1": f1_score(labels, preds, average="weighted"),
+    }
+
 ds = load_dataset("your-org/intent-dataset")
 ds = ds.map(tokenize, batched=True)
 
-Trainer(model=model, tokenizer=tokenizer, train_dataset=ds["train"]).train()
+args = TrainingArguments(
+    output_dir="./intent-ckpt",
+    eval_strategy="epoch",          # evaluate the validation split each epoch
+    per_device_train_batch_size=16,
+    per_device_eval_batch_size=16,
+)
+
+trainer = Trainer(
+    model=model,
+    tokenizer=tokenizer,
+    args=args,
+    train_dataset=ds["train"],
+    eval_dataset=ds["validation"],  # validation split is actually evaluated
+    compute_metrics=compute_metrics,
+)
+trainer.train()
+trainer.evaluate()
 model.save_pretrained("./intent-ckpt")
 tokenizer.save_pretrained("./intent-ckpt")
 ```
+
+The `validation` split is passed to `eval_dataset` and evaluated with
+`eval_strategy="epoch"`; do not drop it when the dataset only carries a `train`
+split — split a held-out validation slice first and keep the two sets disjoint.
 
 ## Export ONNX and tokenizer
 
