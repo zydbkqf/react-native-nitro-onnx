@@ -55,6 +55,7 @@
  * The examples in `c-api-examples/` show complete end-to-end usage. Useful
  * starting points include:
  *
+ * - `vosk-c-api.c` and `streaming-vosk-c-api.c` for exported Vosk ONNX models
  * - `decode-file-c-api.c` for ASR
  * - `kws-c-api.c` for keyword spotting
  * - `vad-whisper-c-api.c` for VAD
@@ -192,6 +193,12 @@ typedef struct SherpaOnnxOnlineTransducerModelConfig {
   const char *decoder;
   /** Path to the joiner ONNX model. */
   const char *joiner;
+  /** Path to libQnnHtp.so. */
+  const char *qnn_backend_lib;
+  /** Comma-separated QNN context binaries (*.bin). */
+  const char *qnn_context_binary;
+  /** Path to libQnnSystem.so for context binaries. */
+  const char *qnn_system_lib;
 } SherpaOnnxOnlineTransducerModelConfig;
 
 /**
@@ -229,6 +236,23 @@ typedef struct SherpaOnnxOnlineToneCtcModelConfig {
 } SherpaOnnxOnlineToneCtcModelConfig;
 
 /**
+ * @brief Configuration shared by streaming and non-streaming Kaldi nnet3 ASR.
+ *
+ * Use a Vosk model exported to ONNX with scripts/vosk. The model directory
+ * supplies feature settings, decoder options, and word symbols. The Kaldi
+ * FST decoder does not use the recognizer's decoding_method option.
+ *
+ * @see online_asr_kaldi, offline_asr_kaldi
+ */
+typedef struct SherpaOnnxKaldiModelConfig {
+  /** Directory containing am/, conf/, ivector/, and graph/.
+   * Feature settings and word symbols are loaded from this directory;
+   * a separate tokens file is not needed.
+   */
+  const char *model_dir;
+} SherpaOnnxKaldiModelConfig;
+
+/**
  * @brief Model configuration shared by streaming ASR recognizers.
  *
  * Zero-initialize this struct before use, then fill in the sub-config for the
@@ -237,7 +261,7 @@ typedef struct SherpaOnnxOnlineToneCtcModelConfig {
  *
  * Exactly one model family should be configured for each recognizer. For
  * example, set only one of @c transducer, @c paraformer, @c zipformer2_ctc,
- * @c nemo_ctc, or @c t_one_ctc.
+ * @c nemo_ctc, @c t_one_ctc, or @c kaldi.
  *
  * If multiple model families are configured at the same time, the
  * implementation will choose one of them, and which one is used is
@@ -280,23 +304,8 @@ typedef struct SherpaOnnxOnlineModelConfig {
   SherpaOnnxOnlineNemoCtcModelConfig nemo_ctc;
   /** Streaming T-One CTC model files. */
   SherpaOnnxOnlineToneCtcModelConfig t_one_ctc;
-  /**
-   * Path to libQnnHtp.so. Required when @c provider is "qnn".
-   *
-   * Leave NULL or empty when not using QNN. A soname such as "libQnnHtp.so"
-   * is enough when the library is bundled in the app.
-   */
-  const char *qnn_backend_lib;
-  /**
-   * Optional comma-separated QNN context binaries (*.bin).
-   * Used only when @c provider is "qnn".
-   */
-  const char *qnn_context_binary;
-  /**
-   * Optional path to libQnnSystem.so. Required when context binaries are
-   * provided. Leave NULL or empty otherwise.
-   */
-  const char *qnn_system_lib;
+  /** Exported Kaldi nnet3 (Vosk ONNX) model configuration. */
+  SherpaOnnxKaldiModelConfig kaldi;
 } SherpaOnnxOnlineModelConfig;
 
 /**
@@ -759,7 +768,8 @@ SHERPA_ONNX_API void SherpaOnnxOnlineStreamInputFinished(
  * @brief Set a per-stream runtime option.
  *
  * This is a generic extension point for model-specific or runtime-specific
- * options such as "is_final" for streaming Paraformer.
+ * options such as "is_final" for streaming Paraformer, or
+ * "keep_leading_punct" ("1" keeps leading punctuation in results).
  *
  * @param stream A pointer returned by SherpaOnnxCreateOnlineStream().
  * @param key Option name.
@@ -874,18 +884,36 @@ typedef struct SherpaOnnxOfflineTransducerModelConfig {
   const char *decoder;
   /** Path to the joiner ONNX model. */
   const char *joiner;
+  /** Path to libQnnHtp.so. */
+  const char *qnn_backend_lib;
+  /** Comma-separated QNN context binaries (*.bin). */
+  const char *qnn_context_binary;
+  /** Path to libQnnSystem.so for context binaries. */
+  const char *qnn_system_lib;
 } SherpaOnnxOfflineTransducerModelConfig;
 
 /** @brief Configuration for a non-streaming Paraformer model. */
 typedef struct SherpaOnnxOfflineParaformerModelConfig {
   /** Path to the ONNX model. */
   const char *model;
+  /** Path to libQnnHtp.so. */
+  const char *qnn_backend_lib;
+  /** Comma-separated QNN context binaries (*.bin). */
+  const char *qnn_context_binary;
+  /** Path to libQnnSystem.so for context binaries. */
+  const char *qnn_system_lib;
 } SherpaOnnxOfflineParaformerModelConfig;
 
 /** @brief Configuration for a non-streaming NeMo CTC model. */
 typedef struct SherpaOnnxOfflineNemoEncDecCtcModelConfig {
   /** Path to the ONNX model. */
   const char *model;
+  /** Path to libQnnHtp.so. */
+  const char *qnn_backend_lib;
+  /** Comma-separated QNN context binaries (*.bin). */
+  const char *qnn_context_binary;
+  /** Path to libQnnSystem.so for context binaries. */
+  const char *qnn_system_lib;
 } SherpaOnnxOfflineNemoEncDecCtcModelConfig;
 
 /**
@@ -908,6 +936,12 @@ typedef struct SherpaOnnxOfflineWhisperModelConfig {
 
   /** Non-zero to enable Whisper segment-level timestamps. */
   int32_t enable_segment_timestamps;
+  /** Path to libQnnHtp.so. */
+  const char *qnn_backend_lib;
+  /** Comma-separated QNN context binaries (*.bin). */
+  const char *qnn_context_binary;
+  /** Path to libQnnSystem.so for context binaries. */
+  const char *qnn_system_lib;
 } SherpaOnnxOfflineWhisperModelConfig;
 
 /** @brief Configuration for a Canary model. */
@@ -952,6 +986,12 @@ typedef struct SherpaOnnxOfflineFireRedAsrCtcModelConfig {
   const char *model;
 } SherpaOnnxOfflineFireRedAsrCtcModelConfig;
 
+/** @brief Configuration for a w2v-BERT 2.0 CTC model. */
+typedef struct SherpaOnnxOfflineW2vBertCtcModelConfig {
+  /** Path to the ONNX model, exported by scripts/w2v-bert/export_onnx.py. */
+  const char *model;
+} SherpaOnnxOfflineW2vBertCtcModelConfig;
+
 /** @brief Configuration for a Moonshine model. */
 typedef struct SherpaOnnxOfflineMoonshineModelConfig {
   /** Path to the preprocessor ONNX model. */
@@ -964,6 +1004,12 @@ typedef struct SherpaOnnxOfflineMoonshineModelConfig {
   const char *cached_decoder;
   /** Path to the merged decoder ONNX model. */
   const char *merged_decoder;
+  /** Path to libQnnHtp.so. */
+  const char *qnn_backend_lib;
+  /** Comma-separated QNN context binaries (*.bin). */
+  const char *qnn_context_binary;
+  /** Path to libQnnSystem.so for context binaries. */
+  const char *qnn_system_lib;
 } SherpaOnnxOfflineMoonshineModelConfig;
 
 /** @brief Configuration for a TDNN model. */
@@ -988,6 +1034,12 @@ typedef struct SherpaOnnxOfflineSenseVoiceModelConfig {
   const char *language;
   /** Non-zero to enable inverse text normalization. */
   int32_t use_itn;
+  /** Path to libQnnHtp.so. */
+  const char *qnn_backend_lib;
+  /** Comma-separated QNN context binaries (*.bin). */
+  const char *qnn_context_binary;
+  /** Path to libQnnSystem.so for context binaries. */
+  const char *qnn_system_lib;
 } SherpaOnnxOfflineSenseVoiceModelConfig;
 
 /** @brief Configuration for a Dolphin model. */
@@ -1000,6 +1052,12 @@ typedef struct SherpaOnnxOfflineDolphinModelConfig {
 typedef struct SherpaOnnxOfflineZipformerCtcModelConfig {
   /** Path to the ONNX model. */
   const char *model;
+  /** Path to libQnnHtp.so. */
+  const char *qnn_backend_lib;
+  /** Comma-separated QNN context binaries (*.bin). */
+  const char *qnn_context_binary;
+  /** Path to libQnnSystem.so for context binaries. */
+  const char *qnn_system_lib;
 } SherpaOnnxOfflineZipformerCtcModelConfig;
 
 /** @brief Configuration for an offline WeNet CTC model. */
@@ -1086,7 +1144,7 @@ typedef struct SherpaOnnxOfflineMedAsrCtcModelConfig {
  * @c whisper, @c tdnn, @c sense_voice, @c moonshine, @c fire_red_asr,
  * @c dolphin, @c zipformer_ctc, @c canary, @c cohere_transcribe,
  * @c wenet_ctc, @c omnilingual, @c medasr, @c funasr_nano,
- * @c fire_red_asr_ctc, or @c qwen3_asr.
+ * @c fire_red_asr_ctc, @c qwen3_asr, or @c w2v_bert_ctc.
  *
  * If multiple model families are configured at the same time, the
  * implementation will choose one of them, and which one is used is
@@ -1146,23 +1204,10 @@ typedef struct SherpaOnnxOfflineModelConfig {
   SherpaOnnxOfflineQwen3ASRModelConfig qwen3_asr;
   /** Cohere Transcribe configuration. */
   SherpaOnnxOfflineCohereTranscribeModelConfig cohere_transcribe;
-  /**
-   * Path to libQnnHtp.so. Required when @c provider is "qnn".
-   *
-   * Leave NULL or empty when not using QNN. A soname such as "libQnnHtp.so"
-   * is enough when the library is bundled in the app.
-   */
-  const char *qnn_backend_lib;
-  /**
-   * Optional comma-separated QNN context binaries (*.bin).
-   * Used only when @c provider is "qnn".
-   */
-  const char *qnn_context_binary;
-  /**
-   * Optional path to libQnnSystem.so. Required when context binaries are
-   * provided. Leave NULL or empty otherwise.
-   */
-  const char *qnn_system_lib;
+  /** w2v-BERT 2.0 CTC configuration. */
+  SherpaOnnxOfflineW2vBertCtcModelConfig w2v_bert_ctc;
+  /** Exported Kaldi nnet3 (Vosk ONNX) model configuration. */
+  SherpaOnnxKaldiModelConfig kaldi;
 } SherpaOnnxOfflineModelConfig;
 
 /**
@@ -1383,10 +1428,9 @@ SherpaOnnxCreateOfflineStreamWithHotwords(
     const SherpaOnnxOfflineRecognizer *recognizer, const char *hotwords);
 
 /**
- * @brief Destroy a non-streaming ASR stream.
+ * @brief Destroy an offline stream.
  *
- * @param stream A pointer returned by SherpaOnnxCreateOfflineStream() or
- *               SherpaOnnxCreateOfflineStreamWithHotwords().
+ * @param stream An offline stream returned by a stream creation function.
  *
  * @code
  * SherpaOnnxDestroyOfflineStream(stream);
@@ -1398,16 +1442,15 @@ SHERPA_ONNX_API void SherpaOnnxDestroyOfflineStream(
     const SherpaOnnxOfflineStream *stream);
 
 /**
- * @brief Provide the full utterance to an offline ASR stream.
+ * @brief Provide waveform samples to an offline stream.
  *
  * The input is mono floating-point PCM normalized to the range [-1, 1].
- * If @p sample_rate differs from the recognizer feature sample rate,
+ * If @p sample_rate differs from the expected sample rate,
  * sherpa-onnx resamples internally.
  *
- * @warning Call this function at most once for each offline stream. Offline
- * recognition expects the entire utterance in a single call.
+ * @warning For offline ASR, provide the entire utterance in a single call.
  *
- * @param stream A pointer returned by SherpaOnnxCreateOfflineStream().
+ * @param stream An offline stream returned by a stream creation function.
  * @param sample_rate Sample rate of @p samples.
  * @param samples Pointer to @p n samples in the range [-1, 1].
  * @param n Number of samples.
@@ -1421,30 +1464,32 @@ SHERPA_ONNX_API void SherpaOnnxDestroyOfflineStream(
  *                                 wave->samples, wave->num_samples);
  * SherpaOnnxDecodeOfflineStream(recognizer, stream);
  * @endcode
- * @see SherpaOnnxCreateOfflineStream, SherpaOnnxDecodeOfflineStream
+ * @see SherpaOnnxCreateOfflineStream, SherpaOnnxDecodeOfflineStream,
+ *      SherpaOnnxOfflineSpeakerDiarizationCreateOfflineStream
  */
 SHERPA_ONNX_API void SherpaOnnxAcceptWaveformOffline(
     const SherpaOnnxOfflineStream *stream, int32_t sample_rate,
     const float *samples, int32_t n);
 
 /**
- * @brief Set a per-stream runtime option for offline ASR.
+ * @brief Set a per-stream runtime option.
  *
- * @param stream A pointer returned by SherpaOnnxCreateOfflineStream().
+ * @param stream An offline stream returned by a stream creation function.
  * @param key Option name.
  * @param value Option value represented as text.
  *
  * @code
  * SherpaOnnxOfflineStreamSetOption(stream, "language", "en");
  * @endcode
+ * @see SherpaOnnxOfflineSpeakerDiarizationProcessStream
  */
 SHERPA_ONNX_API void SherpaOnnxOfflineStreamSetOption(
     const SherpaOnnxOfflineStream *stream, const char *key, const char *value);
 
 /**
- * @brief Get a per-stream runtime option for offline ASR.
+ * @brief Get a per-stream runtime option.
  *
- * @param stream A pointer returned by SherpaOnnxCreateOfflineStream().
+ * @param stream An offline stream returned by a stream creation function.
  * @param key Option name.
  * @return The option value. The returned pointer is owned by the stream, must
  *         not be freed by the caller, and may be invalidated if the option is
@@ -1460,7 +1505,7 @@ SHERPA_ONNX_API const char *SherpaOnnxOfflineStreamGetOption(
 /**
  * @brief Check whether a per-stream runtime option exists.
  *
- * @param stream A pointer returned by SherpaOnnxCreateOfflineStream().
+ * @param stream An offline stream returned by a stream creation function.
  * @param key Option name.
  * @return 1 if the option exists; otherwise 0.
  *
@@ -1810,7 +1855,8 @@ SHERPA_ONNX_API const SherpaOnnxOnlineStream *SherpaOnnxCreateKeywordStream(
  *
  * @param spotter A pointer returned by SherpaOnnxCreateKeywordSpotter().
  * @param keywords Inline keyword definition string.
- * @return A newly allocated stream. Free it with
+ * @return A newly allocated stream, or NULL if spotter or keywords is NULL
+ * or the keywords cannot be encoded. Free it with
  * SherpaOnnxDestroyOnlineStream().
  */
 SHERPA_ONNX_API const SherpaOnnxOnlineStream *
@@ -2858,6 +2904,9 @@ typedef struct SherpaOnnxGenerationConfig {
    *
    * Each sentence is one sub-array. All codepoints of all sentences are stored
    * flattened in this array; see @c phoneme_codepoints_lens for the boundaries.
+   * Kokoro splits long sentences around 400 tokens, preferring word or
+   * punctuation boundaries. It skips unknown codepoints and logs them only
+   * when debug is enabled.
    */
   const int32_t *phoneme_codepoints;
 
@@ -4563,6 +4612,80 @@ SherpaOnnxOfflineSpeakerDiarizationProcessWithCallbackNoArg(
     SherpaOnnxOfflineSpeakerDiarizationProgressCallbackNoArg callback);
 
 /**
+ * @brief Create a stream for offline speaker diarization.
+ *
+ * Supply mono PCM with SherpaOnnxAcceptWaveformOffline(). The stream
+ * resamples it to the diarizer's sample rate if needed.
+ *
+ * @param sd A pointer returned by SherpaOnnxCreateOfflineSpeakerDiarization().
+ * @return A newly allocated stream, or NULL on failure. Free it with
+ *         SherpaOnnxDestroyOfflineStream().
+ * @see SherpaOnnxOfflineSpeakerDiarizationProcessStream
+ */
+SHERPA_ONNX_API const SherpaOnnxOfflineStream *
+SherpaOnnxOfflineSpeakerDiarizationCreateOfflineStream(
+    const SherpaOnnxOfflineSpeakerDiarization *sd);
+
+/**
+ * @brief Run offline speaker diarization on the stream's waveform.
+ *
+ * Use SherpaOnnxOfflineStreamSetOption() to set Pyannote options per stream:
+ * - `min_active_ratio`: Minimum fraction of a window with clean speech for
+ *   an embedding to be clustered directly. Range [0, 1], default 0.2. Set
+ *   to 0 to cluster all embeddings.
+ * - `min_duration_on` and `min_duration_off`: Nonnegative durations in
+ *   seconds. Default to the diarizer's configuration.
+ * - `window_shift_ratio`: Fraction of the model window in (0, 1].
+ *   Defaults to the diarizer's configuration.
+ *
+ * Invalid values fall back to the corresponding defaults.
+ *
+ * @param sd The diarizer that created @p stream.
+ * @param stream A pointer returned by
+ *        SherpaOnnxOfflineSpeakerDiarizationCreateOfflineStream(). The caller
+ *        retains ownership.
+ * @return A newly allocated result, or NULL on failure. Free it with
+ *         SherpaOnnxOfflineSpeakerDiarizationDestroyResult().
+ */
+SHERPA_ONNX_API const SherpaOnnxOfflineSpeakerDiarizationResult *
+SherpaOnnxOfflineSpeakerDiarizationProcessStream(
+    const SherpaOnnxOfflineSpeakerDiarization *sd,
+    const SherpaOnnxOfflineStream *stream);
+
+/**
+ * @brief Run SherpaOnnxOfflineSpeakerDiarizationProcessStream() with a
+ * synchronous progress callback.
+ *
+ * @param sd The diarizer that created @p stream.
+ * @param stream A diarization stream owned by the caller.
+ * @param callback Progress callback, or NULL to omit progress reporting.
+ * @param arg User pointer forwarded to @p callback.
+ * @return A newly allocated result, or NULL on failure. Free it with
+ *         SherpaOnnxOfflineSpeakerDiarizationDestroyResult().
+ */
+SHERPA_ONNX_API const SherpaOnnxOfflineSpeakerDiarizationResult *
+SherpaOnnxOfflineSpeakerDiarizationProcessStreamWithCallback(
+    const SherpaOnnxOfflineSpeakerDiarization *sd,
+    const SherpaOnnxOfflineStream *stream,
+    SherpaOnnxOfflineSpeakerDiarizationProgressCallback callback, void *arg);
+
+/**
+ * @brief Run SherpaOnnxOfflineSpeakerDiarizationProcessStream() with a
+ * synchronous progress callback that has no user pointer.
+ *
+ * @param sd The diarizer that created @p stream.
+ * @param stream A diarization stream owned by the caller.
+ * @param callback Progress callback, or NULL to omit progress reporting.
+ * @return A newly allocated result, or NULL on failure. Free it with
+ *         SherpaOnnxOfflineSpeakerDiarizationDestroyResult().
+ */
+SHERPA_ONNX_API const SherpaOnnxOfflineSpeakerDiarizationResult *
+SherpaOnnxOfflineSpeakerDiarizationProcessStreamWithCallbackNoArg(
+    const SherpaOnnxOfflineSpeakerDiarization *sd,
+    const SherpaOnnxOfflineStream *stream,
+    SherpaOnnxOfflineSpeakerDiarizationProgressCallbackNoArg callback);
+
+/**
  * @brief Destroy a diarization result.
  *
  * @param r A pointer returned by one of the
@@ -4992,9 +5115,80 @@ SherpaOnnxOfflineSourceSeparationProcess(
     int32_t num_channels, int32_t num_samples, int32_t sample_rate);
 
 /**
+ * @brief Progress callback for offline source separation.
+ *
+ * The current implementation reports progress but ignores the callback's
+ * return value.
+ */
+typedef int32_t (*SherpaOnnxOfflineSourceSeparationProgressCallback)(
+    int32_t num_processed_chunks, int32_t num_total_chunks, void *arg);
+
+/**
+ * @brief Same as SherpaOnnxOfflineSourceSeparationProgressCallback but
+ * without a user pointer.
+ */
+typedef int32_t (*SherpaOnnxOfflineSourceSeparationProgressCallbackNoArg)(
+    int32_t num_processed_chunks, int32_t num_total_chunks);
+
+/**
+ * @brief Run source separation on multi-channel audio with a progress
+ * callback.
+ *
+ * All input channels must have the same number of samples.
+ *
+ * @param ss            A pointer returned by
+ *                      SherpaOnnxCreateOfflineSourceSeparation().
+ * @param samples       samples[c] is a float array for channel c, values in
+ *                      [-1, 1].
+ * @param num_channels  Number of input channels.
+ * @param num_samples   Number of samples per channel (all channels must have
+ *                      the same length).
+ * @param sample_rate   Input sample rate in Hz.
+ * @param callback      Progress callback.
+ * @param arg           User pointer forwarded to @p callback.
+ * @return A newly allocated output on success, or NULL on error. Free it
+ *         with SherpaOnnxDestroySourceSeparationOutput().
+ *
+ * @code
+ * static int32_t ProgressCallback(int32_t done, int32_t total, void *arg) {
+ *   fprintf(stderr, "progress %.2f%%\n", 100.0f * done / total);
+ *   return 0;
+ * }
+ * @endcode
+ */
+SHERPA_ONNX_API const SherpaOnnxSourceSeparationOutput *
+SherpaOnnxOfflineSourceSeparationProcessWithCallback(
+    const SherpaOnnxOfflineSourceSeparation *ss, const float *const *samples,
+    int32_t num_channels, int32_t num_samples, int32_t sample_rate,
+    SherpaOnnxOfflineSourceSeparationProgressCallback callback, void *arg);
+
+/**
+ * @brief Run source separation on multi-channel audio with a progress
+ * callback that has no user pointer.
+ *
+ * @param ss            A pointer returned by
+ *                      SherpaOnnxCreateOfflineSourceSeparation().
+ * @param samples       samples[c] is a float array for channel c, values in
+ *                      [-1, 1].
+ * @param num_channels  Number of input channels.
+ * @param num_samples   Number of samples per channel (all channels must have
+ *                      the same length).
+ * @param sample_rate   Input sample rate in Hz.
+ * @param callback      Progress callback.
+ * @return A newly allocated output on success, or NULL on error. Free it
+ *         with SherpaOnnxDestroySourceSeparationOutput().
+ */
+SHERPA_ONNX_API const SherpaOnnxSourceSeparationOutput *
+SherpaOnnxOfflineSourceSeparationProcessWithCallbackNoArg(
+    const SherpaOnnxOfflineSourceSeparation *ss, const float *const *samples,
+    int32_t num_channels, int32_t num_samples, int32_t sample_rate,
+    SherpaOnnxOfflineSourceSeparationProgressCallbackNoArg callback);
+
+/**
  * @brief Destroy the output of a source-separation run.
  *
- * @param p A pointer returned by SherpaOnnxOfflineSourceSeparationProcess().
+ * @param p A pointer returned by one of the
+ *          SherpaOnnxOfflineSourceSeparationProcess*() functions.
  */
 SHERPA_ONNX_API void SherpaOnnxDestroySourceSeparationOutput(
     const SherpaOnnxSourceSeparationOutput *p);

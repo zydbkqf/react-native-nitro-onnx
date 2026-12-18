@@ -15,7 +15,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-BUILD_IOS="$ROOT/build/sherpa-onnx/build-ios"
+BUILD_IOS="$ROOT/build-sherpa/sherpa-onnx-2.0.4/build-ios"
 ORT_XCFW="$ROOT/packages/runtime-ios/ios/onnxruntime.xcframework"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT

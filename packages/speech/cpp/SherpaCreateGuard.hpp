@@ -28,6 +28,24 @@ std::invoke_result_t<Fn> createOrNull(const std::string& provider, Fn&& fn) {
   }
 }
 
+// Wrap a decode/inference call so a C++ exception raised by ORT / sherpa
+// surfaces as an error instead of unwinding through the JNI boundary. This only
+// catches C++ exceptions; a native segfault / heap corruption / _Exit still
+// kills the process and cannot be recovered here.
+template <typename Fn>
+auto guardedRun(const char* stage, Fn&& fn)
+    -> decltype(std::forward<Fn>(fn)()) {
+  try {
+    return fn();
+  } catch (const std::exception& e) {
+    std::fprintf(stderr, "[nitro-onnx] %s failed: %s\n", stage, e.what());
+    throw;
+  } catch (...) {
+    std::fprintf(stderr, "[nitro-onnx] %s failed: unknown exception\n", stage);
+    throw;
+  }
+}
+
 }  // namespace nitro_onnx
 
 #endif  // NITRO_ONNX_SPEECH_SHERPA_CREATE_GUARD_HPP_

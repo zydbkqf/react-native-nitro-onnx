@@ -3,6 +3,7 @@
 // Unit tests for platform-agnostic helpers used by the native engines.
 // These tests do not require a real sherpa-onnx model.
 // ------------------------------------------------------------------------------
+#include "AsrEngine.hpp"
 #include "AudioFileReader.hpp"
 #include "AudioUtils.hpp"
 #include "ModelSingleton.hpp"
@@ -487,6 +488,17 @@ static void test_model_singleton_does_not_block_other_keys() {
   slow.join();
 }
 
+static void test_qnn_artifact_extension_classification() {
+  using Kind = margelo::nitro::onnx::speech::QnnArtifactKind;
+  assert(margelo::nitro::onnx::speech::classifyQnnArtifactByExtension("encoder.onnx") == Kind::Onnx);
+  assert(margelo::nitro::onnx::speech::classifyQnnArtifactByExtension("encoder.ONNX") == Kind::Onnx);
+  assert(margelo::nitro::onnx::speech::classifyQnnArtifactByExtension("decoder.bin") == Kind::ContextBin);
+  assert(margelo::nitro::onnx::speech::classifyQnnArtifactByExtension("decoder.BIN") == Kind::ContextBin);
+  assert(margelo::nitro::onnx::speech::classifyQnnArtifactByExtension("joiner.so") == Kind::ModelSo);
+  assert(margelo::nitro::onnx::speech::classifyQnnArtifactByExtension("joiner.SO") == Kind::ModelSo);
+  assert(margelo::nitro::onnx::speech::classifyQnnArtifactByExtension("model") == Kind::Unknown);
+}
+
 static void test_model_singleton_propagates_creation_failure() {
   ModelSingleton<int> cache;
   std::atomic<int> calls{0};
@@ -540,6 +552,7 @@ int main() {
   test_audio_read_limits_are_configurable();
   test_model_singleton_dedups_creation();
   test_model_singleton_does_not_block_other_keys();
+  test_qnn_artifact_extension_classification();
   test_model_singleton_propagates_creation_failure();
   return 0;
 }

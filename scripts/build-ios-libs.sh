@@ -14,9 +14,9 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SHERPA_SRC="$ROOT/build/sherpa-onnx"
+SHERPA_SRC="$ROOT/build-sherpa/sherpa-onnx-2.0.4"
 IOS_BUILD="$SHERPA_SRC/build-ios"
-DEP_CACHE="$ROOT/build/sherpa-deps"
+DEP_CACHE="$ROOT/build-sherpa/sherpa-deps"
 ORT_XCFW="$ROOT/packages/runtime-ios/ios/onnxruntime.xcframework"
 ORT_DEVICE_DIR="$ORT_XCFW/ios-arm64"
 ORT_SIM_DIR="$ORT_XCFW/ios-arm64_x86_64-simulator"

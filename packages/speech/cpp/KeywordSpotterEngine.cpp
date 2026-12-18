@@ -129,32 +129,34 @@ std::vector<KeywordSpotterEngineResult> KeywordSpotterEngine::acceptWaveform(
 
   // Drain every ready frame so a large chunk does not back up the decoder.
   std::vector<KeywordSpotterEngineResult> triggered;
-  while (SherpaOnnxIsKeywordStreamReady(spotter_.get(), stream_.get())) {
-    SherpaOnnxDecodeKeywordStream(spotter_.get(), stream_.get());
+  nitro_onnx::guardedRun("keyword acceptWaveform/decode", [&] {
+    while (SherpaOnnxIsKeywordStreamReady(spotter_.get(), stream_.get())) {
+      SherpaOnnxDecodeKeywordStream(spotter_.get(), stream_.get());
 
-    const SherpaOnnxKeywordResult* raw = SherpaOnnxGetKeywordResult(spotter_.get(), stream_.get());
-    if (raw == nullptr) {
-      continue;
-    }
-    if (raw->keyword != nullptr && raw->keyword[0] != '\0') {
-      KeywordSpotterEngineResult hit;
-      hit.keyword = raw->keyword;
-      hit.tokens = raw->tokens ? raw->tokens : "";
-      hit.startMs = raw->start_time * 1000.0f;
-      if (raw->timestamps != nullptr && raw->count > 0) {
-        hit.timestampsMs.assign(raw->timestamps, raw->timestamps + raw->count);
-        for (float& t : hit.timestampsMs) {
-          t *= 1000.0f;
-        }
+      const SherpaOnnxKeywordResult* raw = SherpaOnnxGetKeywordResult(spotter_.get(), stream_.get());
+      if (raw == nullptr) {
+        continue;
       }
-      hit.json = raw->json ? raw->json : "";
-      triggered.push_back(std::move(hit));
+      if (raw->keyword != nullptr && raw->keyword[0] != '\0') {
+        KeywordSpotterEngineResult hit;
+        hit.keyword = raw->keyword;
+        hit.tokens = raw->tokens ? raw->tokens : "";
+        hit.startMs = raw->start_time * 1000.0f;
+        if (raw->timestamps != nullptr && raw->count > 0) {
+          hit.timestampsMs.assign(raw->timestamps, raw->timestamps + raw->count);
+          for (float& t : hit.timestampsMs) {
+            t *= 1000.0f;
+          }
+        }
+        hit.json = raw->json ? raw->json : "";
+        triggered.push_back(std::move(hit));
 
-      // Reset so the next keyword can fire independently.
-      SherpaOnnxResetKeywordStream(spotter_.get(), stream_.get());
+        // Reset so the next keyword can fire independently.
+        SherpaOnnxResetKeywordStream(spotter_.get(), stream_.get());
+      }
+      SherpaOnnxDestroyKeywordResult(raw);
     }
-    SherpaOnnxDestroyKeywordResult(raw);
-  }
+  });
   return triggered;
 }
 

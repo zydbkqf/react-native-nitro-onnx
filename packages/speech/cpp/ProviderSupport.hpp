@@ -2,7 +2,12 @@
 
 #include <string>
 
+#include "SpeechProvider.hpp"
+
 namespace nitro_onnx {
+
+/** Converts the Nitro enum back to the native provider string used by sherpa/ORT. */
+std::string providerToString(const margelo::nitro::onnx::speech::SpeechProvider& provider);
 
 /**
  * Where the QNN runtime libraries live on this device.
@@ -53,7 +58,7 @@ const QnnLibraryPaths& qnnLibraryPaths();
  * "coreml" is left alone: iOS always ships CoreML, and a missing framework is
  * a build mistake worth surfacing instead of hiding.
  */
-std::string resolveProvider(const std::string& provider, bool explicitQnnLibs = false);
+std::string resolveProvider(std::string provider, bool explicitQnnLibs = false);
 
 /** True when the linked ONNX Runtime registers the NNAPI execution provider. */
 bool hasNnapiExecutionProvider();

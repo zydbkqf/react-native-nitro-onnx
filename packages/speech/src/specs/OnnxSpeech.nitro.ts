@@ -8,6 +8,13 @@ import type { HybridObject } from "react-native-nitro-modules";
 /** All speech hybrid objects are implemented in C++ on both platforms. */
 export type SpeechPlatforms = { ios: "c++"; android: "c++" };
 
+/**
+ * ONNX Runtime / sherpa-onnx execution provider accepted by the speech configs.
+ * `"qnn"` routes `.onnx` models to ORT QNN EP and `.bin` / `.so` artifacts to the
+ * native sherpa QNN backend.
+ */
+export type SpeechProvider = "cpu" | "coreml" | "qnn" | "nnapi" | "xnnpack";
+
 // ------------------------------------------------------------------------------
 // Common types
 // ------------------------------------------------------------------------------
@@ -239,13 +246,12 @@ export interface AsrModelConfig {
   debug?: boolean;
   /**
    * Execution provider for ONNX Runtime.
-   * Default: "cpu" on every platform.
-   * "coreml" (Apple), "qnn" (Android, built with -DQNN_ROOT) and "nnapi"
-   * (Android, built with the NNAPI variant) are never selected automatically:
-   * pass them explicitly and benchmark against `provider: "cpu"` first —
-   * NPU offload can be slower than CPU.
+   * Default: `"cpu"`. `"coreml"` is Apple-only; `"qnn"` / `"nnapi"` / `"xnnpack"`
+   * are Android-oriented options. Accelerators are never selected automatically:
+   * benchmark against `provider: "cpu"` first. For `"qnn"`, `.onnx` uses ORT QNN
+   * EP while `.bin` / `.so` use the native sherpa QNN backend.
    */
-  provider?: string;
+  provider?: SpeechProvider;
   /**
    * QNN only (`provider: "qnn"`). Path to `libQnnHtp.so`. Empty (default)
    * resolves the library bundled in the app by soname.
@@ -431,11 +437,10 @@ export interface TtsModelConfig {
   /** Enable sherpa-onnx debug logging for this model. Default: false. */
   debug?: boolean;
   /**
-   * Execution provider for ONNX Runtime.
-   * Default: "cpu" on every platform.
-   * Pass a provider explicitly to enable NPU acceleration.
+   * Execution provider for ONNX Runtime. Default: `"cpu"`.
+   * `"coreml"` is Apple-only; `"qnn"` / `"nnapi"` / `"xnnpack"` are Android-oriented.
    */
-  provider?: string;
+  provider?: SpeechProvider;
 }
 
 export interface TtsResult {
@@ -668,7 +673,7 @@ export interface SpeakerDiarizationConfig {
   computeConfidence?: boolean;
   numThreads?: number;
   debug?: boolean;
-  provider?: string;
+  provider?: SpeechProvider;
 }
 
 export interface DiarizationSegment {
@@ -864,7 +869,7 @@ export interface LanguageIdConfig {
   whisperDecoder: string;
   numThreads?: number;
   debug?: boolean;
-  provider?: string;
+  provider?: SpeechProvider;
 }
 
 export interface LanguageIdResult {
@@ -912,7 +917,7 @@ export interface SpeechEnhancementConfig {
   voiceSamplePath?: string;
   numThreads?: number;
   debug?: boolean;
-  provider?: string;
+  provider?: SpeechProvider;
 }
 
 export interface EnhancedAudio {
@@ -977,7 +982,7 @@ export interface SourceSeparationConfig {
   uvrModel?: string;
   numThreads?: number;
   debug?: boolean;
-  provider?: string;
+  provider?: SpeechProvider;
 }
 
 /** One separated track. */
@@ -1044,7 +1049,7 @@ export interface AudioTaggingConfig {
   topK?: number;
   numThreads?: number;
   debug?: boolean;
-  provider?: string;
+  provider?: SpeechProvider;
 }
 
 /** One predicted sound class. */
@@ -1110,7 +1115,7 @@ export interface KeywordSpotterConfig {
   numTrailingBlanks?: number;
   numThreads?: number;
   debug?: boolean;
-  provider?: string;
+  provider?: SpeechProvider;
 }
 
 export interface KeywordSpotterResult {
@@ -1178,7 +1183,7 @@ export interface PunctuationConfig {
   bpeVocab?: string;
   numThreads?: number;
   debug?: boolean;
-  provider?: string;
+  provider?: SpeechProvider;
 }
 
 /**

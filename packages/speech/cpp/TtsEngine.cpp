@@ -354,8 +354,11 @@ TtsEngineResult TtsEngine::synthesize(
     };
   }
 
-  const SherpaOnnxGeneratedAudio* audio = SherpaOnnxOfflineTtsGenerateWithConfig(
-      tts_.get(), text.c_str(), &genConfig, callback, callbackArg);
+  const SherpaOnnxGeneratedAudio* audio = nullptr;
+  nitro_onnx::guardedRun("tts generate", [&] {
+    audio = SherpaOnnxOfflineTtsGenerateWithConfig(
+        tts_.get(), text.c_str(), &genConfig, callback, callbackArg);
+  });
   if (bridge.error != nullptr) {
     // sherpa returns a partial buffer even when the callback aborted the run;
     // without this the exception path leaks one audio object per throw.

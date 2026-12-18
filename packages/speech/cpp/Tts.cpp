@@ -4,6 +4,8 @@
 #include "Tts.hpp"
 
 #include "AudioUtils.hpp"
+
+#include "ProviderSupport.hpp"
 #include "SpeakerEngine.hpp"
 
 #include <NitroModules/ArrayBuffer.hpp>
@@ -152,7 +154,7 @@ std::shared_ptr<Promise<void>> Tts::load(const TtsModelConfig& config) {
     native.ruleFars = config.ruleFars.value_or("");
     native.debug = config.debug.value_or(false);
     // "coreml"/"qnn"/"nnapi" are opt-in; the default stays "cpu".
-    native.provider = config.provider.value_or("cpu");
+    native.provider = nitro_onnx::providerToString(config.provider.value_or(margelo::nitro::onnx::speech::SpeechProvider::CPU));
     self->engine_.load(native);
   });
 }

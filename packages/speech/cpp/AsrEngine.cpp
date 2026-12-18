@@ -10,10 +10,12 @@
 #include "SherpaCreateGuard.hpp"
 #include "sherpa-onnx/c-api/c-api.h"
 
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <sstream>
 #include <stdexcept>
+#include <vector>
 
 namespace margelo::nitro::onnx::speech {
 
@@ -161,6 +163,27 @@ bool endsWith(const std::string& value, const std::string& suffix) {
          value.compare(value.size() - suffix.size(), suffix.size(), suffix) == 0;
 }
 
+QnnArtifactKind classifyQnnArtifactByExtension(const std::string& fileName) {
+  auto suffix = [&](size_t length) {
+    std::string value = fileName.size() >= length ? fileName.substr(fileName.size() - length) : std::string();
+    for (char& ch : value) {
+      ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    }
+    return value;
+  };
+
+  if (suffix(5) == ".onnx") {
+    return QnnArtifactKind::Onnx;
+  }
+  if (suffix(4) == ".bin") {
+    return QnnArtifactKind::ContextBin;
+  }
+  if (suffix(3) == ".so") {
+    return QnnArtifactKind::ModelSo;
+  }
+  return QnnArtifactKind::Unknown;
+}
+
 /**
  * Resolves a QNN file path the same way model files are resolved. Bare sonames
  * such as "libQnnHtp.so" are left untouched: they are looked up by the dynamic
@@ -179,9 +202,10 @@ std::string resolveQnnPath(const std::string& modelDir, const std::string& value
 
 QnnFields makeQnnFields(const AsrEngineConfig& config) {
   QnnFields out;
-  if (config.provider != "qnn") {
+  if (nitro_onnx::resolveProvider(config.provider, !config.qnnBackendLib.empty()) != "qnn") {
     return out;
   }
+
   // Devices that carry QAIRT in their vendor image keep it outside the dynamic
   // loader search path (/vendor/lib64/qnn_<ver>), so the absolute paths found
   // by qnnLibraryPaths() are the default; callers can still override per model.
@@ -193,32 +217,53 @@ QnnFields makeQnnFields(const AsrEngineConfig& config) {
                    ? resolveQnnPath(config.modelDir, config.qnnSystemLib)
                    : (discovered.system.empty() ? "libQnnSystem.so" : discovered.system);
 
-  // sherpa takes the context binary list as exactly three comma-separated
-  // entries mapped positionally to encoder, decoder and joiner, so derive it
-  // from those fields instead of asking the caller for a fourth string. Only a
-  // full set of *.bin files selects that mode; anything else (e.g. the *.so
-  // model libs) must leave the list empty, because a partial list is rejected.
-  const auto& enc = config.encoder;
-  const auto& dec = config.decoder;
-  const auto& join = config.joiner;
-  if (endsWith(enc, ".bin") && endsWith(dec, ".bin") && endsWith(join, ".bin")) {
-    out.context = resolveQnnPath(config.modelDir, enc) + "," +
-                  resolveQnnPath(config.modelDir, dec) + "," +
-                  resolveQnnPath(config.modelDir, join);
+  const auto classify = [](const std::string& file) {
+    return file.empty() ? QnnArtifactKind::Unknown : classifyQnnArtifactByExtension(file);
+  };
+
+  const auto join = [&](const std::vector<std::string>& files) {
+    std::string joined;
+    for (const std::string& file : files) {
+      if (!joined.empty()) {
+        joined += ",";
+      }
+      joined += resolveQnnPath(config.modelDir, file);
+    }
+    return joined;
+  };
+
+  std::vector<std::string> contextFiles;
+  const std::vector<std::string> files = [&]() {
+    switch (config.type) {
+      case AsrModelType::WHISPER:
+        return std::vector<std::string>{config.whisperEncoder, config.whisperDecoder};
+      case AsrModelType::TRANSDUCER:
+      case AsrModelType::CONFORMER:
+        return std::vector<std::string>{config.encoder, config.decoder, config.joiner};
+      case AsrModelType::ZIPFORMER:
+        return std::vector<std::string>{config.model};
+      default:
+        return std::vector<std::string>{config.model};
+    }
+  }();
+
+  const QnnArtifactKind first = classify(files.front());
+  for (const std::string& file : files) {
+    if (classify(file) != first) {
+      throw std::invalid_argument(
+          "Mixed QNN artifacts require every model file to use the same "
+          "extension (.onnx, .bin or .so).");
+    }
   }
+  if (first == QnnArtifactKind::ContextBin) {
+    contextFiles = files;
+  }
+
+  if (!contextFiles.empty()) {
+    out.context = join(contextFiles);
+  }
+
   return out;
-}
-
-void applyQnnFields(SherpaOnnxOnlineModelConfig* m, const QnnFields& f) {
-  m->qnn_backend_lib = f.backend.c_str();
-  m->qnn_context_binary = f.context.c_str();
-  m->qnn_system_lib = f.system.c_str();
-}
-
-void applyQnnFields(SherpaOnnxOfflineModelConfig* m, const QnnFields& f) {
-  m->qnn_backend_lib = f.backend.c_str();
-  m->qnn_context_binary = f.context.c_str();
-  m->qnn_system_lib = f.system.c_str();
 }
 
 }  // namespace
@@ -279,7 +324,6 @@ void OfflineAsrEngine::load(const AsrEngineConfig& config) {
         c.model_config.model_type = "whisper";
         break;
       case AsrModelType::TRANSDUCER:
-      case AsrModelType::ZIPFORMER:
       case AsrModelType::CONFORMER:
         c.model_config.transducer.encoder = encoder.c_str();
         c.model_config.transducer.decoder = decoder.c_str();
@@ -325,6 +369,10 @@ void OfflineAsrEngine::load(const AsrEngineConfig& config) {
         c.model_config.nemo_ctc.model = model.c_str();
         c.model_config.model_type = "nemo";
         break;
+      case AsrModelType::ZIPFORMER:
+        c.model_config.zipformer_ctc.model = model.c_str();
+        c.model_config.model_type = "zipformer_ctc";
+        break;
     }
 
     c.model_config.tokens = tokens.c_str();
@@ -334,9 +382,49 @@ void OfflineAsrEngine::load(const AsrEngineConfig& config) {
     c.decoding_method = resolved.decodingMethod.c_str();
     c.max_active_paths = resolved.maxActivePaths;
 
-    // QNN settings must stay alive until SherpaOnnxCreateOfflineRecognizer.
+    // QNN backend/system/context settings must stay alive until
+    // SherpaOnnxCreateOfflineRecognizer.
     QnnFields qnn = makeQnnFields(resolved);
-    applyQnnFields(&c.model_config, qnn);
+    switch (resolved.type) {
+      case AsrModelType::TRANSDUCER:
+      case AsrModelType::CONFORMER:
+        c.model_config.transducer.qnn_backend_lib = qnn.backend.c_str();
+        c.model_config.transducer.qnn_context_binary = qnn.context.c_str();
+        c.model_config.transducer.qnn_system_lib = qnn.system.c_str();
+        break;
+      case AsrModelType::PARAFORMER:
+        c.model_config.paraformer.qnn_backend_lib = qnn.backend.c_str();
+        c.model_config.paraformer.qnn_context_binary = qnn.context.c_str();
+        c.model_config.paraformer.qnn_system_lib = qnn.system.c_str();
+        break;
+      case AsrModelType::NEMO:
+        c.model_config.nemo_ctc.qnn_backend_lib = qnn.backend.c_str();
+        c.model_config.nemo_ctc.qnn_context_binary = qnn.context.c_str();
+        c.model_config.nemo_ctc.qnn_system_lib = qnn.system.c_str();
+        break;
+      case AsrModelType::WHISPER:
+        c.model_config.whisper.qnn_backend_lib = qnn.backend.c_str();
+        c.model_config.whisper.qnn_context_binary = qnn.context.c_str();
+        c.model_config.whisper.qnn_system_lib = qnn.system.c_str();
+        break;
+      case AsrModelType::MOONSHINE:
+        c.model_config.moonshine.qnn_backend_lib = qnn.backend.c_str();
+        c.model_config.moonshine.qnn_context_binary = qnn.context.c_str();
+        c.model_config.moonshine.qnn_system_lib = qnn.system.c_str();
+        break;
+      case AsrModelType::SENSE_VOICE:
+        c.model_config.sense_voice.qnn_backend_lib = qnn.backend.c_str();
+        c.model_config.sense_voice.qnn_context_binary = qnn.context.c_str();
+        c.model_config.sense_voice.qnn_system_lib = qnn.system.c_str();
+        break;
+      case AsrModelType::ZIPFORMER:
+        c.model_config.zipformer_ctc.qnn_backend_lib = qnn.backend.c_str();
+        c.model_config.zipformer_ctc.qnn_context_binary = qnn.context.c_str();
+        c.model_config.zipformer_ctc.qnn_system_lib = qnn.system.c_str();
+        break;
+      default:
+        break;
+    }
 
     // Optional: an unset name must stay empty (joinPath(dir, "") would hand
     // sherpa a real-but-bogus path); the guard below then leaves hotwords_file
@@ -431,17 +519,19 @@ AsrEngineResult OfflineAsrEngine::recognizeWithHotwords(
         ? SherpaOnnxCreateOfflineStream(recognizer.get())
         : SherpaOnnxCreateOfflineStreamWithHotwords(recognizer.get(), hw.c_str());
   }();
-  SherpaOnnxAcceptWaveformOffline(stream, 16000, samples.data(), static_cast<int32_t>(samples.size()));
-  SherpaOnnxDecodeOfflineStream(recognizer.get(), stream);
-
-  const SherpaOnnxOfflineRecognizerResult* raw = SherpaOnnxGetOfflineStreamResult(stream);
   AsrEngineResult result;
-  if (raw != nullptr) {
-    result = fromOfflineResult(*raw, samplesToMs(static_cast<int32_t>(samples.size())));
-    SherpaOnnxDestroyOfflineRecognizerResult(raw);
-  } else {
-    result.endMs = samplesToMs(static_cast<int32_t>(samples.size()));
-  }
+  nitro_onnx::guardedRun("offline recognize/decode", [&] {
+    SherpaOnnxAcceptWaveformOffline(stream, 16000, samples.data(), static_cast<int32_t>(samples.size()));
+    SherpaOnnxDecodeOfflineStream(recognizer.get(), stream);
+
+    const SherpaOnnxOfflineRecognizerResult* raw = SherpaOnnxGetOfflineStreamResult(stream);
+    if (raw != nullptr) {
+      result = fromOfflineResult(*raw, samplesToMs(static_cast<int32_t>(samples.size())));
+      SherpaOnnxDestroyOfflineRecognizerResult(raw);
+    } else {
+      result.endMs = samplesToMs(static_cast<int32_t>(samples.size()));
+    }
+  });
 
   SherpaOnnxDestroyOfflineStream(stream);
   return result;
@@ -501,9 +591,10 @@ std::vector<AsrEngineResult> OfflineAsrEngine::recognizeBatch(
     streams.push_back(stream);
   }
 
-  SherpaOnnxDecodeMultipleOfflineStreams(recognizer.get(), streams.data(),
-                                         static_cast<int32_t>(streams.size()));
-
+  nitro_onnx::guardedRun("offline batch decode", [&] {
+    SherpaOnnxDecodeMultipleOfflineStreams(recognizer.get(), streams.data(),
+                                           static_cast<int32_t>(streams.size()));
+  });
 
   std::vector<AsrEngineResult> results;
   results.reserve(samples.size());
@@ -585,9 +676,12 @@ void StreamingAsrEngine::load(
     c.max_active_paths = resolved.maxActivePaths;
     c.enable_endpoint = 1;
 
-    // QNN settings must stay alive until SherpaOnnxCreateOnlineRecognizer.
+    // QNN backend/system/context settings must stay alive until
+    // SherpaOnnxCreateOnlineRecognizer.
     QnnFields qnn = makeQnnFields(resolved);
-    applyQnnFields(&c.model_config, qnn);
+    c.model_config.transducer.qnn_backend_lib = qnn.backend.c_str();
+    c.model_config.transducer.qnn_context_binary = qnn.context.c_str();
+    c.model_config.transducer.qnn_system_lib = qnn.system.c_str();
 
     // Optional path, same rule as the offline config above: empty stays empty.
     std::string hotwordsFile = optionalModelPath(resolved.modelDir, resolved.hotwordsFile);
@@ -659,14 +753,16 @@ void StreamingAsrEngine::acceptWaveform(const std::vector<float>& samples) {
     SherpaOnnxOnlineStreamAcceptWaveform(stream_.get(), 16000, samples.data(), static_cast<int32_t>(samples.size()));
 
     if (SherpaOnnxIsOnlineStreamReady(recognizer_.get(), stream_.get())) {
-      SherpaOnnxDecodeOnlineStream(recognizer_.get(), stream_.get());
-      const SherpaOnnxOnlineRecognizerResult* raw =
-          SherpaOnnxGetOnlineStreamResult(recognizer_.get(), stream_.get());
-      if (raw != nullptr) {
-        result = fromOnlineResult(*raw);
-        SherpaOnnxDestroyOnlineRecognizerResult(raw);
-        hasResult = true;
-      }
+      nitro_onnx::guardedRun("acceptWaveform/decode", [&] {
+        SherpaOnnxDecodeOnlineStream(recognizer_.get(), stream_.get());
+        const SherpaOnnxOnlineRecognizerResult* raw =
+            SherpaOnnxGetOnlineStreamResult(recognizer_.get(), stream_.get());
+        if (raw != nullptr) {
+          result = fromOnlineResult(*raw);
+          SherpaOnnxDestroyOnlineRecognizerResult(raw);
+          hasResult = true;
+        }
+      });
     }
     listener = listener_.lock();
   }
@@ -692,15 +788,17 @@ AsrEngineResult StreamingAsrEngine::finalize() {
     SherpaOnnxOnlineStreamAcceptWaveform(
         stream_.get(), 16000, tail.data(), static_cast<int32_t>(tail.size()));
     SherpaOnnxOnlineStreamInputFinished(stream_.get());
-    while (SherpaOnnxIsOnlineStreamReady(recognizer_.get(), stream_.get())) {
-      SherpaOnnxDecodeOnlineStream(recognizer_.get(), stream_.get());
-    }
-    const SherpaOnnxOnlineRecognizerResult* raw =
-        SherpaOnnxGetOnlineStreamResult(recognizer_.get(), stream_.get());
-    if (raw != nullptr) {
-      result = fromOnlineResult(*raw);
-      SherpaOnnxDestroyOnlineRecognizerResult(raw);
-    }
+    nitro_onnx::guardedRun("finalize/decode", [&] {
+      while (SherpaOnnxIsOnlineStreamReady(recognizer_.get(), stream_.get())) {
+        SherpaOnnxDecodeOnlineStream(recognizer_.get(), stream_.get());
+      }
+      const SherpaOnnxOnlineRecognizerResult* raw =
+          SherpaOnnxGetOnlineStreamResult(recognizer_.get(), stream_.get());
+      if (raw != nullptr) {
+        result = fromOnlineResult(*raw);
+        SherpaOnnxDestroyOnlineRecognizerResult(raw);
+      }
+    });
     listener = listener_.lock();
   }
   if (listener) {

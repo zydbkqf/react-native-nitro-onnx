@@ -539,6 +539,31 @@ it keep the plain CPU + NNAPI binaries. Which package contributes which `.so`, t
 QNN HTP models must be quantized with static shapes; the regular float `.onnx` files
 cannot run on the HTP backend.
 
+#### `.onnx` via the QNN EP may crash — test on device before shipping
+
+A `.onnx` model passed with `provider: "qnn"` can be routed to the ORT QNN
+Execution Provider (as opposed to a native `.bin` / `.so` context binary). The
+EP exists and appends, but it is **not** guaranteed to run a real speech model:
+
+- Streaming zipformer/whisper graphs are full of shape-related operators
+  (`Shape`, `Gather`, `Slice`, `Reshape`, `Where`, `Concat`, `Unsqueeze`) and
+  quantized ops (`MatMulInteger`, `ConvInteger`, `DynamicQuantizeLinear`,
+  `DynamicQuantizeLSTM`) that the HTP backend rejects; the rejected nodes fall
+  back to ORT CPU.
+- A sub-graph that reaches the HTP can still fail at graph prepare/execute
+  (`1007`/`1011`, FastRPC transport failure, backend SSR), and in some cases the
+  failure corrupts the QNN backend's heap and kills the process (SIGABRT /
+  SIGSEGV). These are native fatal errors: the C++ exception guards added in
+  `cpp/` only convert ORT/sherpa C++ exceptions into JS errors, they **cannot**
+  recover a segfault or heap corruption.
+
+**Before relying on the QNN EP for any `.onnx` model, run it on the actual
+target device** — same model, same audio, real audio input (not a dummy buffer),
+warm up once, and confirm: the session creates, the decoder produces the expected
+transcript/score, and the app does not crash under repeated load/infer/unload. If
+the EP partitions nothing or crashes, keep `provider: "cpu"`, or ship a native
+static-shape `.bin`/`.so` context binary instead.
+
 #### NPU acceleration can be slower than CPU — measure first
 
 Do not assume QNN, NNAPI or CoreML is faster than the CPU provider. In a streaming

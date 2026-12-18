@@ -5,6 +5,8 @@
 
 #include "AudioUtils.hpp"
 
+#include "ProviderSupport.hpp"
+
 #include <NitroModules/ArrayBuffer.hpp>
 
 #include <cmath>
@@ -61,7 +63,7 @@ std::shared_ptr<Promise<void>> SourceSeparation::load(const SourceSeparationConf
     native.uvrModel = config.uvrModel.value_or("");
     native.numThreads = static_cast<int32_t>(config.numThreads.value_or(1.0));
     native.debug = config.debug.value_or(false);
-    native.provider = config.provider.value_or("cpu");
+    native.provider = nitro_onnx::providerToString(config.provider.value_or(margelo::nitro::onnx::speech::SpeechProvider::CPU));
     self->engine_.load(native);
   });
 }

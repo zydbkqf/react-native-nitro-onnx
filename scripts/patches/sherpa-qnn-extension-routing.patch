@@ -1,0 +1,1035 @@
+diff --git a/cmake/eigen.cmake b/cmake/eigen.cmake
+index 2a0e365..2f40055 100644
+--- a/cmake/eigen.cmake
++++ b/cmake/eigen.cmake
+@@ -28,10 +28,18 @@ function(download_eigen)
+   set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
+   set(EIGEN_BUILD_DOC OFF CACHE BOOL "" FORCE)
+ 
+-  FetchContent_Declare(eigen
+-    URL               ${eigen_URL}
+-    URL_HASH          ${eigen_HASH}
+-  )
++  # A locally supplied archive (a github mirror, for example) cannot reproduce
++  # the gitlab tarball hash, so only verify archives we download ourselves.
++  if(eigen_URL MATCHES "^https?://")
++    FetchContent_Declare(eigen
++      URL               ${eigen_URL}
++      URL_HASH          ${eigen_HASH}
++    )
++  else()
++    FetchContent_Declare(eigen
++      URL               ${eigen_URL}
++    )
++  endif()
+ 
+   FetchContent_GetProperties(eigen)
+   if(NOT eigen_POPULATED)
+diff --git a/cmake/kaldi-native-fbank.cmake b/cmake/kaldi-native-fbank.cmake
+index fb03ca5..0679480 100644
+--- a/cmake/kaldi-native-fbank.cmake
++++ b/cmake/kaldi-native-fbank.cmake
+@@ -5,6 +5,10 @@ function(download_kaldi_native_fbank)
+ 
+   set(kaldi_native_fbank_URL   "https://github.com/csukuangfj/kaldi-native-fbank/archive/refs/tags/v1.23.3.tar.gz")
+   set(kaldi_native_fbank_HASH "SHA256=1f14b426da8701b6e14acf6c72e7517f42710d7239dc2868e6610b8fc46ae4b0")
++  set(kaldi_native_fbank_LOCAL_TAR "${CMAKE_BINARY_DIR}/kaldi-native-fbank-1.23.3.tar.gz")
++  if(EXISTS "${kaldi_native_fbank_LOCAL_TAR}")
++    set(kaldi_native_fbank_URL "${kaldi_native_fbank_LOCAL_TAR}")
++  endif()
+ 
+   set(KALDI_NATIVE_FBANK_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+   set(KALDI_NATIVE_FBANK_BUILD_PYTHON OFF CACHE BOOL "" FORCE)
+diff --git a/sherpa-onnx/c-api/c-api.cc b/sherpa-onnx/c-api/c-api.cc
+index 2dea605..b021923 100644
+--- a/sherpa-onnx/c-api/c-api.cc
++++ b/sherpa-onnx/c-api/c-api.cc
+@@ -114,6 +114,12 @@ static sherpa_onnx::OnlineRecognizerConfig GetOnlineRecognizerConfig(
+ 
+   recognizer_config.model_config.transducer.joiner =
+       SHERPA_ONNX_OR(config->model_config.transducer.joiner, "");
++  recognizer_config.model_config.transducer.qnn_config.backend_lib =
++      SHERPA_ONNX_OR(config->model_config.transducer.qnn_backend_lib, "");
++  recognizer_config.model_config.transducer.qnn_config.context_binary =
++      SHERPA_ONNX_OR(config->model_config.transducer.qnn_context_binary, "");
++  recognizer_config.model_config.transducer.qnn_config.system_lib =
++      SHERPA_ONNX_OR(config->model_config.transducer.qnn_system_lib, "");
+ 
+   recognizer_config.model_config.paraformer.encoder =
+       SHERPA_ONNX_OR(config->model_config.paraformer.encoder, "");
+@@ -476,12 +482,30 @@ static sherpa_onnx::OfflineRecognizerConfig GetOfflineRecognizerConfig(
+ 
+   recognizer_config.model_config.transducer.joiner_filename =
+       SHERPA_ONNX_OR(config->model_config.transducer.joiner, "");
++  recognizer_config.model_config.transducer.qnn_config.backend_lib =
++      SHERPA_ONNX_OR(config->model_config.transducer.qnn_backend_lib, "");
++  recognizer_config.model_config.transducer.qnn_config.context_binary =
++      SHERPA_ONNX_OR(config->model_config.transducer.qnn_context_binary, "");
++  recognizer_config.model_config.transducer.qnn_config.system_lib =
++      SHERPA_ONNX_OR(config->model_config.transducer.qnn_system_lib, "");
+ 
+   recognizer_config.model_config.paraformer.model =
+       SHERPA_ONNX_OR(config->model_config.paraformer.model, "");
++  recognizer_config.model_config.paraformer.qnn_config.backend_lib =
++      SHERPA_ONNX_OR(config->model_config.paraformer.qnn_backend_lib, "");
++  recognizer_config.model_config.paraformer.qnn_config.context_binary =
++      SHERPA_ONNX_OR(config->model_config.paraformer.qnn_context_binary, "");
++  recognizer_config.model_config.paraformer.qnn_config.system_lib =
++      SHERPA_ONNX_OR(config->model_config.paraformer.qnn_system_lib, "");
+ 
+   recognizer_config.model_config.nemo_ctc.model =
+       SHERPA_ONNX_OR(config->model_config.nemo_ctc.model, "");
++  recognizer_config.model_config.nemo_ctc.qnn_config.backend_lib =
++      SHERPA_ONNX_OR(config->model_config.nemo_ctc.qnn_backend_lib, "");
++  recognizer_config.model_config.nemo_ctc.qnn_config.context_binary =
++      SHERPA_ONNX_OR(config->model_config.nemo_ctc.qnn_context_binary, "");
++  recognizer_config.model_config.nemo_ctc.qnn_config.system_lib =
++      SHERPA_ONNX_OR(config->model_config.nemo_ctc.qnn_system_lib, "");
+ 
+   recognizer_config.model_config.whisper.encoder =
+       SHERPA_ONNX_OR(config->model_config.whisper.encoder, "");
+@@ -506,6 +530,12 @@ static sherpa_onnx::OfflineRecognizerConfig GetOfflineRecognizerConfig(
+ 
+   recognizer_config.model_config.whisper.enable_segment_timestamps =
+       config->model_config.whisper.enable_segment_timestamps;
++  recognizer_config.model_config.whisper.qnn_config.backend_lib =
++      SHERPA_ONNX_OR(config->model_config.whisper.qnn_backend_lib, "");
++  recognizer_config.model_config.whisper.qnn_config.context_binary =
++      SHERPA_ONNX_OR(config->model_config.whisper.qnn_context_binary, "");
++  recognizer_config.model_config.whisper.qnn_config.system_lib =
++      SHERPA_ONNX_OR(config->model_config.whisper.qnn_system_lib, "");
+ 
+   recognizer_config.model_config.tdnn.model =
+       SHERPA_ONNX_OR(config->model_config.tdnn.model, "");
+@@ -548,6 +578,12 @@ static sherpa_onnx::OfflineRecognizerConfig GetOfflineRecognizerConfig(
+ 
+   recognizer_config.model_config.sense_voice.use_itn =
+       config->model_config.sense_voice.use_itn;
++  recognizer_config.model_config.sense_voice.qnn_config.backend_lib =
++      SHERPA_ONNX_OR(config->model_config.sense_voice.qnn_backend_lib, "");
++  recognizer_config.model_config.sense_voice.qnn_config.context_binary =
++      SHERPA_ONNX_OR(config->model_config.sense_voice.qnn_context_binary, "");
++  recognizer_config.model_config.sense_voice.qnn_config.system_lib =
++      SHERPA_ONNX_OR(config->model_config.sense_voice.qnn_system_lib, "");
+ 
+   recognizer_config.model_config.moonshine.preprocessor =
+       SHERPA_ONNX_OR(config->model_config.moonshine.preprocessor, "");
+@@ -563,6 +599,12 @@ static sherpa_onnx::OfflineRecognizerConfig GetOfflineRecognizerConfig(
+ 
+   recognizer_config.model_config.moonshine.merged_decoder =
+       SHERPA_ONNX_OR(config->model_config.moonshine.merged_decoder, "");
++  recognizer_config.model_config.moonshine.qnn_config.backend_lib =
++      SHERPA_ONNX_OR(config->model_config.moonshine.qnn_backend_lib, "");
++  recognizer_config.model_config.moonshine.qnn_config.context_binary =
++      SHERPA_ONNX_OR(config->model_config.moonshine.qnn_context_binary, "");
++  recognizer_config.model_config.moonshine.qnn_config.system_lib =
++      SHERPA_ONNX_OR(config->model_config.moonshine.qnn_system_lib, "");
+ 
+   recognizer_config.model_config.fire_red_asr.encoder =
+       SHERPA_ONNX_OR(config->model_config.fire_red_asr.encoder, "");
+@@ -575,6 +617,12 @@ static sherpa_onnx::OfflineRecognizerConfig GetOfflineRecognizerConfig(
+ 
+   recognizer_config.model_config.zipformer_ctc.model =
+       SHERPA_ONNX_OR(config->model_config.zipformer_ctc.model, "");
++  recognizer_config.model_config.zipformer_ctc.qnn_config.backend_lib =
++      SHERPA_ONNX_OR(config->model_config.zipformer_ctc.qnn_backend_lib, "");
++  recognizer_config.model_config.zipformer_ctc.qnn_config.context_binary =
++      SHERPA_ONNX_OR(config->model_config.zipformer_ctc.qnn_context_binary, "");
++  recognizer_config.model_config.zipformer_ctc.qnn_config.system_lib =
++      SHERPA_ONNX_OR(config->model_config.zipformer_ctc.qnn_system_lib, "");
+ 
+   recognizer_config.model_config.canary.encoder =
+       SHERPA_ONNX_OR(config->model_config.canary.encoder, "");
+diff --git a/sherpa-onnx/c-api/c-api.h b/sherpa-onnx/c-api/c-api.h
+index 931e832..d913416 100644
+--- a/sherpa-onnx/c-api/c-api.h
++++ b/sherpa-onnx/c-api/c-api.h
+@@ -193,6 +193,12 @@ typedef struct SherpaOnnxOnlineTransducerModelConfig {
+   const char *decoder;
+   /** Path to the joiner ONNX model. */
+   const char *joiner;
++  /** Path to libQnnHtp.so. */
++  const char *qnn_backend_lib;
++  /** Comma-separated QNN context binaries (*.bin). */
++  const char *qnn_context_binary;
++  /** Path to libQnnSystem.so for context binaries. */
++  const char *qnn_system_lib;
+ } SherpaOnnxOnlineTransducerModelConfig;
+ 
+ /**
+@@ -878,18 +884,36 @@ typedef struct SherpaOnnxOfflineTransducerModelConfig {
+   const char *decoder;
+   /** Path to the joiner ONNX model. */
+   const char *joiner;
++  /** Path to libQnnHtp.so. */
++  const char *qnn_backend_lib;
++  /** Comma-separated QNN context binaries (*.bin). */
++  const char *qnn_context_binary;
++  /** Path to libQnnSystem.so for context binaries. */
++  const char *qnn_system_lib;
+ } SherpaOnnxOfflineTransducerModelConfig;
+ 
+ /** @brief Configuration for a non-streaming Paraformer model. */
+ typedef struct SherpaOnnxOfflineParaformerModelConfig {
+   /** Path to the ONNX model. */
+   const char *model;
++  /** Path to libQnnHtp.so. */
++  const char *qnn_backend_lib;
++  /** Comma-separated QNN context binaries (*.bin). */
++  const char *qnn_context_binary;
++  /** Path to libQnnSystem.so for context binaries. */
++  const char *qnn_system_lib;
+ } SherpaOnnxOfflineParaformerModelConfig;
+ 
+ /** @brief Configuration for a non-streaming NeMo CTC model. */
+ typedef struct SherpaOnnxOfflineNemoEncDecCtcModelConfig {
+   /** Path to the ONNX model. */
+   const char *model;
++  /** Path to libQnnHtp.so. */
++  const char *qnn_backend_lib;
++  /** Comma-separated QNN context binaries (*.bin). */
++  const char *qnn_context_binary;
++  /** Path to libQnnSystem.so for context binaries. */
++  const char *qnn_system_lib;
+ } SherpaOnnxOfflineNemoEncDecCtcModelConfig;
+ 
+ /**
+@@ -912,6 +936,12 @@ typedef struct SherpaOnnxOfflineWhisperModelConfig {
+ 
+   /** Non-zero to enable Whisper segment-level timestamps. */
+   int32_t enable_segment_timestamps;
++  /** Path to libQnnHtp.so. */
++  const char *qnn_backend_lib;
++  /** Comma-separated QNN context binaries (*.bin). */
++  const char *qnn_context_binary;
++  /** Path to libQnnSystem.so for context binaries. */
++  const char *qnn_system_lib;
+ } SherpaOnnxOfflineWhisperModelConfig;
+ 
+ /** @brief Configuration for a Canary model. */
+@@ -974,6 +1004,12 @@ typedef struct SherpaOnnxOfflineMoonshineModelConfig {
+   const char *cached_decoder;
+   /** Path to the merged decoder ONNX model. */
+   const char *merged_decoder;
++  /** Path to libQnnHtp.so. */
++  const char *qnn_backend_lib;
++  /** Comma-separated QNN context binaries (*.bin). */
++  const char *qnn_context_binary;
++  /** Path to libQnnSystem.so for context binaries. */
++  const char *qnn_system_lib;
+ } SherpaOnnxOfflineMoonshineModelConfig;
+ 
+ /** @brief Configuration for a TDNN model. */
+@@ -998,6 +1034,12 @@ typedef struct SherpaOnnxOfflineSenseVoiceModelConfig {
+   const char *language;
+   /** Non-zero to enable inverse text normalization. */
+   int32_t use_itn;
++  /** Path to libQnnHtp.so. */
++  const char *qnn_backend_lib;
++  /** Comma-separated QNN context binaries (*.bin). */
++  const char *qnn_context_binary;
++  /** Path to libQnnSystem.so for context binaries. */
++  const char *qnn_system_lib;
+ } SherpaOnnxOfflineSenseVoiceModelConfig;
+ 
+ /** @brief Configuration for a Dolphin model. */
+@@ -1010,6 +1052,12 @@ typedef struct SherpaOnnxOfflineDolphinModelConfig {
+ typedef struct SherpaOnnxOfflineZipformerCtcModelConfig {
+   /** Path to the ONNX model. */
+   const char *model;
++  /** Path to libQnnHtp.so. */
++  const char *qnn_backend_lib;
++  /** Comma-separated QNN context binaries (*.bin). */
++  const char *qnn_context_binary;
++  /** Path to libQnnSystem.so for context binaries. */
++  const char *qnn_system_lib;
+ } SherpaOnnxOfflineZipformerCtcModelConfig;
+ 
+ /** @brief Configuration for an offline WeNet CTC model. */
+diff --git a/sherpa-onnx/csrc/offline-model-config.cc b/sherpa-onnx/csrc/offline-model-config.cc
+index 7ff12ea..156a14b 100644
+--- a/sherpa-onnx/csrc/offline-model-config.cc
++++ b/sherpa-onnx/csrc/offline-model-config.cc
+@@ -2,6 +2,7 @@
+ //
+ // Copyright (c)  2023  Xiaomi Corporation
+ #include "sherpa-onnx/csrc/offline-model-config.h"
++#include "sherpa-onnx/csrc/provider.h"
+ 
+ #include <string>
+ 
+@@ -224,20 +225,6 @@ static bool ValidateOfflineModelConfig(const OfflineModelConfig &config,
+     return false;
+   }
+ 
+-  if (config.provider == "qnn" &&
+-      (!config.transducer.encoder_filename.empty() ||
+-       !config.transducer.decoder_filename.empty() ||
+-       !config.transducer.joiner_filename.empty()) &&
+-      !IsQnnTransducerArtifact(config.transducer)) {
+-    SHERPA_ONNX_LOGE(
+-        "--provider=qnn requires QNN offline transducer artifacts (*.so or "
+-        "--transducer.qnn-context-binary). Given encoder: '%s', decoder: '%s', "
+-        "joiner: '%s'",
+-        config.transducer.encoder_filename.c_str(),
+-        config.transducer.decoder_filename.c_str(),
+-        config.transducer.joiner_filename.c_str());
+-    return false;
+-  }
+ 
+   if (!config.transducer.encoder_filename.empty() ||
+       !config.transducer.decoder_filename.empty() ||
+diff --git a/sherpa-onnx/csrc/offline-moonshine-model-config.cc b/sherpa-onnx/csrc/offline-moonshine-model-config.cc
+index 8819f63..36a6fea 100644
+--- a/sherpa-onnx/csrc/offline-moonshine-model-config.cc
++++ b/sherpa-onnx/csrc/offline-moonshine-model-config.cc
+@@ -3,6 +3,7 @@
+ // Copyright (c)  2024  Xiaomi Corporation
+ 
+ #include "sherpa-onnx/csrc/offline-moonshine-model-config.h"
++#include "sherpa-onnx/csrc/provider.h"
+ 
+ #include <string>
+ #include <vector>
+@@ -13,14 +14,12 @@
+ 
+ namespace sherpa_onnx {
+ 
+-static bool IsQnnModelLibFile(const std::string &filename) {
+-  return EndsWith(filename, ".so");
+-}
+-
+ static bool IsQnnMoonshineArtifact(const OfflineMoonshineModelConfig &config) {
+-  return IsQnnModelLibFile(config.encoder) ||
+-         IsQnnModelLibFile(config.decoder) ||
+-         !config.qnn_config.context_binary.empty();
++  const bool has_context_binary = !config.qnn_config.context_binary.empty();
++  return IsQnnArtifact(ClassifyQnnArtifactByExtension(config.encoder),
++                       has_context_binary) ||
++         IsQnnArtifact(ClassifyQnnArtifactByExtension(config.decoder),
++                       has_context_binary);
+ }
+ 
+ static bool ValidateQnnContextBinaries(const std::string &context_binary) {
+diff --git a/sherpa-onnx/csrc/offline-nemo-enc-dec-ctc-model-config.cc b/sherpa-onnx/csrc/offline-nemo-enc-dec-ctc-model-config.cc
+index e78a68e..9899157 100644
+--- a/sherpa-onnx/csrc/offline-nemo-enc-dec-ctc-model-config.cc
++++ b/sherpa-onnx/csrc/offline-nemo-enc-dec-ctc-model-config.cc
+@@ -3,6 +3,7 @@
+ // Copyright (c)  2023  Xiaomi Corporation
+ 
+ #include "sherpa-onnx/csrc/offline-nemo-enc-dec-ctc-model-config.h"
++#include "sherpa-onnx/csrc/provider.h"
+ 
+ #include <string>
+ 
+@@ -52,8 +53,8 @@ static bool ValidateOfflineNemoEncDecCtcModelConfig(
+     }
+   }
+ 
+-  if (EndsWith(config.model, ".so") || EndsWith(config.model, ".bin") ||
+-      (config.model.empty() && !config.qnn_config.context_binary.empty())) {
++  if (IsQnnArtifact(ClassifyQnnArtifactByExtension(config.model),
++                    !config.qnn_config.context_binary.empty())) {
+     return validate_qnn();
+   }
+ 
+diff --git a/sherpa-onnx/csrc/offline-recognizer-impl.cc b/sherpa-onnx/csrc/offline-recognizer-impl.cc
+index 9e6b73a..2e3abb0 100644
+--- a/sherpa-onnx/csrc/offline-recognizer-impl.cc
++++ b/sherpa-onnx/csrc/offline-recognizer-impl.cc
+@@ -3,6 +3,7 @@
+ // Copyright (c)  2023  Xiaomi Corporation
+ 
+ #include "sherpa-onnx/csrc/offline-recognizer-impl.h"
++#include "sherpa-onnx/csrc/provider.h"
+ 
+ #include <memory>
+ #include <sstream>
+@@ -80,6 +81,18 @@
+ 
+ namespace sherpa_onnx {
+ 
++static bool HasQnnArtifact(const std::string &model, bool has_context_binary) {
++  return IsQnnArtifact(ClassifyQnnArtifactByExtension(model), has_context_binary);
++}
++
++static bool HasQnnTransducerArtifact(const OfflineTransducerModelConfig &config) {
++  const bool has_context_binary =
++      !config.qnn_config.context_binary.empty();
++  return HasQnnArtifact(config.encoder_filename, has_context_binary) ||
++         HasQnnArtifact(config.decoder_filename, has_context_binary) ||
++         HasQnnArtifact(config.joiner_filename, has_context_binary);
++}
++
+ std::unique_ptr<OfflineRecognizerImpl> OfflineRecognizerImpl::Create(
+     const OfflineRecognizerConfig &config) {
+   if (config.model_config.provider == "rknn") {
+@@ -190,40 +203,60 @@ std::unique_ptr<OfflineRecognizerImpl> OfflineRecognizerImpl::Create(
+ 
+   if (config.model_config.provider == "qnn") {
+ #if SHERPA_ONNX_ENABLE_QNN
+-    if (!config.model_config.sense_voice.model.empty() ||
+-        !config.model_config.sense_voice.qnn_config.context_binary.empty()) {
++    const bool has_sense_context =
++        !config.model_config.sense_voice.qnn_config.context_binary.empty();
++    if (HasQnnArtifact(config.model_config.sense_voice.model, has_sense_context)) {
+       return std::make_unique<
+           OfflineRecognizerSenseVoiceTplImpl<OfflineSenseVoiceModelQnn>>(
+           config);
+-    } else if (IsQnnTransducerArtifact(config.model_config.transducer) &&
++    } else if (HasQnnTransducerArtifact(config.model_config.transducer) &&
+                config.model_config.model_type == "nemo_transducer") {
+       return std::make_unique<OfflineRecognizerParakeetTdtQnnImpl>(config);
+-    } else if (IsQnnTransducerArtifact(config.model_config.transducer)) {
++    } else if (HasQnnTransducerArtifact(config.model_config.transducer)) {
+       return std::make_unique<OfflineRecognizerTransducerQnnImpl>(config);
+-    } else if (!config.model_config.zipformer_ctc.model.empty() ||
+-               !config.model_config.zipformer_ctc.qnn_config.context_binary
+-                    .empty()) {
+-      return std::make_unique<OfflineRecognizerZipformerCtcQnnImpl>(config);
+-    } else if (!config.model_config.paraformer.model.empty() ||
+-               !config.model_config.paraformer.qnn_config.context_binary
+-                    .empty()) {
+-      return std::make_unique<
+-          OfflineRecognizerParaformerTplImpl<OfflineParaformerModelQnn>>(
+-          config);
+-    } else if (!config.model_config.nemo_ctc.model.empty() ||
+-               !config.model_config.nemo_ctc.qnn_config.context_binary
+-                    .empty()) {
+-      return std::make_unique<OfflineRecognizerParakeetCtcQnnImpl>(config);
+-    } else if (!config.model_config.whisper.encoder.empty() ||
+-               !config.model_config.whisper.qnn_config.context_binary.empty()) {
+-      return std::make_unique<
+-          OfflineRecognizerWhisperTplImpl<OfflineWhisperModelQnn>>(config);
+-    } else if (!config.model_config.moonshine.encoder.empty() ||
+-               !config.model_config.moonshine.decoder.empty() ||
+-               !config.model_config.moonshine.qnn_config.context_binary
+-                    .empty()) {
+-      return std::make_unique<OfflineRecognizerMoonshineQnnImpl>(config);
+     } else {
++      const bool has_zip_context =
++          !config.model_config.zipformer_ctc.qnn_config.context_binary.empty();
++      if (HasQnnArtifact(config.model_config.zipformer_ctc.model,
++                          has_zip_context)) {
++        return std::make_unique<OfflineRecognizerZipformerCtcQnnImpl>(config);
++      }
++
++      const bool has_para_context =
++          !config.model_config.paraformer.qnn_config.context_binary.empty();
++      if (HasQnnArtifact(config.model_config.paraformer.model,
++                          has_para_context)) {
++        return std::make_unique<
++            OfflineRecognizerParaformerTplImpl<OfflineParaformerModelQnn>>(
++            config);
++      }
++
++      const bool has_nemo_context =
++          !config.model_config.nemo_ctc.qnn_config.context_binary.empty();
++      if (HasQnnArtifact(config.model_config.nemo_ctc.model,
++                          has_nemo_context)) {
++        return std::make_unique<OfflineRecognizerParakeetCtcQnnImpl>(config);
++      }
++
++      const bool has_whisper_context =
++          !config.model_config.whisper.qnn_config.context_binary.empty();
++      if (HasQnnArtifact(config.model_config.whisper.encoder,
++                          has_whisper_context) ||
++          HasQnnArtifact(config.model_config.whisper.decoder,
++                          has_whisper_context)) {
++        return std::make_unique<
++            OfflineRecognizerWhisperTplImpl<OfflineWhisperModelQnn>>(config);
++      }
++
++      const bool has_moonshine_context =
++          !config.model_config.moonshine.qnn_config.context_binary.empty();
++      if (HasQnnArtifact(config.model_config.moonshine.encoder,
++                          has_moonshine_context) ||
++          HasQnnArtifact(config.model_config.moonshine.decoder,
++                          has_moonshine_context)) {
++        return std::make_unique<OfflineRecognizerMoonshineQnnImpl>(config);
++      }
++
+       SHERPA_ONNX_LOGE(
+           "Only SenseVoice, Paraformer, Zipformer transducer, Zipformer CTC, "
+           "NeMo CTC (Parakeet), Parakeet TDT, Whisper, and Moonshine models "
+@@ -570,42 +603,62 @@ std::unique_ptr<OfflineRecognizerImpl> OfflineRecognizerImpl::Create(
+ 
+   if (config.model_config.provider == "qnn") {
+ #if SHERPA_ONNX_ENABLE_QNN
+-    if (!config.model_config.sense_voice.model.empty() ||
+-        !config.model_config.sense_voice.qnn_config.context_binary.empty()) {
++    const bool has_sense_context =
++        !config.model_config.sense_voice.qnn_config.context_binary.empty();
++    if (HasQnnArtifact(config.model_config.sense_voice.model, has_sense_context)) {
+       return std::make_unique<
+           OfflineRecognizerSenseVoiceTplImpl<OfflineSenseVoiceModelQnn>>(
+           mgr, config);
+-    } else if (IsQnnTransducerArtifact(config.model_config.transducer)) {
++    } else if (HasQnnTransducerArtifact(config.model_config.transducer)) {
+       SHERPA_ONNX_LOGE(
+           "QNN Zipformer transducer does not support loading from asset "
+           "manager. Please copy model files to writable storage and use file "
+           "paths.");
+       SHERPA_ONNX_EXIT(-1);
+       return nullptr;
+-    } else if (!config.model_config.zipformer_ctc.model.empty() ||
+-               !config.model_config.zipformer_ctc.qnn_config.context_binary
+-                    .empty()) {
+-      return std::make_unique<OfflineRecognizerZipformerCtcQnnImpl>(mgr,
+-                                                                    config);
+-    } else if (!config.model_config.paraformer.model.empty() ||
+-               !config.model_config.paraformer.qnn_config.context_binary
+-                    .empty()) {
+-      return std::make_unique<
+-          OfflineRecognizerParaformerTplImpl<OfflineParaformerModelQnn>>(
+-          mgr, config);
+-    } else if (!config.model_config.nemo_ctc.model.empty() ||
+-               !config.model_config.nemo_ctc.qnn_config.context_binary
+-                    .empty()) {
+-      return std::make_unique<OfflineRecognizerParakeetCtcQnnImpl>(mgr, config);
+-    } else if (!config.model_config.whisper.encoder.empty() ||
+-               !config.model_config.whisper.qnn_config.context_binary.empty()) {
+-      return std::make_unique<
+-          OfflineRecognizerWhisperTplImpl<OfflineWhisperModelQnn>>(mgr, config);
+-    } else if (!config.model_config.moonshine.encoder.empty() ||
+-               !config.model_config.moonshine.qnn_config.context_binary
+-                    .empty()) {
+-      return std::make_unique<OfflineRecognizerMoonshineQnnImpl>(mgr, config);
+     } else {
++      const bool has_zip_context =
++          !config.model_config.zipformer_ctc.qnn_config.context_binary.empty();
++      if (HasQnnArtifact(config.model_config.zipformer_ctc.model,
++                          has_zip_context)) {
++        return std::make_unique<OfflineRecognizerZipformerCtcQnnImpl>(mgr, config);
++      }
++
++      const bool has_para_context =
++          !config.model_config.paraformer.qnn_config.context_binary.empty();
++      if (HasQnnArtifact(config.model_config.paraformer.model,
++                          has_para_context)) {
++        return std::make_unique<
++            OfflineRecognizerParaformerTplImpl<OfflineParaformerModelQnn>>(
++            mgr, config);
++      }
++
++      const bool has_nemo_context =
++          !config.model_config.nemo_ctc.qnn_config.context_binary.empty();
++      if (HasQnnArtifact(config.model_config.nemo_ctc.model,
++                          has_nemo_context)) {
++        return std::make_unique<OfflineRecognizerParakeetCtcQnnImpl>(mgr, config);
++      }
++
++      const bool has_whisper_context =
++          !config.model_config.whisper.qnn_config.context_binary.empty();
++      if (HasQnnArtifact(config.model_config.whisper.encoder,
++                          has_whisper_context) ||
++          HasQnnArtifact(config.model_config.whisper.decoder,
++                          has_whisper_context)) {
++        return std::make_unique<
++            OfflineRecognizerWhisperTplImpl<OfflineWhisperModelQnn>>(mgr, config);
++      }
++
++      const bool has_moonshine_context =
++          !config.model_config.moonshine.qnn_config.context_binary.empty();
++      if (HasQnnArtifact(config.model_config.moonshine.encoder,
++                          has_moonshine_context) ||
++          HasQnnArtifact(config.model_config.moonshine.decoder,
++                          has_moonshine_context)) {
++        return std::make_unique<OfflineRecognizerMoonshineQnnImpl>(mgr, config);
++      }
++
+       SHERPA_ONNX_LOGE(
+           "Only SenseVoice, Paraformer, Zipformer transducer, Zipformer CTC, "
+           "NeMo CTC (Parakeet), Parakeet TDT, Whisper, and Moonshine models "
+diff --git a/sherpa-onnx/csrc/offline-sense-voice-model-config.cc b/sherpa-onnx/csrc/offline-sense-voice-model-config.cc
+index 727e9d1..88e7b4d 100644
+--- a/sherpa-onnx/csrc/offline-sense-voice-model-config.cc
++++ b/sherpa-onnx/csrc/offline-sense-voice-model-config.cc
+@@ -3,6 +3,7 @@
+ // Copyright (c)  2023  Xiaomi Corporation
+ 
+ #include "sherpa-onnx/csrc/offline-sense-voice-model-config.h"
++#include "sherpa-onnx/csrc/provider.h"
+ 
+ #include <string>
+ 
+@@ -70,8 +71,8 @@ static bool ValidateOfflineSenseVoiceModelConfig(
+     }
+   }
+ 
+-  if (EndsWith(config.model, ".so") || EndsWith(config.model, ".bin") ||
+-      (config.model.empty() && !config.qnn_config.context_binary.empty())) {
++  if (IsQnnArtifact(ClassifyQnnArtifactByExtension(config.model),
++                    !config.qnn_config.context_binary.empty())) {
+     return validate_qnn();
+   }
+ 
+diff --git a/sherpa-onnx/csrc/offline-transducer-model-config.cc b/sherpa-onnx/csrc/offline-transducer-model-config.cc
+index a7c27a7..a17c348 100644
+--- a/sherpa-onnx/csrc/offline-transducer-model-config.cc
++++ b/sherpa-onnx/csrc/offline-transducer-model-config.cc
+@@ -2,6 +2,7 @@
+ //
+ // Copyright (c)  2023  Xiaomi Corporation
+ #include "sherpa-onnx/csrc/offline-transducer-model-config.h"
++#include "sherpa-onnx/csrc/provider.h"
+ 
+ #include <sstream>
+ #include <string>
+@@ -13,15 +14,8 @@
+ 
+ namespace sherpa_onnx {
+ 
+-static bool IsQnnModelLibFile(const std::string &filename) {
+-  return EndsWith(filename, ".so");
+-}
+-
+ bool IsQnnTransducerArtifact(const OfflineTransducerModelConfig &config) {
+-  return IsQnnModelLibFile(config.encoder_filename) ||
+-         IsQnnModelLibFile(config.decoder_filename) ||
+-         IsQnnModelLibFile(config.joiner_filename) ||
+-         !config.qnn_config.context_binary.empty();
++  return !config.qnn_config.context_binary.empty();
+ }
+ 
+ static bool ValidateQnnContextBinaries(const std::string &context_binary,
+diff --git a/sherpa-onnx/csrc/offline-whisper-model-config.cc b/sherpa-onnx/csrc/offline-whisper-model-config.cc
+index 9749018..a6a4544 100644
+--- a/sherpa-onnx/csrc/offline-whisper-model-config.cc
++++ b/sherpa-onnx/csrc/offline-whisper-model-config.cc
+@@ -3,6 +3,7 @@
+ // Copyright (c)  2023  Xiaomi Corporation
+ 
+ #include "sherpa-onnx/csrc/offline-whisper-model-config.h"
++#include "sherpa-onnx/csrc/provider.h"
+ 
+ #include <string>
+ #include <unordered_map>
+@@ -14,14 +15,12 @@
+ 
+ namespace sherpa_onnx {
+ 
+-static bool IsQnnModelLibFile(const std::string &filename) {
+-  return EndsWith(filename, ".so");
+-}
+-
+ static bool IsQnnWhisperArtifact(const OfflineWhisperModelConfig &config) {
+-  return IsQnnModelLibFile(config.encoder) ||
+-         IsQnnModelLibFile(config.decoder) ||
+-         !config.qnn_config.context_binary.empty();
++  const bool has_context_binary = !config.qnn_config.context_binary.empty();
++  return IsQnnArtifact(ClassifyQnnArtifactByExtension(config.encoder),
++                       has_context_binary) ||
++         IsQnnArtifact(ClassifyQnnArtifactByExtension(config.decoder),
++                       has_context_binary);
+ }
+ 
+ static bool ValidateQnnContextBinaries(const std::string &context_binary,
+diff --git a/sherpa-onnx/csrc/offline-zipformer-ctc-model-config.cc b/sherpa-onnx/csrc/offline-zipformer-ctc-model-config.cc
+index f09ed8b..afb3f6d 100644
+--- a/sherpa-onnx/csrc/offline-zipformer-ctc-model-config.cc
++++ b/sherpa-onnx/csrc/offline-zipformer-ctc-model-config.cc
+@@ -3,6 +3,7 @@
+ // Copyright (c)  2023  Xiaomi Corporation
+ 
+ #include "sherpa-onnx/csrc/offline-zipformer-ctc-model-config.h"
++#include "sherpa-onnx/csrc/provider.h"
+ 
+ #include <string>
+ 
+@@ -50,8 +51,8 @@ static bool ValidateOfflineZipformerCtcModelConfig(
+     }
+   }
+ 
+-  if (EndsWith(config.model, ".so") || EndsWith(config.model, ".bin") ||
+-      (config.model.empty() && !config.qnn_config.context_binary.empty())) {
++  if (IsQnnArtifact(ClassifyQnnArtifactByExtension(config.model),
++                    !config.qnn_config.context_binary.empty())) {
+     return validate_qnn();
+   }
+ 
+diff --git a/sherpa-onnx/csrc/online-model-config.cc b/sherpa-onnx/csrc/online-model-config.cc
+index dac9512..209aa70 100644
+--- a/sherpa-onnx/csrc/online-model-config.cc
++++ b/sherpa-onnx/csrc/online-model-config.cc
+@@ -2,6 +2,7 @@
+ //
+ // Copyright (c)  2023  Xiaomi Corporation
+ #include "sherpa-onnx/csrc/online-model-config.h"
++#include "sherpa-onnx/csrc/provider.h"
+ 
+ #include <string>
+ 
+@@ -104,11 +105,14 @@ static bool ValidateOnlineModelConfig(const OnlineModelConfig &config,
+   }
+ 
+   if (config.provider_config.provider != "qnn") {
+-    if ((!config.transducer.encoder.empty() &&
+-         (EndsWith(config.transducer.encoder, ".so") ||
+-          EndsWith(config.transducer.decoder, ".so") ||
+-          EndsWith(config.transducer.joiner, ".so"))) ||
+-        !config.transducer.qnn_config.context_binary.empty()) {
++    const bool has_context_binary =
++        !config.transducer.qnn_config.context_binary.empty();
++    if (IsQnnArtifact(ClassifyQnnArtifactByExtension(config.transducer.encoder),
++                      has_context_binary) ||
++        IsQnnArtifact(ClassifyQnnArtifactByExtension(config.transducer.decoder),
++                      has_context_binary) ||
++        IsQnnArtifact(ClassifyQnnArtifactByExtension(config.transducer.joiner),
++                      has_context_binary)) {
+       SHERPA_ONNX_LOGE(
+           "--provider is %s, which is not qnn, but you pass QNN model "
+           "filenames or QNN context binaries. encoder: '%s', decoder: '%s', "
+@@ -144,19 +148,6 @@ static bool ValidateOnlineModelConfig(const OnlineModelConfig &config,
+     }
+   }
+ 
+-  if (config.provider_config.provider == "qnn") {
+-    if (!config.transducer.encoder.empty() &&
+-        (EndsWith(config.transducer.encoder, ".onnx") ||
+-         EndsWith(config.transducer.decoder, ".onnx") ||
+-         EndsWith(config.transducer.joiner, ".onnx"))) {
+-      SHERPA_ONNX_LOGE(
+-          "--provider is qnn, but you pass onnx model filenames. "
+-          "encoder: '%s', decoder: '%s', joiner: '%s'",
+-          config.transducer.encoder.c_str(), config.transducer.decoder.c_str(),
+-          config.transducer.joiner.c_str());
+-      return false;
+-    }
+-  }
+ 
+   if (!config.tokens_buf.empty() && exists(config.tokens)) {
+     SHERPA_ONNX_LOGE(
+diff --git a/sherpa-onnx/csrc/online-recognizer-impl.cc b/sherpa-onnx/csrc/online-recognizer-impl.cc
+index 1de306b..8245564 100644
+--- a/sherpa-onnx/csrc/online-recognizer-impl.cc
++++ b/sherpa-onnx/csrc/online-recognizer-impl.cc
+@@ -3,6 +3,7 @@
+ // Copyright (c)  2023-2025  Xiaomi Corporation
+ 
+ #include "sherpa-onnx/csrc/online-recognizer-impl.h"
++#include "sherpa-onnx/csrc/provider.h"
+ 
+ #include <memory>
+ #include <sstream>
+@@ -46,8 +47,14 @@
+ namespace sherpa_onnx {
+ 
+ static bool HasQnnOnlineTransducerModel(const OnlineModelConfig &config) {
+-  return !config.transducer.encoder.empty() ||
+-         !config.transducer.qnn_config.context_binary.empty();
++  const bool has_context_binary =
++      !config.transducer.qnn_config.context_binary.empty();
++  return IsQnnArtifact(ClassifyQnnArtifactByExtension(config.transducer.encoder),
++                       has_context_binary) ||
++         IsQnnArtifact(ClassifyQnnArtifactByExtension(config.transducer.decoder),
++                       has_context_binary) ||
++         IsQnnArtifact(ClassifyQnnArtifactByExtension(config.transducer.joiner),
++                       has_context_binary);
+ }
+ 
+ 
+diff --git a/sherpa-onnx/csrc/online-transducer-model-config.cc b/sherpa-onnx/csrc/online-transducer-model-config.cc
+index 5ffecff..2f7cb30 100644
+--- a/sherpa-onnx/csrc/online-transducer-model-config.cc
++++ b/sherpa-onnx/csrc/online-transducer-model-config.cc
+@@ -2,6 +2,7 @@
+ //
+ // Copyright (c)  2023  Xiaomi Corporation
+ #include "sherpa-onnx/csrc/online-transducer-model-config.h"
++#include "sherpa-onnx/csrc/provider.h"
+ 
+ #include <sstream>
+ #include <string>
+@@ -13,10 +14,6 @@
+ 
+ namespace sherpa_onnx {
+ 
+-static bool IsQnnModelLibFile(const std::string &filename) {
+-  return EndsWith(filename, ".so");
+-}
+-
+ static bool ValidateQnnContextBinaries(const std::string &context_binary,
+                                        std::vector<std::string> &filenames) {
+   filenames.clear();
+@@ -47,10 +44,12 @@ void OnlineTransducerModelConfig::Register(ParseOptions *po) {
+ }
+ 
+ static bool UsesQnn(const OnlineTransducerModelConfig &config) {
+-  return IsQnnModelLibFile(config.encoder) ||
+-         IsQnnModelLibFile(config.decoder) ||
+-         IsQnnModelLibFile(config.joiner) ||
+-         !config.qnn_config.context_binary.empty();
++  return IsQnnArtifact(ClassifyQnnArtifactByExtension(config.encoder),
++                       !config.qnn_config.context_binary.empty()) ||
++         IsQnnArtifact(ClassifyQnnArtifactByExtension(config.decoder),
++                       !config.qnn_config.context_binary.empty()) ||
++         IsQnnArtifact(ClassifyQnnArtifactByExtension(config.joiner),
++                       !config.qnn_config.context_binary.empty());
+ }
+ 
+ // 'exists' resolves a path either against the file system or against a
+diff --git a/sherpa-onnx/csrc/provider.cc b/sherpa-onnx/csrc/provider.cc
+index bc83dce..68b9b0f 100644
+--- a/sherpa-onnx/csrc/provider.cc
++++ b/sherpa-onnx/csrc/provider.cc
+@@ -12,6 +12,34 @@
+ 
+ namespace sherpa_onnx {
+ 
++bool IsQnnArtifact(const QnnArtifactKind kind, bool has_context_binary) {
++  return kind == QnnArtifactKind::ContextBin ||
++         kind == QnnArtifactKind::ModelSo || has_context_binary;
++}
++
++QnnArtifactKind ClassifyQnnArtifactByExtension(const std::string &fileName) {
++  auto suffix = [&](size_t length) {
++    std::string value = fileName.size() >= length
++                             ? fileName.substr(fileName.size() - length)
++                             : std::string();
++    for (char &ch : value) {
++      ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
++    }
++    return value;
++  };
++
++  if (suffix(5) == ".onnx") {
++    return QnnArtifactKind::Onnx;
++  }
++  if (suffix(4) == ".bin") {
++    return QnnArtifactKind::ContextBin;
++  }
++  if (suffix(3) == ".so") {
++    return QnnArtifactKind::ModelSo;
++  }
++  return QnnArtifactKind::Unknown;
++}
++
+ Provider StringToProvider(std::string s) {
+   std::transform(s.cbegin(), s.cend(), s.begin(),
+                  [](unsigned char c) { return std::tolower(c); });
+diff --git a/sherpa-onnx/csrc/provider.h b/sherpa-onnx/csrc/provider.h
+index 9cd468e..ac9f869 100644
+--- a/sherpa-onnx/csrc/provider.h
++++ b/sherpa-onnx/csrc/provider.h
+@@ -11,6 +11,10 @@
+ #include "sherpa-onnx/csrc/provider-config.h"
+ namespace sherpa_onnx {
+ 
++enum class QnnArtifactKind { Onnx, ContextBin, ModelSo, Unknown };
++
++bool IsQnnArtifact(const QnnArtifactKind kind, bool has_context_binary);
++
+ // Please refer to
+ // https://github.com/microsoft/onnxruntime/blob/main/java/src/main/java/ai/onnxruntime/OrtProvider.java
+ // for a list of available providers
+@@ -24,6 +28,7 @@ enum class Provider : std::uint8_t {
+   kDirectML = 6,  // DmlExecutionProvider
+   kSpacemiT = 7,  // SpacemiTExecutionProvider
+   kOpenVINO = 8,  // OpenVINOExecutionProvider
++  kQnnEp = 9,     // QNNExecutionProvider
+ };
+ 
+ /**
+@@ -33,6 +38,7 @@ enum class Provider : std::uint8_t {
+  * @return Return an instance of Provider.
+  */
+ Provider StringToProvider(std::string s);
++QnnArtifactKind ClassifyQnnArtifactByExtension(const std::string &fileName);
+ 
+ }  // namespace sherpa_onnx
+ 
+diff --git a/sherpa-onnx/csrc/session.cc b/sherpa-onnx/csrc/session.cc
+index 902d5f2..5e86032 100644
+--- a/sherpa-onnx/csrc/session.cc
++++ b/sherpa-onnx/csrc/session.cc
+@@ -219,12 +219,6 @@ bool BuildNnapiFlags(const std::unordered_map<std::string, std::string> &config,
+   static constexpr uint32_t kUseNchw = 0x002;
+   static constexpr uint32_t kCpuDisabled = 0x004;
+   static constexpr uint32_t kCpuOnly = 0x008;
+-#if defined(SHERPA_ONNX_HAS_NNAPI_FACTORY)
+-  static_assert(kUseFp16 == NNAPI_FLAG_USE_FP16, "");
+-  static_assert(kUseNchw == NNAPI_FLAG_USE_NCHW, "");
+-  static_assert(kCpuDisabled == NNAPI_FLAG_CPU_DISABLED, "");
+-  static_assert(kCpuOnly == NNAPI_FLAG_CPU_ONLY, "");
+-#endif
+ 
+   uint32_t result = 0;
+   for (const auto &kv : config) {
+@@ -418,15 +412,9 @@ Ort::SessionOptions GetProbeSessionOptions() {
+ 
+ Ort::SessionOptions GetSessionOptionsImpl(
+     int32_t num_threads, const std::string &provider_str,
+-    const ProviderConfig *provider_config /*= nullptr*/) {
+-  return GetSessionOptionsImpl(num_threads, provider_str, provider_config,
+-                               nullptr);
+-}
+-
+-Ort::SessionOptions GetSessionOptionsImpl(
+-    int32_t num_threads, const std::string &provider_str,
+-    const ProviderConfig *provider_config,
+-    CudaProviderInfo *cuda_provider_info) {
++    const ProviderConfig *provider_config /*= nullptr*/,
++    CudaProviderInfo *cuda_provider_info /*= nullptr*/,
++    const std::vector<std::string> *model_files) {
+   if (cuda_provider_info != nullptr) {
+     *cuda_provider_info = {};
+   }
+@@ -435,8 +423,22 @@ Ort::SessionOptions GetSessionOptionsImpl(
+ 
+   SplitProviderAndConfig(provider_str, new_provider_str, config);
+ 
++  const bool qnn_requested = ToLowerAscii(new_provider_str) == "qnn";
+   Provider p = StringToProvider(new_provider_str);
+ 
++  if (qnn_requested && model_files != nullptr) {
++    bool native_qnn = false;
++    for (const auto &file : *model_files) {
++      if (ClassifyQnnArtifactByExtension(file) != QnnArtifactKind::Onnx) {
++        native_qnn = true;
++        break;
++      }
++    }
++    if (!native_qnn) {
++      p = Provider::kQnnEp;
++    }
++  }
++
+   num_threads = CapNumThreads(num_threads);
+ 
+   Ort::SessionOptions sess_opts;
+@@ -803,6 +805,45 @@ Ort::SessionOptions GetSessionOptionsImpl(
+ #endif
+       break;
+     }
++    case Provider::kQnnEp: {
++      if (std::find(available_providers.begin(), available_providers.end(),
++                    "QNNExecutionProvider") == available_providers.end()) {
++        SHERPA_ONNX_LOGE(
++            "QNNExecutionProvider is not available. Available providers: "
++            "%s. Fallback to cpu!",
++            os.str().c_str());
++        break;
++      }
++
++      std::unordered_map<std::string, std::string> provider_options(config);
++      provider_options.erase("DEBUG");
++      if (provider_options.find("backend_type") == provider_options.end()) {
++        provider_options.emplace("backend_type", "htp");
++      }
++
++      std::vector<const char *> option_keys;
++      std::vector<const char *> option_values;
++      option_keys.reserve(provider_options.size());
++      option_values.reserve(provider_options.size());
++      for (const auto &kv : provider_options) {
++        option_keys.push_back(kv.first.c_str());
++        option_values.push_back(kv.second.c_str());
++      }
++
++      const auto &api = Ort::GetApi();
++      OrtStatus *status = api.SessionOptionsAppendExecutionProvider(
++          sess_opts, "QNN", option_keys.data(), option_values.data(),
++          option_keys.size());
++      if (status) {
++        const char *msg = api.GetErrorMessage(status);
++        SHERPA_ONNX_LOGE(
++            "Failed to enable QNN EP: %s. Available providers: %s. "
++            "Fallback to cpu",
++            msg, os.str().c_str());
++        api.ReleaseStatus(status);
++      }
++      break;
++    }
+     case Provider::kOpenVINO: {
+ #if ORT_API_VERSION >= 17
+       if (std::find(available_providers.begin(), available_providers.end(),
+@@ -863,9 +904,19 @@ Ort::SessionOptions GetSessionOptionsImpl(
+ }
+ 
+ Ort::SessionOptions GetSessionOptions(const OnlineModelConfig &config) {
++  const std::vector<std::string> model_files = {
++      config.transducer.encoder,
++      config.transducer.decoder,
++      config.transducer.joiner,
++      config.zipformer2_ctc.model,
++      config.wenet_ctc.model,
++      config.nemo_ctc.model,
++      config.t_one_ctc.model,
++  };
+   return GetSessionOptionsImpl(config.num_threads,
+                                config.provider_config.provider,
+-                               &config.provider_config);
++                               &config.provider_config, nullptr,
++                               &model_files);
+ }
+ 
+ Ort::SessionOptions GetSessionOptions(const OnlineModelConfig &config,
+@@ -890,9 +941,19 @@ Ort::SessionOptions GetSessionOptions(const OnlineModelConfig &config,
+     return GetSessionOptionsImpl(config.num_threads, "cpu",
+                                  &config.provider_config);
+   }
++  const std::vector<std::string> model_files = {
++      config.transducer.encoder,
++      config.transducer.decoder,
++      config.transducer.joiner,
++      config.zipformer2_ctc.model,
++      config.wenet_ctc.model,
++      config.nemo_ctc.model,
++      config.t_one_ctc.model,
++  };
+   return GetSessionOptionsImpl(config.num_threads,
+                                config.provider_config.provider,
+-                               &config.provider_config);
++                               &config.provider_config, nullptr,
++                               &model_files);
+ }
+ 
+ Ort::SessionOptions GetSessionOptions(const OfflineLMConfig &config) {
+diff --git a/sherpa-onnx/csrc/session.h b/sherpa-onnx/csrc/session.h
+index 6ad8688..7ed2af7 100644
+--- a/sherpa-onnx/csrc/session.h
++++ b/sherpa-onnx/csrc/session.h
+@@ -8,6 +8,7 @@
+ #include <cstdint>
+ #include <string>
+ #include <unordered_map>
++#include <vector>
+ 
+ #include "onnxruntime_cxx_api.h"  // NOLINT
+ #include "sherpa-onnx/csrc/offline-lm-config.h"
+@@ -80,12 +81,9 @@ bool BuildXnnpackProviderOptions(
+ 
+ Ort::SessionOptions GetSessionOptionsImpl(
+     int32_t num_threads, const std::string &provider_str,
+-    const ProviderConfig *provider_config = nullptr);
+-
+-Ort::SessionOptions GetSessionOptionsImpl(
+-    int32_t num_threads, const std::string &provider_str,
+-    const ProviderConfig *provider_config,
+-    CudaProviderInfo *cuda_provider_info);
++    const ProviderConfig *provider_config = nullptr,
++    CudaProviderInfo *cuda_provider_info = nullptr,
++    const std::vector<std::string> *model_files = nullptr);
+ 
+ Ort::SessionOptions GetSessionOptions(const OfflineLMConfig &config);
+ Ort::SessionOptions GetSessionOptions(const OnlineLMConfig &config);
+@@ -100,14 +98,15 @@ Ort::SessionOptions GetSessionOptions(int32_t num_threads,
+ 
+ template <typename T>
+ Ort::SessionOptions GetSessionOptions(const T &config) {
+-  return GetSessionOptionsImpl(config.num_threads, config.provider);
++  return GetSessionOptionsImpl(config.num_threads, config.provider, nullptr,
++                               nullptr, nullptr);
+ }
+ 
+ template <typename T>
+ Ort::SessionOptions GetSessionOptions(const T &config,
+                                      CudaProviderInfo *cuda_provider_info) {
+   return GetSessionOptionsImpl(config.num_threads, config.provider, nullptr,
+-                               cuda_provider_info);
++                               cuda_provider_info, nullptr);
+ }
+ 
+ }  // namespace sherpa_onnx

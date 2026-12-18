@@ -25,6 +25,8 @@ struct SherpaOnnxOnlineStream;
 
 namespace margelo::nitro::onnx::speech {
 
+enum class QnnArtifactKind { Onnx, ContextBin, ModelSo, Unknown };
+
 /** Unified native configuration for any supported ASR model. */
 struct AsrEngineConfig {
   AsrModelType type = AsrModelType::WHISPER;
@@ -68,14 +70,18 @@ struct AsrEngineConfig {
   /**
    * QNN context binaries are not configured separately: when `provider` is "qnn"
    * and encoder/decoder/joiner all end in ".bin", they are joined with commas and
-   * passed as the context binary list (sherpa maps them positionally). Unset
-   * qnnSystemLib is also required in that mode and defaults to "libQnnSystem.so".
+   * passed as the context binary list (sherpa maps them positionally). A single
+   * ".bin" model follows the same convention for single-model configs. ".onnx"
+   * stays on the ORT QNN EP route; ".so" model libraries leave the context list
+   * empty. Mixed extensions are rejected.
    */
   std::string qnnSystemLib;
 
   /** Cache-key signature covering options that change recognizer identity. */
   std::string cacheSignature() const;
 };
+
+QnnArtifactKind classifyQnnArtifactByExtension(const std::string& fileName);
 
 /** Native recognition result before conversion to the generated AsrResult. */
 struct AsrEngineResult {

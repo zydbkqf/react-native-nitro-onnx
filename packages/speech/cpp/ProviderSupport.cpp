@@ -18,6 +18,23 @@
 
 namespace nitro_onnx {
 
+std::string providerToString(const margelo::nitro::onnx::speech::SpeechProvider& provider) {
+  using margelo::nitro::onnx::speech::SpeechProvider;
+  switch (provider) {
+    case SpeechProvider::CPU:
+      return "cpu";
+    case SpeechProvider::COREML:
+      return "coreml";
+    case SpeechProvider::QNN:
+      return "qnn";
+    case SpeechProvider::NNAPI:
+      return "nnapi";
+    case SpeechProvider::XNNPACK:
+      return "xnnpack";
+  }
+  return "cpu";
+}
+
 #if defined(__ANDROID__)
 namespace {
 bool probeLibrary(const char* name) {
@@ -178,7 +195,13 @@ void logProviderDowngrade(const std::string& requested, const std::string& used,
                requested.c_str(), why, used.c_str());
 }
 
-std::string resolveProvider(const std::string& provider, bool explicitQnnLibs) {
+std::string resolveProvider(std::string provider, bool explicitQnnLibs) {
+  std::transform(provider.begin(), provider.end(), provider.begin(),
+                 [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+  size_t start = provider.find_first_not_of(" \t\r\n");
+  size_t end = provider.find_last_not_of(" \t\r\n");
+  provider = start == std::string::npos ? "" : provider.substr(start, end - start + 1);
+
 #if defined(__ANDROID__)
   if (provider == "nnapi" && !hasNnapiExecutionProvider()) {
     logProviderDowngrade(provider, "cpu",

@@ -1,5 +1,5 @@
 {
-  "version": "0.3.19",
+  "version": "0.3.20",
   "license": "MIT",
   "author": {
     "name": "Denis Cheung",
@@ -38,6 +38,8 @@
     "RNNitroOnnxSpeechIos.podspec",
     "NOTICE",
     "README.md",
+    "AGENT.md",
+    "CLAUDE.md",
     "manifest.json",
     "scripts",
     "THIRD_PARTY_LICENSES"
@@ -58,7 +60,7 @@
     "react-native-nitro-modules": ">=0.35.8"
   },
   "dependencies": {
-    "@react-native-nitro-onnx/speech-android": "0.3.19",
+    "@react-native-nitro-onnx/speech-android": "0.3.20",
     "@react-native-nitro-onnx/runtime-ios": "0.3.18"
   }
 }

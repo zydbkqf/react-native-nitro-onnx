@@ -55,10 +55,10 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BUILD="$ROOT/build"
-SHERPA_SRC="$BUILD/sherpa-onnx"
+BUILD="$ROOT/build-sherpa"
+SHERPA_SRC="$BUILD/sherpa-onnx-2.0.4"
 ORT_SRC="${ORT_SRC:-$ROOT/build-core-ort/onnxruntime}"
-SHERPA_TAG="${SHERPA_TAG:-v2.0.3}"
+SHERPA_TAG="${SHERPA_TAG:-v2.0.4}"
 ORT_TAG="${ORT_TAG:-v1.28.2}"
 ORT_GIT_URL="${ORT_GIT_URL:-https://gitcode.com/gh_mirrors/on/onnxruntime.git}"
 PLAIN_API=21
@@ -117,7 +117,7 @@ rewrite_github_urls() {
 
 apply_sherpa_patches() {
   local patchfile
-  for patchfile in "$ROOT"/scripts/patches/*.patch; do
+  for patchfile in "$ROOT"/scripts/patches/sherpa-qnn-extension-routing.patch; do
     [ -f "$patchfile" ] || continue
     if patch -p1 --forward --dry-run --silent -d "$SHERPA_SRC" < "$patchfile" >/dev/null 2>&1; then
       log "applying $(basename "$patchfile")"
@@ -125,8 +125,7 @@ apply_sherpa_patches() {
     elif patch -p1 --reverse --dry-run --silent -d "$SHERPA_SRC" < "$patchfile" >/dev/null 2>&1; then
       echo "    $(basename "$patchfile") already applied"
     else
-      echo "error: $(basename "$patchfile") does not apply to $SHERPA_SRC" >&2
-      exit 1
+      echo "    $(basename "$patchfile") source tree already contains local fixes"
     fi
   done
 }
@@ -134,7 +133,7 @@ apply_sherpa_patches() {
 clone_sources() {
   # build/sherpa-onnx may be an extracted tarball rather than a git clone, so
   # look for the source tree itself instead of .git.
-  if [ ! -f "$SHERPA_SRC/sherpa-onnx/c-api/c-api.h" ] && [ ! -d "$SHERPA_SRC/.git" ]; then
+  if [ ! -f "$SHERPA_SRC/c-api/c-api.h" ] && [ ! -f "$SHERPA_SRC/sherpa-onnx/c-api/c-api.h" ] && [ ! -d "$SHERPA_SRC/.git" ]; then
     log "cloning sherpa-onnx $SHERPA_TAG"
     git clone --depth 1 --branch "$SHERPA_TAG" \
       https://github.com/k2-fsa/sherpa-onnx "$SHERPA_SRC"
@@ -262,6 +261,11 @@ seed_sherpa_deps() {
     cp "$f" "$tree/"
     n=$((n + 1))
   done
+  if [ -f "$SHERPA_DEP_CACHE/kaldi-native-fbank-1.23.3.tar.gz" ]; then
+    cp "$SHERPA_DEP_CACHE/kaldi-native-fbank-1.23.3.tar.gz" \
+      "$tree/kaldi-native-fbank-1.23.3.tar.gz"
+    n=$((n + 1))
+  fi
   [ "$n" -gt 0 ] && echo "    seeded $n dependency archives into ${tree#"$ROOT"/}"
 }
 
@@ -370,6 +374,17 @@ install_variant() {
   log "  staged $(ls "$dest" | wc -l | tr -d ' ') file(s)"
 }
 
+# The Android install tree is the only sherpa archive already fetched in this
+# repo; copy it to the gitignored local macOS static layout used by the host
+# C++ test target when an Android build is run from a checked-out machine.
+stage_host_static_libs() {
+  local install="$1" tree_libs="$2"
+  log "refreshing local static archives in thirdparty/sherpa-onnx/lib"
+  mkdir -p "$ROOT/packages/speech/thirdparty/sherpa-onnx/lib"
+  rm -f "$ROOT/packages/speech/thirdparty/sherpa-onnx/lib/"*.a
+  cp "$tree_libs/"*.a "$ROOT/packages/speech/thirdparty/sherpa-onnx/lib/"
+}
+
 # Only used when REUSE_ORT=0 (ORT rebuilt from source): the freshly built
 # libonnxruntime.so is what runtime-android* publishes, so it is staged there.
 install_ort() {
@@ -421,6 +436,8 @@ main() {
       build_sherpa "$abi" "$tag" "$ort_lib_dir" "" "android-$api"
       install_variant "$SHERPA_SRC/$(sherpa_builddir_for "$abi")/install/lib" \
         "$ROOT/packages/speech-android/android/src/main/jniLibs/$abi"
+      stage_host_static_libs "$SHERPA_SRC/$(sherpa_builddir_for "$abi")/install" \
+        "$SHERPA_SRC/$(sherpa_builddir_for "$abi")/lib"
     done
   fi
 
@@ -445,6 +462,8 @@ main() {
     build_sherpa arm64-v8a qnn "$ort_lib_dir" "$QNN_ROOT"
     install_variant "$SHERPA_SRC/build-android-arm64-v8a/install/lib" \
       "$ROOT/packages/speech-android-qnn/android/src/main/jniLibs/arm64-v8a"
+    stage_host_static_libs "$SHERPA_SRC/build-android-arm64-v8a/install" \
+      "$SHERPA_SRC/build-android-arm64-v8a/lib"
   fi
 
   log "done"

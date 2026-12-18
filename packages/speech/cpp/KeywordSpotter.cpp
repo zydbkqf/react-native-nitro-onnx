@@ -5,6 +5,8 @@
 
 #include "AudioUtils.hpp"
 
+#include "ProviderSupport.hpp"
+
 namespace margelo::nitro::onnx::speech {
 
 namespace {
@@ -50,7 +52,7 @@ std::shared_ptr<Promise<void>> KeywordSpotter::load(const KeywordSpotterConfig& 
     // Accelerator providers are opt-in: "qnn" (built with -DQNN_ROOT),
     // "nnapi" (built with the NNAPI variant), "coreml" (Apple). The default
     // stays "cpu" — measure before enabling an accelerator.
-    native.provider = config.provider.value_or("cpu");
+    native.provider = nitro_onnx::providerToString(config.provider.value_or(margelo::nitro::onnx::speech::SpeechProvider::CPU));
     self->engine_.load(native);
   });
 }
