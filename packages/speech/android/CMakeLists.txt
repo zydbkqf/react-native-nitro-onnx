@@ -50,7 +50,9 @@ if(BUILD_ONNX_SPEECH_TESTS)
     ../cpp/AudioUtils.cpp
     ../cpp/SpeakerRecord.cpp
   )
-  target_include_directories(NitroOnnxSpeechTests PRIVATE ../cpp)
+  target_include_directories(NitroOnnxSpeechTests PRIVATE
+    ../cpp
+    ../cpp/tests/shims)
   find_package(Threads REQUIRED)
   target_link_libraries(NitroOnnxSpeechTests Threads::Threads)
   add_test(NAME NitroOnnxSpeechTests COMMAND NitroOnnxSpeechTests)

@@ -245,10 +245,6 @@ QnnFields makeQnnFields(const AsrEngineConfig& config) {
                    ? resolveQnnPath(config.modelDir, config.qnnSystemLib)
                    : (discovered.system.empty() ? "libQnnSystem.so" : discovered.system);
 
-  const auto classify = [](const std::string& file) {
-    return file.empty() ? QnnArtifactKind::Unknown : classifyQnnArtifactByExtension(file);
-  };
-
   const auto join = [&](const std::vector<std::string>& files) {
     std::string joined;
     for (const std::string& file : files) {
@@ -286,18 +282,15 @@ QnnFields makeQnnFields(const AsrEngineConfig& config) {
       break;
   }
 
-  if (!files.empty()) {
-    const QnnArtifactKind first = classify(files.front());
-    for (const std::string& file : files) {
-      if (classify(file) != first) {
-        throw std::invalid_argument(
-            "Mixed QNN artifacts require every model file to use the same "
-            "extension (.onnx, .bin or .so).");
-      }
-    }
-    if (first == QnnArtifactKind::ContextBin) {
-      contextFiles = files;
-    }
+  bool mixed = false;
+  const QnnArtifactKind first = classifyUniformQnnArtifact(files, mixed);
+  if (mixed) {
+    throw std::invalid_argument(
+        "Mixed QNN artifacts require every model file to use the same "
+        "extension (.onnx, .bin or .so).");
+  }
+  if (first == QnnArtifactKind::ContextBin) {
+    contextFiles = files;
   }
 
   if (!contextFiles.empty()) {

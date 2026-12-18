@@ -55,4 +55,30 @@ inline bool hasNativeQnnArtifact(const std::vector<std::string>& files) {
   return false;
 }
 
+/**
+ * Shared artifact kind of a file list for backend routing. Empty slots are
+ * skipped. `mixed` is set true when the non-empty slots disagree on extension
+ * (e.g. one `.onnx` and one `.bin`); the engine rejects such a list instead of
+ * guessing a backend. When no slot is set, returns `Unknown` with `mixed` false.
+ */
+inline QnnArtifactKind classifyUniformQnnArtifact(const std::vector<std::string>& files,
+                                                bool& mixed) {
+  mixed = false;
+  bool any = false;
+  QnnArtifactKind first = QnnArtifactKind::Unknown;
+  for (const auto& file : files) {
+    if (file.empty()) {
+      continue;
+    }
+    const auto kind = classifyQnnArtifactByExtension(file);
+    if (!any) {
+      first = kind;
+      any = true;
+    } else if (kind != first) {
+      mixed = true;
+    }
+  }
+  return first;
+}
+
 } // namespace margelo::nitro::onnx::speech

@@ -517,6 +517,47 @@ static void test_qnn_native_routing_skips_empty_slots() {
   assert(hasNativeQnnArtifact({"encoder.onnx", "decoder.bin", "", ""}));
 }
 
+static void test_qnn_uniform_routing_decision() {
+  using Kind = margelo::nitro::onnx::speech::QnnArtifactKind;
+  using margelo::nitro::onnx::speech::classifyUniformQnnArtifact;
+  using margelo::nitro::onnx::speech::hasNativeQnnArtifact;
+
+  // Full .onnx transducer/CTC slots: not a native artifact, EP candidate.
+  bool mixed = false;
+  Kind kind = classifyUniformQnnArtifact(
+      {"encoder.onnx", "decoder.onnx", "joiner.onnx"}, mixed);
+  assert(kind == Kind::Onnx && !mixed);
+  assert(!hasNativeQnnArtifact({"encoder.onnx", "decoder.onnx", "joiner.onnx"}));
+
+  // Full context binaries: native QNN backend.
+  kind = classifyUniformQnnArtifact({"encoder.bin", "decoder.bin", "joiner.bin"}, mixed);
+  assert(kind == Kind::ContextBin && !mixed);
+  assert(hasNativeQnnArtifact({"encoder.bin", "decoder.bin", "joiner.bin"}));
+
+  // Full model shared libraries: native QNN backend.
+  kind = classifyUniformQnnArtifact({"encoder.so", "decoder.so", "joiner.so"}, mixed);
+  assert(kind == Kind::ModelSo && !mixed);
+  assert(hasNativeQnnArtifact({"encoder.so", "decoder.so", "joiner.so"}));
+
+  // Free model slots among .onnx do not flip the routing to native or mixed.
+  kind = classifyUniformQnnArtifact({"encoder.onnx", "", "joiner.onnx", "", ""}, mixed);
+  assert(kind == Kind::Onnx && !mixed);
+  assert(!hasNativeQnnArtifact({"encoder.onnx", "", "joiner.onnx", "", ""}));
+
+  // One .onnx and one .bin disagree: rejected, not guessed.
+  kind = classifyUniformQnnArtifact({"encoder.onnx", "decoder.bin", "joiner.onnx"}, mixed);
+  assert(mixed);
+
+  // A non-empty unknown extension is neither native nor a recognized artifact.
+  kind = classifyUniformQnnArtifact({"model"}, mixed);
+  assert(kind == Kind::Unknown && !mixed);
+  assert(!hasNativeQnnArtifact({"model"}));
+
+  // An entirely empty slot list carries no artifact.
+  kind = classifyUniformQnnArtifact({"", "", ""}, mixed);
+  assert(kind == Kind::Unknown && !mixed);
+}
+
 static void test_model_singleton_propagates_creation_failure() {
   ModelSingleton<int> cache;
   std::atomic<int> calls{0};
@@ -572,6 +613,7 @@ int main() {
   test_model_singleton_does_not_block_other_keys();
   test_qnn_artifact_extension_classification();
   test_qnn_native_routing_skips_empty_slots();
+  test_qnn_uniform_routing_decision();
   test_model_singleton_propagates_creation_failure();
   return 0;
 }
