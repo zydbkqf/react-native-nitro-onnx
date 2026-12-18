@@ -652,6 +652,26 @@ void testQnnOptionMutex() {
         "non-QNN options are not checked for the QNN mutex");
 }
 
+void testPublicProbeProviderOptions() {
+  // The public single-probe entry accepts EP options and canonicalizes the short
+  // name; options (e.g. a QNN backend_path) reach the same availabilityFor the
+  // append path uses, instead of being dropped by an empty probe argument.
+  auto cpu = probeProvider("cpu", {});
+  check(cpu.name == "CPUExecutionProvider", "public probe canonicalizes cpu");
+  check(cpu.available, "public CPU probe reports available");
+
+  auto qnn = probeProvider("qnn", {{"backend_path", "/vendor/lib64/libQnnHtp.so"}});
+  check(qnn.name == "QNNExecutionProvider", "public probe canonicalizes qnn");
+
+  bool threw = false;
+  try {
+    probeProvider("not-a-provider", {});
+  } catch (...) {
+    threw = true;
+  }
+  check(threw, "unknown provider name rejected by the public probe");
+}
+
 void testStrictModeOptions() {
   SessionOptions relaxed;
   check(!cpuFallbackDisabled(relaxed), "normal mode keeps CPU fallback enabled");
@@ -895,6 +915,7 @@ int main(int argc, char** argv) {
     testProviderList();
     testFallbackPolicy();
     testQnnOptionMutex();
+    testPublicProbeProviderOptions();
     testStrictModeOptions();
     testExecutionClassification();
 

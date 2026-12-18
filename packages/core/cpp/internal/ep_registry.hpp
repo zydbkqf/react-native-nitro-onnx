@@ -63,7 +63,10 @@ struct ProviderProbe {
   std::string device;
 };
 
-// Availability plus the device ONNX Runtime reports for it, if any.
-ProviderProbe probeProvider(const std::string& canonicalName);
+// Availability plus the device ONNX Runtime reports for it, if any. `options`
+// mirror the session EP options (e.g. a QNN `backend_path`); the probe reflects
+// the configuration that would actually be appended, not vendor discovery alone.
+ProviderProbe probeProvider(const std::string& canonicalName,
+                            const std::vector<ProviderOption>& options = {});
 
 }  // namespace nitro_onnx::core::detail

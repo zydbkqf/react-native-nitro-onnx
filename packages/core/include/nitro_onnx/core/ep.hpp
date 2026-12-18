@@ -46,4 +46,12 @@ struct ProviderInfo {
 // and libneuralnetworks.so loadable.
 NITRO_ONNX_CORE_API std::vector<ProviderInfo> listProviders();
 
+// Probe a single provider by short name or ORT name. `options` mirror the
+// session EP options (e.g. a QNN `backend_path`): the probe checks the caller's
+// configured backend rather than relying on the runtime's vendor discovery, so
+// a bundled QAIRT that vendor discovery would miss is reported correctly.
+// Leave options empty for the system-level enumeration used by listProviders().
+NITRO_ONNX_CORE_API ProviderInfo probeProvider(const std::string& name,
+                                               const std::vector<ProviderOption>& options = {});
+
 }  // namespace nitro_onnx::core

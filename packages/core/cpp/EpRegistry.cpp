@@ -804,7 +804,13 @@ void appendProvider(const std::string& canonical, const EpPreference& preference
   if (canonical == kCoreMl) {
 #if TARGET_OS_IPHONE
     // iOS ships the legacy factory, which predates the OrtEpDevice API and takes
-    // flags rather than key/value options.
+    // flags rather than key/value options, so any caller options are dropped here.
+    if (!preference.options.empty()) {
+      std::fprintf(stderr,
+                   "[nitro-onnx] CoreML legacy append ignores %zu option(s); the legacy "
+                   "C symbol accepts a flags integer only\n",
+                   preference.options.size());
+    }
     throwStatus(OrtSessionOptionsAppendExecutionProvider_CoreML(options, 0),
                 Error::Code::ProviderInitializationFailed, "append CoreML", preference.name);
 #else
@@ -897,10 +903,11 @@ void validateStrictCpuConflict(const SessionOptions& options) {
   }
 }
 
-ProviderProbe probeProvider(const std::string& canonicalName) {
+ProviderProbe probeProvider(const std::string& canonicalName,
+                            const std::vector<ProviderOption>& options) {
   ProviderProbe probe;
   probe.compiled = isCompiled(canonicalName);
-  const EpAvailability availability = availabilityFor(canonicalName, {});
+  const EpAvailability availability = availabilityFor(canonicalName, options);
   probe.factoryRegistered = availability.factoryRegistered;
   probe.devicePresent = availability.devicePresent;
   probe.appendReady = availability.appendReady;
@@ -1047,25 +1054,25 @@ std::vector<std::string> queryActiveProviders(const OrtSession* session, size_t 
 
 namespace nitro_onnx::core {
 
+ProviderInfo probeProvider(const std::string& name, const std::vector<ProviderOption>& options) {
+  const std::string canonical = detail::canonicalProviderName(name);
+  const detail::ProviderProbe probe = detail::probeProvider(canonical, options);
+  ProviderInfo info;
+  info.name = canonical;
+  info.available = probe.available;
+  info.reason = probe.reason;
+  info.vendor = probe.vendor;
+  info.device = probe.device;
+  return info;
+}
+
 std::vector<ProviderInfo> listProviders() {
   std::vector<ProviderInfo> providers;
   providers.reserve(5);
 
-  const std::vector<std::string> names = {detail::canonicalProviderName("cpu"),
-                                          detail::canonicalProviderName("xnnpack"),
-                                          detail::canonicalProviderName("coreml"),
-                                          detail::canonicalProviderName("nnapi"),
-                                          detail::canonicalProviderName("qnn")};
-
+  const std::vector<std::string> names = {"cpu", "xnnpack", "coreml", "nnapi", "qnn"};
   for (const auto& name : names) {
-    ProviderInfo info;
-    info.name = name;
-    const detail::ProviderProbe probe = detail::probeProvider(name);
-    info.available = probe.available;
-    info.reason = probe.reason;
-    info.vendor = probe.vendor;
-    info.device = probe.device;
-    providers.push_back(std::move(info));
+    providers.push_back(probeProvider(name, {}));
   }
   return providers;
 }
