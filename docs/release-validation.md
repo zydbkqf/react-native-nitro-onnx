@@ -117,6 +117,13 @@ consistent versions), `scripts/check-pack-manifest.mjs` (per-package `npm pack
 already published. It deliberately does not build native code or run device E2E;
 those remain the manual/Release gate per §9.
 
+The tag `--registry` check is a **fatal** gate: it assumes every sibling has
+already been published to npm. Publish in the order in section B (binary
+packages first, then the code packages that pin them), and only then push the
+`v*` tag. Cutting the tag mid-release — before a pinned sibling is on npm —
+fails this check by design; do not weaken it to a warning, republish the
+missing sibling first.
+
 Automatic `npm publish` is **not** wired and stays manual: this repo has no root
 workspace, binary packages must publish before the code packages that pin them,
 and no npm token / protected environment is configured. Publish in the order
