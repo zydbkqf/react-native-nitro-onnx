@@ -33,6 +33,10 @@ const text = getOnnxText();
   `resource` / `bundle` resolve to real paths; on Android `asset` is read out and
   copied into the app cache once.
 
+## Training guide
+
+- [Train an intent / text classifier](../guide-training-classifier.md) — fine-tune a Transformers classifier and export ONNX + tokenizer to match the runtime contract.
+
 ## Guides in the README
 
 - [Components and capability report](../../README.md#components)

@@ -33,5 +33,6 @@ const vision = getOnnxVision();
 
 - [Installation and platform configuration](../guide-installation.md)
 - [Models: download, license and I/O configuration](../guide-models.md)
+- [Train a custom YOLO detector](../guide-training-yolo.md)
 - [Pixel formats and NativeImage usage](../guide-pixel-format.md)
 - [Troubleshooting and common errors](../guide-troubleshooting.md)

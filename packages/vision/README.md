@@ -20,6 +20,7 @@ Docs are kept in the repository and are not shipped in the npm tarball:
 - [Examples](https://github.com/zydbkqf/react-native-nitro-onnx/blob/main/packages/vision/docs/examples/README.md)
 - [Install & platform guide](https://github.com/zydbkqf/react-native-nitro-onnx/blob/main/packages/vision/docs/guide-installation.md)
 - [Models & I/O config](https://github.com/zydbkqf/react-native-nitro-onnx/blob/main/packages/vision/docs/guide-models.md)
+- [Train a custom YOLO detector](https://github.com/zydbkqf/react-native-nitro-onnx/blob/main/packages/vision/docs/guide-training-yolo.md)
 - [Pixel formats & NativeImage](https://github.com/zydbkqf/react-native-nitro-onnx/blob/main/packages/vision/docs/guide-pixel-format.md)
 - [Troubleshooting](https://github.com/zydbkqf/react-native-nitro-onnx/blob/main/packages/vision/docs/guide-troubleshooting.md)
 

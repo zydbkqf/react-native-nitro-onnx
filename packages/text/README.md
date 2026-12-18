@@ -9,6 +9,7 @@ Built on Nitro Modules; inference goes through the ONNX Runtime (CPU EP) provide
 Docs are kept in the repository and are not shipped in the npm tarball:
 
 - [Examples](https://github.com/zydbkqf/react-native-nitro-onnx/blob/main/packages/text/docs/examples/README.md)
+- [Train an intent / text classifier](https://github.com/zydbkqf/react-native-nitro-onnx/blob/main/packages/text/docs/guide-training-classifier.md)
 - [Components and capability report](#components)
 - [Installation](#installation)
 - [Runtime data and bundled assets](#runtime-data)
