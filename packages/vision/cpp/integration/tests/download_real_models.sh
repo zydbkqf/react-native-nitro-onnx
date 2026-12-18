@@ -23,6 +23,7 @@ expected_digest() {
     yolov10n.onnx) echo "7025ea1913f9a259cf8a8465ed608e10610d1bb376db2e0348b13e3bd286e0d3" ;;
     mobilenetv2-10.onnx) echo "0e7c0aa4bc74650386fa1d2c84705753de7c2bdb21909ada5c59154bb429e092" ;;
     blaze_face_short_range.onnx) echo "587fa34c93de9a523e691669d2405671d67faad86e595e9a63c6d3db401f18f4" ;;
+    face_portrait.jpg) echo "d185554898c84b9f437a1754d8b11523cb9835fa5a4dced459454a9bda08dd59" ;;
   esac
 }
 
@@ -79,5 +80,11 @@ fetch "https://github.com/onnx/models/raw/main/validated/vision/classification/m
 fetch "https://huggingface.co/unity/inference-engine-blaze-face/resolve/main/models/blaze_face_short_range.onnx" \
   "blaze_face_short_range.onnx"
 
+# Same-repo Apache-2.0 demo photo: the real-face acceptance fixture. It carries
+# the detector's own annotation boxes/keypoints baked in, which is why the portrait
+# golden uses loose IoU / landmark tolerances rather than ground-truth accuracy.
+fetch "https://huggingface.co/unity/inference-engine-blaze-face/resolve/main/images/face.jpg" \
+  "face_portrait.jpg"
+
 ls -l "$out_dir"/yolo11n.onnx "$out_dir"/yolov10n.onnx "$out_dir"/mobilenetv2-10.onnx \
-  "$out_dir"/blaze_face_short_range.onnx
+  "$out_dir"/blaze_face_short_range.onnx "$out_dir"/face_portrait.jpg

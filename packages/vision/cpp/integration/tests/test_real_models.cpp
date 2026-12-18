@@ -9,6 +9,10 @@
 //   mobilenetv2-10.onnx  MobileNetV2, output [1, 1000] logits
 //   blaze_face_short_range.onnx  MediaPipe BlazeFace, regressors [1, 896, 16],
 //                                classificators [1, 896, 1]
+//   face_portrait.jpg            same-model Apache-2.0 demo photo: the real-face
+//                                acceptance fixture (≥1 detection, box IoU and
+//                                landmark error), separate from the synthetic
+//                                decoder smoke frame below
 //
 // The models stay outside the repository: tens of MB of weights have no business
 // in git, and the point of these checks is that the decoder survives what real
@@ -22,6 +26,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <variant>
@@ -32,6 +38,7 @@
 #include "nitro_onnx/integration/native_detect.hpp"
 #include "nitro_onnx/integration/native_run_on_image.hpp"
 #include "nitro_onnx/models/classification.hpp"
+#include "nitro_onnx/vision/decode.hpp"
 #include "nitro_onnx/vision/vision.hpp"
 
 using namespace nitro_onnx;
@@ -79,9 +86,17 @@ struct Harness {
   std::shared_ptr<session::NativeSession> session;
 };
 
+std::vector<std::uint8_t> readFileBytes(const std::string& path) {
+  std::ifstream file(path, std::ios::binary);
+  return std::vector<std::uint8_t>(std::istreambuf_iterator<char>(file),
+                                   std::istreambuf_iterator<char>());
+}
+
 bool makeHarness(const std::string& modelPath, std::int32_t outputWidth, std::int32_t outputHeight,
-                 Harness& out, bool blazeFace = false) {
-  out.image = std::make_shared<vision::ImageBuffer>(makeSquareImage());
+                 Harness& out, bool blazeFace = false,
+                 std::shared_ptr<vision::ImageBuffer> imageOverride = nullptr) {
+  out.image = imageOverride ? imageOverride
+                            : std::make_shared<vision::ImageBuffer>(makeSquareImage());
 
   vision::PreprocessOptions options;
   options.outputWidth = outputWidth;
@@ -150,6 +165,20 @@ float tensorL2(const core::Tensor& tensor, bool& finite) {
     sum += static_cast<double>(data[i]) * data[i];
   }
   return static_cast<float>(std::sqrt(sum));
+}
+
+float boxIou(const vision::BoxF& a, const vision::BoxF& b) {
+  const float ix0 = std::max(a.x0, b.x0);
+  const float iy0 = std::max(a.y0, b.y0);
+  const float ix1 = std::min(a.x1, b.x1);
+  const float iy1 = std::min(a.y1, b.y1);
+  const float iw = std::max(0.0f, ix1 - ix0);
+  const float ih = std::max(0.0f, iy1 - iy0);
+  const float inter = iw * ih;
+  const float areaA = std::max(0.0f, a.x1 - a.x0) * std::max(0.0f, a.y1 - a.y0);
+  const float areaB = std::max(0.0f, b.x1 - b.x0) * std::max(0.0f, b.y1 - b.y0);
+  const float uni = areaA + areaB - inter;
+  return uni > 0.0f ? inter / uni : 0.0f;
 }
 
 }  // namespace
@@ -324,6 +353,9 @@ int main() {
   }
 
   // ---- BlazeFace short-range: NHWC two-head face decoder --------------------
+  // Raw-head golden (L2 + edge-anchor rows) verifies model execution and
+  // preprocessing against this synthetic frame; the decoder check below is a
+  // bounds/landmark smoke test, not real-face detection acceptance.
   {
     const std::string blazePath = root + "/blaze_face_short_range.onnx";
     if (!std::filesystem::exists(blazePath)) {
@@ -343,6 +375,8 @@ int main() {
       options.blazeface.scoreThreshold = 0.5f;
       options.blazeface.iouThreshold = 0.45f;
       options.blazeface.maxDetections = 100;
+      // The verified MediaPipe short-range head emits raw logits.
+      options.blazeface.activation = models::BlazeFaceScoreActivation::Sigmoid;
 
       const auto ran = runOnImage(*harness.pipeline, *harness.native, harness.scratch,
                                   *harness.session, options.run);
@@ -406,6 +440,11 @@ int main() {
         std::printf("  regressors L2 %.3f, classificators L2 %.3f\n", regL2, clsL2);
       }
 
+      // The fixed bright block is not a face, so an empty result on this frame is
+      // expected. The decode path below is a smoke check: it proves the decoder
+      // runs and any box that fires stays in source pixels with six landmarks.
+      // It is not a real-face acceptance test — that needs a portrait fixture
+      // with a pinned box (IoU) and landmark coordinate error, added separately.
       const auto decoded = runOnImageDetect(*harness.pipeline, *harness.native, harness.scratch,
                                             *harness.session, options);
       if (const core::NativeError* error = std::get_if<core::NativeError>(&decoded)) {
@@ -423,9 +462,85 @@ int main() {
         landmarks = landmarks && detection.keypoints.has_value() &&
                     detection.keypoints->size() == 6;
       }
-      check(inRange, "blazeface boxes stay in source pixels");
-      check(landmarks, "blazeface detections carry six landmarks");
-      std::printf("  %zu face detections\n", detections.size());
+      if (!detections.empty()) {
+        check(inRange, "blazeface boxes stay in source pixels");
+        check(landmarks, "blazeface detections carry six landmarks");
+      }
+      std::printf("  %zu face detections (synthetic frame; smoke check only)\n",
+                  detections.size());
+    }
+  }
+
+  // Real-face acceptance: decode a portrait fixture and require the detector to
+  // fire on at least one face. The top detection is compared against a pinned
+  // box (IoU) and six landmark coordinates, so a layout/geometry regression
+  // moves a number rather than only a count. The portrait stays outside the
+  // repository (see download_real_models.sh); skipped when absent.
+  {
+    const std::string blazePath = root + "/blaze_face_short_range.onnx";
+    const std::string facePath = root + "/face_portrait.jpg";
+    if (!std::filesystem::exists(blazePath) || !std::filesystem::exists(facePath)) {
+      std::printf("blazeface portrait: skipped (weights or portrait absent)\n");
+    } else {
+      const std::vector<std::uint8_t> bytes = readFileBytes(facePath);
+      vision::DecodeOptions decodeOptions;
+      decodeOptions.targetFormat = vision::PixelFormat::RGB888;
+      auto portrait = std::make_shared<vision::ImageBuffer>(
+          vision::decode(bytes.data(), bytes.size(), decodeOptions));
+
+      Harness faceHarness;
+      check(makeHarness(blazePath, 128, 128, faceHarness, /*blazeFace=*/true, portrait),
+            "portrait harness builds");
+
+      NativeDetectOptions faceOptions;
+      faceOptions.mode = NativeDetectOptions::Mode::BlazeFace;
+      faceOptions.run.outputNames = {"regressors", "classificators"};
+      faceOptions.blazeface.scoreThreshold = 0.5f;
+      faceOptions.blazeface.iouThreshold = 0.45f;
+      faceOptions.blazeface.maxDetections = 100;
+      faceOptions.blazeface.activation = models::BlazeFaceScoreActivation::Sigmoid;
+
+      const auto decodedFace = runOnImageDetect(*faceHarness.pipeline, *faceHarness.native,
+                                                faceHarness.scratch, *faceHarness.session,
+                                                faceOptions);
+      if (const core::NativeError* error = std::get_if<core::NativeError>(&decodedFace)) {
+        std::fprintf(stderr, "FAIL: portrait blazeface decode failed: %s\n", error->message.c_str());
+        return 1;
+      }
+      const std::vector<models::Detection>& faceDetections =
+          std::get<std::vector<models::Detection>>(decodedFace);
+      check(!faceDetections.empty(), "portrait detects at least one face");
+      if (!faceDetections.empty()) {
+        const models::Detection& top = faceDetections.front();
+        // Captured against this exact portrait under ORT 1.28.2 — a regression
+        // snapshot, not a ground-truth accuracy claim. Loose tolerances absorb
+        // pose/annotation variation while still catching an anchor-order, mirror,
+        // or geometry regression in the decode mapping.
+        const vision::BoxF goldenBox{1088.4f, 295.5f, 1419.8f, 624.6f};
+        const float iou = boxIou(top.box, goldenBox);
+        check(iou >= 0.50f, "portrait top box IoU matches the reference");
+        check(top.keypoints.has_value() && top.keypoints->size() == 6,
+              "portrait top detection carries six landmarks");
+        if (top.keypoints.has_value()) {
+          struct GoldenKp { const char* name; float x; float y; };
+          const std::vector<GoldenKp> goldenKps = {
+            {"right_eye", 1218.6f, 368.6f},  {"left_eye", 1326.4f, 432.5f},
+            {"nose", 1224.9f, 459.0f},       {"mouth", 1193.4f, 517.0f},
+            {"right_ear", 1155.7f, 363.6f},  {"left_ear", 1396.9f, 500.0f},
+          };
+          check(top.keypoints->size() == goldenKps.size(), "portrait landmark count matches");
+          for (std::size_t i = 0; i < goldenKps.size() && i < top.keypoints->size(); ++i) {
+            const models::Keypoint& kp = top.keypoints->at(i);
+            const GoldenKp& want = goldenKps[i];
+            check(kp.name == want.name, "portrait landmark order/name matches");
+            const float dx = kp.point.x - want.x;
+            const float dy = kp.point.y - want.y;
+            const float dist = std::sqrt(dx * dx + dy * dy);
+            check(dist <= 35.0f, "portrait landmark stays within reference tolerance");
+          }
+        }
+        std::printf("  portrait top face score %.4f box IoU %.2f\n", top.score, iou);
+      }
     }
   }
 
