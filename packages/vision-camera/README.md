@@ -15,6 +15,21 @@ adapter (CameraX's 8-bit `YUV_420_888` is BT.601 limited; on iOS the matrix and
 range come from the `CVPixelBuffer` attachments). Stages therefore receive both
 without the pipeline naming them.
 
+## Execution provider warning
+
+The camera stages run the detector model configured in
+[`@react-native-nitro-onnx/vision`](../vision/README.md). If that model uses a
+non-CPU EP (`qnn`, `nnapi`, `xnnpack`, `coreml`), the same caveat applies: an EP
+may reject dynamic-shape / quantized operators and fall back to CPU, and a QNN
+sub-graph that reaches the HTP can fail at prepare/execute and corrupt the backend
+heap, killing the app (SIGABRT/SIGSEGV) — these native crashes are **not**
+converted to a JS error. Camera framing also exercises the model continuously at
+frame rate, so a crash or per-frame overhead shows up fast. **Before shipping a
+non-CPU camera pipeline, verify on the target device**: real camera frames, warm
+up once, steady-state FPS/latency, output accuracy versus the CPU baseline, and
+no crash over a long live session. Keep CPU if the EP partitions nothing, slows
+the frame loop, or crashes.
+
 ## The native pipeline
 
 ```ts

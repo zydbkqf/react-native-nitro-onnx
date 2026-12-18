@@ -1,6 +1,6 @@
 {
   "name": "@react-native-nitro-onnx/vision",
-  "version": "0.3.19",
+  "version": "0.3.20",
   "description": "Image decode, preprocessing, ONNX Runtime sessions and the model task layer for react-native-nitro-onnx: one install for pixels-to-tensor and tensor-to-detections",
   "license": "MIT",
   "author": {
@@ -74,6 +74,8 @@
     "REAL_MODELS.md",
     "NOTICE",
     "README.md",
+    "AGENT.md",
+    "CLAUDE.md",
     "THIRD_PARTY_LICENSES"
   ],
   "scripts": {

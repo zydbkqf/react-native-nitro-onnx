@@ -150,6 +150,18 @@ default guaranteed route. A session that falls back to CPU still reports
 success, so confirm on the target device that the chosen EP actually partitions
 operators and keeps accuracy before relying on it.
 
+**The QNN EP (`provider: "qnn"` / `executionProviders` with a QNN entry) may
+crash the app.** Vision graphs that carry dynamic shapes (`Shape`, `Gather`,
+`Slice`, `Reshape`, `Where`) or quantized ops (`MatMulInteger`, `ConvInteger`,
+`DynamicQuantizeLinear`) are largely rejected by the HTP backend and fall back to
+CPU; a small sub-graph that does reach the HTP can still fail at graph
+prepare/execute, and a backend heap corruption can kill the process
+(SIGABRT/SIGSEGV). Native fatal errors like these are **not** caught and
+converted to JS errors. Before shipping any non-CPU EP, run the real model on the
+target device with real frames, warm up once, and verify the session creates,
+outputs are accurate, and the app survives repeated load/infer/unload. Otherwise
+stay on CPU.
+
 A `quad` that comes back from a detector or OCR is a native `Quad`, not a
 plain object. Build one with either factory and convert it to a box in the
 origin you need:
