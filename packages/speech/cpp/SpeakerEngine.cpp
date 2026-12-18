@@ -3,6 +3,8 @@
 // ------------------------------------------------------------------------------
 #include "SpeakerEngine.hpp"
 
+#include "ModelPaths.hpp"
+
 #include "AudioFileReader.hpp"
 #include "ResourceDir.hpp"
 #include "SpeakerRecord.hpp"
@@ -65,6 +67,7 @@ SpeakerEngine::~SpeakerEngine() {
 
 void SpeakerEngine::load(const SpeakerEngineConfig& config) {
   std::lock_guard<std::mutex> lock(mutex_);
+  requireRegularFile(optionalModelPath(config.modelDir, config.model), "Speaker embedding model");
   manager_.reset();
   extractor_.reset();
   config_ = config;

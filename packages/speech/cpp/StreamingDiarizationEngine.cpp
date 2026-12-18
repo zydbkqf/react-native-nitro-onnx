@@ -3,6 +3,7 @@
 // ------------------------------------------------------------------------------
 #include "StreamingDiarizationEngine.hpp"
 
+#include "ModelPaths.hpp"
 #include "ResourceDir.hpp"
 #include "sherpa-onnx/c-api/c-api.h"
 
@@ -43,6 +44,7 @@ std::string joinPath(const std::string& dir, const std::string& file) {
  * obvious message.
  */
 void validateConfig(const StreamingDiarizationEngineConfig& c) {
+  requireRegularFile(optionalModelPath(c.modelDir, c.embeddingModel), "Speaker embedding model");
   if (!(c.threshold > 0.0f && c.threshold <= 1.0f)) {
     throw std::invalid_argument("threshold must be a cosine similarity in (0, 1]");
   }

@@ -145,6 +145,8 @@ void TtsEngine::load(const TtsEngineConfig& config) {
       }
       case TtsModelType::VITS: {
         const std::string& vitsModel = config_.model.empty() ? acoustic : model;
+        checkFile(vitsModel, "vits.model");
+        checkFile(tokens, "vits.tokens");
         if (lexicon.empty()) {
           TTS_LOG("VITS: no lexicon. sherpa-onnx >= 2.0 does not read a lexicon "
                   "for VITS models (text is mapped through tokens.txt); only "
@@ -156,6 +158,9 @@ void TtsEngine::load(const TtsEngineConfig& config) {
         break;
       }
       case TtsModelType::MATCHA:
+        checkFile(acoustic, "matcha.acoustic");
+        checkFile(vocoder, "matcha.vocoder");
+        checkFile(tokens, "matcha.tokens");
         if (lexicon.empty()) {
           TTS_LOG("Matcha: no lexicon. sherpa-onnx >= 2.0 no longer phonemizes with "
                   "espeak-ng; pass TtsModelConfig.lexicon or expect empty output.");
@@ -166,6 +171,13 @@ void TtsEngine::load(const TtsEngineConfig& config) {
         c.model.matcha.tokens = tokens.c_str();
         break;
       case TtsModelType::POCKET:
+        checkFile(lmMain, "pocket.lmMain");
+        checkFile(lmFlow, "pocket.lmFlow");
+        checkFile(textConditioner, "pocket.textConditioner");
+        checkFile(pocketEncoder, "pocket.encoder");
+        checkFile(pocketDecoder, "pocket.decoder");
+        checkFile(vocabJson, "pocket.vocabJson");
+        checkFile(tokenScoresJson, "pocket.tokenScoresJson");
         c.model.pocket.lm_main = lmMain.c_str();
         c.model.pocket.lm_flow = lmFlow.c_str();
         c.model.pocket.encoder = pocketEncoder.c_str();
@@ -190,6 +202,9 @@ void TtsEngine::load(const TtsEngineConfig& config) {
           TTS_LOG("ZipVoice: no lexicon. sherpa-onnx >= 2.0 no longer phonemizes with "
                   "espeak-ng; pass TtsModelConfig.lexicon or expect empty output.");
         }
+        checkFile(tokens, "zipvoice.tokens");
+        checkFile(zipvoiceEncoder, "zipvoice.encoder");
+        checkFile(zipvoiceDecoder, "zipvoice.decoder");
         c.model.zipvoice.tokens = tokens.c_str();
         c.model.zipvoice.encoder = zipvoiceEncoder.c_str();
         c.model.zipvoice.decoder = zipvoiceDecoder.c_str();

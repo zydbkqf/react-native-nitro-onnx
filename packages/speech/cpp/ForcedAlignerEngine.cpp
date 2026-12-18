@@ -3,6 +3,8 @@
 // ------------------------------------------------------------------------------
 #include "ForcedAlignerEngine.hpp"
 
+#include "ModelPaths.hpp"
+
 #include "AudioFileReader.hpp"
 #include "sherpa-onnx/c-api/c-api.h"
 
@@ -43,6 +45,8 @@ ForcedAlignerEngine::~ForcedAlignerEngine() {
 
 void ForcedAlignerEngine::load(const ForcedAlignerEngineConfig& config) {
   std::lock_guard<std::mutex> lock(mutex_);
+  requireNonEmpty(config.modelDir, "Forced aligner model directory");
+  requireRegularFile(optionalModelPath(config.modelDir, config.lexicon), "Forced aligner lexicon");
   config_ = config;
 
   auto cached = gAlignerCache.getOrCreate(config_.cacheSignature(), [this](const std::string&) {

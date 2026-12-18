@@ -3,6 +3,8 @@
 // ------------------------------------------------------------------------------
 #include "LanguageIdEngine.hpp"
 
+#include "ModelPaths.hpp"
+
 #include "AudioFileReader.hpp"
 #include "sherpa-onnx/c-api/c-api.h"
 
@@ -31,6 +33,11 @@ std::string joinPath(const std::string& dir, const std::string& file) {
 
 ModelSingleton<const SherpaOnnxSpokenLanguageIdentification> gSlidCache;
 
+void validateConfig(const LanguageIdEngineConfig& config) {
+  requireRegularFile(optionalModelPath(config.modelDir, config.whisperEncoder), "Language ID encoder");
+  requireRegularFile(optionalModelPath(config.modelDir, config.whisperDecoder), "Language ID decoder");
+}
+
 }  // namespace
 
 LanguageIdEngine::~LanguageIdEngine() {
@@ -39,6 +46,7 @@ LanguageIdEngine::~LanguageIdEngine() {
 
 void LanguageIdEngine::load(const LanguageIdEngineConfig& config) {
   std::lock_guard<std::mutex> lock(mutex_);
+  validateConfig(config);
   config_ = config;
 
   auto cached = gSlidCache.getOrCreate(config_.cacheSignature(), [this](const std::string&) {

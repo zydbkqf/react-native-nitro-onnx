@@ -6,9 +6,30 @@
 // ------------------------------------------------------------------------------
 #pragma once
 
+#include <filesystem>
+#include <stdexcept>
 #include <string>
 
 namespace margelo::nitro::onnx::speech {
+
+/** Reject a required string that was left unset. */
+inline void requireNonEmpty(const std::string& value, const char* what) {
+  if (value.empty()) {
+    throw std::invalid_argument(std::string(what) + " must not be empty");
+  }
+}
+
+/**
+ * Reject a missing model file before handing its path to the sherpa-onnx C API.
+ *
+ * `is_regular_file`, not `exists()`: an empty optional field resolves back to the
+ * model directory (see `joinPath`), and a directory would pass `exists()`.
+ */
+inline void requireRegularFile(const std::string& path, const char* what) {
+  if (path.empty() || !std::filesystem::is_regular_file(path)) {
+    throw std::invalid_argument(std::string(what) + " not found: " + path);
+  }
+}
 
 /**
  * Resolve an *optional* model file name against the model directory.

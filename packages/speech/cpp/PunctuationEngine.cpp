@@ -3,6 +3,8 @@
 // ------------------------------------------------------------------------------
 #include "PunctuationEngine.hpp"
 
+#include "ModelPaths.hpp"
+
 #include "sherpa-onnx/c-api/c-api.h"
 
 #include <cstring>
@@ -55,6 +57,8 @@ void PunctuationEngine::load(const PunctuationEngineConfig& config) {
   }
 
   if (!config_.ctTransformer.empty()) {
+    requireRegularFile(optionalModelPath(config_.modelDir, config_.ctTransformer),
+                       "Punctuation offline model");
     auto cached =
         gOfflinePunctCache.getOrCreate(config_.cacheSignature() + "|offline", [this](const std::string&) {
           SherpaOnnxOfflinePunctuationConfig c;
@@ -80,6 +84,10 @@ void PunctuationEngine::load(const PunctuationEngineConfig& config) {
     if (config_.bpeVocab.empty()) {
       throw std::runtime_error("Online punctuation (cnnBilstm) also requires bpeVocab");
     }
+    requireRegularFile(optionalModelPath(config_.modelDir, config_.cnnBilstm),
+                       "Punctuation online model");
+    requireRegularFile(optionalModelPath(config_.modelDir, config_.bpeVocab),
+                       "Punctuation BPE vocabulary");
     auto cached =
         gOnlinePunctCache.getOrCreate(config_.cacheSignature() + "|online", [this](const std::string&) {
           SherpaOnnxOnlinePunctuationConfig c;

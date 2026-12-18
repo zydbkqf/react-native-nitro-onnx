@@ -3,6 +3,8 @@
 // ------------------------------------------------------------------------------
 #include "VadEngine.hpp"
 
+#include "ModelPaths.hpp"
+
 #include "sherpa-onnx/c-api/c-api.h"
 
 #include <algorithm>
@@ -40,6 +42,10 @@ VadEngine::~VadEngine() {
 
 void VadEngine::initialize(const VadEngineConfig& config, std::shared_ptr<VadListener> listener) {
   dispose();
+
+  if (!config.modelPath.empty()) {
+    requireRegularFile(config.modelPath, "VAD model");
+  }
 
   // config_ is read by ensureTrimDetector() on the JS/trim thread, so it has to
   // be written under the same mutex as that read; trimSilence() may already be

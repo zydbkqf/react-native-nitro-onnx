@@ -34,6 +34,16 @@ std::string joinPath(const std::string& dir, const std::string& file) {
 
 ModelSingleton<const SherpaOnnxKeywordSpotter> gKeywordSpotterCache;
 
+void validateConfig(const KeywordSpotterEngineConfig& config) {
+  requireRegularFile(optionalModelPath(config.modelDir, config.tokensPath), "KWS tokens file");
+  requireRegularFile(optionalModelPath(config.modelDir, config.encoder), "KWS encoder");
+  requireRegularFile(optionalModelPath(config.modelDir, config.decoder), "KWS decoder");
+  requireRegularFile(optionalModelPath(config.modelDir, config.joiner), "KWS joiner");
+  if (!config.keywordsFile.empty()) {
+    requireRegularFile(optionalModelPath(config.modelDir, config.keywordsFile), "KWS keywords file");
+  }
+}
+
 }  // namespace
 
 KeywordSpotterEngine::~KeywordSpotterEngine() {
@@ -42,6 +52,7 @@ KeywordSpotterEngine::~KeywordSpotterEngine() {
 
 void KeywordSpotterEngine::load(const KeywordSpotterEngineConfig& config) {
   std::lock_guard<std::mutex> lock(mutex_);
+  validateConfig(config);
   stream_.reset();
   streamKeywords_.clear();
   config_ = config;

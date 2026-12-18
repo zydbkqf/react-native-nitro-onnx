@@ -106,6 +106,55 @@ void validateHotwordsConfig(const AsrEngineConfig& config) {
   }
 }
 
+// Validate the model slots before the C config is built: a missing file or an
+// unset required name would otherwise reach sherpa as a path it dereferences
+// and segfaults on. Throws std::invalid_argument, which surfaces as a reject.
+void validateAsrConfig(const AsrEngineConfig& config, bool streaming) {
+  const std::string tokens = optionalModelPath(config.modelDir, config.tokensPath);
+  requireRegularFile(tokens, "ASR tokens file");
+
+  const std::string encoder = optionalModelPath(config.modelDir, config.encoder);
+  const std::string decoder = optionalModelPath(config.modelDir, config.decoder);
+  const std::string joiner = optionalModelPath(config.modelDir, config.joiner);
+  const std::string model = optionalModelPath(config.modelDir, config.model);
+  const std::string whisperEncoder = optionalModelPath(config.modelDir, config.whisperEncoder);
+  const std::string whisperDecoder = optionalModelPath(config.modelDir, config.whisperDecoder);
+
+  if (streaming) {
+    requireRegularFile(encoder, "Streaming ASR encoder");
+    requireRegularFile(decoder, "Streaming ASR decoder");
+    requireRegularFile(joiner, "Streaming ASR joiner");
+    return;
+  }
+
+  switch (config.type) {
+    case AsrModelType::WHISPER:
+      requireRegularFile(whisperEncoder, "Whisper encoder");
+      requireRegularFile(whisperDecoder, "Whisper decoder");
+      break;
+    case AsrModelType::TRANSDUCER:
+    case AsrModelType::CONFORMER:
+      requireRegularFile(encoder, "ASR encoder");
+      requireRegularFile(decoder, "ASR decoder");
+      requireRegularFile(joiner, "ASR joiner");
+      break;
+    case AsrModelType::MOONSHINE:
+      requireRegularFile(model, "Moonshine preprocessor");
+      requireRegularFile(encoder, "Moonshine encoder");
+      requireRegularFile(decoder, "Moonshine decoder");
+      break;
+    case AsrModelType::PARAFORMER:
+    case AsrModelType::WENET:
+    case AsrModelType::TELESPEECH:
+    case AsrModelType::DOLPHIN:
+    case AsrModelType::NEMO:
+    case AsrModelType::SENSE_VOICE:
+    case AsrModelType::ZIPFORMER:
+      requireRegularFile(model, "ASR model");
+      break;
+  }
+}
+
 void fillTimestampsMs(AsrEngineResult& result, const float* timestamps, int32_t count) {
   if (timestamps == nullptr || count <= 0) {
     return;
@@ -291,6 +340,7 @@ OfflineAsrEngine::~OfflineAsrEngine() {
 
 void OfflineAsrEngine::load(const AsrEngineConfig& config) {
   validateHotwordsConfig(config);
+  validateAsrConfig(config, false);
 
   // Build the new recognizer before touching the current one. A model load takes
   // seconds, and clearing first would leave the engine looking unloaded for that
@@ -637,6 +687,7 @@ void StreamingAsrEngine::load(
     const AsrEngineConfig& config,
     std::shared_ptr<StreamingAsrListener> listener) {
   validateHotwordsConfig(config);
+  validateAsrConfig(config, true);
 
   // Same ordering as the offline engine: load first, swap after. Streaming adds
   // a stream bound to the recognizer, so that swap also has to happen under the

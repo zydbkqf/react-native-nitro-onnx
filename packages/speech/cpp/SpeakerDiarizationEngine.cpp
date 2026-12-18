@@ -3,6 +3,8 @@
 // ------------------------------------------------------------------------------
 #include "SpeakerDiarizationEngine.hpp"
 
+#include "ModelPaths.hpp"
+
 #include "AudioFileReader.hpp"
 #include "sherpa-onnx/c-api/c-api.h"
 
@@ -40,6 +42,10 @@ SpeakerDiarizationEngine::~SpeakerDiarizationEngine() {
 
 void SpeakerDiarizationEngine::load(const SpeakerDiarizationEngineConfig& config) {
   std::lock_guard<std::mutex> lock(mutex_);
+  requireRegularFile(optionalModelPath(config.modelDir, config.segmentationModel),
+                     "Diarization segmentation model");
+  requireRegularFile(optionalModelPath(config.modelDir, config.embeddingModel),
+                     "Diarization embedding model");
   config_ = config;
 
   auto cached = gDiarizationCache.getOrCreate(config_.cacheSignature(), [this](const std::string&) {
