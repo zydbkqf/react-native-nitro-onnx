@@ -53,13 +53,60 @@ yolo export model=weights/best.pt format=onnx imgsz=640 simplify=True
 
 - Leave `opset` at the upstream default unless your ONNX Runtime build needs a
   specific version.
-- `dynamic` is optional; the package reads both fixed and dynamic batch/shape
-  graphs.
-- An end-to-end graph already emitting `[1, N, 6]` rows (YOLOv10-style) is
-  detected automatically; a YOLOv8/v11 anchor/prediction head is decoded by the
-  detector.
+- `dynamic` is optional; see the layout notes below for which axes are actually
+  accepted.
+- An end-to-end graph already emitting `[1, N, 6]` rows (YOLOv10-style) needs
+  `endToEnd: true`; a YOLOv8/v11 anchor/prediction head leaves that flag off.
 - Int8-quantized exports work, but verify accuracy and behavior on the target
   device before shipping.
+
+## Verified output layouts & head compatibility
+
+The decoder validates the output tensor before reading it. Only the following
+two detection layouts were exercised against real exports; other Ultralytics
+variants should be checked on device before shipping.
+
+### Raw anchor / prediction head (YOLOv8 / YOLO11 detection)
+
+- Shape: rank 3, batch 1, `[1, 4+C, A]` (channel-first) or `[1, A, 4+C]`
+  (channel-last), where `C` is the number of classes and `A` the anchor count.
+- Channels 0–3 are `cx, cy, w, h` (centered, in the letterboxed model space);
+  channels `4 … 4+C−1` are the per-class scores. The decoder picks the smaller
+  axis as the channel axis, applies score threshold, then runs its own NMS
+  (`iouThreshold`).
+- Verified real export: YOLO11n, `[1, 84, 8400]` (80 classes).
+
+### End-to-end NMS-free head (YOLOv10-style)
+
+- Shape: `[1, N, 6]` = `x0, y0, x1, y1, score, classId`. Rows are already final
+  detections; the decoder does not re-suppress them. Set `endToEnd: true` on the
+  detect options.
+- Verified real export: YOLOv10n, `[1, 300, 6]`.
+
+### Dynamic dimensions that are accepted
+
+- The anchor count `A` and the class axis `C` are read from the runtime shape,
+  so a fixed-size or a dynamic-image-size graph both decode.
+- **Batch is fixed to 1.** An output with batch greater than 1 is rejected; do
+  not rely on a dynamic batch dimension for the detector.
+- The output tensor must be **Float32**. A quantized output encoded as int8/uint8
+  is rejected at decode (a quantized model whose ORT session still returns fp32
+  logits is fine).
+
+### Heads the detector does not decode
+
+- **Segmentation heads** (YOLOv8/v11-seg mask coefficients plus prototype
+  output): use the `Segmenter`, not the detector.
+- **Pose/keypoint heads** (YOLOv8/v11-pose) and **OBB rotated-box heads**:
+  different output schema; the detector reads neither keypoints nor rotated
+  boxes.
+- **Objectness-channel heads** (YOLOv5/v7-style `5 + C` with an explicit
+  objectness score): the raw decode assumes `4 + C` with no objectness channel;
+  that extra channel shifts the class scores and the head misdecodes.
+- A raw head whose anchor and channel axes are equal in size, or where anchors
+  are fewer than channels (e.g. a very small input where the two axes cannot be
+  told apart), is refused rather than guessed at.
+- Rank other than 3, batch other than 1, or a non-Float32 output dtype.
 
 ## Package contract checklist
 
