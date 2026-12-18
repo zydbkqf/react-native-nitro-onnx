@@ -19,12 +19,14 @@ namespace ns = ::nitro_onnx::session;
 
 namespace {
 
-// Builds the core session options from the model config's EP preferences. An
-// empty list keeps the core default: CPU only. Thread-count and other session
-// tuning are not exposed by the text config yet, so this only forwards EPs.
+// Builds the core session options from the model config. An empty EP list keeps
+// the core default: CPU only. Thread counts of 0 keep the ORT default; the
+// config layer has already rejected negative or fractional values.
 core::SessionOptions sessionOptionsFromConfig(const ModelConfig& config) {
   core::SessionOptions options;
   options.executionProviders = config.executionProviders;
+  options.intraOpThreads = config.intraOpThreads;
+  options.interOpThreads = config.interOpThreads;
   return options;
 }
 

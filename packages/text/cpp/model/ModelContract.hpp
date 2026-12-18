@@ -101,6 +101,11 @@ struct ModelConfig {
   // `provider` shorthand when the list is empty.
   std::vector<::nitro_onnx::core::EpPreference> executionProviders;
 
+  // Session thread counts. 0 keeps the ONNX Runtime default; negative values are
+  // rejected at the spec-to-config conversion before this struct is built.
+  int intraOpThreads = 0;
+  int interOpThreads = 0;
+
   // EPs the host requested but the text guard dropped before session creation
   // (e.g. XNNPACK on Transformer/quantized text graphs). Kept native side for
   // a future provider-info report; does not reach JS yet.

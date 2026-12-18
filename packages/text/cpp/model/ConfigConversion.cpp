@@ -24,6 +24,16 @@ size_t positiveInteger(double value, const char* name) {
   return static_cast<size_t>(value);
 }
 
+int threadCount(const std::optional<double>& value, const char* name) {
+  if (!value.has_value()) return 0;
+  const double v = value.value();
+  if (!std::isfinite(v) || v < 0.0 || v > static_cast<double>(std::numeric_limits<int>::max()) ||
+      v != std::trunc(v)) {
+    invalid(std::string(name) + " must be a non-negative integer");
+  }
+  return static_cast<int>(v);
+}
+
 TaskKind taskFromSpec(spec::TextTask task) {
   switch (task) {
     case spec::TextTask::EMBEDDING: return TaskKind::Embedding;
@@ -136,6 +146,13 @@ std::vector<::nitro_onnx::core::EpPreference> epPreferencesFromSpec(
   return convertEpPreferences(list, provider, excluded);
 }
 
+std::pair<int, int> threadCountsFromSpec(
+    const std::optional<double>& intraOpThreads,
+    const std::optional<double>& interOpThreads) {
+  return {threadCount(intraOpThreads, "intraOpThreads"),
+          threadCount(interOpThreads, "interOpThreads")};
+}
+
 ModelConfig modelConfigFromSpec(const spec::TextModelConfig& source) {
   ModelConfig config;
   config.task = taskFromSpec(source.task);
@@ -201,6 +218,9 @@ ModelConfig modelConfigFromSpec(const spec::TextModelConfig& source) {
   // when no list was supplied. Mirrors vision's toCoreOptions precedence.
   config.executionProviders =
       convertEpPreferences(source.executionProviders, source.provider, &config.excludedProviders);
+
+  config.intraOpThreads = threadCount(source.intraOpThreads, "intraOpThreads");
+  config.interOpThreads = threadCount(source.interOpThreads, "interOpThreads");
 
   // Padding id comes from the tokenizer half of the config: the model task
   // pads, but the id is a tokenizer fact.

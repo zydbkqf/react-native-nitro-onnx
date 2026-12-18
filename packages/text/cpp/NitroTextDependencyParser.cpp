@@ -128,6 +128,10 @@ std::shared_ptr<Promise<void>> NitroTextDependencyParser::load(const DependencyP
       ModelConfig parserConfig;
       parserConfig.executionProviders = ::nitro::onnx::text::epPreferencesFromSpec(
           config.executionProviders, config.provider, &parserConfig.excludedProviders);
+      const auto threads = ::nitro::onnx::text::threadCountsFromSpec(
+          config.intraOpThreads, config.interOpThreads);
+      parserConfig.intraOpThreads = threads.first;
+      parserConfig.interOpThreads = threads.second;
       const auto loaded =
           ::nitro::onnx::text::loadTextModelSessionFromFile(config.model, parserConfig);
       ::nitro::onnx::text::TokenizerError tokenizerError = ::nitro::onnx::text::TokenizerError::None;

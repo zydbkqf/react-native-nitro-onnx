@@ -63,10 +63,12 @@ namespace margelo::nitro::onnx::text {
     std::optional<double> maxChars     SWIFT_PRIVATE;
     std::optional<std::vector<EpPreference>> executionProviders     SWIFT_PRIVATE;
     std::optional<std::string> provider     SWIFT_PRIVATE;
+    std::optional<double> intraOpThreads     SWIFT_PRIVATE;
+    std::optional<double> interOpThreads     SWIFT_PRIVATE;
 
   public:
     PunctuatorConfig() = default;
-    explicit PunctuatorConfig(ModelPath model, ModelPath vocab, ModelInputs inputs, PunctuatorOutputs outputs, std::optional<JiebaDictionary> jieba, std::optional<double> maxChars, std::optional<std::vector<EpPreference>> executionProviders, std::optional<std::string> provider): model(model), vocab(vocab), inputs(inputs), outputs(outputs), jieba(jieba), maxChars(maxChars), executionProviders(executionProviders), provider(provider) {}
+    explicit PunctuatorConfig(ModelPath model, ModelPath vocab, ModelInputs inputs, PunctuatorOutputs outputs, std::optional<JiebaDictionary> jieba, std::optional<double> maxChars, std::optional<std::vector<EpPreference>> executionProviders, std::optional<std::string> provider, std::optional<double> intraOpThreads, std::optional<double> interOpThreads): model(model), vocab(vocab), inputs(inputs), outputs(outputs), jieba(jieba), maxChars(maxChars), executionProviders(executionProviders), provider(provider), intraOpThreads(intraOpThreads), interOpThreads(interOpThreads) {}
 
   public:
     friend bool operator==(const PunctuatorConfig& lhs, const PunctuatorConfig& rhs) = default;
@@ -89,7 +91,9 @@ namespace margelo::nitro {
         JSIConverter<std::optional<margelo::nitro::onnx::text::JiebaDictionary>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "jieba"))),
         JSIConverter<std::optional<double>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "maxChars"))),
         JSIConverter<std::optional<std::vector<margelo::nitro::onnx::text::EpPreference>>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "executionProviders"))),
-        JSIConverter<std::optional<std::string>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "provider")))
+        JSIConverter<std::optional<std::string>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "provider"))),
+        JSIConverter<std::optional<double>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "intraOpThreads"))),
+        JSIConverter<std::optional<double>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "interOpThreads")))
       );
     }
     static inline jsi::Value toJSI(jsi::Runtime& runtime, const margelo::nitro::onnx::text::PunctuatorConfig& arg) {
@@ -102,6 +106,8 @@ namespace margelo::nitro {
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "maxChars"), JSIConverter<std::optional<double>>::toJSI(runtime, arg.maxChars));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "executionProviders"), JSIConverter<std::optional<std::vector<margelo::nitro::onnx::text::EpPreference>>>::toJSI(runtime, arg.executionProviders));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "provider"), JSIConverter<std::optional<std::string>>::toJSI(runtime, arg.provider));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "intraOpThreads"), JSIConverter<std::optional<double>>::toJSI(runtime, arg.intraOpThreads));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "interOpThreads"), JSIConverter<std::optional<double>>::toJSI(runtime, arg.interOpThreads));
       return obj;
     }
     static inline bool canConvert(jsi::Runtime& runtime, const jsi::Value& value) {
@@ -120,6 +126,8 @@ namespace margelo::nitro {
       if (!JSIConverter<std::optional<double>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "maxChars")))) return false;
       if (!JSIConverter<std::optional<std::vector<margelo::nitro::onnx::text::EpPreference>>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "executionProviders")))) return false;
       if (!JSIConverter<std::optional<std::string>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "provider")))) return false;
+      if (!JSIConverter<std::optional<double>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "intraOpThreads")))) return false;
+      if (!JSIConverter<std::optional<double>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "interOpThreads")))) return false;
       return true;
     }
   };

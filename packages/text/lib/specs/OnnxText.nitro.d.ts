@@ -456,6 +456,13 @@ export interface TextModelConfig {
     executionProviders?: EpPreference[];
     /** Shorthand for a single execution provider, e.g. "coreml" or "qnn". */
     provider?: string;
+    /**
+     * Intra-op thread count for the session. Absent or 0 keeps the ONNX Runtime
+     * default; negative and fractional values are rejected at load.
+     */
+    intraOpThreads?: number;
+    /** Inter-op thread count for the session. Same rules as `intraOpThreads`. */
+    interOpThreads?: number;
 }
 /** Query / passage marker for prefix selection (design §8.2). Nitrogen cannot
  * take an inline union in a struct field, so the marker has its own type. */
@@ -686,6 +693,13 @@ export interface PunctuatorConfig {
     executionProviders?: EpPreference[];
     /** Shorthand for a single execution provider, e.g. "coreml" or "qnn". */
     provider?: string;
+    /**
+     * Intra-op thread count for the session. Absent or 0 keeps the ONNX Runtime
+     * default; negative and fractional values are rejected at load.
+     */
+    intraOpThreads?: number;
+    /** Inter-op thread count for the session. Same rules as `intraOpThreads`. */
+    interOpThreads?: number;
 }
 export interface TextPunctuator extends HybridObject<TextPlatforms> {
     load(config: PunctuatorConfig): Promise<void>;
@@ -808,6 +822,13 @@ export interface DependencyParserConfig {
     executionProviders?: EpPreference[];
     /** Shorthand for a single execution provider, e.g. "coreml" or "qnn". */
     provider?: string;
+    /**
+     * Intra-op thread count for the session. Absent or 0 keeps the ONNX Runtime
+     * default; negative and fractional values are rejected at load.
+     */
+    intraOpThreads?: number;
+    /** Inter-op thread count for the session. Same rules as `intraOpThreads`. */
+    interOpThreads?: number;
 }
 export interface DependencyToken {
     /** 1-based inside the sentence. */
@@ -1065,6 +1086,14 @@ export interface RewriteConfig {
     executionProviders?: EpPreference[];
     /** Shorthand for a single execution provider, e.g. "coreml" or "qnn". */
     provider?: string;
+    /**
+     * Intra-op thread count applied to both encoder and decoder sessions. Absent
+     * or 0 keeps the ONNX Runtime default; negative and fractional values are
+     * rejected at load.
+     */
+    intraOpThreads?: number;
+    /** Inter-op thread count for the sessions. Same rules as `intraOpThreads`. */
+    interOpThreads?: number;
 }
 /**
  * What the output guard did to a decode that finished.

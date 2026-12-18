@@ -103,6 +103,10 @@ std::shared_ptr<Promise<void>> NitroTextRewriter::load(const RewriteConfig& conf
       ModelConfig rewriteConfig;
       rewriteConfig.executionProviders = ::nitro::onnx::text::epPreferencesFromSpec(
           config.executionProviders, config.provider, &rewriteConfig.excludedProviders);
+      const auto threads = ::nitro::onnx::text::threadCountsFromSpec(
+          config.intraOpThreads, config.interOpThreads);
+      rewriteConfig.intraOpThreads = threads.first;
+      rewriteConfig.interOpThreads = threads.second;
       auto engine = std::make_shared<const Seq2SeqEngine>(
           ::nitro::onnx::text::loadTextModelSessionFromFile(config.encoder, rewriteConfig),
           ::nitro::onnx::text::loadTextModelSessionFromFile(config.decoder, rewriteConfig),

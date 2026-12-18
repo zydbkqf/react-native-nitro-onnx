@@ -54,10 +54,12 @@ namespace margelo::nitro::onnx::text {
     std::optional<double> maxBatchSize     SWIFT_PRIVATE;
     std::optional<std::vector<EpPreference>> executionProviders     SWIFT_PRIVATE;
     std::optional<std::string> provider     SWIFT_PRIVATE;
+    std::optional<double> intraOpThreads     SWIFT_PRIVATE;
+    std::optional<double> interOpThreads     SWIFT_PRIVATE;
 
   public:
     DependencyParserConfig() = default;
-    explicit DependencyParserConfig(std::optional<std::string> language, ModelPath model, ModelPath tokenizer, ModelPath labels, std::optional<double> maxTokens, std::optional<double> maxBatchSize, std::optional<std::vector<EpPreference>> executionProviders, std::optional<std::string> provider): language(language), model(model), tokenizer(tokenizer), labels(labels), maxTokens(maxTokens), maxBatchSize(maxBatchSize), executionProviders(executionProviders), provider(provider) {}
+    explicit DependencyParserConfig(std::optional<std::string> language, ModelPath model, ModelPath tokenizer, ModelPath labels, std::optional<double> maxTokens, std::optional<double> maxBatchSize, std::optional<std::vector<EpPreference>> executionProviders, std::optional<std::string> provider, std::optional<double> intraOpThreads, std::optional<double> interOpThreads): language(language), model(model), tokenizer(tokenizer), labels(labels), maxTokens(maxTokens), maxBatchSize(maxBatchSize), executionProviders(executionProviders), provider(provider), intraOpThreads(intraOpThreads), interOpThreads(interOpThreads) {}
 
   public:
     friend bool operator==(const DependencyParserConfig& lhs, const DependencyParserConfig& rhs) = default;
@@ -80,7 +82,9 @@ namespace margelo::nitro {
         JSIConverter<std::optional<double>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "maxTokens"))),
         JSIConverter<std::optional<double>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "maxBatchSize"))),
         JSIConverter<std::optional<std::vector<margelo::nitro::onnx::text::EpPreference>>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "executionProviders"))),
-        JSIConverter<std::optional<std::string>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "provider")))
+        JSIConverter<std::optional<std::string>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "provider"))),
+        JSIConverter<std::optional<double>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "intraOpThreads"))),
+        JSIConverter<std::optional<double>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "interOpThreads")))
       );
     }
     static inline jsi::Value toJSI(jsi::Runtime& runtime, const margelo::nitro::onnx::text::DependencyParserConfig& arg) {
@@ -93,6 +97,8 @@ namespace margelo::nitro {
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "maxBatchSize"), JSIConverter<std::optional<double>>::toJSI(runtime, arg.maxBatchSize));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "executionProviders"), JSIConverter<std::optional<std::vector<margelo::nitro::onnx::text::EpPreference>>>::toJSI(runtime, arg.executionProviders));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "provider"), JSIConverter<std::optional<std::string>>::toJSI(runtime, arg.provider));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "intraOpThreads"), JSIConverter<std::optional<double>>::toJSI(runtime, arg.intraOpThreads));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "interOpThreads"), JSIConverter<std::optional<double>>::toJSI(runtime, arg.interOpThreads));
       return obj;
     }
     static inline bool canConvert(jsi::Runtime& runtime, const jsi::Value& value) {
@@ -111,6 +117,8 @@ namespace margelo::nitro {
       if (!JSIConverter<std::optional<double>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "maxBatchSize")))) return false;
       if (!JSIConverter<std::optional<std::vector<margelo::nitro::onnx::text::EpPreference>>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "executionProviders")))) return false;
       if (!JSIConverter<std::optional<std::string>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "provider")))) return false;
+      if (!JSIConverter<std::optional<double>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "intraOpThreads")))) return false;
+      if (!JSIConverter<std::optional<double>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "interOpThreads")))) return false;
       return true;
     }
   };

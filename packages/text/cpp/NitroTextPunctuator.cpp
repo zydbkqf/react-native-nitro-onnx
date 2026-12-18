@@ -112,6 +112,10 @@ std::shared_ptr<Promise<void>> NitroTextPunctuator::load(const PunctuatorConfig&
       native.task = TaskKind::Punctuation;
       native.executionProviders = ::nitro::onnx::text::epPreferencesFromSpec(
           config.executionProviders, config.provider, &native.excludedProviders);
+      const auto threads = ::nitro::onnx::text::threadCountsFromSpec(
+          config.intraOpThreads, config.interOpThreads);
+      native.intraOpThreads = threads.first;
+      native.interOpThreads = threads.second;
       const auto loaded = ::nitro::onnx::text::loadTextModelSessionFromFile(config.model, native);
       native.inputIds = config.inputs.inputIds;
       native.attentionMask = config.inputs.attentionMask.value_or("");

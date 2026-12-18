@@ -1,5 +1,7 @@
 #pragma once
 
+#include <utility>
+
 #include "ModelContract.hpp"
 
 #include "TextModelConfig.hpp"
@@ -23,5 +25,12 @@ std::vector<::nitro_onnx::core::EpPreference> epPreferencesFromSpec(
     const std::optional<std::vector<::margelo::nitro::onnx::text::EpPreference>>& list,
     const std::optional<std::string>& provider,
     std::vector<ExcludedProvider>* excluded = nullptr);
+
+// Validates the optional thread counts and returns them as `{intra, inter}`;
+// absent fields map to 0 (the ORT default). Shared by the auxiliary engines
+// (punctuator, parser, rewriter) that build their own ModelConfig from spec.
+std::pair<int, int> threadCountsFromSpec(
+    const std::optional<double>& intraOpThreads,
+    const std::optional<double>& interOpThreads);
 
 }  // namespace nitro::onnx::text

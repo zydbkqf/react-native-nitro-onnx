@@ -107,10 +107,12 @@ namespace margelo::nitro::onnx::text {
     std::optional<std::vector<DtypeOverrideEntry>> dtypeOverride     SWIFT_PRIVATE;
     std::optional<std::vector<EpPreference>> executionProviders     SWIFT_PRIVATE;
     std::optional<std::string> provider     SWIFT_PRIVATE;
+    std::optional<double> intraOpThreads     SWIFT_PRIVATE;
+    std::optional<double> interOpThreads     SWIFT_PRIVATE;
 
   public:
     TextModelConfig() = default;
-    explicit TextModelConfig(TextTask task, std::optional<TextTokenizerConfig> tokenizer, ModelPath model, ModelInputs inputs, ModelOutputs outputs, std::optional<PoolingKind> pooling, std::optional<bool> normalize, std::optional<ModelPrefix> prefix, std::optional<std::vector<std::string>> id2label, std::optional<NerLabelScheme> labelScheme, std::optional<PosScheme> tagset, std::optional<ActivationKind> activation, std::optional<ScoreMode> scoreMode, std::optional<PremiseSide> premiseSide, std::optional<double> maxSequenceLength, double maxBatchSize, std::optional<Truncation> truncation, bool dynamicBatch, bool dynamicSequence, std::optional<std::vector<DtypeOverrideEntry>> dtypeOverride, std::optional<std::vector<EpPreference>> executionProviders, std::optional<std::string> provider): task(task), tokenizer(tokenizer), model(model), inputs(inputs), outputs(outputs), pooling(pooling), normalize(normalize), prefix(prefix), id2label(id2label), labelScheme(labelScheme), tagset(tagset), activation(activation), scoreMode(scoreMode), premiseSide(premiseSide), maxSequenceLength(maxSequenceLength), maxBatchSize(maxBatchSize), truncation(truncation), dynamicBatch(dynamicBatch), dynamicSequence(dynamicSequence), dtypeOverride(dtypeOverride), executionProviders(executionProviders), provider(provider) {}
+    explicit TextModelConfig(TextTask task, std::optional<TextTokenizerConfig> tokenizer, ModelPath model, ModelInputs inputs, ModelOutputs outputs, std::optional<PoolingKind> pooling, std::optional<bool> normalize, std::optional<ModelPrefix> prefix, std::optional<std::vector<std::string>> id2label, std::optional<NerLabelScheme> labelScheme, std::optional<PosScheme> tagset, std::optional<ActivationKind> activation, std::optional<ScoreMode> scoreMode, std::optional<PremiseSide> premiseSide, std::optional<double> maxSequenceLength, double maxBatchSize, std::optional<Truncation> truncation, bool dynamicBatch, bool dynamicSequence, std::optional<std::vector<DtypeOverrideEntry>> dtypeOverride, std::optional<std::vector<EpPreference>> executionProviders, std::optional<std::string> provider, std::optional<double> intraOpThreads, std::optional<double> interOpThreads): task(task), tokenizer(tokenizer), model(model), inputs(inputs), outputs(outputs), pooling(pooling), normalize(normalize), prefix(prefix), id2label(id2label), labelScheme(labelScheme), tagset(tagset), activation(activation), scoreMode(scoreMode), premiseSide(premiseSide), maxSequenceLength(maxSequenceLength), maxBatchSize(maxBatchSize), truncation(truncation), dynamicBatch(dynamicBatch), dynamicSequence(dynamicSequence), dtypeOverride(dtypeOverride), executionProviders(executionProviders), provider(provider), intraOpThreads(intraOpThreads), interOpThreads(interOpThreads) {}
 
   public:
     friend bool operator==(const TextModelConfig& lhs, const TextModelConfig& rhs) = default;
@@ -147,7 +149,9 @@ namespace margelo::nitro {
         JSIConverter<bool>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "dynamicSequence"))),
         JSIConverter<std::optional<std::vector<margelo::nitro::onnx::text::DtypeOverrideEntry>>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "dtypeOverride"))),
         JSIConverter<std::optional<std::vector<margelo::nitro::onnx::text::EpPreference>>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "executionProviders"))),
-        JSIConverter<std::optional<std::string>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "provider")))
+        JSIConverter<std::optional<std::string>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "provider"))),
+        JSIConverter<std::optional<double>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "intraOpThreads"))),
+        JSIConverter<std::optional<double>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "interOpThreads")))
       );
     }
     static inline jsi::Value toJSI(jsi::Runtime& runtime, const margelo::nitro::onnx::text::TextModelConfig& arg) {
@@ -174,6 +178,8 @@ namespace margelo::nitro {
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "dtypeOverride"), JSIConverter<std::optional<std::vector<margelo::nitro::onnx::text::DtypeOverrideEntry>>>::toJSI(runtime, arg.dtypeOverride));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "executionProviders"), JSIConverter<std::optional<std::vector<margelo::nitro::onnx::text::EpPreference>>>::toJSI(runtime, arg.executionProviders));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "provider"), JSIConverter<std::optional<std::string>>::toJSI(runtime, arg.provider));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "intraOpThreads"), JSIConverter<std::optional<double>>::toJSI(runtime, arg.intraOpThreads));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "interOpThreads"), JSIConverter<std::optional<double>>::toJSI(runtime, arg.interOpThreads));
       return obj;
     }
     static inline bool canConvert(jsi::Runtime& runtime, const jsi::Value& value) {
@@ -206,6 +212,8 @@ namespace margelo::nitro {
       if (!JSIConverter<std::optional<std::vector<margelo::nitro::onnx::text::DtypeOverrideEntry>>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "dtypeOverride")))) return false;
       if (!JSIConverter<std::optional<std::vector<margelo::nitro::onnx::text::EpPreference>>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "executionProviders")))) return false;
       if (!JSIConverter<std::optional<std::string>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "provider")))) return false;
+      if (!JSIConverter<std::optional<double>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "intraOpThreads")))) return false;
+      if (!JSIConverter<std::optional<double>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "interOpThreads")))) return false;
       return true;
     }
   };
