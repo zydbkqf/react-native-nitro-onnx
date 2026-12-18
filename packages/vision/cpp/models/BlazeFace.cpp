@@ -153,8 +153,11 @@ std::vector<Detection> detectBlazeFace(const core::TensorView& regressors,
   const float* scoreData = static_cast<const float*>(classificators.data);
   const std::int64_t scoreStride = 1;
 
+  // MediaPipe BlazeFace landmark order: right eye, left eye, nose tip, mouth
+  // center, right ear tragion, left ear tragion (subject's perspective, matching
+  // the MoveNet left/right convention in this package).
   constexpr std::array<const char*, kKeypoints> names = {
-      "left_eye", "right_eye", "nose", "mouth", "left_ear", "right_ear"};
+      "right_eye", "left_eye", "nose", "mouth", "right_ear", "left_ear"};
 
   // The classificator head is a probability in some exports and a raw logit in
   // others — the MediaPipe tflite graph itself ships logits. Only a logit can

@@ -1,3 +1,4 @@
+#include <array>
 #include <cstdio>
 #include <cstdint>
 #include <cmath>
@@ -127,8 +128,12 @@ void testDecodeAlignsToAnchor() {
   check(near(result[0].keypoints->at(1).point.x, 8.0f) &&
             near(result[0].keypoints->at(1).point.y, 8.0f),
         "unspecified landmark stays at its anchor centre");
-  check(result[0].keypoints->at(0).name == "left_eye",
-        "landmark names follow BlazeFace order");
+  const std::array<const char*, 6> expectedNames = {
+      "right_eye", "left_eye", "nose", "mouth", "right_ear", "left_ear"};
+  for (int k = 0; k < 6; ++k) {
+    check(result[0].keypoints->at(k).name == expectedNames[k],
+          "landmark names follow MediaPipe BlazeFace order");
+  }
 }
 
 }  // namespace
@@ -163,7 +168,12 @@ int main() {
         "face box is clipped and mapped to source pixels");
   check(result[0].keypoints.has_value() && result[0].keypoints->size() == 6,
         "face carries six landmarks");
-  check(result[0].keypoints->at(0).name == "left_eye", "landmark names follow BlazeFace order");
+  const std::array<const char*, 6> expectedNames = {
+      "right_eye", "left_eye", "nose", "mouth", "right_ear", "left_ear"};
+  for (int k = 0; k < 6; ++k) {
+    check(result[0].keypoints->at(k).name == expectedNames[k],
+          "landmark names follow MediaPipe BlazeFace order");
+  }
 
   if (failures == 0) {
     std::printf("blazeface tests passed\n");

@@ -363,14 +363,46 @@ int main() {
         const float regL2 = tensorL2(outputs[0], regFinite);
         const float clsL2 = tensorL2(outputs[1], clsFinite);
         check(regFinite && clsFinite, "blazeface heads are finite");
-        // Raw-head L2 recorded from this exact model and the fixed synthetic
-        // frame, matched against ONNX Runtime's own output. A channel/layout
-        // swap or an anchor-order regression moves the head activations enough
-        // to shift this number; tolerance is loose for float reassociation.
+        // Raw-head Frobenius L2 recorded from this exact model and the fixed
+        // synthetic frame. It guards global corruption / non-finite activations,
+        // but it is invariant to a permutation of the 896 anchor rows (a row
+        // swap leaves the summed squares unchanged), so the first and last rows
+        // are pinned separately below to catch that case.
         check(std::fabs(regL2 - 37990.555f) / 37990.555f < 0.01f,
               "regressors L2 matches the reference");
         check(std::fabs(clsL2 - 75198.555f) / 75198.555f < 0.01f,
               "classificators L2 matches the reference");
+
+        // Per-row snapshot for the two edge anchors. A permutation/transpose of
+        // the anchor rows moves these specific rows even when the L2 above
+        // stays put. Values are from the fixed square frame under ORT 1.28.2.
+        const float* reg = static_cast<const float*>(outputs[0].data());
+        const float* cls = static_cast<const float*>(outputs[1].data());
+        const std::vector<float> regRow0 = {
+            -0.52146f, 1.26259f, 29.62991f,  29.62930f, -3.87193f, -1.84573f,
+            2.27193f, -2.22183f, -2.62788f,  2.64043f, -3.74265f,  6.94400f,
+            -8.88950f, -1.97954f, 8.68250f, -1.50398f};
+        const std::vector<float> regRow895 = {
+            938.62750f,  -445.02219f, 11279.84375f, 11253.77344f, -829.43402f,
+            -3441.81006f, 2021.81848f, -2750.90625f, -637.16779f,  -733.20087f,
+            -927.59631f, 782.31964f,  -1626.76184f, -3218.94312f, 5153.36279f,
+            -2618.42529f};
+        auto nearRow = [](const float* got, const std::vector<float>& want) {
+          for (std::size_t i = 0; i < want.size(); ++i) {
+            const float scale = std::abs(want[i]) > 1e-3f ? std::abs(want[i]) : 1e-3f;
+            if (std::fabs(got[i] - want[i]) / scale > 0.01f) {
+              return false;
+            }
+          }
+          return true;
+        };
+        check(nearRow(reg, regRow0), "regressor anchor 0 row matches the reference");
+        check(nearRow(reg + 895 * 16, regRow895),
+              "regressor anchor 895 row matches the reference");
+        check(std::fabs(cls[0] - (-6.04410f)) / 6.04410f < 0.01f,
+              "classifier anchor 0 matches the reference");
+        check(std::fabs(cls[895] - (-25892.15234f)) / 25892.15234f < 0.01f,
+              "classifier anchor 895 matches the reference");
         std::printf("  regressors L2 %.3f, classificators L2 %.3f\n", regL2, clsL2);
       }
 
