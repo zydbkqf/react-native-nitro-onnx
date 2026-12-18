@@ -50,6 +50,23 @@ const BINARY_PACKAGES = new Set([
 
 const BINARY_LEAK = [/libonnxruntime/i, /libsherpa-onnx/i];
 
+// npm 11 and earlier return an array of pack metadata; npm 12 keys the same
+// object by package name. Unwrap either shape so a reformatted payload does not
+// leave the leak scanner reading an empty list and passing green by accident.
+function unpackPackListing(packed) {
+  if (Array.isArray(packed)) {
+    return packed.length > 0 ? packed[0] : null;
+  }
+  if (packed && typeof packed === "object") {
+    if (Array.isArray(packed.files)) return packed;
+    const entries = Object.values(packed);
+    if (entries.length === 1 && entries[0] && Array.isArray(entries[0].files)) {
+      return entries[0];
+    }
+  }
+  return null;
+}
+
 const problems = [];
 const warnings = [];
 
@@ -64,16 +81,9 @@ for (const entry of entries) {
 
   const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
   const name = manifest.name ?? entry.name;
-  const files = manifest.files ?? [];
 
   if (manifest.license !== "MIT") {
     problems.push(`${name}: license is "${manifest.license}", expected MIT`);
-  }
-  if (!files.includes("README.md")) {
-    problems.push(`${name}: files whitelist does not list README.md`);
-  }
-  if (!files.includes("NOTICE") && name !== "react-native-nitro-onnx") {
-    warnings.push(`${name}: no NOTICE in files whitelist`);
   }
 
   let packed;
@@ -97,8 +107,24 @@ for (const entry of entries) {
     continue;
   }
 
-  const listing = Array.isArray(packed) ? packed[0] : packed;
-  const packedFiles = (listing.files ?? []).map((f) => f.path ?? f);
+  const listing = unpackPackListing(packed);
+  if (!listing || !Array.isArray(listing.files)) {
+    // A missing/empty file list means the leak scan cannot run; fail loudly
+    // instead of treating an unrecognized npm payload as a clean tarball.
+    problems.push(`${name}: npm pack JSON exposed no file list (unrecognized shape)`);
+    continue;
+  }
+  const packedFiles = listing.files.map((f) => f.path ?? f);
+
+  // Required docs are checked against the actual packed tarball, not just the
+  // `files` whitelist: a whitelisted-but-missing file still reaches the scan
+  // here as an absent entry.
+  if (!packedFiles.includes("README.md")) {
+    problems.push(`${name}: README.md is not in the packed tarball`);
+  }
+  if (!packedFiles.includes("NOTICE") && name !== "react-native-nitro-onnx") {
+    warnings.push(`${name}: NOTICE is not in the packed tarball`);
+  }
 
   for (const file of packedFiles) {
     for (const pattern of FORBIDDEN_GLOBAL) {
