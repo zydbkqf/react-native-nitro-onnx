@@ -29,4 +29,9 @@ NITRO_ONNX_MODELS_API std::vector<Detection> detectBlazeFace(
     const core::TensorView& regressors, const core::TensorView& classificators,
     const vision::ImageGeometry& geometry, const BlazeFaceOptions& options = {});
 
+// Decoder anchor centers in the fixed order the regressor head assumes: the
+// 16x16 grid (two anchors per cell) first, then the 8x8 grid (six anchors per
+// cell). Exposed only to pin the grid layout and ordering in tests.
+NITRO_ONNX_MODELS_API std::vector<vision::PointF> blazeFaceAnchorCentersForTesting();
+
 }  // namespace nitro_onnx::models

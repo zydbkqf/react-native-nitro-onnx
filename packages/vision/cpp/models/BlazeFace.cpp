@@ -124,6 +124,10 @@ float iou(const vision::BoxF& a, const vision::BoxF& b) {
 
 }  // namespace
 
+std::vector<vision::PointF> blazeFaceAnchorCentersForTesting() {
+  return anchorCenters();
+}
+
 std::vector<Detection> detectBlazeFace(const core::TensorView& regressors,
                                        const core::TensorView& classificators,
                                        const vision::ImageGeometry& geometry,

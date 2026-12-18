@@ -1,11 +1,17 @@
 #include <cstdio>
 #include <cstdint>
+#include <cmath>
 #include <vector>
 
 #include "nitro_onnx/core/tensor_view.hpp"
 #include "nitro_onnx/models/blazeface.hpp"
 
 namespace {
+
+using nitro_onnx::models::BlazeFaceOptions;
+using nitro_onnx::models::detectBlazeFace;
+using nitro_onnx::models::blazeFaceAnchorCentersForTesting;
+using nitro_onnx::vision::ImageGeometry;
 
 int failures = 0;
 
@@ -14,6 +20,10 @@ void check(bool condition, const char* what) {
     ++failures;
     std::fprintf(stderr, "FAIL: %s\n", what);
   }
+}
+
+bool near(float a, float b) {
+  return std::fabs(a - b) <= 1e-4f;
 }
 
 nitro_onnx::core::TensorView viewOf(const std::vector<float>& values,
@@ -26,17 +36,111 @@ nitro_onnx::core::TensorView viewOf(const std::vector<float>& values,
   return view;
 }
 
+constexpr std::int32_t kInput = 128;
+
+// 16x16 grid: two anchors per cell, cells row-major over (y, x).
+nitro_onnx::vision::PointF expectedGrid16(std::int32_t i) {
+  const std::int32_t cell = i / 2;
+  const std::int32_t y = cell / 16;
+  const std::int32_t x = cell % 16;
+  const float step = static_cast<float>(kInput) / 16.0f;
+  return {(static_cast<float>(x) + 0.5f) * step, (static_cast<float>(y) + 0.5f) * step};
+}
+
+// 8x8 grid: six anchors per cell sharing its centre, row-major over (y, x).
+nitro_onnx::vision::PointF expectedGrid8(std::int32_t i) {
+  const std::int32_t local = i - 512;
+  const std::int32_t y = local / 48;
+  const std::int32_t x = (local % 48) / 6;
+  const float step = static_cast<float>(kInput) / 8.0f;
+  return {(static_cast<float>(x) + 0.5f) * step, (static_cast<float>(y) + 0.5f) * step};
+}
+
+void testAnchorLayoutAndOrdering() {
+  const auto centers = blazeFaceAnchorCentersForTesting();
+  check(centers.size() == 896, "anchor count is 896");
+
+  for (std::int32_t i = 0; i < 512; ++i) {
+    const auto want = expectedGrid16(i);
+    check(near(centers[i].x, want.x) && near(centers[i].y, want.y),
+          "16x16 anchor center matches its cell");
+  }
+  for (std::int32_t i = 512; i < 896; ++i) {
+    const auto want = expectedGrid8(i);
+    check(near(centers[i].x, want.x) && near(centers[i].y, want.y),
+          "8x8 anchor center matches its cell");
+  }
+
+  // Six anchors of the same 8x8 cell share one centre; the first six all sit in
+  // cell (0, 0) at (8, 8).
+  for (std::int32_t a = 0; a < 6; ++a) {
+    check(near(centers[512 + a].x, 8.0f) && near(centers[512 + a].y, 8.0f),
+          "eight-by-eight cell anchors share its centre");
+  }
+  // The last 16x16 cell and the first 8x8 cell are distinct grids.
+  check(near(centers[511].x, 124.0f) && near(centers[511].y, 124.0f),
+        "last 16x16 anchor is cell (15, 15)");
+  check(near(centers[512].x, 8.0f) && near(centers[512].y, 8.0f),
+        "first 8x8 anchor is cell (0, 0)");
+
+  // Ordering: within the 8x8 block the centre advances left-to-right, top-down;
+  // y must be non-decreasing.
+  for (std::int32_t i = 513; i < 896; ++i) {
+    check(centers[i].y >= centers[i - 1].y - 1e-4f,
+          "8x8 anchors are ordered top-to-bottom");
+  }
+}
+
+void testDecodeAlignsToAnchor() {
+  std::vector<float> regressors(896 * 16, 0.0f);
+  std::vector<float> scores(896, 0.0f);
+
+  // Fire anchor 512, the first 8x8 cell at (8, 8). Give it a known box delta and
+  // two landmarks so the decoded box/keypoint can be checked against the anchor.
+  const std::int32_t anchor = 512;
+  float* row = regressors.data() + static_cast<std::size_t>(anchor) * 16;
+  row[0] = 2.0f;   // dx: xCenter 8 -> 10
+  row[1] = -1.0f;  // dy: yCenter 8 -> 7
+  row[2] = 20.0f;  // width
+  row[3] = 16.0f;  // height
+  row[4] = 1.0f;   // left eye: (9, 10)
+  row[5] = 2.0f;
+  scores[anchor] = 0.9f;
+
+  const auto result = detectBlazeFace(
+      viewOf(regressors, {1, 896, 16}), viewOf(scores, {1, 896, 1}),
+      ImageGeometry::fromAffine(128, 128, 128, 128, 1.0f, 1.0f, 0.0f, 0.0f),
+      BlazeFaceOptions{0.5f, 0.45f, 100});
+
+  check(result.size() == 1, "one face survives NMS");
+  check(result[0].classId == 0, "face class is zero");
+  check(near(result[0].box.x0, 0.0f) && near(result[0].box.x1, 20.0f),
+        "box x-range follows anchor centre and width");
+  check(near(result[0].box.y0, 0.0f) && near(result[0].box.y1, 15.0f),
+        "box y-range follows anchor centre and height");
+
+  check(result[0].keypoints.has_value() && result[0].keypoints->size() == 6,
+        "face carries six landmarks");
+  check(near(result[0].keypoints->at(0).point.x, 9.0f) &&
+            near(result[0].keypoints->at(0).point.y, 10.0f),
+        "first landmark lands on anchor plus its offset");
+  check(near(result[0].keypoints->at(1).point.x, 8.0f) &&
+            near(result[0].keypoints->at(1).point.y, 8.0f),
+        "unspecified landmark stays at its anchor centre");
+  check(result[0].keypoints->at(0).name == "left_eye",
+        "landmark names follow BlazeFace order");
+}
+
 }  // namespace
 
 int main() {
-  using nitro_onnx::models::BlazeFaceOptions;
-  using nitro_onnx::models::detectBlazeFace;
-  using nitro_onnx::vision::ImageGeometry;
+  testAnchorLayoutAndOrdering();
+  testDecodeAlignsToAnchor();
 
-  std::vector<float> regressors(896 * 16, 0.0f);
-  std::vector<float> scores(896, 0.0f);
   // Anchor 0 sits at (4, 4) in the 128-pixel input. A 32-pixel square there and
   // a 0.9 score should produce one clipped face box.
+  std::vector<float> regressors(896 * 16, 0.0f);
+  std::vector<float> scores(896, 0.0f);
   regressors[0] = 0.0f;
   regressors[1] = 0.0f;
   regressors[2] = 32.0f;
