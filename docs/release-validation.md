@@ -153,6 +153,13 @@ querying excluded providers or fallback node counts.
 - Real long-context KV-cache reuse and memory; beam/sampling/long-output memory
   accepted on constant-weight toy graphs only.
 - Vision real-model EP baseline (fixtures not on disk, not reproducible here).
+- Sherpa prebuilt provenance + SHA256 manifest: commit a generator/record that
+  pins each shipped Android `.so` and iOS framework slice (path, arch, size,
+  SHA-256) plus build provenance (sherpa-onnx 2.0.4, routing patch commit,
+  ORT/QAIRT version), with a gate that recomputes and compares on-disk binaries.
+- Real-model integration tests in a dedicated CI job: run the CPU path on a
+  periodic schedule (not per-PR), fetching fixtures via the existing download
+  script rather than committing weights; QNN/HTP stays reference-device only.
 - XNNPACK bytes-construction path availability conclusion backfill.
 - Provider observability three-tier report: append state, excluded-providers to
   JS, node-level evidence.
