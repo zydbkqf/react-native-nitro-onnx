@@ -24,7 +24,7 @@ routes exist and they are not equally safe:
 
 1. **Native `.bin` / `.so` context binary** — routed to sherpa's own QNN backend.
    These are Qualcomm-compiled with static shapes and are the supported HTP path,
-   for both online and offline ASR.
+   for both online and offline ASR where a dedicated QNN recognizer exists.
 2. **`.onnx` through the ORT QNN Execution Provider** — the EP append is wired
    only on the **online (streaming) transducer/CTC** path. **Offline ASR does
    not route a `.onnx` to the QNN EP:** an offline `.onnx` with `provider:
