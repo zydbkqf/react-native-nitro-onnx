@@ -389,9 +389,10 @@ export type BlazeFaceScoreActivation = "auto" | "sigmoid" | "identity";
 /** Decoder options for `blazeface`; only that model reads this group. */
 export interface BlazeFaceConfig {
   /**
-   * Default "auto": apply sigmoid only when the head's maximum looks like a
-   * logit. "sigmoid" for the MediaPipe short-range logit export; "identity"
-   * when the head already emits probabilities.
+   * Default "sigmoid": the MediaPipe short-range head emits raw logits, so the
+   * score is passed through sigmoid. Set "identity" when the head already emits
+   * probabilities; "auto" keeps the legacy max>1 heuristic for unknown exports
+   * and should not be used once the format is known.
    */
   activation?: BlazeFaceScoreActivation;
 }

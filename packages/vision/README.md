@@ -280,9 +280,9 @@ bilinear kernel as the OCR quad crop.
 `blazeface` decodes MediaPipe short-range 896 anchors from
 `regressors [1,896,16]` and `classificators [1,896,1]`, returning six
 landmarks (eyes, nose, mouth, ears). `blazeface: { activation }` interprets the
-classificator score: `"auto"` (default) applies sigmoid only when the head's
-maximum leaves 0..1; `"sigmoid"` for the MediaPipe short-range logit export;
-`"identity"` when the head already emits probabilities. `movenet` decodes `[1,1,17,3]` or
+classificator score: `"sigmoid"` (default) applies sigmoid to the MediaPipe
+short-range logit export; `"identity"` when the head already emits probabilities;
+`"auto"` keeps the legacy max>1 heuristic for unknown exports. `movenet` decodes `[1,1,17,3]` or
 `[1,17,3]` as `(y,x,score)`, returns at most one person and names the 17 COCO
 joints; its default input is 192×192, centre-cropped (`fill`), with raw 0–255 pixels.
 `detectImage` accepts models whose image input is Float32, Uint8 or Int32: the

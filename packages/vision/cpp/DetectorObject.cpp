@@ -383,10 +383,10 @@ std::shared_ptr<Promise<void>> DetectorObject::load(std::vector<std::uint8_t> by
                              ? nitro_onnx::models::DocumentMaskRegion::Largest
                              : nitro_onnx::models::DocumentMaskRegion::All;
   }
-  models::BlazeFaceScoreActivation blazeActivation = models::BlazeFaceScoreActivation::Auto;
+  models::BlazeFaceScoreActivation blazeActivation = models::BlazeFaceScoreActivation::Sigmoid;
   if (effective.blazeface.has_value()) {
     const BlazeFaceConfig& blaze = *effective.blazeface;
-    switch (blaze.activation.value_or(BlazeFaceScoreActivation::AUTO)) {
+    switch (blaze.activation.value_or(BlazeFaceScoreActivation::SIGMOID)) {
       case BlazeFaceScoreActivation::SIGMOID:
         blazeActivation = models::BlazeFaceScoreActivation::Sigmoid;
         break;
