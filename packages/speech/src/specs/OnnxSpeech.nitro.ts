@@ -10,8 +10,15 @@ export type SpeechPlatforms = { ios: "c++"; android: "c++" };
 
 /**
  * ONNX Runtime / sherpa-onnx execution provider accepted by the speech configs.
- * `"qnn"` routes `.onnx` models to ORT QNN EP and `.bin` / `.so` artifacts to the
- * native sherpa QNN backend.
+ *
+ * `"qnn"` has two routes:
+ * - `.bin` / `.so` artifacts (with an optional `context_binary`) go to sherpa's
+ *   native QNN backend, for both online and offline ASR.
+ * - A plain `.onnx` can be appended to the ORT QNN Execution Provider only on the
+ *   online transducer/CTC path. **Offline ASR does not route a `.onnx` to the
+ *   QNN EP**: an offline `.onnx` with `provider: "qnn"` is rejected at recognizer
+ *   creation and retried on CPU; for offline QNN use a native static-shape
+ *   `.bin` / `.so` context binary.
  */
 export type SpeechProvider = "cpu" | "coreml" | "qnn" | "nnapi" | "xnnpack";
 
@@ -248,8 +255,13 @@ export interface AsrModelConfig {
    * Execution provider for ONNX Runtime.
    * Default: `"cpu"`. `"coreml"` is Apple-only; `"qnn"` / `"nnapi"` / `"xnnpack"`
    * are Android-oriented options. Accelerators are never selected automatically:
-   * benchmark against `provider: "cpu"` first. For `"qnn"`, `.onnx` uses ORT QNN
-   * EP while `.bin` / `.so` use the native sherpa QNN backend.
+   * benchmark against `provider: "cpu"` first.
+   *
+   * For `"qnn"`: `.bin` / `.so` context binaries go to sherpa's native QNN
+   * backend. A plain `.onnx` can be appended to the ORT QNN EP only on the
+   * streaming (online) transducer/CTC path; offline ASR routes no `.onnx` to the
+   * QNN EP — an offline `.onnx` with `provider: "qnn"` is rejected and retried on
+   * CPU, so ship a native `.bin` / `.so` for offline QNN.
    */
   provider?: SpeechProvider;
   /**

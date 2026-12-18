@@ -21,6 +21,8 @@ kws/
 
 A good starting model is [`sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01-mobile`](https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models).
 
+> Model note: the English `gigaspeech-3.3M-2024-01-01-mobile` encoder fails a downsample reshape (`/downsample/Reshape_1`, baked `[8,2,1,128]`) under this build; use the standard non-mobile gigaspeech tarball or the wenetspeech mobile model instead. See `dev/speech-pitfalls.md` §8.
+
 ## Keyword format
 
 One keyword per line. Each entry is a token sequence plus optional surface form:

@@ -539,13 +539,23 @@ it keep the plain CPU + NNAPI binaries. Which package contributes which `.so`, t
 QNN HTP models must be quantized with static shapes; the regular float `.onnx` files
 cannot run on the HTP backend.
 
-#### `.onnx` via the QNN EP may crash — test on device before shipping
+#### QNN routes: native context binary vs ORT QNN EP
 
-A `.onnx` model passed with `provider: "qnn"` can be routed to the ORT QNN
-Execution Provider (as opposed to a native `.bin` / `.so` context binary). The
-EP exists and appends, but it is **not** guaranteed to run a real speech model:
+`provider: "qnn"` has two distinct routes, and their scope differs:
 
-- Streaming zipformer/whisper graphs are full of shape-related operators
+- **Native `.bin` / `.so` context binary** — routed to sherpa's own QNN backend.
+  These are Qualcomm-compiled with static shapes and are the supported HTP path,
+  for both online and offline ASR where a dedicated QNN recognizer exists.
+- **Plain `.onnx` via the ORT QNN Execution Provider** — wired only on the
+  **online (streaming) transducer/CTC session** path. **Offline ASR does not
+  route a `.onnx` to the QNN EP:** an offline `.onnx` loaded with `provider:
+  "qnn"` is rejected at recognizer creation and retried on CPU. For offline QNN,
+  ship a native static-shape `.bin` / `.so` context binary.
+
+The EP exists and appends, but it is **not** guaranteed to run a real speech
+model:
+
+- Streaming transducer/CTC graphs are full of shape-related operators
   (`Shape`, `Gather`, `Slice`, `Reshape`, `Where`, `Concat`, `Unsqueeze`) and
   quantized ops (`MatMulInteger`, `ConvInteger`, `DynamicQuantizeLinear`,
   `DynamicQuantizeLSTM`) that the HTP backend rejects; the rejected nodes fall
@@ -719,9 +729,13 @@ To use an accelerator, opt in explicitly:
 await asr.load({
   type: "whisper",
   // ... other config
-  provider: "qnn", // or "nnapi" (Android, NNAPI build) / "coreml" (iOS)
+  provider: "nnapi", // or "coreml" (iOS)
 });
 ```
+
+`provider: "qnn"` on this offline recognizer expects a native `.bin` / `.so`
+context binary; a plain offline `.onnx` is rejected and retried on CPU. The `.onnx`
+→ QNN EP append is available only on the streaming transducer/CTC path.
 
 This applies to every `load()` / `initialize()` that accepts a `provider` field: `AsrModelConfig`, `TtsModelConfig`, `KeywordSpotterConfig`, `SpeakerDiarizationConfig`, `LanguageIdConfig` and `SpeechEnhancementConfig`.
 
@@ -737,10 +751,13 @@ const soc = speech.getQualcommSoc();
 
 if (soc) {
   console.log(`Qualcomm SoC: ${soc}`);
-  // "qnn" only works when the app was built with QNN_ROOT; otherwise
-  // stay on the default CPU provider, or use "nnapi" in an NNAPI build.
-  await asr.load({ type: "whisper", /* ... */ provider: "qnn" });
+  // "qnn" only works when the app was built with QNN_ROOT. On this offline
+  // recognizer it needs a native .bin/.so context binary; a plain .onnx falls
+  // back to CPU. The .onnx → QNN EP append applies to a streaming recognizer,
+  // not to this offline one.
+  await asr.load({ type: "whisper", /* ... */ provider: "cpu" });
 } else {
+  // Non-Qualcomm (or iOS): stay on the default CPU provider.
   await asr.load({ type: "whisper", /* ... */ provider: "cpu" });
 }
 ```
@@ -810,9 +827,11 @@ There is no separate field for context binaries: set `encoder`, `decoder` and
 [QNN context binaries](#qnn-context-binaries).
 
 Empty values cover the common case: the libraries copied from `QNN_ROOT` are
-resolvable by soname from the app's native library dir. Note that `provider: "qnn"`
-rejects plain float `.onnx` files — QNN needs pre-compiled artifacts (`*.so`
-encoder/decoder/joiner or a `.bin` context binary).
+resolvable by soname from the app's native library dir. The native QNN route
+needs pre-compiled artifacts (`*.so` encoder/decoder/joiner or a `.bin` context
+binary); an offline plain float `.onnx` passed with `provider: "qnn"` is rejected
+and retried on CPU. The `.onnx` → QNN Execution Provider append is a separate,
+online-only path — see [`.onnx` via the QNN EP](#qnn-routes-native-context-binary-vs-ort-qnn-ep).
 
 ### QNN SDK version compatibility
 

@@ -23,16 +23,21 @@ This package supports passing `provider: "qnn"` to a QNN path, but two different
 routes exist and they are not equally safe:
 
 1. **Native `.bin` / `.so` context binary** — routed to sherpa's own QNN backend.
-   These are Qualcomm-compiled with static shapes and are the supported HTP path.
-2. **`.onnx` through the ORT QNN Execution Provider** — the EP appends and may
-   partition a few operators, but real speech graphs are full of shape operators
-   (`Shape`, `Gather`, `Slice`, `Reshape`, `Where`, `Concat`, `Unsqueeze`) and
-   quantized ops (`MatMulInteger`, `ConvInteger`, `DynamicQuantizeLinear`,
-   `DynamicQuantizeLSTM`) the HTP backend rejects. Rejected nodes fall back to
-   ORT CPU; a sub-graph that reaches the HTP can still fail at prepare/execute
-   (`1007`/`1011`, FastRPC/backend SSR), and a backend heap corruption can kill
-   the process (SIGABRT/SIGSEGV). Those native fatal errors are **not** caught
-   and converted to a JS error.
+   These are Qualcomm-compiled with static shapes and are the supported HTP path,
+   for both online and offline ASR.
+2. **`.onnx` through the ORT QNN Execution Provider** — the EP append is wired
+   only on the **online (streaming) transducer/CTC** path. **Offline ASR does
+   not route a `.onnx` to the QNN EP:** an offline `.onnx` with `provider:
+   "qnn"` is rejected at recognizer creation and retried on CPU; for offline QNN
+   use a native `.bin` / `.so` context binary. Even online, the EP appends and
+   may partition a few operators, but real speech graphs are full of shape
+   operators (`Shape`, `Gather`, `Slice`, `Reshape`, `Where`, `Concat`,
+   `Unsqueeze`) and quantized ops (`MatMulInteger`, `ConvInteger`,
+   `DynamicQuantizeLinear`, `DynamicQuantizeLSTM`) the HTP backend rejects.
+   Rejected nodes fall back to ORT CPU; a sub-graph that reaches the HTP can
+   still fail at prepare/execute (`1007`/`1011`, FastRPC/backend SSR), and a
+   backend heap corruption can kill the process (SIGABRT/SIGSEGV). Those native
+   fatal errors are **not** caught and converted to a JS error.
 
 **When you suggest `provider: "qnn"` (or `nnapi` / `coreml` / `xnnpack`),
 always tell the developer to verify on the actual target device before shipping:**
