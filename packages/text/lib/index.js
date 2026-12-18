@@ -704,6 +704,8 @@ function toSpecModelConfig(config) {
         dtypeOverride,
         executionProviders,
         provider: config.provider,
+        intraOpThreads: config.intraOpThreads,
+        interOpThreads: config.interOpThreads,
     };
 }
 // ------------------------------------------------------------------------------
@@ -1141,6 +1143,8 @@ class PunctuatorHandle {
             maxChars: config.maxChars,
             executionProviders: toSpecEpPreferences(config),
             provider: config.provider,
+            intraOpThreads: config.intraOpThreads,
+            interOpThreads: config.interOpThreads,
         };
         try {
             await this.#native.load(nativeConfig);
@@ -1353,6 +1357,8 @@ class RewriterHandle {
             memoryBudgetBytes: config.memoryBudgetBytes,
             executionProviders: toSpecEpPreferences(config),
             provider: config.provider,
+            intraOpThreads: config.intraOpThreads,
+            interOpThreads: config.interOpThreads,
         };
         try {
             await this.#native.load(nativeConfig);
@@ -1763,6 +1769,8 @@ class DependencyParserHandle {
             maxBatchSize: config.maxBatchSize,
             executionProviders: toSpecEpPreferences(config),
             provider: config.provider,
+            intraOpThreads: config.intraOpThreads,
+            interOpThreads: config.interOpThreads,
         };
         try {
             await this.#native.load(nativeConfig);

@@ -310,6 +310,10 @@ interface ModelConfigBase {
   executionProviders?: EpPreferenceConfig[];
   /** Shorthand for a single execution provider, e.g. "coreml" or "qnn". */
   provider?: string;
+  /** Intra-op thread count; omitted or 0 leaves ORT's default. */
+  intraOpThreads?: number;
+  /** Inter-op thread count; same rules as `intraOpThreads`. */
+  interOpThreads?: number;
 }
 
 export interface EmbeddingModelConfig extends ModelConfigBase {
@@ -582,6 +586,10 @@ export interface DependencyParserConfig {
   executionProviders?: EpPreferenceConfig[];
   /** Shorthand for a single execution provider, e.g. "coreml" or "qnn". */
   provider?: string;
+  /** Intra-op thread count; omitted or 0 leaves ORT's default. */
+  intraOpThreads?: number;
+  /** Inter-op thread count; same rules as `intraOpThreads`. */
+  interOpThreads?: number;
 }
 
 export interface DependencyToken {
@@ -955,6 +963,10 @@ export interface RewriteConfig {
   executionProviders?: EpPreferenceConfig[];
   /** Shorthand for a single execution provider, e.g. "coreml" or "qnn". */
   provider?: string;
+  /** Intra-op thread count; omitted or 0 leaves ORT's default. */
+  intraOpThreads?: number;
+  /** Inter-op thread count; same rules as `intraOpThreads`. */
+  interOpThreads?: number;
 }
 
 /**
@@ -1821,6 +1833,8 @@ function toSpecModelConfig(config: TextModelConfig): TextModelConfigSpec {
     dtypeOverride,
     executionProviders,
     provider: config.provider,
+    intraOpThreads: config.intraOpThreads,
+    interOpThreads: config.interOpThreads,
   } as TextModelConfigSpec;
 }
 
@@ -2299,6 +2313,8 @@ class PunctuatorHandle implements TextPunctuator {
       maxChars: config.maxChars,
       executionProviders: toSpecEpPreferences(config),
       provider: config.provider,
+      intraOpThreads: config.intraOpThreads,
+      interOpThreads: config.interOpThreads,
     };
     try {
       await this.#native.load(nativeConfig);
@@ -2520,6 +2536,8 @@ class RewriterHandle implements TextRewriter {
       memoryBudgetBytes: config.memoryBudgetBytes,
       executionProviders: toSpecEpPreferences(config),
       provider: config.provider,
+      intraOpThreads: config.intraOpThreads,
+      interOpThreads: config.interOpThreads,
     };
     try {
       await this.#native.load(nativeConfig);
@@ -2948,6 +2966,8 @@ class DependencyParserHandle implements TextDependencyParser {
       maxBatchSize: config.maxBatchSize,
       executionProviders: toSpecEpPreferences(config),
       provider: config.provider,
+      intraOpThreads: config.intraOpThreads,
+      interOpThreads: config.interOpThreads,
     };
     try {
       await this.#native.load(nativeConfig);

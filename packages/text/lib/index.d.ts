@@ -137,6 +137,10 @@ interface ModelConfigBase {
     executionProviders?: EpPreferenceConfig[];
     /** Shorthand for a single execution provider, e.g. "coreml" or "qnn". */
     provider?: string;
+    /** Intra-op thread count; omitted or 0 leaves ORT's default. */
+    intraOpThreads?: number;
+    /** Inter-op thread count; same rules as `intraOpThreads`. */
+    interOpThreads?: number;
 }
 export interface EmbeddingModelConfig extends ModelConfigBase {
     task: "embedding";
@@ -362,6 +366,10 @@ export interface DependencyParserConfig {
     executionProviders?: EpPreferenceConfig[];
     /** Shorthand for a single execution provider, e.g. "coreml" or "qnn". */
     provider?: string;
+    /** Intra-op thread count; omitted or 0 leaves ORT's default. */
+    intraOpThreads?: number;
+    /** Inter-op thread count; same rules as `intraOpThreads`. */
+    interOpThreads?: number;
 }
 export interface DependencyToken {
     /** 1-based inside the sentence. */
@@ -678,6 +686,10 @@ export interface RewriteConfig {
     executionProviders?: EpPreferenceConfig[];
     /** Shorthand for a single execution provider, e.g. "coreml" or "qnn". */
     provider?: string;
+    /** Intra-op thread count; omitted or 0 leaves ORT's default. */
+    intraOpThreads?: number;
+    /** Inter-op thread count; same rules as `intraOpThreads`. */
+    interOpThreads?: number;
 }
 /**
  * What the output guard did to a decode that finished.
