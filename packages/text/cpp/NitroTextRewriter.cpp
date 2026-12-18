@@ -1,5 +1,6 @@
 #include "NitroTextRewriter.hpp"
 
+#include <cmath>
 #include <string>
 #include <utility>
 
@@ -42,6 +43,16 @@ void validateConfig(const RewriteConfig& config) {
     throw TextException(TextErrorCode::ConfigInvalid, "vocabSize must be the artifact's declared vocabulary");
   }
   const auto& ids = config.specialTokens;
+  // Token ids are integer vocabulary indices: reject non-finite values and
+  // fractions here as well as in the JS facade, so a decimal cannot truncate
+  // on the C++ cast and slip past the same-id guard below.
+  const auto isNonNegInt = [](double id) {
+    return std::isfinite(id) && id >= 0.0 && std::floor(id) == id;
+  };
+  if (!isNonNegInt(ids.decoderStart) || !isNonNegInt(ids.eos) || !isNonNegInt(ids.pad)) {
+    throw TextException(TextErrorCode::ConfigInvalid,
+                        "specialTokens.decoderStart/eos/pad must be non-negative integers");
+  }
   const auto inVocabulary = [&](double id) { return id >= 0 && id < config.vocabSize; };
   if (!inVocabulary(ids.decoderStart) || !inVocabulary(ids.eos) || !inVocabulary(ids.pad)) {
     throw TextException(TextErrorCode::ConfigInvalid,
