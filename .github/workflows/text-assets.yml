@@ -57,6 +57,12 @@ jobs:
       - name: every declared error code is raised or registered as reserved
         run: node scripts/check-error-paths.mjs
 
+      # The native load() must take the LoadClaim before reading config, and the
+      # facade load() must call assertNotLoaded first; otherwise a loaded object
+      # answers CONFIG_INVALID instead of ALREADY_LOADED.
+      - name: load order holds on native and facade sides
+        run: node scripts/check-load-order.mjs
+
       - name: generator and verifier tests
         run: npm run test:assets
 
