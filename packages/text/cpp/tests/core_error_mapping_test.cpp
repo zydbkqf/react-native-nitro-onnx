@@ -35,7 +35,7 @@ void expect(Error::Code core, ErrorStage stage, TextErrorCode expected, const st
 
 int main() {
   // Load: a bad EP name / option handed to load() is CONFIG_INVALID; a missing
-  // EP component is COMPONENT_UNAVAILABLE; ORT load/creation stays
+  // or failing EP reports FEATURE_UNAVAILABLE; ORT load/creation stays
   // MODEL_LOAD_FAILED; memory and cancellation keep their own actionable codes.
   expect(Error::Code::InvalidArgument, ErrorStage::Load, TextErrorCode::ConfigInvalid,
          "load InvalidArgument");
