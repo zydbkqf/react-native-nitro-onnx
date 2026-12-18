@@ -121,6 +121,15 @@ void validateAsrConfig(const AsrEngineConfig& config, bool streaming) {
   const std::string whisperDecoder = optionalModelPath(config.modelDir, config.whisperDecoder);
 
   if (streaming) {
+    switch (config.type) {
+      case AsrModelType::TRANSDUCER:
+      case AsrModelType::ZIPFORMER:
+      case AsrModelType::CONFORMER:
+        break;
+      default:
+        throw std::invalid_argument(
+            "Streaming ASR only supports transducer / zipformer / conformer models");
+    }
     requireRegularFile(encoder, "Streaming ASR encoder");
     requireRegularFile(decoder, "Streaming ASR decoder");
     requireRegularFile(joiner, "Streaming ASR joiner");
@@ -142,6 +151,9 @@ void validateAsrConfig(const AsrEngineConfig& config, bool streaming) {
       requireRegularFile(model, "Moonshine preprocessor");
       requireRegularFile(encoder, "Moonshine encoder");
       requireRegularFile(decoder, "Moonshine decoder");
+      if (!config.joiner.empty()) {
+        requireRegularFile(joiner, "Moonshine cached decoder");
+      }
       break;
     case AsrModelType::PARAFORMER:
     case AsrModelType::WENET:
@@ -228,7 +240,7 @@ std::string resolveQnnPath(const std::string& modelDir, const std::string& value
   return joinPath(modelDir, value);
 }
 
-QnnFields makeQnnFields(const AsrEngineConfig& config) {
+QnnFields makeQnnFields(const AsrEngineConfig& config, bool streaming) {
   QnnFields out;
   if (nitro_onnx::resolveProvider(config.provider, !config.qnnBackendLib.empty()) != "qnn") {
     return out;
@@ -257,30 +269,7 @@ QnnFields makeQnnFields(const AsrEngineConfig& config) {
   };
 
   std::vector<std::string> contextFiles;
-  std::vector<std::string> files;
-  const auto push = [&](const std::string& file) {
-    if (!file.empty()) {
-      files.push_back(file);
-    }
-  };
-  switch (config.type) {
-    case AsrModelType::WHISPER:
-      push(config.whisperEncoder);
-      push(config.whisperDecoder);
-      break;
-    case AsrModelType::TRANSDUCER:
-    case AsrModelType::CONFORMER:
-      push(config.encoder);
-      push(config.decoder);
-      push(config.joiner);
-      break;
-    case AsrModelType::ZIPFORMER:
-      push(config.model);
-      break;
-    default:
-      push(config.model);
-      break;
-  }
+  const std::vector<std::string> files = qnnArtifactSlots(config, streaming);
 
   bool mixed = false;
   const QnnArtifactKind first = classifyUniformQnnArtifact(files, mixed);
@@ -420,7 +409,7 @@ void OfflineAsrEngine::load(const AsrEngineConfig& config) {
 
     // QNN backend/system/context settings must stay alive until
     // SherpaOnnxCreateOfflineRecognizer.
-    QnnFields qnn = makeQnnFields(resolved);
+    QnnFields qnn = makeQnnFields(resolved, false);
     switch (resolved.type) {
       case AsrModelType::TRANSDUCER:
       case AsrModelType::CONFORMER:
@@ -715,7 +704,7 @@ void StreamingAsrEngine::load(
 
     // QNN backend/system/context settings must stay alive until
     // SherpaOnnxCreateOnlineRecognizer.
-    QnnFields qnn = makeQnnFields(resolved);
+    QnnFields qnn = makeQnnFields(resolved, true);
     c.model_config.transducer.qnn_backend_lib = qnn.backend.c_str();
     c.model_config.transducer.qnn_context_binary = qnn.context.c_str();
     c.model_config.transducer.qnn_system_lib = qnn.system.c_str();

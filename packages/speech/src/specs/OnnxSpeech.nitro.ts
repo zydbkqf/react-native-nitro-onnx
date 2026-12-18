@@ -12,8 +12,8 @@ export type SpeechPlatforms = { ios: "c++"; android: "c++" };
  * ONNX Runtime / sherpa-onnx execution provider accepted by the speech configs.
  *
  * `"qnn"` has two routes:
- * - `.bin` / `.so` artifacts (with an optional `context_binary`) go to sherpa's
- *   native QNN backend, for both online and offline ASR.
+ * - `.bin` / `.so` artifacts go to sherpa's native QNN backend, for both
+ *   online and offline ASR.
  * - A plain `.onnx` can be appended to the ORT QNN Execution Provider only on the
  *   online transducer/CTC path. **Offline ASR does not route a `.onnx` to the
  *   QNN EP**: an offline `.onnx` with `provider: "qnn"` is rejected at recognizer

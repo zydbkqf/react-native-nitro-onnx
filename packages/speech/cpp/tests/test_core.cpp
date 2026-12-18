@@ -499,50 +499,65 @@ static void test_qnn_artifact_extension_classification() {
   assert(margelo::nitro::onnx::speech::classifyQnnArtifactByExtension("model") == Kind::Unknown);
 }
 
-static void test_qnn_native_routing_skips_empty_slots() {
-  using margelo::nitro::onnx::speech::hasNativeQnnArtifact;
+static void test_qnn_artifact_slots() {
+  AsrEngineConfig cfg;
+  cfg.encoder = "encoder";
+  cfg.decoder = "decoder";
+  cfg.joiner = "joiner";
+  cfg.model = "model";
+  cfg.whisperEncoder = "wenc";
+  cfg.whisperDecoder = "wdec";
 
-  // Every artifact is .onnx: route to the ORT QNN EP, not the native backend.
-  assert(!hasNativeQnnArtifact({"encoder.onnx", "decoder.onnx", "joiner.onnx"}));
+  const auto eq = [](const std::vector<std::string>& got,
+                     std::initializer_list<const char*> want) {
+    if (got.size() != want.size()) return false;
+    for (size_t i = 0; i < got.size(); ++i) {
+      if (got[i] != want.begin()[i]) return false;
+    }
+    return true;
+  };
 
-  // Context binary and model shared library are native QNN artifacts.
-  assert(hasNativeQnnArtifact({"encoder.bin", "decoder.bin", "joiner.bin"}));
-  assert(hasNativeQnnArtifact({"encoder.so", "decoder.so", "joiner.so"}));
+  // Streaming zipformer assembles the transducer encoder/decoder/joiner slots;
+  // the single `model` slot must not be the one the router inspects.
+  cfg.type = AsrModelType::ZIPFORMER;
+  assert(eq(qnnArtifactSlots(cfg, true), {"encoder", "decoder", "joiner"}));
 
-  // Empty model slots must not flip the routing to native.
-  assert(!hasNativeQnnArtifact({"encoder.onnx", "decoder.onnx", "joiner.onnx", "", "", ""}));
-  assert(!hasNativeQnnArtifact({"", "encoder.onnx", "", "decoder.onnx", ""}));
+  // Offline zipformer-ctc carries the single model slot.
+  assert(eq(qnnArtifactSlots(cfg, false), {"model"}));
 
-  // A real native artifact alongside empty slots still wins.
-  assert(hasNativeQnnArtifact({"encoder.onnx", "decoder.bin", "", ""}));
+  // Offline Moonshine keeps the preprocessor next to encoder/decoder/joiner;
+  // an empty joiner (merged decoder) is omitted.
+  cfg.type = AsrModelType::MOONSHINE;
+  cfg.joiner = "";
+  assert(eq(qnnArtifactSlots(cfg, false), {"model", "encoder", "decoder"}));
+  cfg.joiner = "cached";
+  assert(eq(qnnArtifactSlots(cfg, false), {"model", "encoder", "decoder", "cached"}));
+
+  cfg.type = AsrModelType::WHISPER;
+  assert(eq(qnnArtifactSlots(cfg, false), {"wenc", "wdec"}));
 }
 
 static void test_qnn_uniform_routing_decision() {
   using Kind = margelo::nitro::onnx::speech::QnnArtifactKind;
   using margelo::nitro::onnx::speech::classifyUniformQnnArtifact;
-  using margelo::nitro::onnx::speech::hasNativeQnnArtifact;
 
   // Full .onnx transducer/CTC slots: not a native artifact, EP candidate.
   bool mixed = false;
   Kind kind = classifyUniformQnnArtifact(
       {"encoder.onnx", "decoder.onnx", "joiner.onnx"}, mixed);
   assert(kind == Kind::Onnx && !mixed);
-  assert(!hasNativeQnnArtifact({"encoder.onnx", "decoder.onnx", "joiner.onnx"}));
 
   // Full context binaries: native QNN backend.
   kind = classifyUniformQnnArtifact({"encoder.bin", "decoder.bin", "joiner.bin"}, mixed);
   assert(kind == Kind::ContextBin && !mixed);
-  assert(hasNativeQnnArtifact({"encoder.bin", "decoder.bin", "joiner.bin"}));
 
   // Full model shared libraries: native QNN backend.
   kind = classifyUniformQnnArtifact({"encoder.so", "decoder.so", "joiner.so"}, mixed);
   assert(kind == Kind::ModelSo && !mixed);
-  assert(hasNativeQnnArtifact({"encoder.so", "decoder.so", "joiner.so"}));
 
   // Free model slots among .onnx do not flip the routing to native or mixed.
   kind = classifyUniformQnnArtifact({"encoder.onnx", "", "joiner.onnx", "", ""}, mixed);
   assert(kind == Kind::Onnx && !mixed);
-  assert(!hasNativeQnnArtifact({"encoder.onnx", "", "joiner.onnx", "", ""}));
 
   // One .onnx and one .bin disagree: rejected, not guessed.
   kind = classifyUniformQnnArtifact({"encoder.onnx", "decoder.bin", "joiner.onnx"}, mixed);
@@ -551,7 +566,6 @@ static void test_qnn_uniform_routing_decision() {
   // A non-empty unknown extension is neither native nor a recognized artifact.
   kind = classifyUniformQnnArtifact({"model"}, mixed);
   assert(kind == Kind::Unknown && !mixed);
-  assert(!hasNativeQnnArtifact({"model"}));
 
   // An entirely empty slot list carries no artifact.
   kind = classifyUniformQnnArtifact({"", "", ""}, mixed);
@@ -612,7 +626,7 @@ int main() {
   test_model_singleton_dedups_creation();
   test_model_singleton_does_not_block_other_keys();
   test_qnn_artifact_extension_classification();
-  test_qnn_native_routing_skips_empty_slots();
+  test_qnn_artifact_slots();
   test_qnn_uniform_routing_decision();
   test_model_singleton_propagates_creation_failure();
   return 0;

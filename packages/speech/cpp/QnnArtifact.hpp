@@ -36,26 +36,6 @@ inline QnnArtifactKind classifyQnnArtifactByExtension(const std::string& fileNam
 }
 
 /**
- * True when the file list carries a native QNN artifact (context binary or model
- * shared library). Empty model slots are skipped: one load combines every model
- * family's slots, most of which are unset, and an unset slot must not decide the
- * backend. An unrecognized non-empty extension is not treated as a native
- * artifact.
- */
-inline bool hasNativeQnnArtifact(const std::vector<std::string>& files) {
-  for (const auto& file : files) {
-    if (file.empty()) {
-      continue;
-    }
-    const auto kind = classifyQnnArtifactByExtension(file);
-    if (kind == QnnArtifactKind::ContextBin || kind == QnnArtifactKind::ModelSo) {
-      return true;
-    }
-  }
-  return false;
-}
-
-/**
  * Shared artifact kind of a file list for backend routing. Empty slots are
  * skipped. `mixed` is set true when the non-empty slots disagree on extension
  * (e.g. one `.onnx` and one `.bin`); the engine rejects such a list instead of

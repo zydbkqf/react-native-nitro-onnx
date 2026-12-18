@@ -80,6 +80,55 @@ struct AsrEngineConfig {
   std::string cacheSignature() const;
 };
 
+/**
+ * Model-file slots the QNN router inspects to classify native artifact vs ORT EP
+ * candidate. Streaming transducer/zipformer/conformer are assembled from
+ * encoder/decoder/joiner; offline zipformer-ctc and the single-model families use
+ * the `model` slot, and Moonshine adds its encoder/decoder/joiner next to the
+ * preprocessor. Empty slots are omitted.
+ */
+inline std::vector<std::string> qnnArtifactSlots(const AsrEngineConfig& config, bool streaming) {
+  std::vector<std::string> slots;
+  const auto push = [&](const std::string& file) {
+    if (!file.empty()) {
+      slots.push_back(file);
+    }
+  };
+  switch (config.type) {
+    case AsrModelType::WHISPER:
+      push(config.whisperEncoder);
+      push(config.whisperDecoder);
+      break;
+    case AsrModelType::TRANSDUCER:
+    case AsrModelType::CONFORMER:
+      push(config.encoder);
+      push(config.decoder);
+      push(config.joiner);
+      break;
+    case AsrModelType::ZIPFORMER:
+      // Streaming zipformer is a transducer assembled from encoder/decoder/joiner;
+      // offline zipformer-ctc carries the single `model` slot.
+      if (streaming) {
+        push(config.encoder);
+        push(config.decoder);
+        push(config.joiner);
+      } else {
+        push(config.model);
+      }
+      break;
+    case AsrModelType::MOONSHINE:
+      push(config.model);
+      push(config.encoder);
+      push(config.decoder);
+      push(config.joiner);
+      break;
+    default:
+      push(config.model);
+      break;
+  }
+  return slots;
+}
+
 /** Native recognition result before conversion to the generated AsrResult. */
 struct AsrEngineResult {
   std::string text;
