@@ -499,6 +499,24 @@ static void test_qnn_artifact_extension_classification() {
   assert(margelo::nitro::onnx::speech::classifyQnnArtifactByExtension("model") == Kind::Unknown);
 }
 
+static void test_qnn_native_routing_skips_empty_slots() {
+  using margelo::nitro::onnx::speech::hasNativeQnnArtifact;
+
+  // Every artifact is .onnx: route to the ORT QNN EP, not the native backend.
+  assert(!hasNativeQnnArtifact({"encoder.onnx", "decoder.onnx", "joiner.onnx"}));
+
+  // Context binary and model shared library are native QNN artifacts.
+  assert(hasNativeQnnArtifact({"encoder.bin", "decoder.bin", "joiner.bin"}));
+  assert(hasNativeQnnArtifact({"encoder.so", "decoder.so", "joiner.so"}));
+
+  // Empty model slots must not flip the routing to native.
+  assert(!hasNativeQnnArtifact({"encoder.onnx", "decoder.onnx", "joiner.onnx", "", "", ""}));
+  assert(!hasNativeQnnArtifact({"", "encoder.onnx", "", "decoder.onnx", ""}));
+
+  // A real native artifact alongside empty slots still wins.
+  assert(hasNativeQnnArtifact({"encoder.onnx", "decoder.bin", "", ""}));
+}
+
 static void test_model_singleton_propagates_creation_failure() {
   ModelSingleton<int> cache;
   std::atomic<int> calls{0};
@@ -553,6 +571,7 @@ int main() {
   test_model_singleton_dedups_creation();
   test_model_singleton_does_not_block_other_keys();
   test_qnn_artifact_extension_classification();
+  test_qnn_native_routing_skips_empty_slots();
   test_model_singleton_propagates_creation_failure();
   return 0;
 }

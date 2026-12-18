@@ -876,7 +876,7 @@ index 902d5f2..5e86032 100644
    if (cuda_provider_info != nullptr) {
      *cuda_provider_info = {};
    }
-@@ -435,8 +423,22 @@ Ort::SessionOptions GetSessionOptionsImpl(
+@@ -435,8 +423,33 @@ Ort::SessionOptions GetSessionOptionsImpl(
  
    SplitProviderAndConfig(provider_str, new_provider_str, config);
  
@@ -886,9 +886,20 @@ index 902d5f2..5e86032 100644
 +  if (qnn_requested && model_files != nullptr) {
 +    bool native_qnn = false;
 +    for (const auto &file : *model_files) {
-+      if (ClassifyQnnArtifactByExtension(file) != QnnArtifactKind::Onnx) {
++      if (file.empty()) {
++        continue;
++      }
++      const auto kind = ClassifyQnnArtifactByExtension(file);
++      if (kind == QnnArtifactKind::ContextBin ||
++          kind == QnnArtifactKind::ModelSo) {
 +        native_qnn = true;
 +        break;
++      }
++      if (kind == QnnArtifactKind::Unknown) {
++        SHERPA_ONNX_LOGE(
++            "QNN provider: unrecognized model file extension in '%s'; "
++            "routing to the ONNX Runtime QNN EP. Expected .onnx, .bin or .so.",
++            file.c_str());
 +      }
 +    }
 +    if (!native_qnn) {

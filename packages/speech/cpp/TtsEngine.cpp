@@ -3,6 +3,7 @@
 // ------------------------------------------------------------------------------
 #include "TtsEngine.hpp"
 
+#include "ModelPaths.hpp"
 #include "ProviderSupport.hpp"
 #include "SherpaCreateGuard.hpp"
 #include "sherpa-onnx/c-api/c-api.h"
@@ -65,14 +66,14 @@ std::string resolveRuleList(const std::string& dir, const std::string& list) {
   return out;
 }
 
-void checkFile(const std::string& path, const std::string& name) {
-  if (path.empty()) return;
-  FILE* f = fopen(path.c_str(), "rb");
-  if (!f) {
-    TTS_LOG("MISSING %s: %s", name.c_str(), path.c_str());
-    throw std::runtime_error("TTS model file not found: " + name + " -> " + path);
+/**
+ * Optional model slot: an unset name stays empty, but if provided it must point
+ * at a regular file. Required slots go through requireRegularFile() instead.
+ */
+void checkOptionalRegularFile(const std::string& path, const char* what) {
+  if (!path.empty()) {
+    requireRegularFile(path, what);
   }
-  fclose(f);
 }
 
 ModelSingleton<const SherpaOnnxOfflineTts> gTtsCache;
@@ -95,23 +96,23 @@ void TtsEngine::load(const TtsEngineConfig& config) {
     SherpaOnnxOfflineTtsConfig c;
     std::memset(&c, 0, sizeof(c));
 
-    std::string model = joinPath(config_.modelDir, config_.model);
-    std::string acoustic = joinPath(config_.modelDir, config_.acousticModel);
-    std::string vocoder = joinPath(config_.modelDir, config_.vocoder);
-    std::string tokens = joinPath(config_.modelDir, config_.tokens);
-    std::string lexicon = joinPath(config_.modelDir, config_.lexicon);
-    std::string voices = joinPath(config_.modelDir, config_.voices);
+    std::string model = optionalModelPath(config_.modelDir, config_.model);
+    std::string acoustic = optionalModelPath(config_.modelDir, config_.acousticModel);
+    std::string vocoder = optionalModelPath(config_.modelDir, config_.vocoder);
+    std::string tokens = optionalModelPath(config_.modelDir, config_.tokens);
+    std::string lexicon = optionalModelPath(config_.modelDir, config_.lexicon);
+    std::string voices = optionalModelPath(config_.modelDir, config_.voices);
 
-    std::string lmMain = joinPath(config_.modelDir, config_.lmMain);
-    std::string lmFlow = joinPath(config_.modelDir, config_.lmFlow);
-    std::string textConditioner = joinPath(config_.modelDir, config_.textConditioner);
-    std::string pocketEncoder = joinPath(config_.modelDir, config_.pocketEncoder);
-    std::string pocketDecoder = joinPath(config_.modelDir, config_.pocketDecoder);
-    std::string vocabJson = joinPath(config_.modelDir, config_.vocabJson);
-    std::string tokenScoresJson = joinPath(config_.modelDir, config_.tokenScoresJson);
+    std::string lmMain = optionalModelPath(config_.modelDir, config_.lmMain);
+    std::string lmFlow = optionalModelPath(config_.modelDir, config_.lmFlow);
+    std::string textConditioner = optionalModelPath(config_.modelDir, config_.textConditioner);
+    std::string pocketEncoder = optionalModelPath(config_.modelDir, config_.pocketEncoder);
+    std::string pocketDecoder = optionalModelPath(config_.modelDir, config_.pocketDecoder);
+    std::string vocabJson = optionalModelPath(config_.modelDir, config_.vocabJson);
+    std::string tokenScoresJson = optionalModelPath(config_.modelDir, config_.tokenScoresJson);
 
-    std::string zipvoiceEncoder = joinPath(config_.modelDir, config_.zipvoiceEncoder);
-    std::string zipvoiceDecoder = joinPath(config_.modelDir, config_.zipvoiceDecoder);
+    std::string zipvoiceEncoder = optionalModelPath(config_.modelDir, config_.zipvoiceEncoder);
+    std::string zipvoiceDecoder = optionalModelPath(config_.modelDir, config_.zipvoiceDecoder);
 
     // sherpa-onnx >= 2.0 dropped espeak-ng entirely: data_dir is ignored and any
     // non-empty value only makes sherpa log a deprecation warning. dict_dir has
@@ -133,10 +134,10 @@ void TtsEngine::load(const TtsEngineConfig& config) {
         TTS_LOG("Kokoro voices:   %s", voices.c_str());
         TTS_LOG("Kokoro tokens:   %s", tokens.c_str());
         TTS_LOG("Kokoro lexicon:  %s", lexicon.c_str());
-        checkFile(kokoroModel, "kokoro.model");
-        checkFile(voices, "kokoro.voices");
-        checkFile(tokens, "kokoro.tokens");
-        checkFile(lexicon, "kokoro.lexicon");
+        requireRegularFile(kokoroModel, "kokoro.model");
+        requireRegularFile(voices, "kokoro.voices");
+        requireRegularFile(tokens, "kokoro.tokens");
+        checkOptionalRegularFile(lexicon, "kokoro.lexicon");
         c.model.kokoro.model = kokoroModel.c_str();
         c.model.kokoro.voices = voices.c_str();
         c.model.kokoro.tokens = tokens.c_str();
@@ -145,8 +146,9 @@ void TtsEngine::load(const TtsEngineConfig& config) {
       }
       case TtsModelType::VITS: {
         const std::string& vitsModel = config_.model.empty() ? acoustic : model;
-        checkFile(vitsModel, "vits.model");
-        checkFile(tokens, "vits.tokens");
+        requireRegularFile(vitsModel, "vits.model");
+        requireRegularFile(tokens, "vits.tokens");
+        checkOptionalRegularFile(lexicon, "vits.lexicon");
         if (lexicon.empty()) {
           TTS_LOG("VITS: no lexicon. sherpa-onnx >= 2.0 does not read a lexicon "
                   "for VITS models (text is mapped through tokens.txt); only "
@@ -158,9 +160,10 @@ void TtsEngine::load(const TtsEngineConfig& config) {
         break;
       }
       case TtsModelType::MATCHA:
-        checkFile(acoustic, "matcha.acoustic");
-        checkFile(vocoder, "matcha.vocoder");
-        checkFile(tokens, "matcha.tokens");
+        requireRegularFile(acoustic, "matcha.acoustic");
+        checkOptionalRegularFile(vocoder, "matcha.vocoder");
+        requireRegularFile(tokens, "matcha.tokens");
+        checkOptionalRegularFile(lexicon, "matcha.lexicon");
         if (lexicon.empty()) {
           TTS_LOG("Matcha: no lexicon. sherpa-onnx >= 2.0 no longer phonemizes with "
                   "espeak-ng; pass TtsModelConfig.lexicon or expect empty output.");
@@ -171,13 +174,13 @@ void TtsEngine::load(const TtsEngineConfig& config) {
         c.model.matcha.tokens = tokens.c_str();
         break;
       case TtsModelType::POCKET:
-        checkFile(lmMain, "pocket.lmMain");
-        checkFile(lmFlow, "pocket.lmFlow");
-        checkFile(textConditioner, "pocket.textConditioner");
-        checkFile(pocketEncoder, "pocket.encoder");
-        checkFile(pocketDecoder, "pocket.decoder");
-        checkFile(vocabJson, "pocket.vocabJson");
-        checkFile(tokenScoresJson, "pocket.tokenScoresJson");
+        requireRegularFile(lmMain, "pocket.lmMain");
+        requireRegularFile(lmFlow, "pocket.lmFlow");
+        requireRegularFile(textConditioner, "pocket.textConditioner");
+        requireRegularFile(pocketEncoder, "pocket.encoder");
+        requireRegularFile(pocketDecoder, "pocket.decoder");
+        requireRegularFile(vocabJson, "pocket.vocabJson");
+        requireRegularFile(tokenScoresJson, "pocket.tokenScoresJson");
         c.model.pocket.lm_main = lmMain.c_str();
         c.model.pocket.lm_flow = lmFlow.c_str();
         c.model.pocket.encoder = pocketEncoder.c_str();
@@ -190,21 +193,18 @@ void TtsEngine::load(const TtsEngineConfig& config) {
         // sherpa requires a dedicated vocoder (e.g. vocos_24khz.onnx) for
         // ZipVoice; it is NOT bundled inside the decoder. Fail early with a
         // clear message instead of letting sherpa's Validate reject an empty
-        // path, or of silently passing the model dir via joinPath("").
+        // path, or of silently passing the model dir as the slot value.
         if (config_.vocoder.empty()) {
           throw std::runtime_error(
               "ZipVoice requires a vocoder ONNX file (e.g. vocos_24khz.onnx). "
               "Download it from sherpa-onnx's vocoder-models release, place it "
               "in modelDir, and set TtsModelConfig.vocoder to its filename");
         }
-        checkFile(vocoder, "zipvoice.vocoder");
-        if (lexicon.empty()) {
-          TTS_LOG("ZipVoice: no lexicon. sherpa-onnx >= 2.0 no longer phonemizes with "
-                  "espeak-ng; pass TtsModelConfig.lexicon or expect empty output.");
-        }
-        checkFile(tokens, "zipvoice.tokens");
-        checkFile(zipvoiceEncoder, "zipvoice.encoder");
-        checkFile(zipvoiceDecoder, "zipvoice.decoder");
+        requireRegularFile(vocoder, "zipvoice.vocoder");
+        checkOptionalRegularFile(lexicon, "zipvoice.lexicon");
+        requireRegularFile(tokens, "zipvoice.tokens");
+        requireRegularFile(zipvoiceEncoder, "zipvoice.encoder");
+        requireRegularFile(zipvoiceDecoder, "zipvoice.decoder");
         c.model.zipvoice.tokens = tokens.c_str();
         c.model.zipvoice.encoder = zipvoiceEncoder.c_str();
         c.model.zipvoice.decoder = zipvoiceDecoder.c_str();

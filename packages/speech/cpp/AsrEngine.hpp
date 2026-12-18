@@ -12,6 +12,7 @@
 #include "ModelSingleton.hpp"
 
 #include "AsrModelType.hpp"
+#include "QnnArtifact.hpp"
 
 #include <memory>
 #include <mutex>
@@ -24,8 +25,6 @@ struct SherpaOnnxOfflineStream;
 struct SherpaOnnxOnlineStream;
 
 namespace margelo::nitro::onnx::speech {
-
-enum class QnnArtifactKind { Onnx, ContextBin, ModelSo, Unknown };
 
 /** Unified native configuration for any supported ASR model. */
 struct AsrEngineConfig {
@@ -80,8 +79,6 @@ struct AsrEngineConfig {
   /** Cache-key signature covering options that change recognizer identity. */
   std::string cacheSignature() const;
 };
-
-QnnArtifactKind classifyQnnArtifactByExtension(const std::string& fileName);
 
 /** Native recognition result before conversion to the generated AsrResult. */
 struct AsrEngineResult {

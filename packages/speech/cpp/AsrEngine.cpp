@@ -212,27 +212,6 @@ bool endsWith(const std::string& value, const std::string& suffix) {
          value.compare(value.size() - suffix.size(), suffix.size(), suffix) == 0;
 }
 
-QnnArtifactKind classifyQnnArtifactByExtension(const std::string& fileName) {
-  auto suffix = [&](size_t length) {
-    std::string value = fileName.size() >= length ? fileName.substr(fileName.size() - length) : std::string();
-    for (char& ch : value) {
-      ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-    }
-    return value;
-  };
-
-  if (suffix(5) == ".onnx") {
-    return QnnArtifactKind::Onnx;
-  }
-  if (suffix(4) == ".bin") {
-    return QnnArtifactKind::ContextBin;
-  }
-  if (suffix(3) == ".so") {
-    return QnnArtifactKind::ModelSo;
-  }
-  return QnnArtifactKind::Unknown;
-}
-
 /**
  * Resolves a QNN file path the same way model files are resolved. Bare sonames
  * such as "libQnnHtp.so" are left untouched: they are looked up by the dynamic
@@ -282,30 +261,43 @@ QnnFields makeQnnFields(const AsrEngineConfig& config) {
   };
 
   std::vector<std::string> contextFiles;
-  const std::vector<std::string> files = [&]() {
-    switch (config.type) {
-      case AsrModelType::WHISPER:
-        return std::vector<std::string>{config.whisperEncoder, config.whisperDecoder};
-      case AsrModelType::TRANSDUCER:
-      case AsrModelType::CONFORMER:
-        return std::vector<std::string>{config.encoder, config.decoder, config.joiner};
-      case AsrModelType::ZIPFORMER:
-        return std::vector<std::string>{config.model};
-      default:
-        return std::vector<std::string>{config.model};
+  std::vector<std::string> files;
+  const auto push = [&](const std::string& file) {
+    if (!file.empty()) {
+      files.push_back(file);
     }
-  }();
-
-  const QnnArtifactKind first = classify(files.front());
-  for (const std::string& file : files) {
-    if (classify(file) != first) {
-      throw std::invalid_argument(
-          "Mixed QNN artifacts require every model file to use the same "
-          "extension (.onnx, .bin or .so).");
-    }
+  };
+  switch (config.type) {
+    case AsrModelType::WHISPER:
+      push(config.whisperEncoder);
+      push(config.whisperDecoder);
+      break;
+    case AsrModelType::TRANSDUCER:
+    case AsrModelType::CONFORMER:
+      push(config.encoder);
+      push(config.decoder);
+      push(config.joiner);
+      break;
+    case AsrModelType::ZIPFORMER:
+      push(config.model);
+      break;
+    default:
+      push(config.model);
+      break;
   }
-  if (first == QnnArtifactKind::ContextBin) {
-    contextFiles = files;
+
+  if (!files.empty()) {
+    const QnnArtifactKind first = classify(files.front());
+    for (const std::string& file : files) {
+      if (classify(file) != first) {
+        throw std::invalid_argument(
+            "Mixed QNN artifacts require every model file to use the same "
+            "extension (.onnx, .bin or .so).");
+      }
+    }
+    if (first == QnnArtifactKind::ContextBin) {
+      contextFiles = files;
+    }
   }
 
   if (!contextFiles.empty()) {
@@ -403,11 +395,12 @@ void OfflineAsrEngine::load(const AsrEngineConfig& config) {
         // joiner=cached_decoder.
         c.model_config.moonshine.preprocessor = model.c_str();
         c.model_config.moonshine.encoder = encoder.c_str();
-        if (joiner.empty()) {
+        if (resolved.joiner.empty()) {
           c.model_config.moonshine.merged_decoder = decoder.c_str();
         } else {
+          const std::string cachedDecoder = optionalModelPath(resolved.modelDir, resolved.joiner);
           c.model_config.moonshine.uncached_decoder = decoder.c_str();
-          c.model_config.moonshine.cached_decoder = joiner.c_str();
+          c.model_config.moonshine.cached_decoder = cachedDecoder.c_str();
         }
         c.model_config.model_type = "moonshine";
         break;
