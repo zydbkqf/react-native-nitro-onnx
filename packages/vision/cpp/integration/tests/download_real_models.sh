@@ -36,4 +36,10 @@ fetch "https://github.com/THU-MIG/yolov10/releases/download/v1.1/yolov10n.onnx" 
 fetch "https://github.com/onnx/models/raw/main/validated/vision/classification/mobilenet/model/mobilenetv2-10.onnx" \
   "mobilenetv2-10.onnx"
 
-ls -l "$out_dir"/yolo11n.onnx "$out_dir"/yolov10n.onnx "$out_dir"/mobilenetv2-10.onnx
+# MediaPipe BlazeFace short-range: NHWC [1, 128, 128, 3], regressors [1, 896, 16]
+# and classificators [1, 896, 1] — the two-head face detector contract.
+fetch "https://huggingface.co/unity/inference-engine-blaze-face/resolve/main/models/blaze_face_short_range.onnx" \
+  "blaze_face_short_range.onnx"
+
+ls -l "$out_dir"/yolo11n.onnx "$out_dir"/yolov10n.onnx "$out_dir"/mobilenetv2-10.onnx \
+  "$out_dir"/blaze_face_short_range.onnx

@@ -2,22 +2,26 @@
 // End-to-end checks against real exports, not synthetic graphs.
 //
 // Skipped unless NITRO_ONNX_TEST_REAL_MODELS_DIR points at a directory holding
-// the three files cpp/tests/download_real_models.sh fetches:
+// the files cpp/tests/download_real_models.sh fetches:
 //
 //   yolo11n.onnx         ultralytics YOLO11n, output0 [1, 84, 8400]
 //   yolov10n.onnx        YOLOv10n, output0 [1, 300, 6] (NMS-free)
 //   mobilenetv2-10.onnx  MobileNetV2, output [1, 1000] logits
+//   blaze_face_short_range.onnx  MediaPipe BlazeFace, regressors [1, 896, 16],
+//                                classificators [1, 896, 1]
 //
-// The models stay outside the repository: 33 MB of weights have no business in
-// git, and the point of these checks is that the decoder survives what real
+// The models stay outside the repository: tens of MB of weights have no business
+// in git, and the point of these checks is that the decoder survives what real
 // exporters emit — dynamic batch/height/width, 80 classes with no objectness,
-// a padded NMS-free output — rather than that a particular file is present.
+// a padded NMS-free output, a two-head face graph — rather than that a
+// particular file is present.
 // ------------------------------------------------------------------------------
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <variant>
@@ -76,17 +80,27 @@ struct Harness {
 };
 
 bool makeHarness(const std::string& modelPath, std::int32_t outputWidth, std::int32_t outputHeight,
-                 Harness& out) {
+                 Harness& out, bool blazeFace = false) {
   out.image = std::make_shared<vision::ImageBuffer>(makeSquareImage());
 
   vision::PreprocessOptions options;
   options.outputWidth = outputWidth;
   options.outputHeight = outputHeight;
-  options.resizeMode = vision::ResizeMode::Stretch;
-  // The one convention both Ultralytics and YOLOv10 train with.
-  options.padValue = 114;
   options.interpolation = vision::Interpolation::Bilinear;
-  options.layout = vision::TensorLayout::NCHW;
+  if (blazeFace) {
+    // MediaPipe BlazeFace: square NHWC, Fit letterbox on a 0 pad, [-1, 1] pixels.
+    options.resizeMode = vision::ResizeMode::Fit;
+    options.padValue = 0;
+    options.layout = vision::TensorLayout::NHWC;
+    options.normalize.scale = 2.0f / 255.0f;
+    options.normalize.meanNormalized = {1.0f, 1.0f, 1.0f};
+    options.normalize.stdNormalized = {1.0f, 1.0f, 1.0f};
+  } else {
+    options.resizeMode = vision::ResizeMode::Stretch;
+    // The one convention both Ultralytics and YOLOv10 train with.
+    options.padValue = 114;
+    options.layout = vision::TensorLayout::NCHW;
+  }
 
   const vision::PreprocessPlan plan = vision::PreprocessPlan::compile(out.image->view(), options);
   check(plan.valid(), "plan compiles");
@@ -119,6 +133,23 @@ void printInfo(const session::NativeSession& session) {
   for (const auto& output : session.outputs()) {
     std::printf("  output %s %s\n", output.name.c_str(), shapeOf(output).c_str());
   }
+}
+
+// Returns the Frobenius L2 of a float32 tensor; sets `finite` false if any
+// entry is non-finite. Used to pin a real head's raw activations so a layout
+// or decode change moves a number rather than only a count.
+float tensorL2(const core::Tensor& tensor, bool& finite) {
+  finite = true;
+  const auto* data = static_cast<const float*>(tensor.data());
+  const std::size_t count = tensor.byteSize() / sizeof(float);
+  double sum = 0.0;
+  for (std::size_t i = 0; i < count; ++i) {
+    if (!std::isfinite(data[i])) {
+      finite = false;
+    }
+    sum += static_cast<double>(data[i]) * data[i];
+  }
+  return static_cast<float>(std::sqrt(sum));
 }
 
 }  // namespace
@@ -290,6 +321,80 @@ int main() {
     }
     check(sum <= 1.0f + 1e-4f, "the top of the distribution sums below one");
     std::printf("  top1 %s %.4f\n", labels.at(best.index).c_str(), best.score);
+  }
+
+  // ---- BlazeFace short-range: NHWC two-head face decoder --------------------
+  {
+    const std::string blazePath = root + "/blaze_face_short_range.onnx";
+    if (!std::filesystem::exists(blazePath)) {
+      std::printf("blazeface: skipped (weights absent)\n");
+    } else {
+      Harness harness;
+      check(makeHarness(blazePath, 128, 128, harness, /*blazeFace=*/true),
+            "blazeface harness builds");
+      std::printf("blazeface:\n");
+      printInfo(*harness.session);
+
+      NativeDetectOptions options;
+      options.mode = NativeDetectOptions::Mode::BlazeFace;
+      // Regressors first, classificators second: the decoder indexes outputs in
+      // the requested order, not the exporter's metadata order.
+      options.run.outputNames = {"regressors", "classificators"};
+      options.blazeface.scoreThreshold = 0.5f;
+      options.blazeface.iouThreshold = 0.45f;
+      options.blazeface.maxDetections = 100;
+
+      const auto ran = runOnImage(*harness.pipeline, *harness.native, harness.scratch,
+                                  *harness.session, options.run);
+      if (const core::NativeError* error = std::get_if<core::NativeError>(&ran)) {
+        std::fprintf(stderr, "FAIL: blazeface run failed: %s\n", error->message.c_str());
+        return 1;
+      }
+      const std::vector<core::Tensor>& outputs = std::get<std::vector<core::Tensor>>(ran);
+      check(outputs.size() == 2, "blazeface returns regressors and classificators");
+      if (outputs.size() == 2) {
+        check(outputs[0].shape() == std::vector<std::int64_t>({1, 896, 16}),
+              "regressors are [1, 896, 16]");
+        check(outputs[1].shape() == std::vector<std::int64_t>({1, 896, 1}),
+              "classificators are [1, 896, 1]");
+
+        bool regFinite = false;
+        bool clsFinite = false;
+        const float regL2 = tensorL2(outputs[0], regFinite);
+        const float clsL2 = tensorL2(outputs[1], clsFinite);
+        check(regFinite && clsFinite, "blazeface heads are finite");
+        // Raw-head L2 recorded from this exact model and the fixed synthetic
+        // frame, matched against ONNX Runtime's own output. A channel/layout
+        // swap or an anchor-order regression moves the head activations enough
+        // to shift this number; tolerance is loose for float reassociation.
+        check(std::fabs(regL2 - 37990.555f) / 37990.555f < 0.01f,
+              "regressors L2 matches the reference");
+        check(std::fabs(clsL2 - 75198.555f) / 75198.555f < 0.01f,
+              "classificators L2 matches the reference");
+        std::printf("  regressors L2 %.3f, classificators L2 %.3f\n", regL2, clsL2);
+      }
+
+      const auto decoded = runOnImageDetect(*harness.pipeline, *harness.native, harness.scratch,
+                                            *harness.session, options);
+      if (const core::NativeError* error = std::get_if<core::NativeError>(&decoded)) {
+        std::fprintf(stderr, "FAIL: blazeface decode failed: %s\n", error->message.c_str());
+        return 1;
+      }
+      const std::vector<models::Detection>& detections =
+          std::get<std::vector<models::Detection>>(decoded);
+      bool inRange = true;
+      bool landmarks = true;
+      for (const auto& detection : detections) {
+        inRange = inRange && detection.box.x0 >= 0.0f && detection.box.y0 >= 0.0f &&
+                  detection.box.x1 <= 640.0f && detection.box.y1 <= 640.0f &&
+                  detection.box.x1 > detection.box.x0 && detection.box.y1 > detection.box.y0;
+        landmarks = landmarks && detection.keypoints.has_value() &&
+                    detection.keypoints->size() == 6;
+      }
+      check(inRange, "blazeface boxes stay in source pixels");
+      check(landmarks, "blazeface detections carry six landmarks");
+      std::printf("  %zu face detections\n", detections.size());
+    }
   }
 
   if (failures == 0) {
