@@ -876,7 +876,7 @@ index 902d5f2..5e86032 100644
    if (cuda_provider_info != nullptr) {
      *cuda_provider_info = {};
    }
-@@ -435,8 +423,33 @@ Ort::SessionOptions GetSessionOptionsImpl(
+@@ -435,8 +423,40 @@ Ort::SessionOptions GetSessionOptionsImpl(
  
    SplitProviderAndConfig(provider_str, new_provider_str, config);
  
@@ -885,6 +885,7 @@ index 902d5f2..5e86032 100644
  
 +  if (qnn_requested && model_files != nullptr) {
 +    bool native_qnn = false;
++    std::vector<std::string> unknown_files;
 +    for (const auto &file : *model_files) {
 +      if (file.empty()) {
 +        continue;
@@ -896,14 +897,20 @@ index 902d5f2..5e86032 100644
 +        break;
 +      }
 +      if (kind == QnnArtifactKind::Unknown) {
++        unknown_files.push_back(file);
++      }
++    }
++    if (native_qnn) {
++      // A native .bin/.so backend was matched; unknown-extension sibling slots
++      // are not an EP routing warning on this route.
++    } else {
++      p = Provider::kQnnEp;
++      for (const auto &file : unknown_files) {
 +        SHERPA_ONNX_LOGE(
 +            "QNN provider: unrecognized model file extension in '%s'; "
 +            "routing to the ONNX Runtime QNN EP. Expected .onnx, .bin or .so.",
 +            file.c_str());
 +      }
-+    }
-+    if (!native_qnn) {
-+      p = Provider::kQnnEp;
 +    }
 +  }
 +
