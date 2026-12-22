@@ -10,6 +10,7 @@
 #include "base/utf8_offset.hpp"
 #include "TextBatchBuilder.hpp"
 #include "TokenDecoding.hpp"
+#include "EnginePostProcess.hpp"
 
 #include "nitro_onnx/session/native_session.hpp"
 #include "AdapterPtr.hpp"
@@ -22,10 +23,9 @@ struct EmbeddingOutput {
   size_t dimension = 0;
 };
 
-struct LabelScore {
-  std::int32_t id = 0;
-  float score = 0;
-};
+// Re-exported through the post-process seam so callers that hold the engine
+// header still see the same type.
+using LabelScore = ::nitro::onnx::text::LabelScore;
 
 struct ClassifyOutcome {
   // One entry per real input; rows ahead of the fixed batch are dropped again.
@@ -93,8 +93,9 @@ class TextClassifierEngine {
   ModelConfig config_;
 };
 
-/** Logits aggregation over the subwords of one word (design §8.4). */
-enum class NerAggregation { First, Simple, Max };
+/** Logits aggregation over the subwords of one word (design §8.4). Re-exported
+ * from the post-process seam; kept here so the engine header keeps the name. */
+using NerAggregation = ::nitro::onnx::text::NerAggregation;
 
 // Tasks 'ner' and 'pos' share this engine: both are token classification and
 // both need word completeness, they only differ in what the object does with

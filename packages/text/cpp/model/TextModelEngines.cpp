@@ -1,8 +1,6 @@
 #include "TextModelEngines.hpp"
 
 #include <algorithm>
-#include <cstring>
-#include <numeric>
 #include <utility>
 
 #include "PoolingEngine.hpp"
@@ -188,7 +186,7 @@ double TextEncoderEngine::similarity(const std::string& a, const std::string& b,
   throw TextException(TextErrorCode::UnsupportedTask,
                       "tokenizer component is not compiled in; encodeIds() takes ids instead");
 #else
-  if (!contract_.dynamicBatch && contract_.fixedBatch != 2) {
+  if (!similarityBatchAllowed(contract_)) {
     throw TextException(TextErrorCode::ConfigInvalid,
                         "a fixed batch of " + std::to_string(contract_.fixedBatch) +
                             " cannot score two texts together; similarity() needs a dynamic or batch-2 model");
@@ -312,19 +310,10 @@ ClassifyOutcome TextClassifierEngine::applyBatch(const TextBatch& batch, size_t 
   out.isProbability = contract_.activation != Activation::None;
   out.rows.reserve(batch.textCount);
 
-  const size_t keep = all ? classes : std::min(topK, classes);
+  const size_t keep = classifierKeep(classes, topK, all);
   for (size_t row = 0; row < batch.textCount; ++row) {
     const std::vector<float> scores = activate(data + row * classes, classes, contract_.activation);
-    std::vector<LabelScore> rowScores(classes);
-    for (size_t c = 0; c < classes; ++c) {
-      rowScores[c].id = static_cast<std::int32_t>(c);
-      rowScores[c].score = scores[c];
-    }
-    // Ties keep the lower id first so the order is reproducible.
-    std::stable_sort(rowScores.begin(), rowScores.end(),
-                     [](const LabelScore& left, const LabelScore& right) { return left.score > right.score; });
-    rowScores.resize(keep);
-    out.rows.push_back(std::move(rowScores));
+    out.rows.push_back(rankClassifyRow(scores, keep));
   }
   return out;
 }
@@ -554,14 +543,9 @@ std::vector<std::vector<WordPrediction>> TextTokenEngine::runRows(const TextBatc
     std::vector<float> aggregate(classes, 0.0f);
     auto flushRun = [&]() {
       if (run.count == 0) return;
-      if (aggregation == NerAggregation::Simple && run.count > 1) {
-        for (size_t c = 0; c < classes; ++c) aggregate[c] /= static_cast<float>(run.count);
-      }
+      finishSimpleAggregate(aggregate, aggregation, run.count);
       const std::vector<float> scores = activate(aggregate.data(), classes, contract_.activation);
-      size_t best = 0;
-      for (size_t c = 1; c < classes; ++c) {
-        if (scores[c] > scores[best]) best = c;
-      }
+      const size_t best = argmaxClass(scores.data(), classes);
       WordPrediction word;
       word.labelId = static_cast<std::int32_t>(best);
       word.score = scores[best];
@@ -590,12 +574,8 @@ std::vector<std::vector<WordPrediction>> TextTokenEngine::runRows(const TextBatc
         run.wordId = wordId;
         run.first = position;
         run.last = position;
-        std::copy(tokenLogits, tokenLogits + classes, aggregate.begin());
-      } else if (aggregation == NerAggregation::Max) {
-        for (size_t c = 0; c < classes; ++c) aggregate[c] = std::max(aggregate[c], tokenLogits[c]);
-      } else if (aggregation == NerAggregation::Simple) {
-        for (size_t c = 0; c < classes; ++c) aggregate[c] += tokenLogits[c];
       }
+      accumulateSubword(aggregate, tokenLogits, classes, aggregation, run.count);
       run.last = position;
       ++run.count;
     }
