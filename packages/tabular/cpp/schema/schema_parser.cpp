@@ -309,8 +309,7 @@ std::vector<TransformSpec> parseTransforms(const JsonValue& value, const std::st
   return out;
 }
 
-ContinuousFeature parseContinuous(const JsonValue& value) {
-  rejectUnknownKeys(value, {"name", "op", "source", "denominator", "missing", "transform"},
+ContinuousFeature parseContinuous(const JsonValue& value) {  rejectUnknownKeys(value, {"name", "op", "source", "denominator", "missing", "transform"},
                     "continuous feature");
   ContinuousFeature feature;
   feature.name = requireString(value, "name");
@@ -348,6 +347,35 @@ ContinuousFeature parseContinuous(const JsonValue& value) {
   return feature;
 }
 
+CategoricalFeature parseCategorical(const JsonValue& value) {
+  rejectUnknownKeys(value, {"name", "source", "vocab", "unknownId", "missingId"},
+                    "categorical feature");
+  CategoricalFeature feature;
+  feature.name = requireString(value, "name");
+  feature.source = requireString(value, "source");
+
+  const auto* vocab = findField(value, "vocab");
+  if (vocab == nullptr) {
+    invalid("categorical feature \"" + feature.name + "\" requires a vocab asset");
+  }
+  if (!vocab->isString() || vocab->string().empty()) {
+    invalid("categorical feature \"" + feature.name + "\": vocab must be a non-empty path");
+  }
+  feature.vocab = vocab->string();
+
+  const auto unknown = findField(value, "unknownId");
+  const auto missing = findField(value, "missingId");
+  if (unknown == nullptr || missing == nullptr) {
+    invalid("categorical feature \"" + feature.name + "\" requires unknownId and missingId");
+  }
+  feature.unknownId = parseInt(*unknown, "unknownId");
+  feature.missingId = parseInt(*missing, "missingId");
+  if (feature.unknownId == feature.missingId) {
+    invalid("categorical feature \"" + feature.name + "\": unknownId must differ from missingId");
+  }
+  return feature;
+}
+
 }  // namespace
 
 TabularSchema parseSchema(std::string_view json, std::string_view what) {
@@ -368,23 +396,17 @@ TabularSchema parseSchema(std::string_view json, std::string_view what) {
     if (!continuous->isArray()) invalid("features.continuous must be an array");
     for (const auto& item : continuous->items()) schema.continuous.push_back(parseContinuous(item));
   }
+  if (categorical != nullptr) {
+    if (!categorical->isArray()) invalid("features.categorical must be an array");
+    for (const auto& item : categorical->items()) schema.categorical.push_back(parseCategorical(item));
+  }
   const auto& inputs = requireField(root, "inputs");
   if (!inputs.isArray()) invalid("\"inputs\" must be an array");
   for (const auto& item : inputs.items()) schema.inputs.push_back(parseInput(item));
 
-  // M1 has no categorical vocab/encoding layer (M2). A categorical declaration
-  // may be absent or an empty array; a non-empty one is rejected at load so a
-  // declared encoding cannot silently fail to run.
-  if (categorical != nullptr) {
-    if (!categorical->isArray()) invalid("features.categorical must be an array");
-    if (!categorical->items().empty()) {
-      dependencyUnsupported("categorical vocab encoding is not implemented in M1");
-    }
-  }
-
-  // Every raw continuous source must map onto a declared input binding column;
-  // otherwise the feature is declared but has no channel into the model and M1
-  // would silently ignore it.
+  // Every feature source must map onto a declared input binding column;
+  // otherwise the feature is declared but has no channel into the model and the
+  // value would be silently ignored.
   std::unordered_set<std::string> boundColumns;
   for (const auto& binding : schema.inputs) {
     boundColumns.insert(binding.columns.begin(), binding.columns.end());
@@ -395,6 +417,12 @@ TabularSchema parseSchema(std::string_view json, std::string_view what) {
         invalid("continuous feature \"" + feature.name + "\" source \"" + source +
                 "\" is not an input binding column");
       }
+    }
+  }
+  for (const auto& feature : schema.categorical) {
+    if (!boundColumns.count(feature.source)) {
+      invalid("categorical feature \"" + feature.name + "\" source \"" + feature.source +
+              "\" is not an input binding column");
     }
   }
 

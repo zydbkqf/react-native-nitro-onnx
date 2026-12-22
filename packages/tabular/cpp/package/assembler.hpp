@@ -3,9 +3,11 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <unordered_map>
 
 #include "engine/contract.hpp"
 #include "engine/loaded_model.hpp"
+#include "engine/vocab_lookup.hpp"
 #include "schema/tabular_schema.hpp"
 
 namespace nitro::onnx::tabular::package {
@@ -30,6 +32,9 @@ struct AssemblyResult {
   schema::TabularSchema schema;
   schema::Manifest manifest;
   engine::ResolvedContract contract;
+  // Category vocabularies indexed by categorical feature name, parsed from the
+  // verified package assets during assembly.
+  std::unordered_map<std::string, engine::VocabLookup> vocabs;
 };
 
 // Assembles one loaded package from bytes returned by `reader`: manifest parse,

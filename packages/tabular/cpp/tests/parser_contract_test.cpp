@@ -16,13 +16,16 @@
 #include <mutex>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <unistd.h>
 
 #include "TabularErrors.hpp"
+#include "assets/json.hpp"
 #include "engine/cell.hpp"
 #include "engine/contract.hpp"
 #include "engine/feature_engine.hpp"
 #include "engine/value_cast.hpp"
+#include "engine/vocab_lookup.hpp"
 #include "package/manifest.hpp"
 #include "platform/absolute_file.hpp"
 #include "platform/materialized_dir.hpp"
@@ -32,12 +35,17 @@
 namespace schema = nitro::onnx::tabular::schema;
 namespace package = nitro::onnx::tabular::package;
 namespace engine = nitro::onnx::tabular::engine;
+namespace assets = nitro::onnx::tabular::assets;
 namespace platform = nitro::onnx::tabular::platform;
 namespace core = nitro_onnx::core;
 
 using nitro::onnx::tabular::TabularErrorCode;
 using nitro::onnx::tabular::TabularException;
 using nitro::onnx::tabular::tabularErrorCodeName;
+
+// Host scenarios below carry no categorical features; an empty vocab map keeps the
+// FeatureEngine constructor signature aligned with the loaded-package path.
+static const std::unordered_map<std::string, engine::VocabLookup> emptyVocabs;
 using nitro::onnx::tabular::TabularLoadState;
 using nitro::onnx::tabular::LoadClaim;
 using nitro::onnx::tabular::UnloadClaim;
@@ -208,11 +216,15 @@ static void schemaRejections() {
       R"({"task":"classification","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"],"unit":001}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f0"]}],"output":{"task":"classification","name":"probabilities","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
       TabularErrorCode::ConfigInvalid, "leading-zero number");
 
-  // A non-empty categorical block relies on the M2 vocab/encoding layer, which
-  // M1 does not run; reject it at load.
+  // unknownId must differ from missingId; the two fallbacks are distinct slots.
   expectSchemaCode(
-      R"({"task":"classification","features":{"categorical":[{"name":"f3","source":"f3","vocab":"vocab/f3.json","unknownId":-1,"missingId":-2}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f3"]}],"output":{"task":"classification","name":"probabilities","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
-      TabularErrorCode::FeatureDependencyUnsupported, "non-empty categorical");
+      R"({"task":"classification","features":{"categorical":[{"name":"f3","source":"f3","vocab":"vocab/f3.json","unknownId":-1,"missingId":-1}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f3"]}],"output":{"task":"classification","name":"probabilities","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "categorical unknownId equals missingId");
+
+  // A categorical feature without a registered vocab asset cannot be encoded.
+  expectSchemaCode(
+      R"({"task":"classification","features":{"categorical":[{"name":"f3","source":"f3","unknownId":-1,"missingId":-2}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f3"]}],"output":{"task":"classification","name":"probabilities","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "categorical missing vocab");
 
   // A raw continuous source that no input binding column carries would be
   // silently ignored; reject it at load.
@@ -795,7 +807,7 @@ static void expectEngineCode(const schema::TabularSchema& schema, const engine::
                              TabularErrorCode code, const std::string& label) {
   ++checks;
   try {
-    engine::FeatureEngine featureEngine(schema);
+    engine::FeatureEngine featureEngine(schema, emptyVocabs);
     featureEngine.compute({row});
     recordFailure(label, "did not throw");
   } catch (const TabularException& e) {
@@ -811,7 +823,7 @@ static void featureEngineChecks() {
         R"({"name":"ratio","op":"ratio","source":["a","b"],"denominator":{"zero":"reject","negative":"reject"}},)"
         R"({"name":"unit","op":"unit_price","source":["c","d"]}])",
         R"(["diff","ratio","unit","a","b","c","d"])");
-    const auto rows = engine::FeatureEngine(schema).compute(
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute(
         {makeRow({{"a", engine::CellValue(6.0)}, {"b", engine::CellValue(2.0)},
                   {"c", engine::CellValue(100.0)}, {"d", engine::CellValue(5.0)}})});
     expectNear(requireFeature(rows[0], "diff"), 4.0, "difference 6-2");
@@ -825,7 +837,7 @@ static void featureEngineChecks() {
         R"([{"name":"f","op":"difference","source":["x","y"],"missing":{"kind":"fixed","value":-1.0}},)"
         R"({"name":"g","op":"ratio","source":["x","y"],"missing":{"kind":"mean","trainingMean":7.0}}])",
         R"(["f","g","x","y"])");
-    const auto rows = engine::FeatureEngine(schema).compute(
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute(
         {makeRow({{"x", engine::CellValue(std::monostate{})}, {"y", engine::CellValue(3.0)}})});
     expectNear(requireFeature(rows[0], "f"), -1.0, "fixed missing fill");
     expectNear(requireFeature(rows[0], "g"), 7.0, "mean missing fill");
@@ -836,7 +848,7 @@ static void featureEngineChecks() {
     const auto missing = parseContinuousSchema(
         R"([{"name":"zm","op":"ratio","source":["n","d"],"denominator":{"zero":"missing"},"missing":{"kind":"fixed","value":-99.0}}])",
         R"(["zm","n","d"])");
-    const auto rows = engine::FeatureEngine(missing).compute(
+    const auto rows = engine::FeatureEngine(missing, emptyVocabs).compute(
         {makeRow({{"n", engine::CellValue(1.0)}, {"d", engine::CellValue(0.0)}})});
     expectNear(requireFeature(rows[0], "zm"), -99.0, "zero divisor missing fill");
 
@@ -860,7 +872,7 @@ static void featureEngineChecks() {
     const auto allow = parseContinuousSchema(
         R"([{"name":"na","op":"ratio","source":["n","d"],"denominator":{"negative":"allow"}}])",
         R"(["na","n","d"])");
-    const auto rows = engine::FeatureEngine(allow).compute(
+    const auto rows = engine::FeatureEngine(allow, emptyVocabs).compute(
         {makeRow({{"n", engine::CellValue(6.0)}, {"d", engine::CellValue(-2.0)}})});
     expectNear(requireFeature(rows[0], "na"), -3.0, "negative divisor allowed");
   }
@@ -878,7 +890,7 @@ static void featureEngineChecks() {
                      TabularErrorCode::SchemaTypeMismatch, "boolean cell mismatch");
     expectEngineCode(schema, makeRow({{"s", engine::CellValue(std::string("abc"))}}),
                      TabularErrorCode::SchemaTypeMismatch, "non-numeric string mismatch");
-    const auto rows = engine::FeatureEngine(schema).compute(
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute(
         {makeRow({{"n", engine::CellValue(std::string("3.5"))},
                   {"w", engine::CellValue(std::string("   "))}})});
     expectNear(requireFeature(rows[0], "n"), 3.5, "numeric string parses");
@@ -894,7 +906,7 @@ static void featureEngineChecks() {
         R"({"name":"l","op":"raw","source":["l"],"transform":[{"kind":"log1p","onInvalid":"reject"}]},)"
         R"({"name":"x","op":"raw","source":["x"],"transform":[{"kind":"standard","mean":10,"std":2},{"kind":"clip","min":0,"max":100}]}])",
         R"(["c","s","m","l","x"])");
-    const auto rows = engine::FeatureEngine(schema).compute(
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute(
         {makeRow({{"c", engine::CellValue(5.0)}, {"s", engine::CellValue(14.0)},
                   {"m", engine::CellValue(7.0)}, {"l", engine::CellValue(2.0)},
                   {"x", engine::CellValue(14.0)}})});
@@ -910,7 +922,7 @@ static void featureEngineChecks() {
     const auto missing = parseContinuousSchema(
         R"([{"name":"l","op":"raw","source":["l"],"transform":[{"kind":"log1p","onInvalid":"missing"}],"missing":{"kind":"fixed","value":-1.0}}])",
         R"(["l"])");
-    const auto rows = engine::FeatureEngine(missing).compute(
+    const auto rows = engine::FeatureEngine(missing, emptyVocabs).compute(
         {makeRow({{"l", engine::CellValue(-2.0)}})});
     expectNear(requireFeature(rows[0], "l"), -1.0, "log1p missing fills");
 
@@ -919,6 +931,39 @@ static void featureEngineChecks() {
         R"(["l"])");
     expectEngineCode(reject, makeRow({{"l", engine::CellValue(-1.0)}}),
                      TabularErrorCode::FeatureInvalid, "log1p reject domain");
+  }
+
+  // H: categorical vocab lookup: known index, unknownId, missingId and type mismatch.
+  {
+    const auto schema = schema::parseSchema(
+        R"({"task":"classification","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}],"categorical":[{"name":"region","source":"region","vocab":"vocab/region.json","unknownId":99,"missingId":-1}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",2],"columns":["f0","region"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+        "schema.json");
+    const auto vocabRoot =
+        assets::parseJson(R"({"values":["region_a","region_b"]})", "vocab/region.json");
+    std::unordered_map<std::string, engine::VocabLookup> vocabs;
+    vocabs.emplace("region", engine::VocabLookup::parse(vocabRoot));
+
+    const auto rows = engine::FeatureEngine(schema, vocabs).compute({
+        makeRow({{"f0", engine::CellValue(1.0)}, {"region", engine::CellValue(std::string("region_a"))}}),
+        makeRow({{"f0", engine::CellValue(2.0)}, {"region", engine::CellValue(std::string("region_b"))}}),
+        makeRow({{"f0", engine::CellValue(3.0)}, {"region", engine::CellValue(std::string("unknown_x"))}}),
+        makeRow({{"f0", engine::CellValue(4.0)}, {"region", engine::CellValue(std::monostate{})}}),
+        makeRow({{"f0", engine::CellValue(5.0)}, {"region", engine::CellValue(std::string("   "))}}),
+    });
+    expectNear(requireFeature(rows[0], "region"), 0.0, "known region_a");
+    expectNear(requireFeature(rows[1], "region"), 1.0, "known region_b");
+    expectNear(requireFeature(rows[2], "region"), 99.0, "unknown region");
+    expectNear(requireFeature(rows[3], "region"), -1.0, "null region missing");
+    expectNear(requireFeature(rows[4], "region"), -1.0, "blank region missing");
+
+    const engine::RawRow bad =
+        makeRow({{"f0", engine::CellValue(1.0)}, {"region", engine::CellValue(5.0)}});
+    try {
+      engine::FeatureEngine(schema, vocabs).compute({bad});
+      recordFailure("categorical number", "did not throw");
+    } catch (const TabularException& e) {
+      checkCode(e, TabularErrorCode::SchemaTypeMismatch, "categorical number");
+    }
   }
 }
 

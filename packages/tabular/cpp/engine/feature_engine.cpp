@@ -115,7 +115,10 @@ std::optional<double> computeOperator(const schema::ContinuousFeature& feature, 
 
 }  // namespace
 
-FeatureEngine::FeatureEngine(const schema::TabularSchema& schema) : schema_(schema) {}
+FeatureEngine::FeatureEngine(
+    const schema::TabularSchema& schema,
+    const std::unordered_map<std::string, engine::VocabLookup>& vocabs)
+    : schema_(schema), vocabs_(vocabs) {}
 
 std::vector<FeatureRow> FeatureEngine::compute(const std::vector<RawRow>& rows) const {
   std::vector<FeatureRow> out;
@@ -143,6 +146,19 @@ std::vector<FeatureRow> FeatureEngine::compute(const std::vector<RawRow>& rows) 
                "feature \"" + feature.name + "\" produced a non-finite value");
       }
       featureRow[feature.name] = *value;
+    }
+
+    for (const auto& feature : schema_.categorical) {
+      const auto vocab = vocabs_.find(feature.name);
+      if (vocab == vocabs_.end()) {
+        reject(TabularErrorCode::FeatureInvalid,
+               "categorical feature \"" + feature.name + "\" has no loaded vocabulary");
+      }
+      CellValue cell = std::monostate{};
+      if (const auto it = row.find(feature.source); it != row.end()) cell = it->second;
+      const int id = vocab->second.lookup(cell, feature.unknownId, feature.missingId);
+      featureRow[feature.name] = static_cast<double>(id);
+      featureRow[feature.source] = static_cast<double>(id);
     }
     out.push_back(std::move(featureRow));
   }

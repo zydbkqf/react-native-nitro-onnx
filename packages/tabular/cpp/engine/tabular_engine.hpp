@@ -1,11 +1,13 @@
 #pragma once
 
 #include <memory>
+#include <unordered_map>
 #include <vector>
 
 #include "engine/binder.hpp"
 #include "engine/contract.hpp"
 #include "engine/loaded_model.hpp"
+#include "engine/vocab_lookup.hpp"
 #include "schema/tabular_schema.hpp"
 
 namespace nitro::onnx::tabular::engine {
@@ -25,7 +27,8 @@ class TabularEngine {
   // Attaches a loaded core session plus its parsed schema, manifest and the
   // contract check that already ran. Called by the load assembly path.
   void attach(LoadedModelSession model, schema::TabularSchema schema, schema::Manifest manifest,
-              ResolvedContract contract);
+              ResolvedContract contract,
+              std::unordered_map<std::string, engine::VocabLookup> vocabs);
 
   // Releases the core session and cached schema/manifest. Idempotent.
   void unload();
@@ -44,6 +47,7 @@ class TabularEngine {
   schema::TabularSchema schema_;
   schema::Manifest manifest_;
   ResolvedContract contract_;
+  std::unordered_map<std::string, engine::VocabLookup> vocabs_;
 };
 
 }  // namespace nitro::onnx::tabular::engine

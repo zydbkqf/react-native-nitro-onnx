@@ -189,6 +189,7 @@ model-package/
 
 - `schema.json` 与 ONNX metadata 交叉核对；不一致加载期拒绝。
 - 词表路径由 schema 内声明，相对模型包根目录解析；不由 JS 单独传 `vocabPath`。
+- 词表文件格式：`{"values": ["region_a", "region_b"]}`，数组下标即类别 id（0..n-1）；`unknownId` / `missingId` 由 schema 特征显式配置，不写入词表文件，且二者必须不同。
 
 ### 5.2 Schema 来源与 hash 校验（v0.5 修订）
 

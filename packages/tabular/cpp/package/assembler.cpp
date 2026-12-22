@@ -1,10 +1,12 @@
 #include "package/assembler.hpp"
 
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
 #include "TabularErrors.hpp"
+#include "assets/json.hpp"
 #include "base/sha256.hpp"
 #include "engine/contract.hpp"
 #include "engine/error_mapping.hpp"
@@ -75,15 +77,32 @@ AssemblyResult assemble(PackageReader reader,
   const std::string modelBytes = reader(modelRel);
   verifyDigest(modelBytes, manifest.modelSha256, modelRel);
 
+  std::unordered_map<std::string, std::string> assetBytes;
   for (const auto& [relPath, digest] : manifest.assets) {
     requireSafePackagePath(relPath);
-    const std::string assetBytes = reader(relPath);
-    verifyDigest(assetBytes, digest, relPath);
+    const std::string bytes = reader(relPath);
+    verifyDigest(bytes, digest, relPath);
+    assetBytes.emplace(relPath, bytes);
   }
 
   // 4. Parse the verified schema before constructing the session, so a schema
   //    structural defect surfaces before ORT work is spent.
   schema::TabularSchema schema = schema::parseSchema(schemaBytes, "schema.json");
+
+  // 4b. Parse the verified category vocabularies listed by the schema features.
+  //     A vocab that is not registered in the manifest assets cannot be trusted.
+  std::unordered_map<std::string, engine::VocabLookup> vocabs;
+  for (const auto& feature : schema.categorical) {
+    const std::string& vocabPath = *feature.vocab;
+    const auto asset = assetBytes.find(vocabPath);
+    if (asset == assetBytes.end()) {
+      throw TabularException(TabularErrorCode::VocabMissing,
+                             "categorical vocab \"" + vocabPath +
+                                 "\" is not listed in the manifest assets");
+    }
+    const auto root = assets::parseJson(asset->second, vocabPath);
+    vocabs.emplace(feature.name, engine::VocabLookup::parse(root));
+  }
 
   // 5. Build the core session from the bytes and wrap it: the serialized
   //    decorator serializes runs on this single session, and the opaque handle
@@ -105,7 +124,7 @@ AssemblyResult assemble(PackageReader reader,
   engine::ResolvedContract contract = engine::resolveContract(schema, loaded.metadata);
 
   return AssemblyResult{std::move(loaded), std::move(schema), std::move(manifest),
-                        std::move(contract)};
+                        std::move(contract), std::move(vocabs)};
 }
 
 }  // namespace nitro::onnx::tabular::package

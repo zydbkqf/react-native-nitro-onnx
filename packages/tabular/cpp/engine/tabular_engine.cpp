@@ -12,11 +12,13 @@ namespace nitro::onnx::tabular::engine {
 namespace core = ::nitro_onnx::core;
 
 void TabularEngine::attach(LoadedModelSession model, schema::TabularSchema schema,
-                           schema::Manifest manifest, ResolvedContract contract) {
+                           schema::Manifest manifest, ResolvedContract contract,
+                           std::unordered_map<std::string, engine::VocabLookup> vocabs) {
   model_ = std::move(model);
   schema_ = std::move(schema);
   manifest_ = std::move(manifest);
   contract_ = std::move(contract);
+  vocabs_ = std::move(vocabs);
 }
 
 void TabularEngine::unload() {
@@ -36,7 +38,7 @@ std::vector<Prediction> TabularEngine::predict(const std::vector<RawRow>& rows,
     throw TabularException(TabularErrorCode::BatchEmpty, "predict received an empty batch");
   }
 
-  const FeatureEngine features(schema_);
+  const FeatureEngine features(schema_, vocabs_);
   const std::vector<FeatureRow> featureRows = features.compute(rows);
 
   std::vector<std::vector<float>> scratch;

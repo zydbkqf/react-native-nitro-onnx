@@ -24,6 +24,7 @@ add_library(
   ${NITRO_ONNX_TABULAR_ROOT}/cpp/schema/schema_parser.cpp
   ${NITRO_ONNX_TABULAR_ROOT}/cpp/engine/binder.cpp
   ${NITRO_ONNX_TABULAR_ROOT}/cpp/engine/cell.cpp
+  ${NITRO_ONNX_TABULAR_ROOT}/cpp/engine/vocab_lookup.cpp
   ${NITRO_ONNX_TABULAR_ROOT}/cpp/engine/feature_engine.cpp
   ${NITRO_ONNX_TABULAR_ROOT}/cpp/engine/contract.cpp
   ${NITRO_ONNX_TABULAR_ROOT}/cpp/engine/tabular_engine.cpp

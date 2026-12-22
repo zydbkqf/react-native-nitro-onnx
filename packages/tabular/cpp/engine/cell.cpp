@@ -17,6 +17,8 @@ bool isBlank(const std::string& text) {
 
 }  // namespace
 
+bool isBlankString(const std::string& text) { return isBlank(text); }
+
 CellParseResult parseNumericCell(const CellValue& cell, double& out) {
   switch (cell.index()) {
     case 0:  // null

@@ -23,10 +23,10 @@ structured-data prediction into an app. Keep this in mind.
   cross-check, Input/Output binding and labels validation.
 - Basic single-row features: `difference`, `ratio`, `unit_price`, with divisor
   policies and feature-level `MissingSpec` fill. The ordered transform pipeline
-  (`log1p` / `clip` / `standard` / `minmax`) is landed.
-- Categorical encoding, `share` / `time_component`, grouping, and window /
-  period features (rolling, yoy/mom, cumsum, trend_slope) are deferred; do not
-  promise them in examples.
+  (`log1p` / `clip` / `standard` / `minmax`) and categorical vocab encoding are
+  landed.
+- `share` / `time_component`, grouping, and window / period features (rolling,
+  yoy/mom, cumsum, trend_slope) are deferred; do not promise them in examples.
 
 ## ⚠️ Before recommending any non-CPU provider — remind the developer to test
 

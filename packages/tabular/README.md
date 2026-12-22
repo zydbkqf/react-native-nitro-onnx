@@ -9,9 +9,9 @@ classification / regression over ONNX TreeEnsemble / MLP models, built on
 > follow the contract in `dev/tabular-design.md`. The feature-calculation layer
 > now covers the basic single-row operators (`difference`, `ratio`, `unit_price`)
 > with divisor policies and feature-level missing fill. The ordered transform
-> pipeline (`log1p` / `clip` / `standard` / `minmax`) is landed. Categorical
-> encoding, share/time_component, grouping and history/window features remain
-> deferred — see [boundary](#boundary).
+> pipeline (`log1p` / `clip` / `standard` / `minmax`) and categorical vocab
+> encoding are landed. Share/time_component, grouping and history/window features
+> remain deferred — see [boundary](#boundary).
 
 ## Install
 
@@ -110,6 +110,10 @@ implementation and are verified through the Android / iOS end-to-end harness.
     `standard` (`mean`, `std`), `minmax` (`min`, `max`). Load-time rejects:
     `standard.std == 0`, `minmax.max == min`, `clip.min > max`. A transform
     that produces a missing value routes to the same `MissingSpec` once more.
+  - Categorical encoding: a `categorical` feature binds a source string column to
+    a verified vocab asset `{"values": [...]}`; the array index is the category
+    id. An unknown string routes to `unknownId`, a null/blank cell to
+    `missingId`; the two ids must differ. A non-string cell is a type mismatch.
 
 **Deferred (load-time rejection)**
 
@@ -120,10 +124,7 @@ implementation and are verified through the Android / iOS end-to-end harness.
 - A `raw` feature binds to exactly one source column; there is no alias layer, so
   the feature `name` must equal its `source` column. A multi-source raw feature
   or a renamed alias fails at load with `CONFIG_INVALID`.
-- Categorical vocab lookup, `unknownId` / `missingId` fallback encoding, and
-  history / window feature assembly. A `categorical` block may be absent or an
-  empty array; a non-empty one fails at load with
-  `FEATURE_DEPENDENCY_UNSUPPORTED`. Other unsupported operators or extra fields
+- History / window feature assembly. Other unsupported operators or extra fields
   fail with `TRANSFORM_INVALID` / `CONFIG_INVALID` instead of being silently
   ignored.
 - History rows are accepted on the predict call but are not consumed yet.
