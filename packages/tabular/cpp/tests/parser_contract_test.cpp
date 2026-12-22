@@ -1,0 +1,528 @@
+// Host-side regression for the load-time rejection paths the M1 parser /
+// manifest / contract enforce. These TUs do not link ONNX Runtime, so they build
+// and run on the host with the core headers only.
+//
+// Run via `npm run test:parser` (see package.json); the test binary compiles the
+// pure-logic TUs under cpp/ and asserts each rejected sample surfaces the coded
+// TabularException rather than being silently ignored.
+
+#include <atomic>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <unistd.h>
+
+#include "TabularErrors.hpp"
+#include "engine/contract.hpp"
+#include "package/manifest.hpp"
+#include "platform/absolute_file.hpp"
+#include "platform/materialized_dir.hpp"
+#include "schema/schema_parser.hpp"
+#include "state/TabularLoadState.hpp"
+
+namespace schema = nitro::onnx::tabular::schema;
+namespace package = nitro::onnx::tabular::package;
+namespace engine = nitro::onnx::tabular::engine;
+namespace platform = nitro::onnx::tabular::platform;
+namespace core = nitro_onnx::core;
+
+using nitro::onnx::tabular::TabularErrorCode;
+using nitro::onnx::tabular::TabularException;
+using nitro::onnx::tabular::tabularErrorCodeName;
+using nitro::onnx::tabular::TabularLoadState;
+using nitro::onnx::tabular::LoadClaim;
+using nitro::onnx::tabular::admitRun;
+using nitro::onnx::tabular::beginUnload;
+using nitro::onnx::tabular::finishUnload;
+
+static int failures = 0;
+static int checks = 0;
+
+static void recordFailure(const std::string& label, const std::string& detail) {
+  ++failures;
+  std::printf("FAIL [%s]: %s\n", label.c_str(), detail.c_str());
+}
+
+static void checkCode(const TabularException& e, TabularErrorCode expected,
+                      const std::string& label) {
+  ++checks;
+  if (e.code() != expected) {
+    recordFailure(label, std::string("expected ") + tabularErrorCodeName(expected) + " but got " +
+                             tabularErrorCodeName(e.code()));
+  }
+}
+
+static void expectSchemaCode(std::string_view json, TabularErrorCode expected,
+                             std::string_view label) {
+  try {
+    schema::parseSchema(json, "schema.json");
+    recordFailure(std::string(label), "did not throw");
+  } catch (const TabularException& e) {
+    checkCode(e, expected, std::string(label));
+  } catch (const std::exception& e) {
+    recordFailure(std::string(label), std::string("unexpected std::exception: ") + e.what());
+  }
+}
+
+static void expectManifestCode(std::string_view json, TabularErrorCode expected,
+                               std::string_view label) {
+  try {
+    package::parseManifest(json, "manifest.json");
+    recordFailure(std::string(label), "did not throw");
+  } catch (const TabularException& e) {
+    checkCode(e, expected, std::string(label));
+  } catch (const std::exception& e) {
+    recordFailure(std::string(label), std::string("unexpected std::exception: ") + e.what());
+  }
+}
+
+static const char* kValidClassificationSchema =
+    R"({
+      "task": "classification",
+      "features": {
+        "continuous": [{"name": "f0", "op": "raw", "source": ["f0"]}],
+        "categorical": [{"name": "f3", "source": "f3", "vocab": "vocab/f3.json",
+                         "unknownId": -1, "missingId": -2}]
+      },
+      "inputs": [{"name": "input", "dtype": "float32", "shape": ["N", 1], "columns": ["f0"]}],
+      "output": {"task": "classification", "name": "probabilities", "dtype": "float32",
+                 "kind": "probabilities", "activation": "identity", "labels": ["否", "是"]}
+    })";
+
+static const char* kValidManifest =
+    R"({
+      "schemaRevision": "v1",
+      "schemaSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "modelSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "usesFutureRows": false,
+      "assets": {}
+    })";
+
+static void validSamplesParse() {
+  ++checks;
+  try {
+    schema::parseSchema(kValidClassificationSchema, "schema.json");
+  } catch (const TabularException& e) {
+    recordFailure("valid schema", e.what());
+  }
+  ++checks;
+  try {
+    package::parseManifest(kValidManifest, "manifest.json");
+  } catch (const TabularException& e) {
+    recordFailure("valid manifest", e.what());
+  }
+}
+
+static void schemaRejections() {
+  // A non-raw continuous operator is not implemented in M1.
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":[{"name":"x","op":"ratio","source":["a","b"]}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["x"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::TransformInvalid, "non-raw operator");
+
+  // An M2-only field on a continuous feature must not be silently dropped.
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"],"transform":[]}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f0"]}],"output":{"task":"classification","name":"probabilities","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "unknown continuous field");
+
+  // A feature element that is not an object (string here) must be rejected.
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":["f0"]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f0"]}],"output":{"task":"classification","name":"probabilities","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "continuous element not an object");
+
+  // `features.continuous` present but not an array.
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":{"name":"f0"}},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f0"]}],"output":{"task":"classification","name":"probabilities","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "continuous not an array");
+
+  // A cast field is not implemented in M1.
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f0"],"cast":{"kind":"safe_widen"}}],"output":{"task":"classification","name":"probabilities","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::TransformInvalid, "input cast rejected");
+
+  // M2 root-level history / time fields are not accepted by the M1 reader.
+  expectSchemaCode(
+      R"({"task":"classification","timeColumn":"t","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f0"]}],"output":{"task":"classification","name":"probabilities","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "root timeColumn rejected");
+
+  // `features.categorical` present but not an array.
+  expectSchemaCode(
+      R"({"task":"classification","features":{"categorical":{"name":"f3"}},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f3"]}],"output":{"task":"classification","name":"probabilities","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "categorical not an array");
+
+  // The output task must agree with the schema-level task.
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f0"]}],"output":{"task":"regression","name":"probabilities","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "output task mismatch");
+
+  // A task outside the M1 set must be rejected.
+  expectSchemaCode(
+      R"({"task":"forecasting","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f0"]}],"output":{"task":"classification","name":"probabilities","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "unknown task");
+
+  // probabilities paired with softmax is an illegal combination.
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f0"]}],"output":{"task":"classification","name":"probabilities","dtype":"float32","kind":"probabilities","activation":"softmax","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "probabilities + softmax");
+
+  // Leading zero in a JSON number is not valid RFC 8259.
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"],"unit":001}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f0"]}],"output":{"task":"classification","name":"probabilities","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "leading-zero number");
+
+  // An out-of-int-range integer id must be rejected without a double round-trip.
+  expectSchemaCode(
+      R"({"task":"classification","features":{"categorical":[{"name":"f3","source":"f3","unknownId":99999999999999999999,"missingId":-2}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f3"]}],"output":{"task":"classification","name":"probabilities","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "integer overflow");
+
+  // A trailing comma inside an array is not valid JSON.
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]},]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f0"]}],"output":{"task":"classification","name":"probabilities","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "trailing array comma");
+
+  // Content after the JSON document must not be accepted.
+  expectSchemaCode(
+      std::string(kValidClassificationSchema) + "x",
+      TabularErrorCode::ConfigInvalid, "trailing content");
+}
+
+static void manifestRejections() {
+  // Empty schemaRevision is rejected.
+  expectManifestCode(
+      R"({"schemaRevision":"","schemaSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","modelSha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","usesFutureRows":false,"assets":{}})",
+      TabularErrorCode::ManifestInvalid, "empty schemaRevision");
+
+  // A malformed top-level digest is a manifest defect, not a hash mismatch.
+  expectManifestCode(
+      R"({"schemaRevision":"v1","schemaSha256":"not-a-sha","modelSha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","usesFutureRows":false,"assets":{}})",
+      TabularErrorCode::ManifestInvalid, "malformed schema digest");
+
+  // A manifest without a revision field is a manifest defect.
+  expectManifestCode(
+      R"({"schemaSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","modelSha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","usesFutureRows":false,"assets":{}})",
+      TabularErrorCode::ManifestInvalid, "missing revision");
+
+  // `assets` must be an object.
+  expectManifestCode(
+      R"({"schemaRevision":"v1","schemaSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","modelSha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","usesFutureRows":false,"assets":[]})",
+      TabularErrorCode::ManifestInvalid, "assets not an object");
+
+  // A malformed asset digest is classified the same way.
+  expectManifestCode(
+      R"({"schemaRevision":"v1","schemaSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","modelSha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","usesFutureRows":false,"assets":{"vocab/f3.json":"zzz"}})",
+      TabularErrorCode::ManifestInvalid, "malformed asset digest");
+
+  // An asset path that escapes the package root is rejected as a path escape.
+  expectManifestCode(
+      R"({"schemaRevision":"v1","schemaSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","modelSha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","usesFutureRows":false,"assets":{"../vocab.json":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}})",
+      TabularErrorCode::AssetPathEscape, "escaping asset path");
+}
+
+static core::TensorInfo tensorInfo(std::string_view name, core::DType dtype,
+                                   std::initializer_list<int64_t> shape) {
+  core::TensorInfo info;
+  info.name = std::string(name);
+  info.dtype = dtype;
+  info.shape = std::vector<int64_t>(shape);
+  return info;
+}
+
+static void contractDtypeRejection() {
+  // The parser stores the dtype string; the contract must reject a non-float32
+  // dtype at load instead of building a float32 buffer later in Run.
+  const std::string json =
+      R"({"task":"classification","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}]},"inputs":[{"name":"input","dtype":"int64","shape":["N",1],"columns":["f0"]}],"output":{"task":"classification","name":"probabilities","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})";
+  auto schema = schema::parseSchema(json, "schema.json");
+
+  core::ModelMetadata metadata;
+  metadata.inputs.push_back(tensorInfo("input", core::DType::Int64, {-1, 1}));
+  metadata.outputs.push_back(tensorInfo("probabilities", core::DType::Float32, {-1, 2}));
+
+  ++checks;
+  try {
+    engine::resolveContract(schema, metadata);
+    recordFailure("int64 contract", "did not reject non-float32 dtype");
+  } catch (const TabularException& e) {
+    checkCode(e, TabularErrorCode::DtypeCastRejected, "int64 contract");
+  }
+
+  // The float32 positive path resolves against matching metadata.
+  const std::string fp32Json =
+      R"({"task":"classification","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f0"]}],"output":{"task":"classification","name":"probabilities","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})";
+  auto fp32Schema = schema::parseSchema(fp32Json, "schema.json");
+  core::ModelMetadata fp32Meta;
+  fp32Meta.inputs.push_back(tensorInfo("input", core::DType::Float32, {-1, 1}));
+  fp32Meta.outputs.push_back(tensorInfo("probabilities", core::DType::Float32, {-1, 2}));
+  ++checks;
+  try {
+    engine::resolveContract(fp32Schema, fp32Meta);
+  } catch (const TabularException& e) {
+    recordFailure("float32 contract", e.what());
+  }
+}
+
+static const char* kRegressionSchemaJson =
+    R"({"task":"regression","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f0"]}],"output":{"task":"regression","name":"y","dtype":"float32","kind":"regression","activation":"identity"}})";
+
+static void contractRejections() {
+  // A model input that the schema names but the metadata does not expose is a
+  // contract mismatch rather than a silent later failure in Run.
+  {
+    auto schema = schema::parseSchema(kRegressionSchemaJson, "schema.json");
+    core::ModelMetadata metadata;
+    metadata.inputs.push_back(tensorInfo("other", core::DType::Float32, {-1, 1}));
+    metadata.outputs.push_back(tensorInfo("y", core::DType::Float32, {-1, 1}));
+    ++checks;
+    try {
+      engine::resolveContract(schema, metadata);
+      recordFailure("missing input", "did not reject unknown model input");
+    } catch (const TabularException& e) {
+      checkCode(e, TabularErrorCode::ModelContractMismatch, "missing input");
+    }
+  }
+
+  // A static batch extent greater than one is unsupported in M1.
+  {
+    auto schema = schema::parseSchema(kRegressionSchemaJson, "schema.json");
+    core::ModelMetadata metadata;
+    metadata.inputs.push_back(tensorInfo("input", core::DType::Float32, {2, 1}));
+    metadata.outputs.push_back(tensorInfo("y", core::DType::Float32, {-1, 1}));
+    ++checks;
+    try {
+      engine::resolveContract(schema, metadata);
+      recordFailure("static batch", "did not reject static batch > 1");
+    } catch (const TabularException& e) {
+      checkCode(e, TabularErrorCode::StaticBatchUnsupported, "static batch");
+    }
+  }
+
+  // A regression output must carry a single value column.
+  {
+    auto schema = schema::parseSchema(kRegressionSchemaJson, "schema.json");
+    core::ModelMetadata metadata;
+    metadata.inputs.push_back(tensorInfo("input", core::DType::Float32, {-1, 1}));
+    metadata.outputs.push_back(tensorInfo("y", core::DType::Float32, {-1, 2}));
+    ++checks;
+    try {
+      engine::resolveContract(schema, metadata);
+      recordFailure("regression width", "did not reject multi-column regression");
+    } catch (const TabularException& e) {
+      checkCode(e, TabularErrorCode::ModelContractMismatch, "regression width");
+    }
+  }
+}
+
+static void containmentPathChecks() {
+  namespace fs = std::filesystem;
+  const fs::path base = fs::temp_directory_path() / ("tabular_contain_" + std::to_string(::getpid()));
+  const fs::path root = base / "root";
+  const fs::path outside = base / "outside";
+  std::error_code ec;
+  fs::create_directories(root, ec);
+  fs::create_directories(outside, ec);
+  std::ofstream(root / "inside.txt") << "x";
+  std::ofstream(outside / "secret.txt") << "y";
+  fs::create_symlink(outside / "secret.txt", root / "link.txt", ec);
+
+  ++checks;
+  try {
+    platform::requireContainedPath(root.string(), "inside.txt");
+  } catch (const TabularException& e) {
+    recordFailure("contained inside", e.what());
+  }
+
+  ++checks;
+  try {
+    platform::requireContainedPath(root.string(), "link.txt");
+    recordFailure("symlink escape", "did not reject symlink escape");
+  } catch (const TabularException& e) {
+    checkCode(e, TabularErrorCode::AssetPathEscape, "symlink escape");
+  }
+
+  ++checks;
+  try {
+    platform::requireContainedPath(root.string(), "missing.txt");
+    recordFailure("missing file", "did not report missing");
+  } catch (const TabularException& e) {
+    checkCode(e, TabularErrorCode::AssetMissing, "missing file");
+  }
+
+  fs::remove_all(base, ec);
+}
+
+static void materializedDirChecks() {
+  namespace fs = std::filesystem;
+  const fs::path base = fs::temp_directory_path() / ("tabular_mat_" + std::to_string(::getpid()));
+  std::error_code ec;
+
+  auto first = platform::MaterializedDir::create(base.string());
+  auto second = platform::MaterializedDir::create(base.string());
+
+  ++checks;
+  if (first->root() == second->root()) {
+    recordFailure("exclusive session dir", "two sessions share the same cache root");
+  }
+
+  const std::string payload = "{\"labels\":[\"否\",\"是\"]}";
+  const std::string target = first->materialize("vocab/f3.json", payload);
+  ++checks;
+  try {
+    const std::string roundTrip = platform::readAbsoluteFile(target, "vocab");
+    if (roundTrip != payload) {
+      recordFailure("materialized bytes", "round-trip payload differs");
+    }
+  } catch (const TabularException& e) {
+    recordFailure("materialized bytes", e.what());
+  }
+
+  ++checks;
+  try {
+    first->materialize("../escape.json", payload);
+    recordFailure("escaping materialize", "did not reject escaping cache path");
+  } catch (const TabularException& e) {
+    checkCode(e, TabularErrorCode::AssetPathEscape, "escaping materialize");
+  }
+
+  first.reset();
+  second.reset();
+  fs::remove_all(base, ec);
+}
+
+static void stateMachineChecks() {
+  using State = TabularLoadState;
+
+  // LoadClaim on an already-loaded session rejects AlreadyLoaded.
+  {
+    std::mutex m;
+    std::atomic<int> inFlight{0};
+    State state = State::Loaded;
+    ++checks;
+    try {
+      LoadClaim claim(m, state);
+      recordFailure("claim loaded", "did not reject AlreadyLoaded");
+    } catch (const TabularException& e) {
+      checkCode(e, TabularErrorCode::AlreadyLoaded, "claim loaded");
+    }
+  }
+
+  // LoadClaim during Unloading rejects LoadInProgress (a reload cannot race the
+  // stale teardown).
+  {
+    std::mutex m;
+    State state = State::Unloading;
+    ++checks;
+    try {
+      LoadClaim claim(m, state);
+      recordFailure("claim unloading", "did not reject LoadInProgress");
+    } catch (const TabularException& e) {
+      checkCode(e, TabularErrorCode::LoadInProgress, "claim unloading");
+    }
+  }
+
+  // A claim that is released back by its destructor reverts Loading to Created.
+  {
+    std::mutex m;
+    State state = State::Created;
+    { LoadClaim claim(m, state); }
+    ++checks;
+    if (state != State::Created) recordFailure("claim revert", "claim did not revert on destructor");
+  }
+
+  // admitRun on Unloading is NotLoaded; on Loading is LoadInProgress.
+  {
+    std::mutex m;
+    std::atomic<int> inFlight{0};
+    State state = State::Unloading;
+    ++checks;
+    try {
+      admitRun(m, state, inFlight);
+      recordFailure("run unloading", "did not reject NotLoaded");
+    } catch (const TabularException& e) {
+      checkCode(e, TabularErrorCode::NotLoaded, "run unloading");
+    }
+  }
+  {
+    std::mutex m;
+    std::atomic<int> inFlight{0};
+    State state = State::Loading;
+    ++checks;
+    try {
+      admitRun(m, state, inFlight);
+      recordFailure("run loading", "did not reject LoadInProgress");
+    } catch (const TabularException& e) {
+      checkCode(e, TabularErrorCode::LoadInProgress, "run loading");
+    }
+  }
+
+  // admitRun while another task is in flight rejects RunInProgress.
+  {
+    std::mutex m;
+    std::atomic<int> inFlight{1};
+    State state = State::Loaded;
+    ++checks;
+    try {
+      admitRun(m, state, inFlight);
+      recordFailure("run in flight", "did not reject RunInProgress");
+    } catch (const TabularException& e) {
+      checkCode(e, TabularErrorCode::RunInProgress, "run in flight");
+    }
+  }
+
+  // beginUnload: Loaded -> Unloading and claims teardown; repeating on Unloading
+  // is an idempotent no-op.
+  {
+    std::mutex m;
+    std::atomic<int> inFlight{0};
+    State state = State::Loaded;
+    ++checks;
+    if (!beginUnload(m, state, inFlight)) recordFailure("unload loaded", "Loaded unload did not claim");
+    ++checks;
+    if (state != State::Unloading) recordFailure("unload state", "state not Unloading");
+    ++checks;
+    if (beginUnload(m, state, inFlight)) recordFailure("unload repeat", "repeat Unloading should be no-op");
+  }
+
+  // beginUnload while a run is in flight rejects UnloadInFlight.
+  {
+    std::mutex m;
+    std::atomic<int> inFlight{1};
+    State state = State::Loaded;
+    ++checks;
+    try {
+      beginUnload(m, state, inFlight);
+      recordFailure("unload in flight", "did not reject UnloadInFlight");
+    } catch (const TabularException& e) {
+      checkCode(e, TabularErrorCode::UnloadInFlight, "unload in flight");
+    }
+  }
+
+  // finishUnload settles Unloading -> Unloaded and leaves Loaded untouched.
+  {
+    std::mutex m;
+    State state = State::Unloading;
+    finishUnload(m, state);
+    ++checks;
+    if (state != State::Unloaded) recordFailure("finish unload", "Unloading did not settle to Unloaded");
+    State loaded = State::Loaded;
+    finishUnload(m, loaded);
+    ++checks;
+    if (loaded != State::Loaded) recordFailure("finish unload loaded", "Loaded was altered");
+  }
+}
+
+int main() {
+  validSamplesParse();
+  schemaRejections();
+  manifestRejections();
+  contractDtypeRejection();
+  contractRejections();
+  containmentPathChecks();
+  materializedDirChecks();
+  stateMachineChecks();
+
+  std::printf("parser/contract tests: %d checks, %d failures\n", checks, failures);
+  return failures == 0 ? 0 : 1;
+}

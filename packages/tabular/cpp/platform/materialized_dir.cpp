@@ -20,16 +20,33 @@ std::atomic<unsigned> sessionCounter{0};
 
 std::shared_ptr<MaterializedDir> MaterializedDir::create(const std::string& cacheRoot) {
   std::error_code ec;
-  const unsigned index = sessionCounter.fetch_add(1);
-  const std::string root = joinRoot(cacheRoot,
-                                    "nni-tabular-" + std::to_string(getpid()) + "-" +
-                                        std::to_string(index));
-  std::filesystem::create_directories(root, ec);
+  std::filesystem::create_directories(cacheRoot, ec);
   if (ec) {
     throw TabularException(TabularErrorCode::ModelLoadFailed,
-                           "cannot create session cache directory: " + root);
+                           "cannot create cache root: " + cacheRoot);
   }
-  return std::shared_ptr<MaterializedDir>(new MaterializedDir(std::move(root)));
+
+  // mkdtemp applies exclusive (O_EXCL) semantics: it fails if the name already
+  // exists, so a reused PID, a stale leftover directory or a pre-made symlink
+  // cannot be reused as the session root.
+  std::string templ = joinRoot(cacheRoot, "nni-tabular-XXXXXX");
+  if (mkdtemp(templ.data()) == nullptr) {
+    throw TabularException(TabularErrorCode::ModelLoadFailed,
+                           "cannot create exclusive session cache directory");
+  }
+
+  // Confirm the result is a real directory rather than a symlink before the
+  // session writes into it.
+  const std::filesystem::path rootPath(templ);
+  const auto status = std::filesystem::symlink_status(rootPath, ec);
+  const auto type = status.type();
+  if (ec || type != std::filesystem::file_type::directory ||
+      type == std::filesystem::file_type::symlink) {
+    std::filesystem::remove(rootPath, ec);
+    throw TabularException(TabularErrorCode::ModelLoadFailed,
+                           "session cache path is not an exclusive directory");
+  }
+  return std::shared_ptr<MaterializedDir>(new MaterializedDir(std::move(templ)));
 }
 
 MaterializedDir::MaterializedDir(std::string root) : root_(std::move(root)) {}

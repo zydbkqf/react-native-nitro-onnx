@@ -65,7 +65,8 @@ LoadedPackage loadPackage(const std::string& modelPath, const std::string& model
   // staged copy backs any later consumer that needs a real path.
   package::PackageReader reader = [root, dir](const std::string& relPath) {
     package::requireSafePackagePath(relPath);
-    const std::string bytes = readAbsoluteFile(joinRoot(root, relPath), relPath);
+    const std::string contained = requireContainedPath(root, relPath);
+    const std::string bytes = readAbsoluteFile(contained, relPath);
     dir->materialize(relPath, bytes);
     return bytes;
   };

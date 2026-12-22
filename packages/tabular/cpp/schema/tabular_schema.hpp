@@ -8,22 +8,15 @@ namespace nitro::onnx::tabular::schema {
 
 // Mirror of the TypeScript contract in src/specs/OnnxTabular.nitro.ts (design
 // §8, §9.1). These are the parsed schema/manifest shapes the native side owns
-// after load; the feature-calculation layer (M2) fills in operator-specific
-// fields beyond the M1 single-row subset.
+// after load. The M1 reader accepts only the raw direct-read subset; derived
+// operators, categorical encoding and history/window config arrive with the M2
+// feature layer and are rejected at load.
 
 enum class Task { Classification, Regression };
 
 enum class OutputKind { Probabilities, Logits, Regression };
 
 enum class Activation { Identity, Softmax, Sigmoid };
-
-enum class CastKind { SafeWiden, Float64ToFloat32 };
-
-struct CastSpec {
-  CastKind kind;
-  // float64_to_float32 only: precisionLoss must be "allow".
-  bool precisionLossAllow = false;
-};
 
 /** P0 two-dimensional [N, F]; one scalar feature position per column (§8.1.1). */
 struct InputBinding {
@@ -33,7 +26,6 @@ struct InputBinding {
   // integer dimension.
   std::vector<std::string> shape;
   std::vector<std::string> columns;
-  std::optional<CastSpec> cast;
 };
 
 struct OutputBinding {
@@ -46,17 +38,6 @@ struct OutputBinding {
   std::vector<std::string> labels;
   // Present only for the single-column binary form [N,1].
   std::optional<int> positiveClassIndex;
-};
-
-struct CalendarSpec {
-  std::string timezone;
-  std::string dateFormat;
-  std::string timestampUnit;  // second | millisecond
-  std::string weekStartsOn;   // monday | sunday
-  int fiscalYearStartMonth = 1;
-  std::string leapDayPolicy;  // previous_day | omit
-  std::string ambiguousTimePolicy;   // reject
-  std::string nonexistentTimePolicy;  // reject
 };
 
 struct CategoricalFeature {
@@ -78,10 +59,6 @@ struct ContinuousFeature {
 
 struct TabularSchema {
   Task task;
-  std::optional<std::string> timeColumn;
-  std::optional<CalendarSpec> calendar;
-  std::vector<std::string> sortBy;
-  std::optional<std::string> rowKey;
   std::vector<ContinuousFeature> continuous;
   std::vector<CategoricalFeature> categorical;
   std::vector<InputBinding> inputs;

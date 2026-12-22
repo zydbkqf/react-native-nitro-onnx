@@ -47,7 +47,7 @@ std::vector<Prediction> TabularEngine::predict(const std::vector<FeatureRow>& ro
   if (tensors.empty()) {
     throw TabularException(TabularErrorCode::ModelContractMismatch, "model returned no output");
   }
-  return readOutputs(schema_.output, tensors.front());
+  return readOutputs(schema_.output, tensors.front(), rows.size());
 }
 
 }  // namespace nitro::onnx::tabular::engine

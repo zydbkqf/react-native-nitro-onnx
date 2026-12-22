@@ -34,10 +34,10 @@ std::string baseName(ModelPathBase base) {
   return "absolute";
 }
 
-// Converts one JS cell into a numeric feature value. Strings are categorical
-// territory (encoded by the categorical layer, M2); a string reaching a numeric
-// feature is rejected rather than silently coerced. Null cells stay absent and
-// the binder reports the missing feature.
+// Converts one JS cell into a numeric feature value. Strings and booleans are
+// categorical / typed territory (encoded by the feature layer, M2); a typed
+// value reaching a numeric feature is rejected rather than silently coerced.
+// Null cells stay absent and the binder reports the missing feature.
 bool cellToDouble(const std::string& key,
                   const std::variant<nitro::NullType, bool, std::string, double>& cell,
                   double& out) {
@@ -45,16 +45,13 @@ bool cellToDouble(const std::string& key,
     out = std::get<double>(cell);
     return true;
   }
-  if (std::holds_alternative<bool>(cell)) {
-    out = std::get<bool>(cell) ? 1.0 : 0.0;
-    return true;
-  }
   if (std::holds_alternative<nitro::NullType>(cell)) {
     return false;
   }
+  const char* kind = std::holds_alternative<bool>(cell) ? "boolean" : "string";
   throw ::nitro::onnx::tabular::TabularException(
-      ::nitro::onnx::tabular::TabularErrorCode::FeatureInvalid,
-      "feature \"" + key + "\" received a string value in a numeric row");
+      ::nitro::onnx::tabular::TabularErrorCode::SchemaTypeMismatch,
+      "feature \"" + key + "\" received a " + kind + " value in a numeric row");
 }
 
 std::vector<engine::FeatureRow> rowsFromSpec(

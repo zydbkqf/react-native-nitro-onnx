@@ -40,8 +40,9 @@ std::vector<core::TensorView> buildInputs(const schema::TabularSchema& schema,
 // Reads the model output into predictions, applying the declared activation
 // (identity / sigmoid / softmax) and schema label mapping. Validates finite
 // values, probability range [0,1] and the multi-class probability sum; a
-// violation throws OUT_OF_RANGE_OUTPUT (§8.2.3).
-std::vector<Prediction> readOutputs(const schema::OutputBinding& output,
-                                    const core::Tensor& tensor);
+// violation throws OUT_OF_RANGE_OUTPUT (§8.2.3). `expectedRows` is the input
+// batch size; the output batch axis must match it.
+std::vector<Prediction> readOutputs(const schema::OutputBinding& output, const core::Tensor& tensor,
+                                    std::size_t expectedRows);
 
 }  // namespace nitro::onnx::tabular::engine

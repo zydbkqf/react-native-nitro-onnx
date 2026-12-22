@@ -147,7 +147,13 @@ class JsonParser {
     const std::size_t start = index_;
     if (peek() == '-') ++index_;
     if (!isDigit(peek())) fail(what_, index_, "number has no integer part");
-    while (isDigit(peek())) ++index_;
+    if (peek() == '0') {
+      // RFC 8259: a leading zero must not be followed by another digit.
+      ++index_;
+      if (isDigit(peek())) fail(what_, index_, "number has a leading zero");
+    } else {
+      while (isDigit(peek())) ++index_;
+    }
     if (peek() == '.') {
       ++index_;
       if (!isDigit(peek())) fail(what_, index_, "number has no digits after the decimal point");

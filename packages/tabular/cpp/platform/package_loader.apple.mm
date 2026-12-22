@@ -104,7 +104,9 @@ LoadedPackage loadPackage(const std::string& modelPath, const std::string& model
 
   package::PackageReader reader = [root, dir, materialize](const std::string& relPath) {
     package::requireSafePackagePath(relPath);
-    const std::string bytes = readFileBytes(joinRoot(root, relPath), relPath);
+    std::string absPath = joinRoot(root, relPath);
+    if (materialize) absPath = requireContainedPath(root, relPath);
+    const std::string bytes = readFileBytes(absPath, relPath);
     if (materialize) dir->materialize(relPath, bytes);
     return bytes;
   };

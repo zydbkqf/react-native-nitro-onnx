@@ -30,6 +30,15 @@ an app. When you suggest a feature, binding or provider, follow this.
 - Reuse `core` for Environment / Session / Tensor / Metadata / EP; do not open
   a second ORT instance or expose an ORT handle.
 
+## Local checks
+
+After changing code run: `npm run typecheck`, `npm run test:errors`,
+`npm run test:parser`. The `test:parser` host binary compiles the pure-logic C++
+TUs (parser / manifest / contract / path containment / materialized dir / state
+machine) and does not link ONNX Runtime; binder Tensor and numeric paths are only
+covered by the Android / iOS end-to-end harness. `cpp/tests/` is excluded from
+the npm package and from the podspec sources.
+
 ## M1 scope vs later
 
 - M1: package resolution, manifest/hash/path safety, metadata cross-check,

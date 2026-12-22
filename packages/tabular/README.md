@@ -4,9 +4,11 @@ On-device structured-data prediction: schema-driven feature binding and
 classification / regression over ONNX TreeEnsemble / MLP models, built on
 `@react-native-nitro-onnx/core`.
 
-> Status: M1 skeleton. The TS contract (`src/specs/`) and error taxonomy are
-> landed; the C++ session, binder and platform integration follow the contract
-> in `dev/tabular-design.md` v0.6.
+> Status: M1 skeleton. The package loader, manifest/hash/path safety, metadata
+> cross-check, input/output binding and labels validation are landed; the C++
+> session and binder follow the contract in `dev/tabular-design.md` v0.6.
+> The feature-calculation layer (derived features, categorical encoding,
+> history/window features) is **not implemented in M1** — see [M1 boundary](#m1-boundary).
 
 ## Install
 
@@ -20,6 +22,17 @@ modules are present through this package's dependencies.
 
 ## Usage
 
+The model package directory contains the ONNX model, its schema and a manifest
+recording the per-file SHA-256 hashes:
+
+```
+models/credit-default/
+├── model.onnx        # model weights (or the name recorded in manifest.json)
+├── schema.json      # task, features, input/output bindings
+├── manifest.json    # schemaRevision + schema/model/asset sha256
+└── vocab/           # optional categorical vocabularies
+```
+
 ```ts
 import { getOnnxTabular } from "@react-native-nitro-onnx/tabular";
 
@@ -30,6 +43,9 @@ await session.load({
   modelPackage: { path: "models/credit-default", base: "absolute" },
 });
 
+// Each row's values must already be the numeric scalars the model expects.
+// Strings and booleans are rejected at this layer; categorical encoding and
+// derived features are produced by the M2 feature layer.
 const predictions = await session.predict([
   { age: 42, income: 8.4, debt: 1.1, credit: 0.6 },
 ]);
@@ -41,18 +57,54 @@ await session.unload();
 
 ## Contract
 
-- **Schema** (`TabularSchema`): task, time column, calendar policy, features,
-  input bindings, output binding. See `src/specs/OnnxTabular.nitro.ts`.
+- **Schema** (`TabularSchema`): task, features, input bindings, output binding.
+  The TS spec (`src/specs/OnnxTabular.nitro.ts`) carries the full M1+M2 contract;
+  the native M1 reader accepts only the raw direct-read subset listed below.
 - **Model package**: `model.onnx`, `schema.json`, `manifest.json` (revision,
   hashes, `usesFutureRows`), optional `vocab/`.
 - **Errors**: coded `TabularError`; batch validation returns a
   `BATCH_VALIDATION_FAILED` envelope with a `cause` reused from the top-level
   code set.
 
-## Scope
+## Development
 
-- M1: package resolution, manifest/hash/path safety, metadata cross-check,
-  input/output binding and labels validation, single-row features + small MLP.
-- M2: rows/duration windows, grouping, history, cumsum, yoy/mom, trend_slope.
+```sh
+npm run typecheck    # TS type check
+npm run test:errors  # error-code wire mapping (node:test)
+npm run test:parser  # host-side C++ regression for parser/manifest/contract/
+                     # path/containment/materialized-dir/state-machine rejections
+```
+
+The `test:parser` binary compiles the pure-logic C++ TUs against the core headers
+and does not link ONNX Runtime. Tensor / numeric binder paths depend on the ORT
+implementation and are verified through the Android / iOS end-to-end harness.
+
+## M1 boundary
+
+**Implemented in M1**
+
+- Package resolution, manifest parse, raw-byte SHA-256 verification and path
+  containment checks.
+- Model metadata cross-check (names, dtype, rank, static feature extent, static
+  batch rejection).
+- Input binding to dense FP32 tensors; output activation (softmax / sigmoid /
+  identity) and probability range / sum validation; label mapping.
+
+**Not implemented in M1 (load-time rejection)**
+
+- Derived continuous operators: ratio, difference, share, unit_price,
+  time_component, yoy, mom, rolling_mean/min/max/std/variance, trend_slope,
+  cumsum, and any `transform` / `missing` / `grouping` / `window` /
+  `alignment` / `match` / `reset` / `missingBehavior` configuration.
+- Categorical vocab lookup, `unknownId` / `missingId` fallback encoding, and
+  history / window feature assembly. A schema declaring an unsupported operator
+  or extra field fails at load with `TRANSFORM_INVALID` / `CONFIG_INVALID`
+  instead of being silently ignored.
+- History rows are accepted on the predict call but are not consumed by M1.
+
+**M2**
+
+- Rows/duration windows, grouping, history, cumsum, yoy/mom, trend_slope and
+  the categorical/feature encoding layer.
 
 The full design contract lives in `dev/tabular-design.md`.

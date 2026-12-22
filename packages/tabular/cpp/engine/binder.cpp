@@ -12,6 +12,10 @@ namespace {
 
 namespace core = ::nitro_onnx::core;
 
+// Upper bound on input elements per binding, so a malformed batch cannot drive
+// an oversized allocation before the run reaches the model.
+constexpr std::size_t kMaxInputElements = std::size_t(1) << 28;
+
 [[noreturn]] void reject(TabularErrorCode code, const std::string& message) {
   throw TabularException(code, message);
 }
@@ -25,7 +29,16 @@ float sigmoid(float x) {
   return e / (1.0f + e);
 }
 
+void requireFiniteLogits(const float* begin, std::size_t count, const std::string& what) {
+  for (std::size_t i = 0; i < count; ++i) {
+    if (!std::isfinite(begin[i])) {
+      reject(TabularErrorCode::OutOfRangeOutput, what + " contains a non-finite logit");
+    }
+  }
+}
+
 std::vector<double> softmax(const float* begin, std::size_t count) {
+  requireFiniteLogits(begin, count, "softmax input");
   float max = -std::numeric_limits<float>::infinity();
   for (std::size_t i = 0; i < count; ++i) max = std::max(max, begin[i]);
   double sum = 0.0;
@@ -58,7 +71,14 @@ std::vector<core::TensorView> buildInputs(const schema::TabularSchema& schema,
 
   for (const auto& binding : schema.inputs) {
     const std::size_t featureCount = binding.columns.size();
-    std::vector<float> buffer(rowsCount * featureCount, 0.0f);
+    if (featureCount == 0) {
+      reject(TabularErrorCode::ModelContractMismatch, "binding \"" + binding.name + "\" has no columns");
+    }
+    if (rowsCount > kMaxInputElements / featureCount) {
+      reject(TabularErrorCode::BatchTooLarge, "binding \"" + binding.name + "\" input size exceeds the limit");
+    }
+    const std::size_t elementCount = rowsCount * featureCount;
+    std::vector<float> buffer(elementCount, 0.0f);
 
     for (std::size_t row = 0; row < rowsCount; ++row) {
       for (std::size_t col = 0; col < featureCount; ++col) {
@@ -87,15 +107,23 @@ std::vector<core::TensorView> buildInputs(const schema::TabularSchema& schema,
   return inputs;
 }
 
-std::vector<Prediction> readOutputs(const schema::OutputBinding& output,
-                                    const core::Tensor& tensor) {
+std::vector<Prediction> readOutputs(const schema::OutputBinding& output, const core::Tensor& tensor,
+                                    std::size_t expectedRows) {
   const auto& shape = tensor.shape();
   if (shape.size() != 2) reject(TabularErrorCode::ModelContractMismatch, "output rank is not 2");
   const std::size_t rowsCount = static_cast<std::size_t>(shape[0]);
+  if (rowsCount != expectedRows) {
+    reject(TabularErrorCode::ModelContractMismatch,
+           "output batch count (" + std::to_string(rowsCount) + ") does not match input rows (" +
+               std::to_string(expectedRows) + ")");
+  }
   const std::size_t classes = static_cast<std::size_t>(shape[1]);
   const float* data = asFloat32(tensor);
 
   if (output.task == schema::Task::Regression) {
+    if (classes != 1) {
+      reject(TabularErrorCode::ModelContractMismatch, "regression output must have one value column");
+    }
     std::vector<Prediction> predictions;
     predictions.reserve(rowsCount);
     for (std::size_t row = 0; row < rowsCount; ++row) {
@@ -122,6 +150,7 @@ std::vector<Prediction> readOutputs(const schema::OutputBinding& output,
       // reported p corresponds to labels[positiveClassIndex] (§8.2.1).
       float p = rowData[0];
       if (output.kind == schema::OutputKind::Logits) {
+        requireFiniteLogits(&p, 1, "binary logit");
         p = sigmoid(p);
       } else if (!std::isfinite(p)) {
         reject(TabularErrorCode::OutOfRangeOutput, "binary probability is not finite");

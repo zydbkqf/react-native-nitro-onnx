@@ -15,4 +15,11 @@ std::string readAbsoluteFile(const std::string& absPath, const std::string& what
 // path string.
 std::string joinRoot(const std::string& root, const std::string& relPath);
 
+// Resolves the full symlink chain for `root`/`relPath` and rejects any child
+// whose canonical path escapes the canonical package root (§5.4 containment).
+// A package-internal symlink pointing outside the root cannot be read this way.
+// Returns the canonical child path to open. Throws ASSET_PATH_ESCAPE on an
+// escape and ASSET_MISSING when the path cannot be resolved.
+std::string requireContainedPath(const std::string& root, const std::string& relPath);
+
 }  // namespace nitro::onnx::tabular::platform

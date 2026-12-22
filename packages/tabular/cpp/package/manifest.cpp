@@ -34,8 +34,7 @@ bool requireBool(const assets::JsonValue& object, std::string_view key) {
 void requireDigest(const assets::JsonValue& object, std::string_view key) {
   const auto value = requireString(object, key);
   if (!isLowercaseSha256(value)) {
-    throw TabularException(TabularErrorCode::AssetHashMismatch,
-                           "manifest: \"" + std::string(key) + "\" is not a lowercase sha256");
+    invalid("\"" + std::string(key) + "\" is not a lowercase sha256");
   }
 }
 
@@ -50,9 +49,11 @@ schema::Manifest parseManifest(std::string_view json, std::string_view what) {
   // emitted by the spike export script, accepted as a fallback here.
   if (const auto* revision = root.find("schemaRevision"); revision != nullptr && !revision->isNull()) {
     if (!revision->isString()) invalid("\"schemaRevision\" must be a string");
+    if (revision->string().empty()) invalid("\"schemaRevision\" must not be empty");
     manifest.schemaRevision = revision->string();
   } else if (const auto* legacy = root.find("revision"); legacy != nullptr && !legacy->isNull()) {
     if (!legacy->isString()) invalid("\"revision\" must be a string");
+    if (legacy->string().empty()) invalid("\"revision\" must not be empty");
     manifest.schemaRevision = legacy->string();
   } else {
     invalid("missing field \"schemaRevision\"");
@@ -73,8 +74,7 @@ schema::Manifest parseManifest(std::string_view json, std::string_view what) {
   for (const auto& [path, digest] : assets->members()) {
     requireSafePackagePath(path);
     if (!digest.isString() || !isLowercaseSha256(digest.string())) {
-      throw TabularException(TabularErrorCode::AssetHashMismatch,
-                             "manifest: asset \"" + path + "\" digest is not a lowercase sha256");
+      invalid("asset \"" + path + "\" digest is not a lowercase sha256");
     }
     manifest.assets.emplace_back(path, digest.string());
   }

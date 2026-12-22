@@ -1,7 +1,12 @@
 #include "schema/schema_parser.hpp"
 
+#include <algorithm>
+#include <cerrno>
 #include <cstdlib>
+#include <initializer_list>
+#include <limits>
 #include <string>
+#include <string_view>
 
 #include "TabularErrors.hpp"
 #include "assets/json.hpp"
@@ -14,6 +19,22 @@ using assets::JsonValue;
 
 [[noreturn]] void invalid(const std::string& message) {
   throw TabularException(TabularErrorCode::ConfigInvalid, "schema: " + message);
+}
+
+[[noreturn]] void unsupported(const std::string& message) {
+  throw TabularException(TabularErrorCode::TransformInvalid, "schema: " + message);
+}
+
+// Rejects every key not in the M1 allow-list. The M2 feature config (transform,
+// missing, grouping, window, period, ...) must fail at load instead of being
+// silently dropped by a parser that only reads a subset of the fields.
+void rejectUnknownKeys(const JsonValue& object, std::initializer_list<std::string_view> allowed,
+                       const std::string& what) {
+  for (const auto& [key, _] : object.members()) {
+    if (std::find(allowed.begin(), allowed.end(), std::string_view(key)) == allowed.end()) {
+      invalid("unsupported M1 field \"" + key + "\" in " + what);
+    }
+  }
 }
 
 const JsonValue* findField(const JsonValue& object, std::string_view key) {
@@ -50,41 +71,45 @@ std::vector<std::string> requireStringArray(const JsonValue& object, std::string
   return out;
 }
 
-std::optional<std::vector<std::string>> optStringArray(const JsonValue& object, std::string_view key) {
-  const auto* value = findField(object, key);
-  if (value == nullptr || value->isNull()) return std::nullopt;
-  if (!value->isArray()) invalid("\"" + std::string(key) + "\" must be an array");
-  std::vector<std::string> out;
-  for (const auto& item : value->items()) {
-    if (!item.isString()) invalid("\"" + std::string(key) + "\" entries must be strings");
-    out.push_back(item.string());
+int parseInt(const JsonValue& value, const std::string& what) {
+  if (!value.isNumber()) invalid("\"" + what + "\" must be an integer");
+  const std::string& text = value.numberText();
+  if (text.empty()) invalid("\"" + what + "\" must be an integer");
+  std::size_t start = 0;
+  if (text[0] == '-') start = 1;
+  if (start == text.size()) invalid("\"" + what + "\" must be an integer");
+  for (std::size_t j = start; j < text.size(); ++j) {
+    if (text[j] < '0' || text[j] > '9') invalid("\"" + what + "\" must be an integer");
   }
-  return out;
+  errno = 0;
+  char* end = nullptr;
+  const long long parsed = std::strtoll(text.c_str(), &end, 10);
+  if (errno != 0 || *end != '\0' || parsed < std::numeric_limits<int>::min() ||
+      parsed > std::numeric_limits<int>::max()) {
+    invalid("\"" + what + "\" is outside the int range");
+  }
+  return static_cast<int>(parsed);
 }
 
 int requireInt(const JsonValue& object, std::string_view key) {
-  const auto& value = requireField(object, key);
-  const double number = value.number();
-  if (number != static_cast<double>(static_cast<long long>(number))) {
-    invalid("\"" + std::string(key) + "\" must be an integer");
-  }
-  return static_cast<int>(number);
+  return parseInt(requireField(object, key), std::string(key));
 }
 
 std::optional<int> optInt(const JsonValue& object, std::string_view key) {
   const auto* value = findField(object, key);
   if (value == nullptr || value->isNull()) return std::nullopt;
-  const double number = value->number();
-  if (number != static_cast<double>(static_cast<long long>(number))) {
-    invalid("\"" + std::string(key) + "\" must be an integer");
-  }
-  return static_cast<int>(number);
+  return parseInt(*value, std::string(key));
 }
 
 Task parseTask(std::string_view value) {
   if (value == "classification") return Task::Classification;
   if (value == "regression") return Task::Regression;
   invalid("unknown task \"" + std::string(value) + "\"");
+}
+
+bool taskMatches(std::string_view declared, Task task) {
+  return (declared == "classification" && task == Task::Classification) ||
+         (declared == "regression" && task == Task::Regression);
 }
 
 OutputKind parseKind(std::string_view value) {
@@ -101,25 +126,11 @@ Activation parseActivation(std::string_view value) {
   invalid("unknown activation \"" + std::string(value) + "\"");
 }
 
-CastSpec parseCast(const JsonValue& value) {
-  const auto kind = requireString(value, "kind");
-  CastSpec cast;
-  if (kind == "safe_widen") {
-    cast.kind = CastKind::SafeWiden;
-  } else if (kind == "float64_to_float32") {
-    cast.kind = CastKind::Float64ToFloat32;
-    const auto* precision = value.find("precisionLoss");
-    if (precision == nullptr || !precision->isString() || precision->string() != "allow") {
-      invalid("float64_to_float32 cast requires precisionLoss: \"allow\"");
-    }
-    cast.precisionLossAllow = true;
-  } else {
-    invalid("unknown cast kind \"" + kind + "\"");
-  }
-  return cast;
-}
-
 InputBinding parseInput(const JsonValue& value) {
+  if (findField(value, "cast") != nullptr) {
+    unsupported("input cast is not supported in M1");
+  }
+  rejectUnknownKeys(value, {"name", "dtype", "shape", "columns"}, "input binding");
   InputBinding input;
   input.name = requireString(value, "name");
   input.dtype = requireString(value, "dtype");
@@ -136,14 +147,19 @@ InputBinding parseInput(const JsonValue& value) {
     }
   }
   input.columns = requireStringArray(value, "columns");
-
-  if (const auto* cast = findField(value, "cast"); cast != nullptr && !cast->isNull()) {
-    input.cast = parseCast(*cast);
-  }
   return input;
 }
 
 OutputBinding parseOutput(const JsonValue& value, Task task) {
+  rejectUnknownKeys(value,
+                    {"task", "name", "dtype", "kind", "activation", "classAxis", "labels",
+                     "positiveClassIndex"},
+                    "output binding");
+  if (const auto* declared = findField(value, "task");
+      declared != nullptr && !declared->isNull() && declared->isString() &&
+      !taskMatches(declared->string(), task)) {
+    invalid("output task does not match the schema task");
+  }
   OutputBinding output;
   output.task = task;
   output.name = requireString(value, "name");
@@ -166,6 +182,7 @@ OutputBinding parseOutput(const JsonValue& value, Task task) {
 }
 
 CategoricalFeature parseCategorical(const JsonValue& value) {
+  rejectUnknownKeys(value, {"name", "source", "vocab", "unknownId", "missingId"}, "categorical feature");
   CategoricalFeature feature;
   feature.name = requireString(value, "name");
   feature.source = requireString(value, "source");
@@ -176,24 +193,15 @@ CategoricalFeature parseCategorical(const JsonValue& value) {
 }
 
 ContinuousFeature parseContinuous(const JsonValue& value) {
+  rejectUnknownKeys(value, {"name", "op", "source"}, "continuous feature");
   ContinuousFeature feature;
   feature.name = requireString(value, "name");
   feature.op = requireString(value, "op");
+  if (feature.op != "raw") {
+    unsupported("continuous operator \"" + feature.op + "\" is not supported in M1 (only raw)");
+  }
   feature.source = requireStringArray(value, "source");
   return feature;
-}
-
-CalendarSpec parseCalendar(const JsonValue& value) {
-  CalendarSpec calendar;
-  calendar.timezone = requireString(value, "timezone");
-  calendar.dateFormat = requireString(value, "dateFormat");
-  calendar.timestampUnit = requireString(value, "timestampUnit");
-  calendar.weekStartsOn = requireString(value, "weekStartsOn");
-  calendar.fiscalYearStartMonth = requireInt(value, "fiscalYearStartMonth");
-  calendar.leapDayPolicy = requireString(value, "leapDayPolicy");
-  calendar.ambiguousTimePolicy = requireString(value, "ambiguousTimePolicy");
-  calendar.nonexistentTimePolicy = requireString(value, "nonexistentTimePolicy");
-  return calendar;
 }
 
 }  // namespace
@@ -202,25 +210,21 @@ TabularSchema parseSchema(std::string_view json, std::string_view what) {
   const auto root = assets::parseJson(json, what);
   if (!root.isObject()) invalid("document must be an object");
 
+  rejectUnknownKeys(root, {"task", "features", "inputs", "output"}, "schema root");
+
   TabularSchema schema;
   schema.task = parseTask(requireString(root, "task"));
-  schema.timeColumn = optString(root, "timeColumn");
-  schema.sortBy = optStringArray(root, "sortBy").value_or(std::vector<std::string>{});
-  schema.rowKey = optString(root, "rowKey");
-
-  if (const auto* calendar = findField(root, "calendar"); calendar != nullptr && !calendar->isNull()) {
-    if (!calendar->isObject()) invalid("\"calendar\" must be an object");
-    schema.calendar = parseCalendar(*calendar);
-  }
 
   const auto& features = requireField(root, "features");
   if (!features.isObject()) invalid("\"features\" must be an object");
   const auto* continuous = findField(features, "continuous");
   const auto* categorical = findField(features, "categorical");
-  if (continuous != nullptr && continuous->isArray()) {
+  if (continuous != nullptr) {
+    if (!continuous->isArray()) invalid("features.continuous must be an array");
     for (const auto& item : continuous->items()) schema.continuous.push_back(parseContinuous(item));
   }
-  if (categorical != nullptr && categorical->isArray()) {
+  if (categorical != nullptr) {
+    if (!categorical->isArray()) invalid("features.categorical must be an array");
     for (const auto& item : categorical->items()) schema.categorical.push_back(parseCategorical(item));
   }
 

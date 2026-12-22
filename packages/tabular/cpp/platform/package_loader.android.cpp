@@ -92,7 +92,8 @@ LoadedPackage loadPackage(const std::string& modelPath, const std::string& model
     // before verification (§5.4 TOCTOU).
     package::PackageReader reader = [modelPath, dir](const std::string& relPath) {
       package::requireSafePackagePath(relPath);
-      const std::string bytes = readAbsoluteFile(joinRoot(modelPath, relPath), relPath);
+      const std::string contained = requireContainedPath(modelPath, relPath);
+      const std::string bytes = readAbsoluteFile(contained, relPath);
       dir->materialize(relPath, bytes);
       return bytes;
     };

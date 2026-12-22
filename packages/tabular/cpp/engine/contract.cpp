@@ -16,18 +16,11 @@ namespace core = ::nitro_onnx::core;
   throw TabularException(TabularErrorCode::ModelContractMismatch, "contract: " + message);
 }
 
+// M1 only builds float32 buffers (§8.1.2). Other dtypes and the cast whitelist
+// land with the feature/cast layer in a later phase; declaring one here must
+// fail at load, not surface as a Run-stage mismatch.
 std::optional<core::DType> parseDtype(std::string_view value) {
-  static const std::pair<std::string_view, core::DType> table[] = {
-      {"float32", core::DType::Float32}, {"float16", core::DType::Float16},
-      {"float64", core::DType::Float64}, {"int8", core::DType::Int8},
-      {"uint8", core::DType::UInt8},     {"int16", core::DType::Int16},
-      {"uint16", core::DType::UInt16},    {"int32", core::DType::Int32},
-      {"uint32", core::DType::UInt32},    {"int64", core::DType::Int64},
-      {"bool", core::DType::Bool},
-  };
-  for (const auto& [name, dtype] : table) {
-    if (value == name) return dtype;
-  }
+  if (value == "float32") return core::DType::Float32;
   return std::nullopt;
 }
 
@@ -109,8 +102,12 @@ void checkOutput(const schema::OutputBinding& output, const core::ModelMetadata&
     mismatch("output \"" + output.name + "\" must be two-dimensional [N, C]");
   }
   const auto dtype = parseDtype(output.dtype);
-  if (!dtype || *dtype != info->dtype) {
-    mismatch("output \"" + output.name + "\" dtype does not match metadata");
+  if (!dtype) {
+    throw TabularException(TabularErrorCode::DtypeCastRejected,
+                           "output \"" + output.name + "\": unsupported dtype \"" + output.dtype + "\"");
+  }
+  if (*dtype != info->dtype) {
+    mismatch("output \"" + output.name + "\" dtype " + output.dtype + " does not match metadata");
   }
 
   if (output.task == schema::Task::Regression) {

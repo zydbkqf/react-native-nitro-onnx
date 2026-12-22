@@ -1185,7 +1185,7 @@ M0 保留以下原始数据，供后续 C++ golden fixtures 生成，不只依�
 | 阶段 | 目标 | 交付 / 验证 |
 |---|---|---|
 | **M0 Spike** | core 通路 + schema 可表达性 + 两层解耦 + 规模基线 | 真实导出模型：XGBoost classifier、LightGBM regressor、小 MLP（单/多输入、动态 batch）、单列二分类、类别编码案例；**同一语义特征两种 InputBinding 跑通**；核对输入输出名/dtype/shape/概率；两端 runtime 验 ML 算子；测 1k/10k/100k 行与 history 规模基线；留存 §14.3 资产。验收拆四条独立证据链（§15.1） |
-| **M1 骨架** | 包结构与契约落地 | 模型包解析/manifest/路径安全、Nitro spec、Schema 三者一致性检查、错误码、Session 封装、Input/Output 绑定与 labels 校验；单行特征 + 小 MLP 跑通 classification/regression |
+| **M1 骨架** | 包结构与契约落地 | 模型包解析/manifest/路径安全、Nitro spec、Schema 三者一致性检查、错误码、Session 封装、Input/Output 绑定与 labels 校验；输入行须已是模型期望的数值标量（直读绑定，无 FeatureEngine 派生/编码），小 MLP classification/regression 跑通；派生算子、类别编码、history/窗口/`cast` 等未实现配置在加载期拒绝（README "M1 boundary"） |
 | **M2-A 单行特征** | 单行派生、类别编码、变换管线 | ratio/difference/share/unit_price/time_component、词表编码/缺失 id、有序变换；golden fixtures |
 | **M2-B rows 窗口** | rows 窗口、分组、history、cumsum | rows 窗口、groupBy、history 拼接与重复校验、cumsum 重置与恢复；稳定增量统计 |
 | **M2-C duration 与周期** | duration 窗口、yoy/mom 对齐、稳定统计 | duration 边界、周期对齐/重复候选/同距离候选、rolling_std 稳定方差；落地 §5.6 时间细节；分组交错/周期边界 fixtures |
@@ -1216,6 +1216,16 @@ M0 不再只记录端到端总耗时，验收拆成四条独立证据链：
 - 峰值内存。
 
 > 当前输入是 `Array<Record<string, CellValue>>`，最大未知数未必是 ORT 推理，而可能是大量 JS 对象进入 Native 的成本；分项数据用于判断是否需要改列式 API（见 §16 备选）。
+
+### 15.2 M1 测试分层
+
+| 层 | 命令 | 覆盖范围 | 依赖 |
+|---|---|---|---|
+| 错误码映射 | `npm run test:errors` | TS/JS 错误码 wire 名与枚举一致性 | node:test |
+| Host C++ 回归 | `npm run test:parser` | schema/manifest/contract 解析拒绝、路径 containment、排他物化目录、会话状态机竞态；纯逻辑 TU，不链接 ONNX Runtime | 核心头文件 |
+| 端到端 harness | Android 真机 + iOS 模拟器 | Tensor 构造、激活、概率/范围校验、batch 一致性等依赖 ORT 实现的正向路径 | 两端 runtime |
+
+Host 测试落盘在 `packages/tabular/cpp/tests/`，不进 npm 包（`files` 白名单与 podspec `exclude_files` 均排除）。
 
 ## 16. 风险与待定项
 

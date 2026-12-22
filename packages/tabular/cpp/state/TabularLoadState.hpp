@@ -9,16 +9,21 @@ namespace nitro::onnx::tabular {
 
 // Session lifecycle states (design §9.2):
 //
-//   Created --load--> Loading --ok--> Loaded --unload--> Unloaded
-//      ^                  |              |
-//      |                  +--fail--> Failed --cleanup--> Created
-//      |                                  (cleanup unfinished: stays Failed)
+//   Created --load--> Loading --ok--> Loaded --unload--> Unloading
+//      ^                  |              |                    |
+//      |                  +--fail--> Created                 | cleanup
+//      |                                          complete --> Unloaded
 //      +--load--> Loading  (Unloaded reloads the same way)
+//
+// `Unloading` means the teardown has started but the async cleanup has not
+// finished yet. The session must not admit a new load until it reaches
+// Unloaded; otherwise a reload could attach a new session that the stale
+// cleanup then tears down, leaving state and engine resources out of sync.
 //
 // `load / predict / unload` share one admission mutex and a single in-flight
 // counter (§13): one async operation at a time on a given session; different
 // session objects do not interfere.
-enum class TabularLoadState { Created, Loading, Loaded, Unloaded, Failed };
+enum class TabularLoadState { Created, Loading, Loaded, Unloading, Unloaded, Failed };
 
 // Claims `Loading` for one load() call. The claim must be the first statement
 // of load(), so a second concurrent load answers LOAD_IN_PROGRESS regardless
@@ -30,7 +35,8 @@ class LoadClaim {
     std::unique_lock lock(mutex_);
     switch (state_) {
       case TabularLoadState::Loading:
-        throw TabularException(TabularErrorCode::LoadInProgress, "a load is still in progress");
+      case TabularLoadState::Unloading:
+        throw TabularException(TabularErrorCode::LoadInProgress, "a load/unload is still in progress");
       case TabularLoadState::Loaded:
         throw TabularException(TabularErrorCode::AlreadyLoaded, "already loaded");
       case TabularLoadState::Failed:
@@ -116,23 +122,24 @@ inline std::shared_ptr<PromiseT> spawnAdmitted(SyncRunGuard& sync, Fn&& fn) {
   return promise;
 }
 
-// Marks the unload transition finished. beginUnload already moved the state to
-// Unloaded; this clears the engine-held side after the async teardown ran.
+// Marks the unload transition finished. The async teardown has run at this
+// point; Unloading settles to Unloaded so a later load can proceed.
 inline void finishUnload(std::mutex& mutex, TabularLoadState& state) {
   std::unique_lock lock(mutex);
-  state = TabularLoadState::Unloaded;
+  if (state == TabularLoadState::Unloading) state = TabularLoadState::Unloaded;
 }
 
 // Begins an unload transition. Returns true when the session was Loaded and
 // the caller owns the teardown; false for the idempotent no-op on Created /
-// Unloaded (§9.2, §13: repeated unload does NOT throw NOT_LOADED). Throws when
-// a run is in flight, when a load is in flight, or while a Failed session has
-// not been cleaned up.
+// Unloaded / Unloading (§9.2, §13: repeated unload does NOT throw NOT_LOADED).
+// Throws when a run is in flight, when a load is in flight, or while a Failed
+// session has not been cleaned up.
 inline bool beginUnload(std::mutex& mutex, TabularLoadState& state, std::atomic<int>& inFlight) {
   std::unique_lock lock(mutex);
   switch (state) {
     case TabularLoadState::Created:
     case TabularLoadState::Unloaded:
+    case TabularLoadState::Unloading:
       return false;
     case TabularLoadState::Loading:
       throw TabularException(TabularErrorCode::LoadInProgress, "a load is still in progress");
@@ -145,7 +152,7 @@ inline bool beginUnload(std::mutex& mutex, TabularLoadState& state, std::atomic<
   if (inFlight.load() != 0) {
     throw TabularException(TabularErrorCode::UnloadInFlight, "a task is still running");
   }
-  state = TabularLoadState::Unloaded;
+  state = TabularLoadState::Unloading;
   return true;
 }
 

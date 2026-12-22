@@ -25,7 +25,7 @@ struct ResolvedContract {
 // Cross-checks schema bindings against model metadata. Throws
 // MODEL_CONTRACT_MISMATCH on a name/rank/dtype/shape/element-count mismatch,
 // STATIC_BATCH_UNSUPPORTED on a static batch > 1, and DTYPE_CAST_REJECTED when a
-// declared dtype is not on the accepted list.
+// declared dtype is not the M1-supported float32.
 ResolvedContract resolveContract(const schema::TabularSchema& schema,
                                  const ::nitro_onnx::core::ModelMetadata& metadata);
 
