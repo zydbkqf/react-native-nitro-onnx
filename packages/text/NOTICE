@@ -16,7 +16,7 @@ license text is reproduced in
 
 | Component | Version | License | Location |
 |---|---|---|---|
-| utf8proc | 2.9.0 | MIT | `thirdparty/utf8proc/` (LICENSE.md alongside the sources) |
+| utf8proc | 2.12.0 | MIT | `thirdparty/utf8proc/` (LICENSE.md alongside the sources) |
 | cppjieba | 5.4.1 | MIT | `thirdparty/cppjieba/include/cppjieba/`, `thirdparty/cppjieba/LICENSE` |
 | limonp (cppjieba submodule) | upstream head | MIT | `thirdparty/cppjieba/include/limonp/`, `thirdparty/cppjieba/LICENSE-limonp` |
 | fastText | 0.9.2 | MIT | `thirdparty/fasttext/src/`, `thirdparty/fasttext/LICENSE` |

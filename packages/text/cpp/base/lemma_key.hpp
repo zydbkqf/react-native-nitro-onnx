@@ -6,10 +6,10 @@
 namespace nitro::onnx::text {
 
 // Unicode version of the simple lowercase mapping and the NFC tables this build
-// actually contains (utf8proc 2.9.0). Recorded rather than assumed: the golden
+// actually contains (utf8proc 2.12.0). Recorded rather than assumed: the golden
 // fixture states the version it was written against, and a mismatch must fail
 // instead of quietly validating yesterday's table with today's expectations.
-inline constexpr std::string_view kLemmaUnicodeVersion = "15.1.0";
+inline constexpr std::string_view kLemmaUnicodeVersion = "18.0.0";
 
 enum class LemmaKeyStatus {
   Ok,
@@ -46,7 +46,7 @@ LemmaKeyStatus normalizeLemmaKey(std::string_view input, std::string& out);
 // and fails when the two disagree - a stale constant must break the build's
 // tests, not ship as a plausible-looking label.
 inline constexpr const char* kLowercaseMappingDigest =
-    "fe1114e9f5bdbed13dd3a3ebd16f22e2705cd6c5be35ca19b585b33af12fa650";
+    "69d07ee5e2b6f7ad1df6960094564cd7d0d5b678064546af292cff214dd2a893";
 
 // Index revision shared by every component that keys a lexicon through
 // `normalizeLemmaKey` (lemmatizer dictionary, inflector paradigm table). One

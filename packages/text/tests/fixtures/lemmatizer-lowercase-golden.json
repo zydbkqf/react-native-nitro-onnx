@@ -1,6 +1,6 @@
 {
   "fixtureVersion": 1,
-  "unicodeVersion": "15.1.0",
+  "unicodeVersion": "18.0.0",
   "note": "Lemma lookup key: NFC, then Unicode simple lowercase per code point. One shared file for desktop, iOS and Android - the bindings assert these bytes instead of writing their own expectations. See P2-gaps 9.4.",
   "cases": [
     {

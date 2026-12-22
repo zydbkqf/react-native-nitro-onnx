@@ -26,7 +26,7 @@ enum class GraphemeStatus {
  * produced it. `grapheme_test` asserts this matches the vendored utf8proc's
  * own Unicode version instead of trusting a hand-written string.
  */
-inline constexpr const char* kGraphemeRevision = "unicode-15.1.0";
+inline constexpr const char* kGraphemeRevision = "unicode-18.0.0";
 
 struct GraphemeBoundaries {
   GraphemeStatus status = GraphemeStatus::Ok;

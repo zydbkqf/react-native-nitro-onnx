@@ -261,7 +261,7 @@ export interface SentenceLanguageProvenance {
   modelArtifactDigest: string;
   /** Effective gate, after the per-call override. */
   minLength: number;
-  /** Rules used to count grapheme clusters, e.g. `unicode-15.1.0`. */
+  /** Rules used to count grapheme clusters, e.g. `unicode-18.0.0`. */
   graphemeRevision: string;
   /** Detector algorithm version, currently `lid-v1`. */
   algorithm: string;

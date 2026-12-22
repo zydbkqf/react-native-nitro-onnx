@@ -225,7 +225,7 @@ void testIndexInfo() {
   const LemmaIndexInfo info = *described;
 
   check(info.normalizationOrder == "nfc-then-lower", "normalization order is stated");
-  check(info.unicodeVersion == "15.1.0", "unicode version is reported");
+  check(info.unicodeVersion == "18.0.0", "unicode version is reported");
   check(info.lowercaseMappingDigest == std::string(kLowercaseMappingDigest), "mapping digest is the table's");
   check(info.lowercaseMappingDigest.size() == 64, "mapping digest is a full sha256");
   check(info.dictionaryDigest.size() == 64, "dictionary digest is a full sha256");
