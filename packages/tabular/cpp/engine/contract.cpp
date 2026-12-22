@@ -32,6 +32,16 @@ const core::TensorInfo* findTensor(const std::vector<core::TensorInfo>& infos,
   return nullptr;
 }
 
+// Validates the metadata entry itself before any axis is read: a non-tensor or a
+// rank that is not 2D must never reach a `shape[0]` access (that would be UB on
+// an empty shape).
+void validateInputMeta(const core::TensorInfo& info, std::string_view name) {
+  if (!info.isTensor) mismatch("input \"" + std::string(name) + "\" is not a tensor");
+  if (info.shape.size() != 2) {
+    mismatch("input \"" + std::string(name) + "\" must be two-dimensional [N, F]");
+  }
+}
+
 // Parses a fixed axis entry ("12"); "-1" / "N" are handled by the caller.
 std::int64_t fixedAxis(const std::string& axis) {
   if (axis.empty()) mismatch("shape axis is empty");
@@ -43,15 +53,8 @@ std::int64_t fixedAxis(const std::string& axis) {
   return static_cast<std::int64_t>(value);
 }
 
-void checkInput(const schema::InputBinding& binding, const core::ModelMetadata& metadata,
+void checkInput(const schema::InputBinding& binding, const core::TensorInfo& info,
                 ResolvedContract& contract) {
-  const auto* info = findTensor(metadata.inputs, binding.name);
-  if (info == nullptr) mismatch("input \"" + binding.name + "\" is not in model metadata");
-  if (!info->isTensor) mismatch("input \"" + binding.name + "\" is not a tensor");
-
-  if (binding.shape.size() != info->shape.size()) {
-    mismatch("input \"" + binding.name + "\" rank does not match metadata");
-  }
   if (binding.shape.size() != 2) {
     mismatch("input \"" + binding.name + "\" must be two-dimensional [N, F]");
   }
@@ -61,19 +64,19 @@ void checkInput(const schema::InputBinding& binding, const core::ModelMetadata& 
     throw TabularException(TabularErrorCode::DtypeCastRejected,
                            "input \"" + binding.name + "\": unsupported dtype \"" + binding.dtype + "\"");
   }
-  if (*dtype != info->dtype) {
+  if (*dtype != info.dtype) {
     mismatch("input \"" + binding.name + "\" dtype " + binding.dtype + " does not match metadata");
   }
 
   // Batch axis (index 0).
-  const bool infoDynamicBatch = info->shape[0] == -1;
+  const bool infoDynamicBatch = info.shape[0] == -1;
   if (!infoDynamicBatch) {
-    if (info->shape[0] > 1) {
+    if (info.shape[0] > 1) {
       throw TabularException(TabularErrorCode::StaticBatchUnsupported,
                              "input \"" + binding.name + "\" has static batch " +
-                                 std::to_string(info->shape[0]));
+                                 std::to_string(info.shape[0]));
     }
-    contract.fixedBatch = static_cast<size_t>(info->shape[0]);
+    contract.fixedBatch = static_cast<size_t>(info.shape[0]);
     contract.dynamicBatch = false;
   }
 
@@ -83,7 +86,7 @@ void checkInput(const schema::InputBinding& binding, const core::ModelMetadata& 
     mismatch("input \"" + binding.name + "\": feature dimension must be fixed");
   }
   const std::int64_t featureCount = fixedAxis(featureAxis);
-  if (info->shape[1] != -1 && info->shape[1] != featureCount) {
+  if (info.shape[1] != -1 && info.shape[1] != featureCount) {
     mismatch("input \"" + binding.name + "\" feature dimension does not match metadata");
   }
   if (binding.columns.size() != static_cast<size_t>(featureCount)) {
@@ -141,12 +144,14 @@ ResolvedContract resolveContract(const schema::TabularSchema& schema,
   for (const auto& binding : schema.inputs) {
     const auto* info = findTensor(metadata.inputs, binding.name);
     if (info == nullptr) mismatch("input \"" + binding.name + "\" is not in model metadata");
+    // Check tensor kind and rank before touching any axis.
+    validateInputMeta(*info, binding.name);
     if (info->shape[0] == -1) {
       sawDynamicBatch = true;
     } else {
       sawStaticBatch = true;
     }
-    checkInput(binding, metadata, contract);
+    checkInput(binding, *info, contract);
   }
 
   // §8.1.3: one dynamic-batch input and one static-batch input is not allowed.

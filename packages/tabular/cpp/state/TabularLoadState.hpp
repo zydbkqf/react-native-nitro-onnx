@@ -72,6 +72,33 @@ class LoadClaim {
   bool released_ = false;
 };
 
+// Owns a successful beginUnload() transition. `beginUnload` already moved the
+// session to Unloading; if the async teardown task fails to be created (a sync
+// throw before the body ever runs), the destructor reverts the state to Loaded
+// so the session is not wedged in Unloading forever. Once the async task is
+// handed off, `release()` drops the synchronous rollback; the body is then
+// responsible for settling to Unloaded (§9.2, §13).
+class UnloadClaim {
+ public:
+  UnloadClaim(std::mutex& mutex, TabularLoadState& state) : mutex_(mutex), state_(state) {}
+
+  ~UnloadClaim() {
+    if (released_) return;
+    std::unique_lock lock(mutex_);
+    if (state_ == TabularLoadState::Unloading) state_ = TabularLoadState::Loaded;
+  }
+
+  UnloadClaim(const UnloadClaim&) = delete;
+  UnloadClaim& operator=(const UnloadClaim&) = delete;
+
+  void release() noexcept { released_ = true; }
+
+ private:
+  std::mutex& mutex_;
+  TabularLoadState& state_;
+  bool released_ = false;
+};
+
 // Reserves a predict call on the session. Only Loaded admits a run; a load in
 // flight answers LOAD_IN_PROGRESS, every other state NOT_LOADED, and a session
 // already running answers RUN_IN_PROGRESS (single-flight, §13).

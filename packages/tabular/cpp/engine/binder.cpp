@@ -121,6 +121,9 @@ std::vector<Prediction> readOutputs(const schema::OutputBinding& output, const c
   const float* data = asFloat32(tensor);
 
   if (output.task == schema::Task::Regression) {
+    if (output.activation != schema::Activation::Identity) {
+      reject(TabularErrorCode::ModelContractMismatch, "regression output must use identity activation");
+    }
     if (classes != 1) {
       reject(TabularErrorCode::ModelContractMismatch, "regression output must have one value column");
     }
@@ -145,15 +148,26 @@ std::vector<Prediction> readOutputs(const schema::OutputBinding& output, const c
     const float* rowData = data + row * classes;
     std::vector<double> probabilities;
 
+    // Dispatch on the declared activation, not on kind alone. The load-time
+    // whitelist keeps the kind × activation pairs legal; here each branch also
+    // re-checks that the kind matches the activation it executes, so a declared
+    // output cannot drift from the actual run path.
     if (singleColumn) {
-      // [N,1] binary. One logit / probability; the other class is 1 - p. The
-      // reported p corresponds to labels[positiveClassIndex] (§8.2.1).
       float p = rowData[0];
-      if (output.kind == schema::OutputKind::Logits) {
+      if (output.activation == schema::Activation::Sigmoid) {
+        if (output.kind != schema::OutputKind::Logits) {
+          reject(TabularErrorCode::ModelContractMismatch, "sigmoid activation requires logits kind");
+        }
         requireFiniteLogits(&p, 1, "binary logit");
         p = sigmoid(p);
-      } else if (!std::isfinite(p)) {
-        reject(TabularErrorCode::OutOfRangeOutput, "binary probability is not finite");
+      } else if (output.activation == schema::Activation::Identity) {
+        if (output.kind != schema::OutputKind::Probabilities) {
+          reject(TabularErrorCode::ModelContractMismatch, "identity activation requires probabilities kind");
+        }
+        if (!std::isfinite(p)) reject(TabularErrorCode::OutOfRangeOutput, "binary probability is not finite");
+      } else {
+        reject(TabularErrorCode::ModelContractMismatch,
+               "single-column binary output must use sigmoid or identity activation");
       }
       if (!(p >= 0.0f && p <= 1.0f)) {
         reject(TabularErrorCode::OutOfRangeOutput, "binary probability is outside [0,1]");
@@ -163,11 +177,20 @@ std::vector<Prediction> readOutputs(const schema::OutputBinding& output, const c
       probabilities[positive] = p;
       probabilities[1 - positive] = 1.0 - p;
     } else {
-      if (output.kind == schema::OutputKind::Logits) {
+      if (output.activation == schema::Activation::Softmax) {
+        if (output.kind != schema::OutputKind::Logits) {
+          reject(TabularErrorCode::ModelContractMismatch, "softmax activation requires logits kind");
+        }
         probabilities = softmax(rowData, classes);
-      } else {
+      } else if (output.activation == schema::Activation::Identity) {
+        if (output.kind != schema::OutputKind::Probabilities) {
+          reject(TabularErrorCode::ModelContractMismatch, "identity activation requires probabilities kind");
+        }
         probabilities.reserve(classes);
         for (std::size_t i = 0; i < classes; ++i) probabilities.push_back(rowData[i]);
+      } else {
+        reject(TabularErrorCode::ModelContractMismatch,
+               "multi-column output must use softmax or identity activation");
       }
       double sum = 0.0;
       for (const double probability : probabilities) {

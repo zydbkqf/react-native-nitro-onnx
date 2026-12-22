@@ -35,6 +35,7 @@ using nitro::onnx::tabular::TabularException;
 using nitro::onnx::tabular::tabularErrorCodeName;
 using nitro::onnx::tabular::TabularLoadState;
 using nitro::onnx::tabular::LoadClaim;
+using nitro::onnx::tabular::UnloadClaim;
 using nitro::onnx::tabular::admitRun;
 using nitro::onnx::tabular::beginUnload;
 using nitro::onnx::tabular::finishUnload;
@@ -84,9 +85,7 @@ static const char* kValidClassificationSchema =
     R"({
       "task": "classification",
       "features": {
-        "continuous": [{"name": "f0", "op": "raw", "source": ["f0"]}],
-        "categorical": [{"name": "f3", "source": "f3", "vocab": "vocab/f3.json",
-                         "unknownId": -1, "missingId": -2}]
+        "continuous": [{"name": "f0", "op": "raw", "source": ["f0"]}]
       },
       "inputs": [{"name": "input", "dtype": "float32", "shape": ["N", 1], "columns": ["f0"]}],
       "output": {"task": "classification", "name": "probabilities", "dtype": "float32",
@@ -158,6 +157,26 @@ static void schemaRejections() {
       R"({"task":"classification","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f0"]}],"output":{"task":"regression","name":"probabilities","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
       TabularErrorCode::ConfigInvalid, "output task mismatch");
 
+  // A non-string output task is rejected, not silently ignored.
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f0"]}],"output":{"task":5,"name":"probabilities","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "non-string output task");
+
+  // labels present but not an array must be rejected.
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f0"]}],"output":{"name":"probabilities","dtype":"float32","kind":"probabilities","activation":"identity","labels":{"0":"否"}}})",
+      TabularErrorCode::ConfigInvalid, "labels not an array");
+
+  // classAxis other than the last axis (1) is not supported in M1.
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f0"]}],"output":{"name":"probabilities","dtype":"float32","kind":"probabilities","activation":"identity","classAxis":0,"labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "classAxis unsupported");
+
+  // A regression output must not carry classification-only fields.
+  expectSchemaCode(
+      R"({"task":"regression","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f0"]}],"output":{"name":"y","dtype":"float32","kind":"regression","activation":"identity","labels":["a"]}})",
+      TabularErrorCode::ConfigInvalid, "regression labels");
+
   // A task outside the M1 set must be rejected.
   expectSchemaCode(
       R"({"task":"forecasting","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f0"]}],"output":{"task":"classification","name":"probabilities","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
@@ -173,10 +192,17 @@ static void schemaRejections() {
       R"({"task":"classification","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"],"unit":001}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f0"]}],"output":{"task":"classification","name":"probabilities","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
       TabularErrorCode::ConfigInvalid, "leading-zero number");
 
-  // An out-of-int-range integer id must be rejected without a double round-trip.
+  // A non-empty categorical block relies on the M2 vocab/encoding layer, which
+  // M1 does not run; reject it at load.
   expectSchemaCode(
-      R"({"task":"classification","features":{"categorical":[{"name":"f3","source":"f3","unknownId":99999999999999999999,"missingId":-2}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f3"]}],"output":{"task":"classification","name":"probabilities","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
-      TabularErrorCode::ConfigInvalid, "integer overflow");
+      R"({"task":"classification","features":{"categorical":[{"name":"f3","source":"f3","vocab":"vocab/f3.json","unknownId":-1,"missingId":-2}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f3"]}],"output":{"task":"classification","name":"probabilities","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::FeatureDependencyUnsupported, "non-empty categorical");
+
+  // A raw continuous source that no input binding column carries would be
+  // silently ignored; reject it at load.
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":[{"name":"ghost","op":"raw","source":["ghost"]}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f0"]}],"output":{"task":"classification","name":"probabilities","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "unbound continuous source");
 
   // A trailing comma inside an array is not valid JSON.
   expectSchemaCode(
@@ -311,6 +337,22 @@ static void contractRejections() {
       recordFailure("regression width", "did not reject multi-column regression");
     } catch (const TabularException& e) {
       checkCode(e, TabularErrorCode::ModelContractMismatch, "regression width");
+    }
+  }
+
+  // A rank-0 / empty-shape metadata entry must be rejected as a mismatch
+  // before any axis is accessed, not read out of bounds.
+  {
+    auto schema = schema::parseSchema(kRegressionSchemaJson, "schema.json");
+    core::ModelMetadata metadata;
+    metadata.inputs.push_back(tensorInfo("input", core::DType::Float32, {}));
+    metadata.outputs.push_back(tensorInfo("y", core::DType::Float32, {-1, 1}));
+    ++checks;
+    try {
+      engine::resolveContract(schema, metadata);
+      recordFailure("rank-0 input", "did not reject rank-0 metadata entry");
+    } catch (const TabularException& e) {
+      checkCode(e, TabularErrorCode::ModelContractMismatch, "rank-0 input");
     }
   }
 }
@@ -510,6 +552,28 @@ static void stateMachineChecks() {
     finishUnload(m, loaded);
     ++checks;
     if (loaded != State::Loaded) recordFailure("finish unload loaded", "Loaded was altered");
+  }
+
+  // An UnloadClaim that is not released reverts Unloading to Loaded when it
+  // destructs (async task creation failed); a released claim leaves the state
+  // for the async body to settle.
+  {
+    std::mutex m;
+    std::atomic<int> inFlight{0};
+    State state = State::Loaded;
+    beginUnload(m, state, inFlight);
+    { UnloadClaim claim(m, state); }
+    ++checks;
+    if (state != State::Loaded) recordFailure("unload claim rollback", "claim did not revert to Loaded");
+  }
+  {
+    std::mutex m;
+    std::atomic<int> inFlight{0};
+    State state = State::Loaded;
+    beginUnload(m, state, inFlight);
+    { UnloadClaim claim(m, state); claim.release(); }
+    ++checks;
+    if (state != State::Unloading) recordFailure("unload claim release", "released claim altered state");
   }
 }
 

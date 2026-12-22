@@ -97,9 +97,11 @@ implementation and are verified through the Android / iOS end-to-end harness.
   cumsum, and any `transform` / `missing` / `grouping` / `window` /
   `alignment` / `match` / `reset` / `missingBehavior` configuration.
 - Categorical vocab lookup, `unknownId` / `missingId` fallback encoding, and
-  history / window feature assembly. A schema declaring an unsupported operator
-  or extra field fails at load with `TRANSFORM_INVALID` / `CONFIG_INVALID`
-  instead of being silently ignored.
+  history / window feature assembly. In M1 a `categorical` block may be absent or
+  an empty array; a non-empty one fails at load with
+  `FEATURE_DEPENDENCY_UNSUPPORTED`. Other unsupported operators or extra fields
+  fail with `TRANSFORM_INVALID` / `CONFIG_INVALID` instead of being silently
+  ignored.
 - History rows are accepted on the predict call but are not consumed by M1.
 
 **M2**

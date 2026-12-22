@@ -172,14 +172,26 @@ std::shared_ptr<Promise<void>> NitroTabularSession::unload() {
   if (!state::beginUnload(mutex_, state_, inFlight_)) {
     return Promise<void>::async([]() {});
   }
-  return Promise<void>::async(
+
+  // Own the Unloading transition: if the async task cannot be created (a sync
+  // throw before the body runs), the claim reverts to Loaded instead of leaving
+  // the session stuck in Unloading.
+  state::UnloadClaim claim(mutex_, state_);
+  auto task = Promise<void>::async(
       [self = std::dynamic_pointer_cast<NitroTabularSession>(shared_from_this())]() {
-        {
+        try {
           std::unique_lock lock(self->mutex_);
           self->engine_.unload();
+        } catch (...) {
+          // Still settle out of Unloading even if cleanup threw, then rethrow so
+          // the promise rejects; the session must not remain Unloading.
+          state::finishUnload(self->mutex_, self->state_);
+          throw;
         }
         state::finishUnload(self->mutex_, self->state_);
       });
+  claim.release();
+  return task;
 }
 
 }  // namespace margelo::nitro::onnx::tabular

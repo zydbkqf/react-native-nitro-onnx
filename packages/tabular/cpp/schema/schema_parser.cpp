@@ -7,6 +7,7 @@
 #include <limits>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 
 #include "TabularErrors.hpp"
 #include "assets/json.hpp"
@@ -23,6 +24,10 @@ using assets::JsonValue;
 
 [[noreturn]] void unsupported(const std::string& message) {
   throw TabularException(TabularErrorCode::TransformInvalid, "schema: " + message);
+}
+
+[[noreturn]] void dependencyUnsupported(const std::string& message) {
+  throw TabularException(TabularErrorCode::FeatureDependencyUnsupported, "schema: " + message);
 }
 
 // Rejects every key not in the M1 allow-list. The M2 feature config (transform,
@@ -51,13 +56,6 @@ std::string requireString(const JsonValue& object, std::string_view key) {
   const auto& value = requireField(object, key);
   if (!value.isString()) invalid("\"" + std::string(key) + "\" must be a string");
   return value.string();
-}
-
-std::optional<std::string> optString(const JsonValue& object, std::string_view key) {
-  const auto* value = findField(object, key);
-  if (value == nullptr || value->isNull()) return std::nullopt;
-  if (!value->isString()) invalid("\"" + std::string(key) + "\" must be a string");
-  return value->string();
 }
 
 std::vector<std::string> requireStringArray(const JsonValue& object, std::string_view key) {
@@ -89,10 +87,6 @@ int parseInt(const JsonValue& value, const std::string& what) {
     invalid("\"" + what + "\" is outside the int range");
   }
   return static_cast<int>(parsed);
-}
-
-int requireInt(const JsonValue& object, std::string_view key) {
-  return parseInt(requireField(object, key), std::string(key));
 }
 
 std::optional<int> optInt(const JsonValue& object, std::string_view key) {
@@ -155,41 +149,50 @@ OutputBinding parseOutput(const JsonValue& value, Task task) {
                     {"task", "name", "dtype", "kind", "activation", "classAxis", "labels",
                      "positiveClassIndex"},
                     "output binding");
-  if (const auto* declared = findField(value, "task");
-      declared != nullptr && !declared->isNull() && declared->isString() &&
-      !taskMatches(declared->string(), task)) {
-    invalid("output task does not match the schema task");
+
+  if (const auto* declared = findField(value, "task"); declared != nullptr) {
+    if (!declared->isString()) invalid("output \"task\" must be a string");
+    if (!taskMatches(declared->string(), task)) {
+      invalid("output task does not match the schema task");
+    }
   }
+
   OutputBinding output;
   output.task = task;
   output.name = requireString(value, "name");
   output.dtype = requireString(value, "dtype");
   output.kind = parseKind(requireString(value, "kind"));
   output.activation = parseActivation(requireString(value, "activation"));
-  output.classAxis = optInt(value, "classAxis");
+
+  // M1 resolves the class axis as the last axis (1); a declared classAxis must
+  // agree with that.
+  if (const auto* axis = findField(value, "classAxis"); axis != nullptr) {
+    const int axisValue = parseInt(*axis, "classAxis");
+    if (axisValue != 1) invalid("output classAxis must be 1 in M1");
+    output.classAxis = axisValue;
+  }
+
+  if (const auto* labels = findField(value, "labels"); labels != nullptr) {
+    if (!labels->isArray()) invalid("output \"labels\" must be an array");
+    for (const auto& label : labels->items()) {
+      if (!label.isString()) invalid("output labels must be strings");
+      output.labels.push_back(label.string());
+    }
+  }
 
   if (task == Task::Classification) {
-    if (const auto* labels = findField(value, "labels"); labels != nullptr && labels->isArray()) {
-      for (const auto& label : labels->items()) {
-        if (!label.isString()) invalid("output labels must be strings");
-        output.labels.push_back(label.string());
-      }
-    }
     output.positiveClassIndex = optInt(value, "positiveClassIndex");
+  } else {
+    // Regression carries no classification-only field.
+    if (findField(value, "labels") != nullptr) invalid("regression output must not declare labels");
+    if (findField(value, "classAxis") != nullptr) invalid("regression output must not declare classAxis");
+    if (findField(value, "positiveClassIndex") != nullptr) {
+      invalid("regression output must not declare positiveClassIndex");
+    }
   }
+
   validateOutputBinding(output);
   return output;
-}
-
-CategoricalFeature parseCategorical(const JsonValue& value) {
-  rejectUnknownKeys(value, {"name", "source", "vocab", "unknownId", "missingId"}, "categorical feature");
-  CategoricalFeature feature;
-  feature.name = requireString(value, "name");
-  feature.source = requireString(value, "source");
-  feature.vocab = optString(value, "vocab");
-  feature.unknownId = requireInt(value, "unknownId");
-  feature.missingId = requireInt(value, "missingId");
-  return feature;
 }
 
 ContinuousFeature parseContinuous(const JsonValue& value) {
@@ -223,14 +226,35 @@ TabularSchema parseSchema(std::string_view json, std::string_view what) {
     if (!continuous->isArray()) invalid("features.continuous must be an array");
     for (const auto& item : continuous->items()) schema.continuous.push_back(parseContinuous(item));
   }
-  if (categorical != nullptr) {
-    if (!categorical->isArray()) invalid("features.categorical must be an array");
-    for (const auto& item : categorical->items()) schema.categorical.push_back(parseCategorical(item));
-  }
-
   const auto& inputs = requireField(root, "inputs");
   if (!inputs.isArray()) invalid("\"inputs\" must be an array");
   for (const auto& item : inputs.items()) schema.inputs.push_back(parseInput(item));
+
+  // M1 has no categorical vocab/encoding layer (M2). A categorical declaration
+  // may be absent or an empty array; a non-empty one is rejected at load so a
+  // declared encoding cannot silently fail to run.
+  if (categorical != nullptr) {
+    if (!categorical->isArray()) invalid("features.categorical must be an array");
+    if (!categorical->items().empty()) {
+      dependencyUnsupported("categorical vocab encoding is not implemented in M1");
+    }
+  }
+
+  // Every raw continuous source must map onto a declared input binding column;
+  // otherwise the feature is declared but has no channel into the model and M1
+  // would silently ignore it.
+  std::unordered_set<std::string> boundColumns;
+  for (const auto& binding : schema.inputs) {
+    boundColumns.insert(binding.columns.begin(), binding.columns.end());
+  }
+  for (const auto& feature : schema.continuous) {
+    for (const auto& source : feature.source) {
+      if (!boundColumns.count(source)) {
+        invalid("continuous feature \"" + feature.name + "\" source \"" + source +
+                "\" is not an input binding column");
+      }
+    }
+  }
 
   schema.output = parseOutput(requireField(root, "output"), schema.task);
   return schema;
