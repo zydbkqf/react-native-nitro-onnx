@@ -20,7 +20,7 @@ license text is reproduced in
 | cppjieba | 5.4.1 | MIT | `thirdparty/cppjieba/include/cppjieba/`, `thirdparty/cppjieba/LICENSE` |
 | limonp (cppjieba submodule) | upstream head | MIT | `thirdparty/cppjieba/include/limonp/`, `thirdparty/cppjieba/LICENSE-limonp` |
 | fastText | 0.9.2 | MIT | `thirdparty/fasttext/src/`, `thirdparty/fasttext/LICENSE` |
-| Hunspell | 1.7.2 | MPL 1.1 / GPL 2.0 / LGPL 2.1 (tri-licence) | `thirdparty/hunspell/src/hunspell/`, `thirdparty/hunspell/COPYING` |
+| Hunspell | 1.7.2 | MPL 1.1 (elected); `phonet.cxx/.hxx` LGPL 2.1-only; GPL 2.0 not elected (see §1.1) | `thirdparty/hunspell/src/hunspell/`, `thirdparty/hunspell/COPYING.MPL`, `thirdparty/hunspell/COPYING.LESSER`, `thirdparty/hunspell/COPYING` |
 
 utf8proc is compiled into the base library and into both mobile artifacts. It
 provides the Unicode character properties the sentence-breaker and the
@@ -29,6 +29,38 @@ byte-offset mapper need.
 cppjieba and limonp are header-only and are compiled into the JIEBA component
 (`cpp/jieba/jieba_adapter.cpp`). Their dictionaries are data, not code: see
 section 5.
+
+### 1.1 Hunspell licence election and provenance
+
+Hunspell 1.7.2 is vendored from <https://github.com/hunspell/hunspell> tag
+`v1.7.2` (commit `2969be996acad84b91ab3875b1816636fe61a40e`); only the
+`src/hunspell/` subset is kept, and the vendored sources carry no local
+modification. Upstream offers the library under an MPL 1.1 / GPL 2.0 /
+LGPL 2.1 tri-licence. This package elects:
+
+- **MPL 1.1** for the 25 hunspell-authored files that carry the tri-licence
+  header. The MPL 1.1 text is `thirdparty/hunspell/COPYING.MPL`, reproduced
+  for binary distribution in `THIRD_PARTY_LICENSES/hunspell-MPL-1.1.txt`.
+- **LGPL 2.1** for `phonet.cxx` and `phonet.hxx` (Copyright © 2000 Bjoern
+  Jacke), which are LGPL-2.1-only and are not part of the tri-licence. The
+  LGPL 2.1 text is `thirdparty/hunspell/COPYING.LESSER`, reproduced in
+  `THIRD_PARTY_LICENSES/hunspell-LGPL-2.1.txt`.
+
+The GPL 2.0 option is **not** elected. `thirdparty/hunspell/COPYING` is the
+upstream GPL 2.0 text, retained for reference only; it does not make this
+package or the combined work GPL-licensed.
+
+The complete hunspell sources ship in the npm tarball under
+`thirdparty/hunspell/`, so recipients rebuilding from source can relink the
+LGPL-licensed `phonet.*` objects; no separate object archive is provided.
+
+License texts pinned at that tag (SHA-256):
+
+| File | Licence | SHA-256 |
+|---|---|---|
+| `thirdparty/hunspell/COPYING` | GPL 2.0 (not elected; reference only) | `640d90f6ee401241ff62834d0d1b33f83049e99b8bfdfa04ed1b0a1635dde3e7` |
+| `thirdparty/hunspell/COPYING.LESSER` | LGPL 2.1 (`phonet.cxx`, `phonet.hxx`) | `7c6699c75f87b52bdc542db26d6b1b92892577cda46e20eceb79e2790a1c291b` |
+| `thirdparty/hunspell/COPYING.MPL` | MPL 1.1 (elected) | `53692a2ed6c6a2c6ec9b32dd0b820dfae91e0a1fcdf625ca9ed0bdf8705fcc4f` |
 
 ## 2. Precompiled Rust tokenizer libraries
 
@@ -81,8 +113,9 @@ the lockfile records them: `js-sys` / `wasm-bindgen` (WebAssembly targets) and
 
 ## 2.1 Vendored fastText and Hunspell adapters
 
-fastText 0.9.2 (MIT) and Hunspell 1.7.2 (MPL 1.1 / GPL 2.0 / LGPL 2.1) are
-compiled from source into the LID and spell components. One local patch marks
+fastText 0.9.2 (MIT) and Hunspell 1.7.2 (MPL 1.1 elected; `phonet.*`
+LGPL 2.1-only; see §1.1) are compiled from source into the LID and spell
+components. One local patch marks
 `FastText::checkModel` public so the adapter can consume the file signature for
 an in-memory model; nothing else is modified. The library ships no model weights
 and no dictionary of its own; the en_US pair in section 5 is data that this
