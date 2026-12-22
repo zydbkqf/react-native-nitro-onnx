@@ -34,37 +34,33 @@ std::string baseName(ModelPathBase base) {
   return "absolute";
 }
 
-// Converts one JS cell into a numeric feature value. Strings and booleans are
-// categorical / typed territory (encoded by the feature layer, M2); a typed
-// value reaching a numeric feature is rejected rather than silently coerced.
-// Null cells stay absent and the binder reports the missing feature.
-bool cellToDouble(const std::string& key,
-                  const std::variant<nitro::NullType, bool, std::string, double>& cell,
-                  double& out) {
-  if (std::holds_alternative<double>(cell)) {
-    out = std::get<double>(cell);
-    return true;
+// Maps the boundary Nitro cell variant onto the engine-layer CellValue. The
+// engine parses / classifies the cell (null / number / string / boolean) rather
+// than the Nitro layer pre-stripping it to a double.
+engine::CellValue toEngineCell(
+    const std::variant<nitro::NullType, bool, std::string, double>& cell) {
+  if (const auto* number = std::get_if<double>(&cell)) {
+    return engine::CellValue(*number);
   }
-  if (std::holds_alternative<nitro::NullType>(cell)) {
-    return false;
+  if (const auto* text = std::get_if<std::string>(&cell)) {
+    return engine::CellValue(*text);
   }
-  const char* kind = std::holds_alternative<bool>(cell) ? "boolean" : "string";
-  throw ::nitro::onnx::tabular::TabularException(
-      ::nitro::onnx::tabular::TabularErrorCode::SchemaTypeMismatch,
-      "feature \"" + key + "\" received a " + kind + " value in a numeric row");
+  if (const auto* flag = std::get_if<bool>(&cell)) {
+    return engine::CellValue(*flag);
+  }
+  return engine::CellValue(std::monostate{});
 }
 
-std::vector<engine::FeatureRow> rowsFromSpec(
+std::vector<engine::RawRow> rowsFromSpec(
     const std::vector<std::unordered_map<std::string, std::variant<nitro::NullType, bool, std::string, double>>>& rows) {
-  std::vector<engine::FeatureRow> out;
+  std::vector<engine::RawRow> out;
   out.reserve(rows.size());
   for (const auto& row : rows) {
-    engine::FeatureRow featureRow;
+    engine::RawRow rawRow;
     for (const auto& [key, cell] : row) {
-      double value = 0.0;
-      if (cellToDouble(key, cell, value)) featureRow.emplace(key, value);
+      rawRow.emplace(key, toEngineCell(cell));
     }
-    out.push_back(std::move(featureRow));
+    out.push_back(std::move(rawRow));
   }
   return out;
 }
@@ -127,7 +123,7 @@ NitroTabularSession::predict(
   }
 
   auto features = rowsFromSpec(rows);
-  std::optional<std::vector<engine::FeatureRow>> history;
+  std::optional<std::vector<engine::RawRow>> history;
   if (options.has_value() && options->history.has_value()) {
     history = rowsFromSpec(*options->history);
   }

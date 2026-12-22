@@ -4,11 +4,13 @@ On-device structured-data prediction: schema-driven feature binding and
 classification / regression over ONNX TreeEnsemble / MLP models, built on
 `@react-native-nitro-onnx/core`.
 
-> Status: M1 skeleton. The package loader, manifest/hash/path safety, metadata
-> cross-check, input/output binding and labels validation are landed; the C++
-> session and binder follow the contract in `dev/tabular-design.md` v0.6.
-> The feature-calculation layer (derived features, categorical encoding,
-> history/window features) is **not implemented in M1** — see [M1 boundary](#m1-boundary).
+> Status: M2-A. The package loader, manifest/hash/path safety, metadata cross-check,
+> input/output binding and labels validation are landed; the C++ session and binder
+> follow the contract in `dev/tabular-design.md`. The feature-calculation layer
+> now covers the basic single-row operators (`difference`, `ratio`, `unit_price`)
+> with divisor policies and feature-level missing fill. Categorical encoding,
+> share/time_component, transforms, grouping and history/window features remain
+> deferred — see [boundary](#boundary).
 
 ## Install
 
@@ -43,9 +45,9 @@ await session.load({
   modelPackage: { path: "models/credit-default", base: "absolute" },
 });
 
-// Each row's values must already be the numeric scalars the model expects.
-// Strings and booleans are rejected at this layer; categorical encoding and
-// derived features are produced by the M2 feature layer.
+// Each row's values are numeric scalars (or strict numeric strings). Booleans and
+// non-numeric strings are rejected; categorical encoding and the deferred derived
+// operators are produced by later feature-layer slices.
 const predictions = await session.predict([
   { age: 42, income: 8.4, debt: 1.1, credit: 0.6 },
 ]);
@@ -59,7 +61,7 @@ await session.unload();
 
 - **Schema** (`TabularSchema`): task, features, input bindings, output binding.
   The TS spec (`src/specs/OnnxTabular.nitro.ts`) carries the full M1+M2 contract;
-  the native M1 reader accepts only the raw direct-read subset listed below.
+  the native reader accepts the subset listed under [boundary](#boundary).
 - **Model package**: `model.onnx`, `schema.json`, `manifest.json` (revision,
   hashes, `usesFutureRows`), optional `vocab/`.
 - **Errors**: coded `TabularError`; batch validation returns a
@@ -79,37 +81,48 @@ The `test:parser` binary compiles the pure-logic C++ TUs against the core header
 and does not link ONNX Runtime. Tensor / numeric binder paths depend on the ORT
 implementation and are verified through the Android / iOS end-to-end harness.
 
-## M1 boundary
+## Boundary
 
-**Implemented in M1**
+**Implemented**
 
 - Package resolution, manifest parse, raw-byte SHA-256 verification and path
   containment checks.
 - Model metadata cross-check (names, dtype, rank, fixed feature/output widths,
   batch axis). The batch axis accepts only `-1` (dynamic); a static batch of any
-  extent is rejected at load because M1 has no per-row/static-batch scheduler.
+  extent is rejected at load because there is no per-row/static-batch scheduler.
   The output batch axis matches the resolved input batch contract.
 - Input binding to dense FP32 tensors; output activation (softmax / sigmoid /
   identity) and probability range / sum validation; label mapping.
+- Basic single-row features (`FeatureEngine`):
+  - `difference` `[left, right]`, `ratio` `[numerator, denominator]`,
+    `unit_price` `[amount, quantity]`.
+  - Divisor policy: `denominator.zero` (`reject` / `missing`) and
+    `denominator.negative` (`reject` / `allow`). A reject-policy hit throws the
+    whole batch; a `missing` hit routes to feature-level fill.
+  - Feature-level missing fill: `missing.kind` `fixed` (`value`) or `mean`
+    (`trainingMean`). A feature still missing after fill is rejected at binding.
+  - Cell parsing: `null`, empty and whitespace-only strings are missing; numbers
+    pass through; strict numeric strings parse; booleans and non-numeric strings
+    are a type mismatch (never coerced).
 
-**Not implemented in M1 (load-time rejection)**
+**Deferred (load-time rejection)**
 
-- Derived continuous operators: ratio, difference, share, unit_price,
-  time_component, yoy, mom, rolling_mean/min/max/std/variance, trend_slope,
-  cumsum, and any `transform` / `missing` / `grouping` / `window` /
-  `alignment` / `match` / `reset` / `missingBehavior` configuration.
-- A `raw` feature binds to exactly one source column; M1 has no alias layer, so
+- Derived operators: `share`, `time_component`, `yoy`, `mom`,
+  `rolling_mean/min/max/std/variance`, `trend_slope`, `cumsum`, and any
+  `transform` / `grouping` / `window` / `alignment` / `match` / `reset` /
+  `missingBehavior` configuration.
+- A `raw` feature binds to exactly one source column; there is no alias layer, so
   the feature `name` must equal its `source` column. A multi-source raw feature
   or a renamed alias fails at load with `CONFIG_INVALID`.
 - Categorical vocab lookup, `unknownId` / `missingId` fallback encoding, and
-  history / window feature assembly. In M1 a `categorical` block may be absent or
-  an empty array; a non-empty one fails at load with
+  history / window feature assembly. A `categorical` block may be absent or an
+  empty array; a non-empty one fails at load with
   `FEATURE_DEPENDENCY_UNSUPPORTED`. Other unsupported operators or extra fields
   fail with `TRANSFORM_INVALID` / `CONFIG_INVALID` instead of being silently
   ignored.
-- History rows are accepted on the predict call but are not consumed by M1.
+- History rows are accepted on the predict call but are not consumed yet.
 
-**M2**
+**Later slices**
 
 - Rows/duration windows, grouping, history, cumsum, yoy/mom, trend_slope and
   the categorical/feature encoding layer.

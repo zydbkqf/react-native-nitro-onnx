@@ -89,6 +89,15 @@ int parseInt(const JsonValue& value, const std::string& what) {
   return static_cast<int>(parsed);
 }
 
+double parseDouble(const JsonValue& value, const std::string& what) {
+  if (!value.isNumber()) invalid("\"" + what + "\" must be a number");
+  errno = 0;
+  char* end = nullptr;
+  const double parsed = std::strtod(value.numberText().c_str(), &end);
+  if (errno != 0 || *end != '\0') invalid("\"" + what + "\" is not a valid number");
+  return parsed;
+}
+
 std::optional<int> optInt(const JsonValue& object, std::string_view key) {
   const auto* value = findField(object, key);
   if (value == nullptr || value->isNull()) return std::nullopt;
@@ -195,25 +204,94 @@ OutputBinding parseOutput(const JsonValue& value, Task task) {
   return output;
 }
 
+std::optional<DenominatorPolicy> parseDenominator(const JsonValue& value, const std::string& featureName) {
+  const auto* d = findField(value, "denominator");
+  if (d == nullptr) return std::nullopt;
+  if (!d->isObject()) invalid("feature \"" + featureName + "\": denominator must be an object");
+  rejectUnknownKeys(*d, {"zero", "negative"}, "denominator");
+
+  DenominatorPolicy policy;
+  if (const auto* z = findField(*d, "zero"); z != nullptr) {
+    if (!z->isString()) invalid("feature \"" + featureName + "\": denominator.zero must be a string");
+    if (z->string() == "reject") {
+      policy.zero = DenomZero::Reject;
+    } else if (z->string() == "missing") {
+      policy.zero = DenomZero::Missing;
+    } else {
+      invalid("feature \"" + featureName + "\": denominator.zero must be reject|missing");
+    }
+  }
+  if (const auto* n = findField(*d, "negative"); n != nullptr) {
+    if (!n->isString()) invalid("feature \"" + featureName + "\": denominator.negative must be a string");
+    if (n->string() == "reject") {
+      policy.negative = DenomNegative::Reject;
+    } else if (n->string() == "allow") {
+      policy.negative = DenomNegative::Allow;
+    } else {
+      invalid("feature \"" + featureName + "\": denominator.negative must be reject|allow");
+    }
+  }
+  return policy;
+}
+
+std::optional<MissingSpec> parseMissing(const JsonValue& value, const std::string& featureName) {
+  const auto* m = findField(value, "missing");
+  if (m == nullptr) return std::nullopt;
+  if (!m->isObject()) invalid("feature \"" + featureName + "\": missing must be an object");
+  rejectUnknownKeys(*m, {"kind", "value", "trainingMean"}, "missing");
+
+  const std::string kind = requireString(*m, "kind");
+  MissingSpec spec;
+  if (kind == "fixed") {
+    spec.kind = MissingKind::Fixed;
+    const auto* v = findField(*m, "value");
+    if (v == nullptr) invalid("feature \"" + featureName + "\": missing.kind fixed requires a value");
+    spec.value = parseDouble(*v, "missing.value");
+  } else if (kind == "mean") {
+    spec.kind = MissingKind::Mean;
+    const auto* t = findField(*m, "trainingMean");
+    if (t == nullptr) invalid("feature \"" + featureName + "\": missing.kind mean requires trainingMean");
+    spec.trainingMean = parseDouble(*t, "missing.trainingMean");
+  } else {
+    invalid("feature \"" + featureName + "\": missing.kind must be fixed|mean");
+  }
+  return spec;
+}
+
 ContinuousFeature parseContinuous(const JsonValue& value) {
-  rejectUnknownKeys(value, {"name", "op", "source"}, "continuous feature");
+  rejectUnknownKeys(value, {"name", "op", "source", "denominator", "missing"}, "continuous feature");
   ContinuousFeature feature;
   feature.name = requireString(value, "name");
   feature.op = requireString(value, "op");
-  if (feature.op != "raw") {
-    unsupported("continuous operator \"" + feature.op + "\" is not supported in M1 (only raw)");
-  }
   feature.source = requireStringArray(value, "source");
-  // M1 reads the source column directly, with no alias layer: a raw feature
-  // binds to exactly one source and its name must equal that source. An
-  // alias/renaming arrives with the M2 feature layer.
-  if (feature.source.size() != 1) {
-    invalid("raw continuous feature \"" + feature.name + "\" must declare exactly one source");
+
+  if (feature.op == "raw") {
+    // Direct read, no alias layer: a raw feature binds to exactly one source and
+    // its name must equal that source.
+    if (feature.source.size() != 1) {
+      invalid("raw continuous feature \"" + feature.name + "\" must declare exactly one source");
+    }
+    if (feature.name != feature.source[0]) {
+      invalid("raw continuous feature \"" + feature.name + "\" must name its source column \"" +
+              feature.source[0] + "\" (alias is not supported)");
+    }
+  } else if (feature.op == "difference") {
+    if (feature.source.size() != 2) {
+      invalid("difference feature \"" + feature.name + "\" must declare [left, right]");
+    }
+    if (findField(value, "denominator") != nullptr) {
+      invalid("difference feature \"" + feature.name + "\" must not declare a denominator policy");
+    }
+  } else if (feature.op == "ratio" || feature.op == "unit_price") {
+    if (feature.source.size() != 2) {
+      invalid(feature.op + " feature \"" + feature.name + "\" must declare two sources");
+    }
+    feature.denominator = parseDenominator(value, feature.name);
+  } else {
+    unsupported("continuous operator \"" + feature.op + "\" is not supported in this slice");
   }
-  if (feature.name != feature.source[0]) {
-    invalid("raw continuous feature \"" + feature.name + "\" must name its source column \"" +
-            feature.source[0] + "\" (alias is not supported in M1)");
-  }
+
+  feature.missing = parseMissing(value, feature.name);
   return feature;
 }
 

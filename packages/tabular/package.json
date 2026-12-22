@@ -55,7 +55,7 @@
     "specs": "nitrogen",
     "typecheck": "tsc --noEmit",
     "test:errors": "npm run build && node --test tests/error_codes_test.mjs",
-    "test:parser": "c++ -std=c++17 -O0 -Icpp -Inode_modules/@react-native-nitro-onnx/core/include cpp/tests/parser_contract_test.cpp cpp/assets/json.cpp cpp/schema/schema_parser.cpp cpp/schema/tabular_schema.cpp cpp/package/manifest.cpp cpp/engine/contract.cpp cpp/platform/absolute_file.cpp cpp/platform/materialized_dir.cpp -o /tmp/tabular_parser_test && /tmp/tabular_parser_test"
+    "test:parser": "c++ -std=c++17 -O0 -Icpp -Inode_modules/@react-native-nitro-onnx/core/include cpp/tests/parser_contract_test.cpp cpp/assets/json.cpp cpp/schema/schema_parser.cpp cpp/schema/tabular_schema.cpp cpp/package/manifest.cpp cpp/engine/contract.cpp cpp/engine/cell.cpp cpp/engine/feature_engine.cpp cpp/platform/absolute_file.cpp cpp/platform/materialized_dir.cpp -o /tmp/tabular_parser_test && /tmp/tabular_parser_test"
   },
   "peerDependencies": {
     "react": "*",

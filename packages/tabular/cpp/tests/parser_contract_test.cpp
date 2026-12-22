@@ -19,7 +19,9 @@
 #include <unistd.h>
 
 #include "TabularErrors.hpp"
+#include "engine/cell.hpp"
 #include "engine/contract.hpp"
+#include "engine/feature_engine.hpp"
 #include "engine/value_cast.hpp"
 #include "package/manifest.hpp"
 #include "platform/absolute_file.hpp"
@@ -120,10 +122,10 @@ static void validSamplesParse() {
 }
 
 static void schemaRejections() {
-  // A non-raw continuous operator is not implemented in M1.
+  // A deferred operator (share / time_component / ...) is not implemented in this slice.
   expectSchemaCode(
-      R"({"task":"classification","features":{"continuous":[{"name":"x","op":"ratio","source":["a","b"]}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["x"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
-      TabularErrorCode::TransformInvalid, "non-raw operator");
+      R"({"task":"classification","features":{"continuous":[{"name":"x","op":"share","source":["a","b"]}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["x"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::TransformInvalid, "deferred operator");
 
   // An M2-only field on a continuous feature must not be silently dropped.
   expectSchemaCode(
@@ -750,6 +752,129 @@ static void valueCastChecks() {
   }
 }
 
+static schema::TabularSchema parseContinuousSchema(const std::string& continuous,
+                                                   const std::string& columns) {
+  std::string json =
+      "{\"task\":\"classification\",\"features\":{\"continuous\":" + continuous +
+      "},\"inputs\":[{\"name\":\"input\",\"dtype\":\"float32\",\"shape\":[\"N\",\"F\"],\"columns\":" +
+      columns +
+      "}],\"output\":{\"task\":\"classification\",\"name\":\"p\",\"dtype\":\"float32\","
+      "\"kind\":\"probabilities\",\"activation\":\"identity\",\"labels\":[\"否\",\"是\"]}}";
+  return schema::parseSchema(json, "schema.json");
+}
+
+static engine::RawRow makeRow(std::initializer_list<std::pair<std::string, engine::CellValue>> cells) {
+  engine::RawRow row;
+  for (const auto& [k, v] : cells) row.emplace(k, v);
+  return row;
+}
+
+static double requireFeature(const engine::FeatureRow& row, const std::string& name) {
+  const auto it = row.find(name);
+  if (it == row.end()) { recordFailure(name, "feature absent from row"); return 0.0; }
+  return it->second;
+}
+
+static void expectNear(double actual, double expected, const std::string& label) {
+  ++checks;
+  if (std::abs(actual - expected) > 1e-9) recordFailure(label, "value mismatch");
+}
+
+static void expectEngineCode(const schema::TabularSchema& schema, const engine::RawRow& row,
+                             TabularErrorCode code, const std::string& label) {
+  ++checks;
+  try {
+    engine::FeatureEngine featureEngine(schema);
+    featureEngine.compute({row});
+    recordFailure(label, "did not throw");
+  } catch (const TabularException& e) {
+    checkCode(e, code, label);
+  }
+}
+
+static void featureEngineChecks() {
+  // A: single-row arithmetic operators on numeric cells.
+  {
+    const auto schema = parseContinuousSchema(
+        R"([{"name":"diff","op":"difference","source":["a","b"]},)"
+        R"({"name":"ratio","op":"ratio","source":["a","b"],"denominator":{"zero":"reject","negative":"reject"}},)"
+        R"({"name":"unit","op":"unit_price","source":["c","d"]}])",
+        R"(["diff","ratio","unit","a","b","c","d"])");
+    const auto rows = engine::FeatureEngine(schema).compute(
+        {makeRow({{"a", engine::CellValue(6.0)}, {"b", engine::CellValue(2.0)},
+                  {"c", engine::CellValue(100.0)}, {"d", engine::CellValue(5.0)}})});
+    expectNear(requireFeature(rows[0], "diff"), 4.0, "difference 6-2");
+    expectNear(requireFeature(rows[0], "ratio"), 3.0, "ratio 6/2");
+    expectNear(requireFeature(rows[0], "unit"), 20.0, "unit_price 100/5");
+  }
+
+  // B: feature-level missing fill, fixed and mean, when a source is missing.
+  {
+    const auto schema = parseContinuousSchema(
+        R"([{"name":"f","op":"difference","source":["x","y"],"missing":{"kind":"fixed","value":-1.0}},)"
+        R"({"name":"g","op":"ratio","source":["x","y"],"missing":{"kind":"mean","trainingMean":7.0}}])",
+        R"(["f","g","x","y"])");
+    const auto rows = engine::FeatureEngine(schema).compute(
+        {makeRow({{"x", engine::CellValue(std::monostate{})}, {"y", engine::CellValue(3.0)}})});
+    expectNear(requireFeature(rows[0], "f"), -1.0, "fixed missing fill");
+    expectNear(requireFeature(rows[0], "g"), 7.0, "mean missing fill");
+  }
+
+  // C: divisor zero -> missing policy fills; reject policy throws.
+  {
+    const auto missing = parseContinuousSchema(
+        R"([{"name":"zm","op":"ratio","source":["n","d"],"denominator":{"zero":"missing"},"missing":{"kind":"fixed","value":-99.0}}])",
+        R"(["zm","n","d"])");
+    const auto rows = engine::FeatureEngine(missing).compute(
+        {makeRow({{"n", engine::CellValue(1.0)}, {"d", engine::CellValue(0.0)}})});
+    expectNear(requireFeature(rows[0], "zm"), -99.0, "zero divisor missing fill");
+
+    const auto reject = parseContinuousSchema(
+        R"([{"name":"zr","op":"ratio","source":["n","d"],"denominator":{"zero":"reject"}}])",
+        R"(["zr","n","d"])");
+    expectEngineCode(reject,
+                      makeRow({{"n", engine::CellValue(1.0)}, {"d", engine::CellValue(0.0)}}),
+                      TabularErrorCode::FeatureInvalid, "zero divisor reject");
+  }
+
+  // D: negative divisor rejected by policy; allow proceeds.
+  {
+    const auto reject = parseContinuousSchema(
+        R"([{"name":"nr","op":"ratio","source":["n","d"],"denominator":{"negative":"reject"}}])",
+        R"(["nr","n","d"])");
+    expectEngineCode(reject,
+                     makeRow({{"n", engine::CellValue(1.0)}, {"d", engine::CellValue(-2.0)}}),
+                     TabularErrorCode::FeatureInvalid, "negative divisor reject");
+
+    const auto allow = parseContinuousSchema(
+        R"([{"name":"na","op":"ratio","source":["n","d"],"denominator":{"negative":"allow"}}])",
+        R"(["na","n","d"])");
+    const auto rows = engine::FeatureEngine(allow).compute(
+        {makeRow({{"n", engine::CellValue(6.0)}, {"d", engine::CellValue(-2.0)}})});
+    expectNear(requireFeature(rows[0], "na"), -3.0, "negative divisor allowed");
+  }
+
+  // E: typed cells: boolean / non-numeric string mismatch; numeric string parses;
+  // blank string is missing and fills.
+  {
+    const auto schema = parseContinuousSchema(
+        R"([{"name":"b","op":"raw","source":["b"]},)"
+        R"({"name":"s","op":"raw","source":["s"]},)"
+        R"({"name":"n","op":"raw","source":["n"]},)"
+        R"({"name":"w","op":"raw","source":["w"],"missing":{"kind":"fixed","value":0.0}}])",
+        R"(["b","s","n","w"])");
+    expectEngineCode(schema, makeRow({{"b", engine::CellValue(true)}}),
+                     TabularErrorCode::SchemaTypeMismatch, "boolean cell mismatch");
+    expectEngineCode(schema, makeRow({{"s", engine::CellValue(std::string("abc"))}}),
+                     TabularErrorCode::SchemaTypeMismatch, "non-numeric string mismatch");
+    const auto rows = engine::FeatureEngine(schema).compute(
+        {makeRow({{"n", engine::CellValue(std::string("3.5"))},
+                  {"w", engine::CellValue(std::string("   "))}})});
+    expectNear(requireFeature(rows[0], "n"), 3.5, "numeric string parses");
+    expectNear(requireFeature(rows[0], "w"), 0.0, "blank string fills");
+  }
+}
+
 int main() {
   validSamplesParse();
   schemaRejections();
@@ -757,6 +882,7 @@ int main() {
   contractDtypeRejection();
   contractRejections();
   valueCastChecks();
+  featureEngineChecks();
   containmentPathChecks();
   materializedDirChecks();
   stateMachineChecks();

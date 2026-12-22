@@ -13,17 +13,19 @@ structured-data prediction into an app. Keep this in mind.
   `TabularSession` with `load(config)`, `predict(rows, options?)`, `unload()`.
 - Models, schema, vocabularies and manifest are supplied by the host at
   runtime; the package ships no trained tabular models.
-- The contract source of truth is `dev/tabular-design.md` (v0.6). The TS
+- The contract source of truth is `dev/tabular-design.md`. The TS
   discriminant union lives in `src/specs/OnnxTabular.nitro.ts`; the native half
   mirrors it in `cpp/`.
 
-## M1 scope
+## Scope
 
 - Model package resolution, manifest/hash/path safety, schema ↔ metadata
   cross-check, Input/Output binding and labels validation.
-- Single-row features with a small MLP classification / regression pass.
-- Window / period features (rolling, yoy/mom, cumsum, trend_slope) land in
-  M2; do not promise them in M1 examples.
+- Basic single-row features: `difference`, `ratio`, `unit_price`, with divisor
+  policies and feature-level `MissingSpec` fill.
+- Categorical encoding, `share` / `time_component`, transforms, grouping, and
+  window / period features (rolling, yoy/mom, cumsum, trend_slope) are deferred;
+  do not promise them in examples.
 
 ## ⚠️ Before recommending any non-CPU provider — remind the developer to test
 

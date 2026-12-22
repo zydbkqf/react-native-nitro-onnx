@@ -34,8 +34,8 @@ class TabularEngine {
 
   // Runs one batch. Throws BATCH_EMPTY on an empty batch, and a coded
   // TabularException on a core failure or output validation violation.
-  std::vector<Prediction> predict(const std::vector<FeatureRow>& rows,
-                                  const std::vector<FeatureRow>* history = nullptr) const;
+  std::vector<Prediction> predict(const std::vector<RawRow>& rows,
+                                  const std::vector<RawRow>* history = nullptr) const;
 
   const schema::TabularSchema& schema() const { return schema_; }
 

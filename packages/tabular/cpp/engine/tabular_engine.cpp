@@ -4,6 +4,7 @@
 
 #include "TabularErrors.hpp"
 #include "engine/error_mapping.hpp"
+#include "engine/feature_engine.hpp"
 #include "nitro_onnx/core/native_result.hpp"
 
 namespace nitro::onnx::tabular::engine {
@@ -26,8 +27,8 @@ void TabularEngine::unload() {
   model_.metadata = {};
 }
 
-std::vector<Prediction> TabularEngine::predict(const std::vector<FeatureRow>& rows,
-                                               const std::vector<FeatureRow>* /*history*/) const {
+std::vector<Prediction> TabularEngine::predict(const std::vector<RawRow>& rows,
+                                               const std::vector<RawRow>* /*history*/) const {
   if (!model_.session) {
     throw TabularException(TabularErrorCode::NotLoaded, "engine has no loaded session");
   }
@@ -35,8 +36,11 @@ std::vector<Prediction> TabularEngine::predict(const std::vector<FeatureRow>& ro
     throw TabularException(TabularErrorCode::BatchEmpty, "predict received an empty batch");
   }
 
+  const FeatureEngine features(schema_);
+  const std::vector<FeatureRow> featureRows = features.compute(rows);
+
   std::vector<std::vector<float>> scratch;
-  auto views = buildInputs(schema_, rows, scratch);
+  auto views = buildInputs(schema_, featureRows, scratch);
 
   const auto result = model_.session->run(contract_.inputNames, views, {contract_.outputName});
   if (const auto* error = std::get_if<core::NativeError>(&result)) {

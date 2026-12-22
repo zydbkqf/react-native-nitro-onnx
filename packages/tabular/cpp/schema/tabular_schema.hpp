@@ -48,13 +48,32 @@ struct CategoricalFeature {
   int missingId = 0;
 };
 
-// M1 single-row feature: the operator and its source columns are recorded; the
-// M2 feature layer extends this with operator-specific windows / grouping /
-// transforms.
+// How a division operator treats a zero / negative divisor (§6.5).
+enum class DenomZero { Reject, Missing };
+enum class DenomNegative { Allow, Reject };
+
+struct DenominatorPolicy {
+  DenomZero zero = DenomZero::Reject;
+  DenomNegative negative = DenomNegative::Reject;
+};
+
+enum class MissingKind { Fixed, Mean };
+
+struct MissingSpec {
+  MissingKind kind = MissingKind::Fixed;
+  double value = 0.0;         // kind == Fixed
+  double trainingMean = 0.0;  // kind == Mean
+};
+
+// Single-row feature: the operator and its source columns, divisor policy and
+// feature-level missing fill. Window / grouping / transform operators arrive
+// with the M2 feature layer.
 struct ContinuousFeature {
   std::string name;
-  std::string op;  // raw | ratio | difference | share | unit_price | time_component | ...
+  std::string op;  // raw | ratio | difference | unit_price | share | time_component | ...
   std::vector<std::string> source;
+  std::optional<DenominatorPolicy> denominator;
+  std::optional<MissingSpec> missing;
 };
 
 struct TabularSchema {

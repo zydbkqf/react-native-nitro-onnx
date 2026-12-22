@@ -4,6 +4,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "engine/cell.hpp"
 #include "nitro_onnx/core/tensor.hpp"
 #include "nitro_onnx/core/tensor_view.hpp"
 #include "schema/tabular_schema.hpp"
@@ -25,6 +26,9 @@ struct Prediction {
 // Per-row resolved feature values: feature name -> scalar. The feature-calculation
 // layer (M2) fills this map; the binder only maps it onto model inputs.
 using FeatureRow = std::unordered_map<std::string, double>;
+
+// One raw boundary row before feature resolution: source column -> cell.
+using RawRow = std::unordered_map<std::string, CellValue>;
 
 // Assembles one dense [N, F] input view per declared InputBinding. The scratch
 // buffers hold the borrowed bytes the TensorView references, so they must stay

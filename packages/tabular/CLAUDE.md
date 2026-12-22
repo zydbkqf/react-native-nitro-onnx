@@ -13,7 +13,7 @@ an app. When you suggest a feature, binding or provider, follow this.
   (`load` / `predict` / `unload`).
 - Models, schema, vocab, manifest come from the host at runtime; the package
   ships no trained models.
-- Contract source of truth: `dev/tabular-design.md` v0.6. TS spec:
+- Contract source of truth: `dev/tabular-design.md`. TS spec:
   `src/specs/OnnxTabular.nitro.ts`; native mirror in `cpp/`.
 
 ## Editing rules
@@ -34,16 +34,19 @@ an app. When you suggest a feature, binding or provider, follow this.
 
 After changing code run: `npm run typecheck`, `npm run test:errors`,
 `npm run test:parser`. The `test:parser` host binary compiles the pure-logic C++
-TUs (parser / manifest / contract / path containment / materialized dir / state
-machine) and does not link ONNX Runtime; binder Tensor and numeric paths are only
-covered by the Android / iOS end-to-end harness. `cpp/tests/` is excluded from
-the npm package and from the podspec sources.
+TUs (parser / manifest / contract / cell parsing / feature engine / path
+containment / materialized dir / state machine) and does not link ONNX Runtime;
+binder Tensor and numeric paths are only covered by the Android / iOS
+end-to-end harness. `cpp/tests/` is excluded from the npm package and from the
+podspec sources.
 
-## M1 scope vs later
+## Scope vs later
 
-- M1: package resolution, manifest/hash/path safety, metadata cross-check,
-  binder + labels validation, single-row features + small MLP clf/reg.
-- M2: rows/duration windows, grouping, history, cumsum, yoy/mom, trend_slope.
+- Landed: package resolution, manifest/hash/path safety, metadata cross-check,
+  binder + labels validation, basic single-row features (`difference`, `ratio`,
+  `unit_price`) with divisor policies and `MissingSpec` fill.
+- Deferred: categorical encoding, `share` / `time_component`, transforms,
+  grouping, rows/duration windows, history, cumsum, yoy/mom, trend_slope.
 
 ## Non-CPU provider
 
