@@ -545,10 +545,10 @@ std::vector<std::vector<WordPrediction>> TextTokenEngine::runRows(const TextBatc
       if (run.count == 0) return;
       finishSimpleAggregate(aggregate, aggregation, run.count);
       const std::vector<float> scores = activate(aggregate.data(), classes, contract_.activation);
-      const size_t best = argmaxClass(scores.data(), classes);
+      const std::optional<size_t> best = argmaxClass(scores.data(), classes);
       WordPrediction word;
-      word.labelId = static_cast<std::int32_t>(best);
-      word.score = scores[best];
+      word.labelId = static_cast<std::int32_t>(best.value_or(0));
+      word.score = scores[best.value_or(0)];
       word.start = (*tokens.offsets)[run.first].start;
       word.end = (*tokens.offsets)[run.last].end;
       word.text = std::string(units.slice(word.start, word.end));
@@ -575,7 +575,7 @@ std::vector<std::vector<WordPrediction>> TextTokenEngine::runRows(const TextBatc
         run.first = position;
         run.last = position;
       }
-      accumulateSubword(aggregate, tokenLogits, classes, aggregation, run.count);
+      accumulateSubword(aggregate, tokenLogits, aggregation, run.count);
       run.last = position;
       ++run.count;
     }

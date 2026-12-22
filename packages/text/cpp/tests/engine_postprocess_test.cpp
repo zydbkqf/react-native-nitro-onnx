@@ -8,6 +8,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <optional>
 #include <vector>
 
 #include "model/EnginePostProcess.hpp"
@@ -61,13 +62,29 @@ void testRankTrimsToKeep() {
   check(row[0].id == 1 && row[1].id == 3, "top two survive");
 }
 
+void testRankKeepZero() {
+  const std::vector<float> activated{0.2f, 0.9f, 0.5f, 0.9f};
+  const auto row = rankClassifyRow(activated, 0);
+  check(row.empty(), "keep == 0 yields an empty row");
+}
+
+void testRankEmptyInput() {
+  const std::vector<float> activated;
+  check(rankClassifyRow(activated, 4).empty(), "an empty input ranks to an empty row");
+}
+
 void testArgmaxTieLowerId() {
   const float a[3] = {0.5f, 0.5f, 0.1f};
-  check(argmaxClass(a, 3) == 0, "argmax tie keeps the lower id");
+  check(argmaxClass(a, 3).value_or(1) == 0, "argmax tie keeps the lower id");
   const float b[3] = {0.1f, 0.5f, 0.5f};
-  check(argmaxClass(b, 3) == 1, "argmax tie keeps the lower id (second pair)");
+  check(argmaxClass(b, 3).value_or(0) == 1, "argmax tie keeps the lower id (second pair)");
   const float c[3] = {0.1f, 0.2f, 0.9f};
-  check(argmaxClass(c, 3) == 2, "argmax picks the highest");
+  check(argmaxClass(c, 3).value_or(0) == 2, "argmax picks the highest");
+}
+
+void testArgmaxEmpty() {
+  // An empty row has no winner: the caller must not promote a default class.
+  check(!argmaxClass(nullptr, 0).has_value(), "argmax of an empty row is nullopt");
 }
 
 // ---------------------------------------------------------------------------
@@ -78,18 +95,18 @@ void testAggregateFirstSubword() {
   // First aggregation: the opening subword wins, later rows are ignored.
   std::vector<float> aggregate{0.0f, 0.0f};
   const std::vector<float> first{1.0f, 2.0f};
-  accumulateSubword(aggregate, first.data(), 2, NerAggregation::First, 0);
+  accumulateSubword(aggregate, first.data(), NerAggregation::First, 0);
   const std::vector<float> later{9.0f, 8.0f};
-  accumulateSubword(aggregate, later.data(), 2, NerAggregation::First, 1);
+  accumulateSubword(aggregate, later.data(), NerAggregation::First, 1);
   check(near(aggregate[0], 1.0f) && near(aggregate[1], 2.0f), "First keeps the opening subword");
 }
 
 void testAggregateSimpleSumsThenAverages() {
   std::vector<float> aggregate{0.0f, 0.0f};
   const std::vector<float> row0{1.0f, 2.0f};
-  accumulateSubword(aggregate, row0.data(), 2, NerAggregation::Simple, 0);
+  accumulateSubword(aggregate, row0.data(), NerAggregation::Simple, 0);
   const std::vector<float> row1{3.0f, 4.0f};
-  accumulateSubword(aggregate, row1.data(), 2, NerAggregation::Simple, 1);
+  accumulateSubword(aggregate, row1.data(), NerAggregation::Simple, 1);
   check(near(aggregate[0], 4.0f) && near(aggregate[1], 6.0f), "Simple sums before closing");
   finishSimpleAggregate(aggregate, NerAggregation::Simple, 2);
   check(near(aggregate[0], 2.0f) && near(aggregate[1], 3.0f), "Simple averages the two subwords");
@@ -104,12 +121,27 @@ void testAggregateSimpleSingleSubwordUnchanged() {
 void testAggregateMax() {
   std::vector<float> aggregate{0.0f, 0.0f};
   const std::vector<float> row0{1.0f, 5.0f};
-  accumulateSubword(aggregate, row0.data(), 2, NerAggregation::Max, 0);
+  accumulateSubword(aggregate, row0.data(), NerAggregation::Max, 0);
   const std::vector<float> row1{4.0f, 2.0f};
-  accumulateSubword(aggregate, row1.data(), 2, NerAggregation::Max, 1);
+  accumulateSubword(aggregate, row1.data(), NerAggregation::Max, 1);
   check(near(aggregate[0], 4.0f) && near(aggregate[1], 5.0f), "Max takes per-dimension maxima");
   finishSimpleAggregate(aggregate, NerAggregation::Max, 2);
   check(near(aggregate[0], 4.0f) && near(aggregate[1], 5.0f), "Max is not averaged on close");
+}
+
+void testAggregateSizeContract() {
+  // The aggregate's own size fixes the class count; a three-dimensional
+  // aggregate accumulates three entries regardless of any other width.
+  std::vector<float> aggregate{0.0f, 0.0f, 0.0f};
+  const std::vector<float> row{2.0f, 5.0f, 7.0f};
+  accumulateSubword(aggregate, row.data(), NerAggregation::Simple, 0);
+  check(aggregate.size() == 3, "aggregate keeps its three dimensions");
+  check(near(aggregate[0], 2.0f) && near(aggregate[1], 5.0f) && near(aggregate[2], 7.0f),
+        "opening subword copies every dimension");
+  const std::vector<float> row2{1.0f, 1.0f, 1.0f};
+  accumulateSubword(aggregate, row2.data(), NerAggregation::Max, 1);
+  check(near(aggregate[0], 2.0f) && near(aggregate[1], 5.0f) && near(aggregate[2], 7.0f),
+        "Max stays within the aggregate's dimensions");
 }
 
 // ---------------------------------------------------------------------------
@@ -136,11 +168,15 @@ int main() {
   testKeepCount();
   testRankDescendingAndTieOrder();
   testRankTrimsToKeep();
+  testRankKeepZero();
+  testRankEmptyInput();
   testArgmaxTieLowerId();
+  testArgmaxEmpty();
   testAggregateFirstSubword();
   testAggregateSimpleSumsThenAverages();
   testAggregateSimpleSingleSubwordUnchanged();
   testAggregateMax();
+  testAggregateSizeContract();
   testSimilarityBatchPrecondition();
 
   if (g_failures != 0) {

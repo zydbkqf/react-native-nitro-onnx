@@ -1,7 +1,6 @@
 #include "EnginePostProcess.hpp"
 
 #include <algorithm>
-#include <cmath>
 
 namespace nitro::onnx::text {
 
@@ -19,7 +18,8 @@ std::vector<LabelScore> rankClassifyRow(const std::vector<float>& activated, siz
   return row;
 }
 
-size_t argmaxClass(const float* scores, size_t classes) {
+std::optional<size_t> argmaxClass(const float* scores, size_t classes) {
+  if (classes == 0) return std::nullopt;
   size_t best = 0;
   for (size_t c = 1; c < classes; ++c) {
     if (scores[c] > scores[best]) best = c;
@@ -27,8 +27,9 @@ size_t argmaxClass(const float* scores, size_t classes) {
   return best;
 }
 
-void accumulateSubword(std::vector<float>& aggregate, const float* tokenLogits, size_t classes,
+void accumulateSubword(std::vector<float>& aggregate, const float* tokenLogits,
                        NerAggregation aggregation, size_t runCount) {
+  const size_t classes = aggregate.size();
   if (runCount == 0) {
     // First subword of the run replaces the placeholder aggregate.
     std::copy(tokenLogits, tokenLogits + classes, aggregate.begin());

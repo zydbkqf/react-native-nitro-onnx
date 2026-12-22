@@ -139,6 +139,7 @@ set(NITRO_TEXT_SOURCES
   ${NITRO_ONNX_TEXT_ROOT}/cpp/model/PoolingEngine.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/model/RerankScoring.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/model/TextBatchBuilder.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/model/EnginePostProcess.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/model/TextModelEngines.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/model/TextRerankerEngine.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/model/TokenDecoding.cpp

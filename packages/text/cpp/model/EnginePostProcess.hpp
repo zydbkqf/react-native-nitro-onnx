@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 #include "ModelContract.hpp"
@@ -13,6 +14,10 @@ namespace nitro::onnx::text {
 // a session or ONNX Runtime. The engine still owns the session call, the tensor
 // shape checks and the row slicing; everything below only sees plain rows of
 // floats.
+//
+// Non-finite values are not sanitized here: the seam preserves whatever the
+// activation produced. Rejecting NaN / Infinity before it reaches the public
+// output is the engine's responsibility, not this seam's.
 
 // One classifier candidate: `id` is the class index, `score` is the already
 // activated class score.
@@ -33,28 +38,31 @@ inline size_t classifierKeep(size_t classes, size_t topK, bool all) {
 }
 
 /**
- * Ranks one activated row of `classes` scores: score descending, ties keep the
+ * Ranks one activated row of `activated` scores: score descending, ties keep the
  * lower id first so the order is reproducible. Then keeps the `keep` prefix.
  * The activation itself is applied by the caller through `activate`; this
- * function only reorders and trims the already-activated scores.
+ * function only reorders and trims the already-activated scores. `keep == 0`
+ * yields an empty row.
  */
 std::vector<LabelScore> rankClassifyRow(const std::vector<float>& activated, size_t keep);
 
 /**
  * Picks the best class index from a row of `classes` scores, ties by the lower
- * class index. Mirrors the engine's argmax: a strict greater-than keeps the
- * first (lowest id) candidate on a tie.
+ * class index. A strict greater-than keeps the first (lowest id) candidate on a
+ * tie. Returns nullopt when `classes == 0`; an empty row has no winner.
  */
-size_t argmaxClass(const float* scores, size_t classes);
+std::optional<size_t> argmaxClass(const float* scores, size_t classes);
 
 /**
- * Accumulates one subword row into a running aggregate.
+ * Accumulates one subword row into a running aggregate. The aggregate's size
+ * fixes the class count; `tokenLogits` must hold the same many entries.
  *  - `First`: the first subword already recorded wins; later rows are ignored.
  *  - `Simple`: logits are summed, averaged after the run closes.
  *  - `Max`: per-dimension maximum.
- * `aggregate` holds `classes` entries; `tokenLogits` holds the same count.
+ * `runCount` is the number of subwords already in the run (0 for its opening
+ * subword).
  */
-void accumulateSubword(std::vector<float>& aggregate, const float* tokenLogits, size_t classes,
+void accumulateSubword(std::vector<float>& aggregate, const float* tokenLogits,
                        NerAggregation aggregation, size_t runCount);
 
 /**
