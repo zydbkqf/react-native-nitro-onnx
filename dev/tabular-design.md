@@ -330,14 +330,59 @@ InputBinding（最终仍 missing → 绑定前拒绝）
 | 派生无效 | 除零、负分母命中、非法数值 | 算子级边界策略 |
 | 日期不可解析 | 无法按 calendar 解析 | 前置校验拒绝 |
 
-### 5.10 特征依赖 DAG
+### 5.10 特征依赖 DAG（#60 冻结口径）
 
-- **节点范围**：P0 连续特征可引用原始列或已定义的单行连续派生特征；**不允许跨类型引用**（连续特征引用类别编码结果），也不允许类别特征引用其他特征。
-- **允许**：单行 → 单行依赖。
-- **不允许**：窗口特征依赖窗口特征；窗口特征依赖单行特征以外的来源。
-- 加载期校验：被引用特征存在、无循环依赖、拓扑顺序可确定。
-  - 真正形成环 → `FEATURE_DEPENDENCY_CYCLE`；
-  - 无环但属于 P0 不支持的依赖形态（如窗口→窗口、跨类型引用）→ `CONFIG_INVALID`（不谎报为循环依赖）。
+**引用语法：显式区分 `column` 与 `feature`**
+
+- 每个特征的依赖用 `inputs: [{ "kind": "column" | "feature", "name": "..." }]` 表达，不使用裸字符串引用：
+  - `column`：引用原始输入行中的列（外部输入）。
+  - `feature`：引用另一个已定义特征的计算结果（DAG 节点）。
+  - `name` 在各自命名空间内解析；两种引用不做隐式优先级、字符串前缀或"是否存在 feature"式推断。即使原始列与派生特征同名，也不会产生歧义。
+- 兼容旧语法：M2-A 已交付的 `source: [string]` 只允许原始列名，语义保持不变；新 DAG 节点使用 `inputs`。`source` 与 `inputs` 不允许在同一特征同时出现；旧版裸字符串不会被自动解释成 `feature` 引用。
+
+**节点与边**
+
+- 每个 feature 定义是一个 DAG 节点；`kind: "feature"` 产生一条从被引用节点到当前节点的有向边；`kind: "column"` 是外部输入，不属于 DAG 节点，不参与拓扑排序。
+- 允许前向引用：JSON 声明顺序不必等于执行顺序。
+- 执行顺序由加载期拓扑排序决定，不依赖声明顺序；存在多个合法拓扑顺序时，以原始声明顺序作为稳定 tie-breaker，保证同一份 Schema 每次加载的执行顺序确定。
+
+**加载期校验**
+
+| 检查项 | 规则 | 错误 |
+|---|---|---|
+| Feature name | 全局唯一（continuous / categorical 跨类型也不得重名） | `CONFIG_INVALID` |
+| Column reference | `name` 非空；原始列全集由各 `column`/`source` 引用汇集。此层不做"JS 行必然提供该列"的强校验，运行期缺失走 MissingSpec | — |
+| Feature reference | 必须指向一个已声明的 feature | `CONFIG_INVALID`（悬空引用） |
+| Self reference | 特征引用自身，拒绝 | `FEATURE_DEPENDENCY_CYCLE` |
+| Duplicate input | 同一依赖节点重复出现，默认拒绝 | `CONFIG_INVALID` |
+| Cycle | 存在环时拒绝，错误信息带环路径，如 `net_debt -> debt_ratio -> risk_score -> net_debt` | `FEATURE_DEPENDENCY_CYCLE` |
+| Unreferenced feature | 被其他 feature 引用、但未被任何 InputBinding 直接消费的中间节点允许存在；既不被绑定、也不被任何 feature 引用的孤立节点拒绝（加载期） | 孤立节点 `CONFIG_INVALID` |
+| 依赖形态边界 | 单行→单行允许；跨类型引用（连续引用类别编码结果）、窗口→窗口等不支持形态拒绝 | `FEATURE_DEPENDENCY_UNSUPPORTED`（不谎报为循环依赖） |
+
+**算法**
+
+- Kahn 算法负责拓扑排序；排序完成后节点数小于 feature 总数即判定存在环。
+- 再对剩余节点跑一次 DFS（三色标记）提取具体环路径，写入错误信息。排序与错误定位职责分离。
+
+**分层边界（保持不变）**
+
+```text
+Raw Input Row  →  Feature DAG  →  FeatureRow  →  InputBinding  →  ONNX Tensor
+```
+
+- FeatureEngine 按拓扑顺序执行 DAG；InputBinder 只从 FeatureRow 按 feature name 取值，不知道 DAG 的存在。
+- InputBinding.columns 绑定最终 FeatureRow 的 feature name，不直接绑定原始列；原始列名不写回 FeatureRow。两个命名空间可以重名，但输出特征名必须唯一。
+
+**#60 交付拆分**
+
+1. **Schema 引用语法**：冻结 `column` / `feature` 两种显式引用类型与新旧语法互斥的迁移规则。
+2. **DAG 编译器**：解析引用、建立依赖图、拓扑排序、环路径定位。
+3. **执行器接入**：FeatureEngine 按拓扑顺序执行，Binder 保持原有职责。
+
+**已决口径（本切片落地）**
+
+- 直通算子复用现有 `raw`，不新增 `identity`：`raw` 恰好一个依赖，特征名与依赖名一致（不做别名层），新语法下依赖为 `kind: "column"`。
+- 原始列不做 schema 顶层显式声明，列全集由各 `column`/旧 `source` 引用汇集。
 
 ## 6. 派生算子规范（C++ 侧）
 

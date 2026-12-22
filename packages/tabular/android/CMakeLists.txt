@@ -22,6 +22,7 @@ add_library(
   ${NITRO_ONNX_TABULAR_ROOT}/cpp/package/assembler.cpp
   ${NITRO_ONNX_TABULAR_ROOT}/cpp/schema/tabular_schema.cpp
   ${NITRO_ONNX_TABULAR_ROOT}/cpp/schema/schema_parser.cpp
+  ${NITRO_ONNX_TABULAR_ROOT}/cpp/schema/dependency_graph.cpp
   ${NITRO_ONNX_TABULAR_ROOT}/cpp/engine/binder.cpp
   ${NITRO_ONNX_TABULAR_ROOT}/cpp/engine/cell.cpp
   ${NITRO_ONNX_TABULAR_ROOT}/cpp/engine/vocab_lookup.cpp

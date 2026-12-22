@@ -52,6 +52,15 @@ struct CategoricalFeature {
 enum class DenomZero { Reject, Missing };
 enum class DenomNegative { Allow, Reject };
 
+// A single dependency of a feature (design §5.10). `column` reads a raw input
+// row cell; `feature` reads an already-computed feature node in the DAG.
+enum class RefKind { Column, Feature };
+
+struct FeatureRef {
+  RefKind kind;
+  std::string name;
+};
+
 struct DenominatorPolicy {
   DenomZero zero = DenomZero::Reject;
   DenomNegative negative = DenomNegative::Reject;
@@ -78,12 +87,17 @@ struct TransformSpec {
   double std = 0.0;    // standard
 };
 
-// Single-row feature: the operator and its source columns, divisor policy,
+// Single-row feature: the operator and its dependencies, divisor policy,
 // feature-level missing fill and ordered transform pipeline.
 struct ContinuousFeature {
   std::string name;
   std::string op;  // raw | ratio | difference | unit_price | share | time_component | ...
+  // Legacy M2-A syntax: raw source-column names only. Mutually exclusive with
+  // `inputs` (design §5.10 migration rule).
   std::vector<std::string> source;
+  // DAG syntax: explicit column/feature references. When present it replaces
+  // `source`; `kind: feature` references another computed feature node.
+  std::optional<std::vector<FeatureRef>> inputs;
   std::optional<DenominatorPolicy> denominator;
   std::optional<MissingSpec> missing;
   std::vector<TransformSpec> transform;
@@ -95,6 +109,9 @@ struct TabularSchema {
   std::vector<CategoricalFeature> categorical;
   std::vector<InputBinding> inputs;
   OutputBinding output;
+  // Continuous-feature names in topological execution order (§5.10); filled by
+  // the DAG validation at load. The engine walks this instead of declaration order.
+  std::vector<std::string> executionOrder;
 };
 
 // §14.1 manifest. Hashes are computed over raw file bytes.

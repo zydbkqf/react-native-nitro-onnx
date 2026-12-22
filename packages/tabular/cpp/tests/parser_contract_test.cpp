@@ -1073,6 +1073,99 @@ static void featureEngineChecks() {
   }
 }
 
+static void expectOrder(const std::vector<std::string>& actual,
+                        std::initializer_list<const char*> expected, const std::string& label) {
+  ++checks;
+  if (actual.size() != expected.size()) {
+    recordFailure(label, "order size mismatch");
+    return;
+  }
+  size_t i = 0;
+  for (const char* name : expected) {
+    if (actual[i] != name) { recordFailure(label, "order: " + actual[i] + " != " + name); }
+    ++i;
+  }
+}
+
+static void dagChecks() {
+  // A: new `inputs` syntax parses; the order is topological and independent of
+  // declaration order (net_debt/ratio are declared before their dependencies).
+  // Tie-break among ready nodes follows declaration order: debt, cash, net_debt,
+  // ratio.
+  const auto schema = parseContinuousSchema(
+      R"([
+        {"name":"net_debt","op":"difference","inputs":[{"kind":"feature","name":"debt"},{"kind":"feature","name":"cash"}]},
+        {"name":"ratio","op":"ratio","inputs":[{"kind":"feature","name":"net_debt"},{"kind":"feature","name":"cash"}]},
+        {"name":"debt","op":"raw","inputs":[{"kind":"column","name":"debt"}]},
+        {"name":"cash","op":"raw","inputs":[{"kind":"column","name":"cash"}]}
+      ])",
+      R"(["net_debt","ratio"])");
+  expectOrder(schema.executionOrder, {"debt", "cash", "net_debt", "ratio"}, "dag topological order");
+
+  // The engine evaluates feature references in that order: net_debt = debt - cash,
+  // ratio = net_debt / cash. debt=100, cash=20 -> net_debt=80, ratio=4.
+  const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute(
+      {makeRow({{"debt", engine::CellValue(100.0)}, {"cash", engine::CellValue(20.0)}})});
+  expectNear(requireFeature(rows[0], "net_debt"), 80.0, "feature-reference difference");
+  expectNear(requireFeature(rows[0], "ratio"), 4.0, "feature-reference ratio");
+
+  // B: legacy `source` syntax stays compatible and still yields an order.
+  const auto legacy = parseContinuousSchema(
+      R"([{"name":"f0","op":"raw","source":["f0"]}])", R"(["f0"])");
+  expectOrder(legacy.executionOrder, {"f0"}, "legacy source order");
+
+  // C: dangling feature reference.
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":[{"name":"f","op":"difference","inputs":[{"kind":"feature","name":"ghost"},{"kind":"column","name":"x"}]}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "dangling feature reference");
+
+  // D: self reference.
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":[{"name":"f","op":"difference","inputs":[{"kind":"feature","name":"f"},{"kind":"column","name":"x"}]}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::FeatureDependencyCycle, "self reference");
+
+  // E: cycle (a depends on b, b on c, c on a); the message carries the concrete
+  // back-edge path a -> c -> b -> a.
+  {
+    const char* cycle =
+        R"({"task":"classification","features":{"continuous":[
+          {"name":"a","op":"difference","inputs":[{"kind":"feature","name":"b"},{"kind":"column","name":"x"}]},
+          {"name":"b","op":"difference","inputs":[{"kind":"feature","name":"c"},{"kind":"column","name":"x"}]},
+          {"name":"c","op":"difference","inputs":[{"kind":"feature","name":"a"},{"kind":"column","name":"x"}]}
+        ]},"inputs":[{"name":"input","dtype":"float32","shape":["N",3],"columns":["a","b","c"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})";
+    try {
+      schema::parseSchema(cycle, "schema.json");
+      recordFailure("dependency cycle", "did not throw");
+    } catch (const TabularException& e) {
+      checkCode(e, TabularErrorCode::FeatureDependencyCycle, "dependency cycle");
+      ++checks;
+      if (std::string(e.what()).find("a -> c -> b -> a") == std::string::npos) {
+        recordFailure("cycle path", e.what());
+      }
+    }
+  }
+
+  // F: duplicate dependency rejected.
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":[{"name":"f","op":"difference","inputs":[{"kind":"column","name":"x"},{"kind":"column","name":"x"}]}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "duplicate dependency");
+
+  // G: cross-type reference (continuous -> categorical) unsupported.
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":[{"name":"f","op":"difference","inputs":[{"kind":"feature","name":"region_id"},{"kind":"column","name":"x"}]}],"categorical":[{"name":"region_id","source":"region","vocab":"v/region.json","unknownId":99,"missingId":-1}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::FeatureDependencyUnsupported, "cross-type reference");
+
+  // H: legacy `source` and new `inputs` are mutually exclusive.
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":[{"name":"f","op":"raw","source":["f"],"inputs":[{"kind":"column","name":"f"}]}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "source and inputs exclusive");
+
+  // I: unknown reference kind rejected.
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":[{"name":"f","op":"raw","inputs":[{"kind":"row","name":"f"}]}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "unknown ref kind");
+}
+
 int main() {
   validSamplesParse();
   schemaRejections();
@@ -1082,6 +1175,7 @@ int main() {
   valueCastChecks();
   featureEngineChecks();
   vocabLookupChecks();
+  dagChecks();
   containmentPathChecks();
   materializedDirChecks();
   stateMachineChecks();

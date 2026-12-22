@@ -116,6 +116,14 @@ implementation and are verified through the Android / iOS end-to-end harness.
     `missingId`; the two ids must differ. A non-string cell is a type mismatch.
     The FeatureRow key is the feature name only; a binding `columns` list names
     the output features it consumes, never the raw source column.
+  - Feature dependency DAG: a feature may depend on other computed nodes through
+    `inputs: [{ "kind": "column" | "feature", "name": ... }]`. `column` reads a
+    raw row cell; `feature` reads an earlier computed node. The schema is
+    validated as a DAG at load — dangling reference, self reference, duplicate
+    dependency, and a cycle (the cycle path is reported) are rejected — and
+    nodes run in a topological order; the binding still consumes feature names
+    only. Legacy `source: [...]` (raw columns) stays supported and is mutually
+    exclusive with `inputs`.
 
 **Deferred (load-time rejection)**
 
@@ -123,9 +131,10 @@ implementation and are verified through the Android / iOS end-to-end harness.
   `rolling_mean/min/max/std/variance`, `trend_slope`, `cumsum`, and any
   `grouping` / `window` / `alignment` / `match` / `reset` /
   `missingBehavior` configuration.
-- A `raw` feature binds to exactly one source column; there is no alias layer, so
-  the feature `name` must equal its `source` column. A multi-source raw feature
-  or a renamed alias fails at load with `CONFIG_INVALID`.
+- A `raw` feature binds to exactly one dependency; there is no alias layer, so
+  the feature `name` must equal its column name (legacy `source`, or a
+  `kind: "column"` `inputs` entry). A multi-source raw feature or a renamed
+  alias fails at load with `CONFIG_INVALID`.
 - History / window feature assembly. Other unsupported operators or extra fields
   fail with `TRANSFORM_INVALID` / `CONFIG_INVALID` instead of being silently
   ignored.

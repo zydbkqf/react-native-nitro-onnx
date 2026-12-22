@@ -5,12 +5,14 @@
 #include <cstdlib>
 #include <initializer_list>
 #include <limits>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_set>
 
 #include "TabularErrors.hpp"
 #include "assets/json.hpp"
+#include "schema/dependency_graph.hpp"
 
 namespace nitro::onnx::tabular::schema {
 
@@ -74,6 +76,31 @@ std::vector<std::string> requireStringArray(const JsonValue& object, std::string
     out.push_back(item.string());
   }
   return out;
+}
+
+std::optional<std::vector<FeatureRef>> parseFeatureInputs(const JsonValue& value,
+                                                          const std::string& featureName) {
+  const auto* inputs = findField(value, "inputs");
+  if (inputs == nullptr) return std::nullopt;
+  if (!inputs->isArray()) invalid("feature \"" + featureName + "\": \"inputs\" must be an array");
+  std::vector<FeatureRef> refs;
+  for (const auto& item : inputs->items()) {
+    if (!item.isObject()) {
+      invalid("feature \"" + featureName + "\": \"inputs\" entries must be objects");
+    }
+    rejectUnknownKeys(item, {"kind", "name"}, "feature input");
+    const std::string kind = requireString(item, "kind");
+    RefKind refKind;
+    if (kind == "column") {
+      refKind = RefKind::Column;
+    } else if (kind == "feature") {
+      refKind = RefKind::Feature;
+    } else {
+      invalid("feature \"" + featureName + "\": input kind must be \"column\" or \"feature\"");
+    }
+    refs.push_back({refKind, requireIdentifier(item, "name")});
+  }
+  return refs;
 }
 
 int parseInt(const JsonValue& value, const std::string& what) {
@@ -316,33 +343,46 @@ std::vector<TransformSpec> parseTransforms(const JsonValue& value, const std::st
   return out;
 }
 
-ContinuousFeature parseContinuous(const JsonValue& value) {  rejectUnknownKeys(value, {"name", "op", "source", "denominator", "missing", "transform"},
+ContinuousFeature parseContinuous(const JsonValue& value) {  rejectUnknownKeys(value, {"name", "op", "source", "inputs", "denominator", "missing", "transform"},
                     "continuous feature");
   ContinuousFeature feature;
   feature.name = requireIdentifier(value, "name");
   feature.op = requireString(value, "op");
-  feature.source = requireStringArray(value, "source");
+
+  const bool hasSource = findField(value, "source") != nullptr;
+  const bool hasInputs = findField(value, "inputs") != nullptr;
+  if (hasSource && hasInputs) {
+    invalid("feature \"" + feature.name + "\" must use either \"source\" or \"inputs\", not both");
+  }
+  if (!hasSource && !hasInputs) {
+    invalid("feature \"" + feature.name + "\" must declare \"source\" or \"inputs\"");
+  }
+  if (hasSource) feature.source = requireStringArray(value, "source");
+  feature.inputs = parseFeatureInputs(value, feature.name);
+
+  const size_t depCount = feature.inputs ? feature.inputs->size() : feature.source.size();
 
   if (feature.op == "raw") {
-    // Direct read, no alias layer: a raw feature binds to exactly one source and
-    // its name must equal that source.
-    if (feature.source.size() != 1) {
-      invalid("raw continuous feature \"" + feature.name + "\" must declare exactly one source");
+    // Direct read, no alias layer: a raw feature binds to exactly one dependency
+    // and its name must equal that column (no alias layer).
+    if (depCount != 1) {
+      invalid("raw continuous feature \"" + feature.name + "\" must declare exactly one dependency");
     }
-    if (feature.name != feature.source[0]) {
-      invalid("raw continuous feature \"" + feature.name + "\" must name its source column \"" +
-              feature.source[0] + "\" (alias is not supported)");
+    const std::string& only = feature.inputs ? (*feature.inputs)[0].name : feature.source[0];
+    if (feature.name != only) {
+      invalid("raw continuous feature \"" + feature.name + "\" must name its source \"" + only +
+              "\" (alias is not supported)");
     }
   } else if (feature.op == "difference") {
-    if (feature.source.size() != 2) {
+    if (depCount != 2) {
       invalid("difference feature \"" + feature.name + "\" must declare [left, right]");
     }
     if (findField(value, "denominator") != nullptr) {
       invalid("difference feature \"" + feature.name + "\" must not declare a denominator policy");
     }
   } else if (feature.op == "ratio" || feature.op == "unit_price") {
-    if (feature.source.size() != 2) {
-      invalid(feature.op + " feature \"" + feature.name + "\" must declare two sources");
+    if (depCount != 2) {
+      invalid(feature.op + " feature \"" + feature.name + "\" must declare two dependencies");
     }
     feature.denominator = parseDenominator(value, feature.name);
   } else {
@@ -425,11 +465,23 @@ TabularSchema parseSchema(std::string_view json, std::string_view what) {
   }
 
   std::unordered_set<std::string> featureNames;
+  // Continuous nodes that feed another node through a `feature` reference are
+  // valid intermediate DAG products: they need not be consumed by a binding
+  // directly. Only an isolated feature (bound to nothing, referenced by nothing)
+  // is rejected.
+  std::unordered_set<std::string> referencedByFeature;
+  for (const auto& feature : schema.continuous) {
+    if (feature.inputs) {
+      for (const auto& ref : *feature.inputs) {
+        if (ref.kind == RefKind::Feature) referencedByFeature.insert(ref.name);
+      }
+    }
+  }
   auto registerFeature = [&](const std::string& name, const std::string& kind) {
     if (!featureNames.insert(name).second) {
       invalid(kind + " feature \"" + name + "\" is declared more than once");
     }
-    if (!boundFeatures.count(name)) {
+    if (!boundFeatures.count(name) && !referencedByFeature.count(name)) {
       invalid(kind + " feature \"" + name + "\" is not consumed by any input binding");
     }
   };
@@ -443,6 +495,11 @@ TabularSchema parseSchema(std::string_view json, std::string_view what) {
       invalid("input binding column \"" + column + "\" does not match any declared feature");
     }
   }
+
+  // Validate the feature dependency DAG and record the topological execution
+  // order (§5.10): references resolve, no self/dangling/duplicate dependency,
+  // no cycle.
+  schema.executionOrder = topologicalOrder(schema);
 
   schema.output = parseOutput(requireField(root, "output"), schema.task);
   return schema;

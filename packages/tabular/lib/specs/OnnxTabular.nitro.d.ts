@@ -106,17 +106,38 @@ interface ContinuousBase {
     transform?: TransformSpec[];
     missing?: MissingSpec;
 }
-export type ContinuousFeature = ContinuousBase & {
+/**
+ * One feature dependency (design §5.10). `column` reads a raw input-row cell;
+ * `feature` reads an already-computed feature node in the dependency DAG.
+ */
+export type FeatureRef = {
+    kind: "column";
+    name: string;
+} | {
+    kind: "feature";
+    name: string;
+};
+/**
+ * Dependencies for an implemented operator. Legacy `source` names raw columns
+ * only; the `inputs` form carries explicit `column`/`feature` references. The two
+ * are mutually exclusive (validated at load) and never auto-resolved across
+ * namespaces.
+ */
+type FeatureDeps = {
+    source: string[];
+    inputs?: never;
+} | {
+    inputs: FeatureRef[];
+    source?: never;
+};
+export type ContinuousFeature = ContinuousBase & FeatureDeps & {
     op: "raw";
-    source: [string];
     unit?: string;
-} | ContinuousBase & {
+} | ContinuousBase & FeatureDeps & {
     op: "ratio";
-    source: [string, string];
     denominator?: DenominatorPolicy;
-} | ContinuousBase & {
+} | ContinuousBase & FeatureDeps & {
     op: "difference";
-    source: [string, string];
 } | ContinuousBase & {
     op: "share";
     source: [string];
@@ -125,9 +146,8 @@ export type ContinuousFeature = ContinuousBase & {
     scope: "batch" | "prefix" | "history_and_self";
     aggregateMissing: AggregateMissing;
     denominator?: DenominatorPolicy;
-} | ContinuousBase & {
+} | ContinuousBase & FeatureDeps & {
     op: "unit_price";
-    source: [string, string];
     denominator?: DenominatorPolicy;
 } | ContinuousBase & {
     op: "time_component";

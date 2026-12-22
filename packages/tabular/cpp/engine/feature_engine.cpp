@@ -68,34 +68,51 @@ std::optional<double> applyTransform(const schema::TransformSpec& transform, dou
   return value;
 }
 
-// Computes the operator result for one row. std::nullopt means the operator
-// produced a missing value; a reject-policy violation throws.
-std::optional<double> computeOperator(const schema::ContinuousFeature& feature, const RawRow& row) {
-  const auto& source = feature.source;
+// The refs a feature depends on. Legacy `source` names raw columns; the new
+// `inputs` array carries an explicit kind (§5.10).
+std::vector<schema::FeatureRef> featureRefs(const schema::ContinuousFeature& feature) {
+  std::vector<schema::FeatureRef> refs;
+  if (feature.inputs) {
+    refs = *feature.inputs;
+  } else {
+    for (const auto& source : feature.source) {
+      refs.push_back({schema::RefKind::Column, source});
+    }
+  }
+  return refs;
+}
 
+// Resolves one dependency for the current row. A `column` ref reads the raw row;
+// a `feature` ref reads an already-computed value in the FeatureRow. Returns
+// nullopt when the dependency is absent (missing); throws on a type mismatch.
+std::optional<double> resolveDependency(const schema::FeatureRef& ref, const RawRow& row,
+                                        const FeatureRow& featureRow,
+                                        const std::string& featureName) {
+  if (ref.kind == schema::RefKind::Feature) {
+    const auto it = featureRow.find(ref.name);
+    if (it == featureRow.end()) return std::nullopt;
+    return it->second;
+  }
+  double out = 0.0;
+  if (!resolveSource(row, featureName, ref.name, out)) return std::nullopt;
+  return out;
+}
+
+// Computes the operator result from already-resolved input values. std::nullopt
+// means the operator produced a missing value; a reject-policy violation throws.
+std::optional<double> computeOperator(const schema::ContinuousFeature& feature,
+                                      const std::vector<double>& inputs) {
   if (feature.op == "raw") {
-    double value = 0.0;
-    if (!resolveSource(row, feature.name, source[0], value)) return std::nullopt;
-    return value;
+    return inputs[0];
   }
 
   if (feature.op == "difference") {
-    double left = 0.0;
-    double right = 0.0;
-    if (!resolveSource(row, feature.name, source[0], left) ||
-        !resolveSource(row, feature.name, source[1], right)) {
-      return std::nullopt;
-    }
-    return left - right;
+    return inputs[0] - inputs[1];
   }
 
   if (feature.op == "ratio" || feature.op == "unit_price") {
-    double numerator = 0.0;
-    double divisor = 0.0;
-    if (!resolveSource(row, feature.name, source[0], numerator) ||
-        !resolveSource(row, feature.name, source[1], divisor)) {
-      return std::nullopt;
-    }
+    const double numerator = inputs[0];
+    const double divisor = inputs[1];
     const auto& policy = feature.denominator.value_or(schema::DenominatorPolicy{});
     if (divisor == 0.0) {
       if (policy.zero == schema::DenomZero::Missing) return std::nullopt;
@@ -121,14 +138,38 @@ FeatureEngine::FeatureEngine(
     : schema_(schema), vocabs_(vocabs) {}
 
 std::vector<FeatureRow> FeatureEngine::compute(const std::vector<RawRow>& rows) const {
+  std::unordered_map<std::string, const schema::ContinuousFeature*> byName;
+  for (const auto& feature : schema_.continuous) byName.emplace(feature.name, &feature);
+
   std::vector<FeatureRow> out;
   out.reserve(rows.size());
   for (const auto& row : rows) {
     FeatureRow featureRow;
-    for (const auto& feature : schema_.continuous) {
+
+    // Walk the topological order (§5.10); fall back to declaration order if the
+    // order is absent. A `feature` dependency reads a value already placed in
+    // `featureRow` by an earlier node.
+    const std::vector<std::string>& order = schema_.executionOrder;
+    for (const auto& name : order) {
+      const auto found = byName.find(name);
+      if (found == byName.end()) continue;
+      const auto& feature = *found->second;
+
+      std::vector<double> inputs;
+      bool missing = false;
+      for (const auto& ref : featureRefs(feature)) {
+        const auto dependency = resolveDependency(ref, row, featureRow, feature.name);
+        if (!dependency) {
+          missing = true;
+          break;
+        }
+        inputs.push_back(*dependency);
+      }
+
       // §5.8 order: operator -> first MissingSpec fill -> transform pipeline ->
       // one more MissingSpec pass for transform-produced missing -> binding.
-      auto value = computeOperator(feature, row);
+      std::optional<double> value;
+      if (!missing) value = computeOperator(feature, inputs);
       if (!value) value = fillFromSpec(feature);
       if (!value) continue;
 
