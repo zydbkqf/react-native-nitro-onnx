@@ -5,6 +5,7 @@
 #include <limits>
 #include <optional>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 #include "TabularErrors.hpp"
@@ -161,6 +162,38 @@ std::optional<std::string> groupKey(const schema::GroupingSpec& grouping, const 
     key += *part + '\x1f';
   }
   return key;
+}
+
+// RowKey value for one row; a missing / blank cell is not a de-duplicated key.
+std::optional<std::string> rowKeyValue(const RawRow& row, const std::string& column) {
+  const auto it = row.find(column);
+  if (it == row.end()) return std::nullopt;
+  return groupKeyCell(it->second);
+}
+
+// §6.7 rowKey repeat validation: duplicates inside `history` and duplicates
+// between `history` and `rows` are rejected; repeats inside `rows` are allowed.
+// Without a configured rowKey this check is skipped entirely.
+void validateRowKeys(const std::vector<RawRow>& history, const std::vector<RawRow>& rows,
+                     const std::string& rowKeyColumn) {
+  std::unordered_set<std::string> seen;
+  for (size_t i = 0; i < history.size(); ++i) {
+    const auto key = rowKeyValue(history[i], rowKeyColumn);
+    if (!key) continue;
+    if (!seen.insert(*key).second) {
+      reject(TabularErrorCode::DuplicateRowKey,
+             "duplicate rowKey in history; rowIndex=" + std::to_string(i) + " source=history");
+    }
+  }
+  for (size_t i = 0; i < rows.size(); ++i) {
+    const auto key = rowKeyValue(rows[i], rowKeyColumn);
+    if (!key) continue;
+    if (seen.count(*key)) {
+      reject(TabularErrorCode::DuplicateRowKey,
+             "rowKey duplicated between history and rows; rowIndex=" + std::to_string(i) +
+                 " source=rows");
+    }
+  }
 }
 
 std::optional<double> aggregateShare(schema::ShareAggregate aggregate,
@@ -575,13 +608,25 @@ FeatureEngine::FeatureEngine(
     const std::unordered_map<std::string, engine::VocabLookup>& vocabs)
     : schema_(schema), vocabs_(vocabs) {}
 
-std::vector<FeatureRow> FeatureEngine::compute(const std::vector<RawRow>& rows) const {
+std::vector<FeatureRow> FeatureEngine::compute(const std::vector<RawRow>& rows,
+                                               const std::vector<RawRow>* history) const {
   std::unordered_map<std::string, const schema::ContinuousFeature*> byName;
   for (const auto& feature : schema_.continuous) byName.emplace(feature.name, &feature);
 
+  const std::vector<RawRow> emptyHistory;
+  const std::vector<RawRow>& hist = history ? *history : emptyHistory;
+  if (schema_.rowKey) validateRowKeys(hist, rows, *schema_.rowKey);
+
+  // §6.4.2: history rows precede rows in the combined candidate sequence; the
+  // returned FeatureRow map covers rows only.
+  std::vector<RawRow> combined;
+  combined.reserve(hist.size() + rows.size());
+  combined.insert(combined.end(), hist.begin(), hist.end());
+  combined.insert(combined.end(), rows.begin(), rows.end());
+
   std::vector<FeatureRow> out;
-  out.reserve(rows.size());
-  for (const auto& row : rows) {
+  out.reserve(combined.size());
+  for (const auto& row : combined) {
     FeatureRow featureRow;
 
     // Walk the topological order (§5.10); fall back to declaration order if the
@@ -661,15 +706,23 @@ std::vector<FeatureRow> FeatureEngine::compute(const std::vector<RawRow>& rows) 
     out.push_back(std::move(featureRow));
   }
 
-  // Batch-scope share aggregates run over the resolved batch after every
-  // single-row feature and categorical encoding are in place.
-  applyShareFeatures(schema_, rows, out);
+  // Batch-scope share aggregates run over the resolved combined sequence after
+  // every single-row feature and categorical encoding are in place.
+  applyShareFeatures(schema_, combined, out);
   // Rolling / cumsum / trend_slope windows run after share so a numerator may
   // read an earlier computed node in the DAG.
-  applyWindowFeatures(schema_, rows, out);
+  applyWindowFeatures(schema_, combined, out);
   // yoy / mom period matching runs after the window pass.
-  applyPeriodFeatures(schema_, rows, out);
-  return out;
+  applyPeriodFeatures(schema_, combined, out);
+
+  // Feature rows for the trailing `rows` segment only (§6.7); history rows are
+  // context and are not returned.
+  std::vector<FeatureRow> result;
+  result.reserve(rows.size());
+  for (size_t i = hist.size(); i < combined.size(); ++i) {
+    result.push_back(std::move(out[i]));
+  }
+  return result;
 }
 
 }  // namespace nitro::onnx::tabular::engine

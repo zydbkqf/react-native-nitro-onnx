@@ -43,7 +43,11 @@ error. Always state that deployment must be verified on a real device.
   a raw source column; source cells are read-only inputs and are not written back
   as feature keys. One-hot / embedding expansion happens inside the ONNX graph.
 - `predict` keeps no cross-call state; history rows are passed explicitly in
-  `options.history`.
+  `options.history`. They are prepended to the batch as share / window / cumsum /
+  period candidates, and feature rows are returned for `rows` only. A declared
+  `rowKey` rejects duplicates inside history and keys shared between history and
+  rows; repeats inside rows are allowed. This slice does not sort history by
+  `timeColumn` / `sortBy` or filter to prior-timestamp rows.
 - Missing values follow the two-level rule: operator-level `reject` cannot be
   refilled by the feature-level `MissingSpec`.
 - Errors surface as `TabularError` with a stable `code`; `BATCH_VALIDATION_FAILED`

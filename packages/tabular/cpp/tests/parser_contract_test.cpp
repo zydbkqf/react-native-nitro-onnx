@@ -1558,6 +1558,109 @@ static void periodChecks() {
   }
 }
 
+static schema::TabularSchema parseHistorySchema(const std::string& continuous,
+                                                const std::string& extraRoot = "",
+                                                const std::string& columns = "[\"cs\"]") {
+  std::string json =
+      "{\"task\":\"classification\",\"rowKey\":\"id\"" + extraRoot + ",\"features\":{\"continuous\":" +
+      continuous +
+      "},\"inputs\":[{\"name\":\"input\",\"dtype\":\"float32\",\"shape\":[\"N\",1],\"columns\":" +
+      columns + "}],"
+      "\"output\":{\"task\":\"classification\",\"name\":\"p\",\"dtype\":\"float32\",\"kind\":"
+      "\"probabilities\",\"activation\":\"identity\",\"labels\":[\"否\",\"是\"]}}";
+  return schema::parseSchema(json, "schema.json");
+}
+
+static void historyChecks() {
+  const std::string cumsumSpec =
+      R"([{"name":"cs","op":"cumsum","source":["x"],"grouping":{"missingGroupPolicy":"missing"},)"
+      R"("reset":{"period":"none"},"includeCurrent":true,"missingBehavior":"skip_continue",)"
+      R"("missing":{"kind":"fixed","value":0.0}}])";
+
+  // cumsum continues across history -> rows: history x=10, rows x=20 => 30.
+  {
+    const auto schema = parseHistorySchema(cumsumSpec);
+    const std::vector<engine::RawRow> history = {
+      makeRow({{"id", engine::CellValue(std::string("h1"))}, {"x", engine::CellValue(10.0)}})};
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute(
+        {makeRow({{"id", engine::CellValue(std::string("r1"))}, {"x", engine::CellValue(20.0)}})},
+        &history);
+    ++checks;
+    if (rows.size() != 1) recordFailure("history result size", "expected one row");
+    expectNear(requireFeature(rows[0], "cs"), 30.0, "cumsum across history");
+  }
+
+  // Control: the same row batch-only resets the running sum to 20.
+  {
+    const auto schema = parseHistorySchema(cumsumSpec);
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute(
+        {makeRow({{"id", engine::CellValue(std::string("r1"))}, {"x", engine::CellValue(20.0)}})});
+    expectNear(requireFeature(rows[0], "cs"), 20.0, "cumsum batch-only control");
+  }
+
+  // mom reference comes from the history prior-month row.
+  {
+    const auto schema = parseHistorySchema(
+        R"([{"name":"g","op":"mom","source":["amt"],"period":"month","alignment":{"alignment":"calendar_period"},"match":{"grouping":{"missingGroupPolicy":"missing"},"aggregate":"sum","onMultiple":"aggregate"},"missingPeriod":"missing"}])",
+        ",\"timeColumn\":\"t\"",
+        "[\"g\"]");
+    const std::vector<engine::RawRow> history = {
+      makeRow({{"id", engine::CellValue(std::string("h1"))},
+               {"t", engine::CellValue(std::string("2024-02-15"))},
+               {"amt", engine::CellValue(100.0)}})};
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute(
+        {makeRow({{"id", engine::CellValue(std::string("r1"))},
+                  {"t", engine::CellValue(std::string("2024-03-15"))},
+                  {"amt", engine::CellValue(120.0)}})},
+        &history);
+    expectNear(requireFeature(rows[0], "g"), 0.2, "mom reference from history");
+  }
+
+  // Duplicate rowKey inside history -> reject DUPLICATE_ROW_KEY.
+  {
+    const auto schema = parseHistorySchema(cumsumSpec);
+    const std::vector<engine::RawRow> history = {
+      makeRow({{"id", engine::CellValue(std::string("1"))}, {"x", engine::CellValue(10.0)}}),
+      makeRow({{"id", engine::CellValue(std::string("1"))}, {"x", engine::CellValue(20.0)}})};
+    const std::vector<engine::RawRow> rows = {
+      makeRow({{"id", engine::CellValue(std::string("2"))}, {"x", engine::CellValue(30.0)}})};
+    ++checks;
+    try {
+      engine::FeatureEngine(schema, emptyVocabs).compute(rows, &history);
+      recordFailure("history duplicate", "did not throw");
+    } catch (const TabularException& e) {
+      checkCode(e, TabularErrorCode::DuplicateRowKey, "history duplicate rowKey");
+    }
+  }
+
+  // Duplicate rowKey between history and rows -> reject DUPLICATE_ROW_KEY.
+  {
+    const auto schema = parseHistorySchema(cumsumSpec);
+    const std::vector<engine::RawRow> history = {
+      makeRow({{"id", engine::CellValue(std::string("1"))}, {"x", engine::CellValue(10.0)}})};
+    const std::vector<engine::RawRow> rows = {
+      makeRow({{"id", engine::CellValue(std::string("1"))}, {"x", engine::CellValue(20.0)}})};
+    ++checks;
+    try {
+      engine::FeatureEngine(schema, emptyVocabs).compute(rows, &history);
+      recordFailure("cross duplicate", "did not throw");
+    } catch (const TabularException& e) {
+      checkCode(e, TabularErrorCode::DuplicateRowKey, "cross duplicate rowKey");
+    }
+  }
+
+  // Repeats inside rows are allowed (§6.7).
+  {
+    const auto schema = parseHistorySchema(cumsumSpec);
+    const std::vector<engine::RawRow> rows = {
+      makeRow({{"id", engine::CellValue(std::string("1"))}, {"x", engine::CellValue(10.0)}}),
+      makeRow({{"id", engine::CellValue(std::string("1"))}, {"x", engine::CellValue(20.0)}})};
+    ++checks;
+    const auto out = engine::FeatureEngine(schema, emptyVocabs).compute(rows);
+    if (out.size() != 2) recordFailure("rows repeat size", "expected two rows");
+  }
+}
+
 int main() {
   validSamplesParse();
   schemaRejections();
@@ -1571,6 +1674,7 @@ int main() {
   timeShareChecks();
   windowChecks();
   periodChecks();
+  historyChecks();
   containmentPathChecks();
   materializedDirChecks();
   stateMachineChecks();

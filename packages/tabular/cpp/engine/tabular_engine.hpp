@@ -17,9 +17,8 @@ namespace nitro::onnx::tabular::engine {
 // rows into predictions. State machine / admission lives in the Nitro object
 // layer (state/TabularLoadState.hpp); this class is only called once loaded.
 //
-// The feature-calculation layer (M2) produces the FeatureRow map; this engine
-// does not derive features yet. History rows are accepted for the M2 window
-// phase and are not consumed by M1 single-row inference.
+// History rows are prepended to the batch for window / period / share candidate
+// matching; predictions are returned for the requested rows only.
 class TabularEngine {
  public:
   TabularEngine() = default;

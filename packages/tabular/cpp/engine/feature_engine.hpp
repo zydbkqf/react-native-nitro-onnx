@@ -19,7 +19,11 @@ class FeatureEngine {
   FeatureEngine(const schema::TabularSchema& schema,
                 const std::unordered_map<std::string, engine::VocabLookup>& vocabs);
 
-  std::vector<FeatureRow> compute(const std::vector<RawRow>& rows) const;
+  // Resolves features for `rows`. Optional `history` rows are prepended to the
+  // batch for window / period / share candidate matching (§6.7, §6.4.2);
+  // feature rows are returned for `rows` only.
+  std::vector<FeatureRow> compute(const std::vector<RawRow>& rows,
+                                  const std::vector<RawRow>* history = nullptr) const;
 
  private:
   const schema::TabularSchema& schema_;

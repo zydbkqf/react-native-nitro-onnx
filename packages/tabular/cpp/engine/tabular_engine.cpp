@@ -30,7 +30,7 @@ void TabularEngine::unload() {
 }
 
 std::vector<Prediction> TabularEngine::predict(const std::vector<RawRow>& rows,
-                                               const std::vector<RawRow>* /*history*/) const {
+                                               const std::vector<RawRow>* history) const {
   if (!model_.session) {
     throw TabularException(TabularErrorCode::NotLoaded, "engine has no loaded session");
   }
@@ -39,7 +39,7 @@ std::vector<Prediction> TabularEngine::predict(const std::vector<RawRow>& rows,
   }
 
   const FeatureEngine features(schema_, vocabs_);
-  const std::vector<FeatureRow> featureRows = features.compute(rows);
+  const std::vector<FeatureRow> featureRows = features.compute(rows, history);
 
   std::vector<std::vector<float>> scratch;
   auto views = buildInputs(schema_, featureRows, scratch);

@@ -9,8 +9,9 @@ classification / regression over ONNX TreeEnsemble / MLP models, built on
 > follow the contract in `dev/tabular-design.md`. The feature-calculation layer
 > covers single-row operators (`difference`, `ratio`, `unit_price`), the transform
 > pipeline, categorical vocab encoding, `time_component`, batch-scope `share`,
-> rolling / cumsum / trend_slope windows, and batch-internal `yoy` / `mom` period
-> growth. Cross-batch history matching and a few alignment / window variants remain
+> rolling / cumsum / trend_slope windows, `yoy` / `mom` period growth, and
+> explicit history rows as batch candidates with `rowKey` repeat validation.
+> Time-ordered history filtering and a few alignment / window variants remain
 > deferred — see [boundary](#boundary).
 
 ## Install
@@ -152,6 +153,12 @@ implementation and are verified through the Android / iOS end-to-end harness.
     prior-period reference follows `missingPeriod` (`missing` / `reject`); the
     divisor policy applies to the reference. Only `alignment:
     calendar_period` is implemented.
+  - History context: explicit `history` rows are prepended to the batch and
+    participate as share / window / cumsum / period candidates; feature rows
+    are returned for `rows` only. When a schema declares `rowKey`, duplicate
+    keys inside `history` and keys shared between `history` and `rows` are
+    rejected as `DUPLICATE_ROW_KEY`; repeats inside `rows` are allowed. Without
+    a `rowKey` no de-duplication is applied.
 
 **Deferred (load-time rejection)**
 
@@ -165,13 +172,13 @@ implementation and are verified through the Android / iOS end-to-end harness.
 - History / window feature assembly. Other unsupported operators or extra fields
   fail with `TRANSFORM_INVALID` / `CONFIG_INVALID` instead of being silently
   ignored.
-- History rows are accepted on the predict call but are not consumed yet; period
-  matching in this slice is batch-internal only, and `rowKey` de-duplication is
-  not applied.
+- History rows are concatenated in input order; this slice does not sort by
+  `timeColumn` / `sortBy` or filter history to rows whose timestamp is no later
+  than the target row.
 
 **Later slices**
 
-- Cross-batch history matching, row-key repeat validation, and the share
-  `prefix` / `history_and_self` scopes.
+- Time-ordered history filtering, the share `prefix` / `history_and_self`
+  scopes, and any duration-bounded window.
 
 The full design contract lives in `dev/tabular-design.md`.

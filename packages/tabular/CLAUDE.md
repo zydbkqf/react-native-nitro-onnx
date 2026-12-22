@@ -49,10 +49,14 @@ podspec sources.
 - Landed: package resolution, manifest/hash/path safety, metadata cross-check,
   binder + labels validation, basic single-row features (`difference`, `ratio`,
   `unit_price`) with divisor policies and `MissingSpec` fill, the ordered
-  transform pipeline (`log1p` / `clip` / `standard` / `minmax`), and categorical
-  vocab encoding (`unknownId` / `missingId`).
-- Deferred: `share` / `time_component`, grouping, rows/duration windows,
-  history, cumsum, yoy/mom, trend_slope.
+  transform pipeline (`log1p` / `clip` / `standard` / `minmax`), categorical
+  vocab encoding (`unknownId` / `missingId`), `time_component`, batch-scope
+  `share`, rows rolling windows / `cumsum` / index `trend_slope`, `yoy` /
+  `mom` period growth, and explicit `history` rows as batch candidates with
+  `rowKey` repeat validation.
+- Deferred: `duration` windows, `trend_slope` `time` axis, cumsum period
+  `reset.period`, `same_calendar_position` / `nearest` alignment, time-ordered
+  history filtering, and the share `prefix` / `history_and_self` scopes.
 
 ## Non-CPU provider
 
