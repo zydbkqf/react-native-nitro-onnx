@@ -12,8 +12,9 @@ namespace nitro::onnx::tabular::engine {
 // made once at load (§8.1, §8.2, §12.1). Every run uses this and never re-reads
 // the schema for shape/dtype decisions.
 struct ResolvedContract {
-  // Every declared input has a dynamic batch axis (§8.1.3); a static batch > 1
-  // is rejected, static batch = 1 is recorded here but left for a later phase.
+  // Every declared input has a dynamic batch axis (§8.1.3). M1 has no per-row
+  // static-batch scheduler, so any static extent is rejected at load; `fixedBatch`
+  // is retained for the M2 static/per-row path.
   bool dynamicBatch = true;
   size_t fixedBatch = 0;
   // Schema-declared input names in binding order, each confirmed present in

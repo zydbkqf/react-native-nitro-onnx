@@ -85,9 +85,10 @@ implementation and are verified through the Android / iOS end-to-end harness.
 
 - Package resolution, manifest parse, raw-byte SHA-256 verification and path
   containment checks.
-- Model metadata cross-check (names, dtype, rank, static feature extent, batch
-  axis). The batch axis accepts only `-1` (dynamic) or `1` (static); the output
-  batch axis must match the resolved input batch contract.
+- Model metadata cross-check (names, dtype, rank, fixed feature/output widths,
+  batch axis). The batch axis accepts only `-1` (dynamic); a static batch of any
+  extent is rejected at load because M1 has no per-row/static-batch scheduler.
+  The output batch axis matches the resolved input batch contract.
 - Input binding to dense FP32 tensors; output activation (softmax / sigmoid /
   identity) and probability range / sum validation; label mapping.
 

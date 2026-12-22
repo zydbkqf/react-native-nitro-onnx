@@ -7,10 +7,12 @@
 // TabularException rather than being silently ignored.
 
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -18,6 +20,7 @@
 
 #include "TabularErrors.hpp"
 #include "engine/contract.hpp"
+#include "engine/value_cast.hpp"
 #include "package/manifest.hpp"
 #include "platform/absolute_file.hpp"
 #include "platform/materialized_dir.hpp"
@@ -325,7 +328,8 @@ static void contractRejections() {
     }
   }
 
-  // A static batch extent greater than one is unsupported in M1.
+  // M1 has no static/per-row scheduler, so any static batch extent is rejected
+  // at load, not just extents greater than one.
   {
     auto schema = schema::parseSchema(kRegressionSchemaJson, "schema.json");
     core::ModelMetadata metadata;
@@ -334,13 +338,28 @@ static void contractRejections() {
     ++checks;
     try {
       engine::resolveContract(schema, metadata);
-      recordFailure("static batch", "did not reject static batch > 1");
+      recordFailure("static batch >1", "did not reject static batch > 1");
     } catch (const TabularException& e) {
-      checkCode(e, TabularErrorCode::StaticBatchUnsupported, "static batch");
+      checkCode(e, TabularErrorCode::StaticBatchUnsupported, "static batch >1");
     }
   }
 
-  // A zero batch axis is not a valid ONNX extent and must be rejected.
+  // A static batch of 1 is also unsupported in M1 (no per-row run-time guard).
+  {
+    auto schema = schema::parseSchema(kRegressionSchemaJson, "schema.json");
+    core::ModelMetadata metadata;
+    metadata.inputs.push_back(tensorInfo("input", core::DType::Float32, {1, 1}));
+    metadata.outputs.push_back(tensorInfo("y", core::DType::Float32, {-1, 1}));
+    ++checks;
+    try {
+      engine::resolveContract(schema, metadata);
+      recordFailure("static batch 1", "did not reject static batch 1");
+    } catch (const TabularException& e) {
+      checkCode(e, TabularErrorCode::StaticBatchUnsupported, "static batch 1");
+    }
+  }
+
+  // A zero batch axis is not a valid extent and must be rejected.
   {
     auto schema = schema::parseSchema(kRegressionSchemaJson, "schema.json");
     core::ModelMetadata metadata;
@@ -351,7 +370,7 @@ static void contractRejections() {
       engine::resolveContract(schema, metadata);
       recordFailure("zero batch", "did not reject batch axis 0");
     } catch (const TabularException& e) {
-      checkCode(e, TabularErrorCode::ModelContractMismatch, "zero batch");
+      checkCode(e, TabularErrorCode::StaticBatchUnsupported, "zero batch");
     }
   }
 
@@ -366,7 +385,7 @@ static void contractRejections() {
       engine::resolveContract(schema, metadata);
       recordFailure("negative batch", "did not reject batch axis below -1");
     } catch (const TabularException& e) {
-      checkCode(e, TabularErrorCode::ModelContractMismatch, "negative batch");
+      checkCode(e, TabularErrorCode::StaticBatchUnsupported, "negative batch");
     }
   }
 
@@ -386,19 +405,19 @@ static void contractRejections() {
     }
   }
 
-  // A static input batch of 1 must pair with a static output batch of 1; a
-  // dynamic output axis mismatches the resolved contract.
+  // The input feature axis must be a fixed metadata extent; a dynamic -1 feature
+  // dimension must not skip the load-time shape check.
   {
     auto schema = schema::parseSchema(kRegressionSchemaJson, "schema.json");
     core::ModelMetadata metadata;
-    metadata.inputs.push_back(tensorInfo("input", core::DType::Float32, {1, 1}));
+    metadata.inputs.push_back(tensorInfo("input", core::DType::Float32, {-1, -1}));
     metadata.outputs.push_back(tensorInfo("y", core::DType::Float32, {-1, 1}));
     ++checks;
     try {
       engine::resolveContract(schema, metadata);
-      recordFailure("output dynamic batch", "did not reject dynamic output batch for static input");
+      recordFailure("dynamic feature axis", "did not reject dynamic input feature axis");
     } catch (const TabularException& e) {
-      checkCode(e, TabularErrorCode::ModelContractMismatch, "output dynamic batch");
+      checkCode(e, TabularErrorCode::ModelContractMismatch, "dynamic feature axis");
     }
   }
 
@@ -414,6 +433,21 @@ static void contractRejections() {
       recordFailure("regression width", "did not reject multi-column regression");
     } catch (const TabularException& e) {
       checkCode(e, TabularErrorCode::ModelContractMismatch, "regression width");
+    }
+  }
+
+  // A regression output width must be fixed; a dynamic -1 value column is rejected.
+  {
+    auto schema = schema::parseSchema(kRegressionSchemaJson, "schema.json");
+    core::ModelMetadata metadata;
+    metadata.inputs.push_back(tensorInfo("input", core::DType::Float32, {-1, 1}));
+    metadata.outputs.push_back(tensorInfo("y", core::DType::Float32, {-1, -1}));
+    ++checks;
+    try {
+      engine::resolveContract(schema, metadata);
+      recordFailure("dynamic output width", "did not reject dynamic regression output width");
+    } catch (const TabularException& e) {
+      checkCode(e, TabularErrorCode::ModelContractMismatch, "dynamic output width");
     }
   }
 
@@ -433,17 +467,18 @@ static void contractRejections() {
     }
   }
 
-  // A static batch of 1 on both input and output is the accepted static form.
+  // The accepted M1 form is dynamic batch on both input and output with fixed
+  // matching feature/output widths.
   {
     auto schema = schema::parseSchema(kRegressionSchemaJson, "schema.json");
     core::ModelMetadata metadata;
-    metadata.inputs.push_back(tensorInfo("input", core::DType::Float32, {1, 1}));
-    metadata.outputs.push_back(tensorInfo("y", core::DType::Float32, {1, 1}));
+    metadata.inputs.push_back(tensorInfo("input", core::DType::Float32, {-1, 1}));
+    metadata.outputs.push_back(tensorInfo("y", core::DType::Float32, {-1, 1}));
     ++checks;
     try {
       engine::resolveContract(schema, metadata);
     } catch (const TabularException& e) {
-      recordFailure("static batch 1", e.what());
+      recordFailure("dynamic batch 1", e.what());
     }
   }
 }
@@ -668,12 +703,60 @@ static void stateMachineChecks() {
   }
 }
 
+static void valueCastChecks() {
+  // 1.0 converts exactly.
+  ++checks;
+  {
+    float out = 0.0f;
+    if (!engine::tryConvertFloat32(1.0, out) || out != 1.0f) {
+      recordFailure("cast 1.0", "1.0 did not round-trip");
+    }
+  }
+
+  // float32 max stays finite after conversion.
+  ++checks;
+  {
+    const float fmax = std::numeric_limits<float>::max();
+    float out = 0.0f;
+    if (!engine::tryConvertFloat32(static_cast<double>(fmax), out) || out != fmax) {
+      recordFailure("cast float max", "float max did not round-trip");
+    }
+  }
+
+  // A finite double beyond float32 range must be rejected, not handed to ORT as
+  // Infinity: this is the overflow regression the converter guard targets.
+  ++checks;
+  {
+    float out = 0.0f;
+    if (engine::tryConvertFloat32(1e100, out)) {
+      recordFailure("cast overflow", "did not reject double overflowing float32");
+    }
+  }
+
+  ++checks;
+  {
+    float out = 0.0f;
+    if (engine::tryConvertFloat32(std::numeric_limits<double>::quiet_NaN(), out)) {
+      recordFailure("cast nan", "did not reject NaN");
+    }
+  }
+
+  ++checks;
+  {
+    float out = 0.0f;
+    if (engine::tryConvertFloat32(std::numeric_limits<double>::infinity(), out)) {
+      recordFailure("cast inf", "did not reject Infinity");
+    }
+  }
+}
+
 int main() {
   validSamplesParse();
   schemaRejections();
   manifestRejections();
   contractDtypeRejection();
   contractRejections();
+  valueCastChecks();
   containmentPathChecks();
   materializedDirChecks();
   stateMachineChecks();

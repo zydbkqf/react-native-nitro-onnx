@@ -68,30 +68,26 @@ void checkInput(const schema::InputBinding& binding, const core::TensorInfo& inf
     mismatch("input \"" + binding.name + "\" dtype " + binding.dtype + " does not match metadata");
   }
 
-  // Batch axis (index 0). M1 accepts only the dynamic axis -1 or a static
-  // batch of 1; 0, negative values below -1 and static extents > 1 are rejected.
+  // Batch axis (index 0). M1 has no per-row / static-batch scheduler yet, so
+  // only the dynamic axis -1 is accepted; a static extent of any size (1, >1,
+  // 0 or below -1) is rejected at load instead of accepted without a run-time
+  // batch-size guard.
   const std::int64_t batchAxis = info.shape[0];
-  if (batchAxis == -1) {
-    contract.dynamicBatch = true;
-  } else if (batchAxis == 1) {
-    contract.dynamicBatch = false;
-    contract.fixedBatch = 1;
-  } else if (batchAxis > 1) {
+  if (batchAxis != -1) {
     throw TabularException(TabularErrorCode::StaticBatchUnsupported,
-                           "input \"" + binding.name + "\" has static batch " +
-                               std::to_string(batchAxis));
-  } else {
-    mismatch("input \"" + binding.name + "\" batch axis " + std::to_string(batchAxis) +
-             " must be -1 or 1");
+                           "input \"" + binding.name + "\" batch axis " +
+                               std::to_string(batchAxis) + " must be -1 (dynamic) in M1");
   }
+  contract.dynamicBatch = true;
 
-  // Feature axis (index 1) must be a fixed extent in P0 (§8.1.1).
+  // Feature axis (index 1) must be a fixed extent in P0 (§8.1.1): the metadata
+  // feature dimension cannot be dynamic (-1) and must match the declared count.
   const std::string& featureAxis = binding.shape[1];
   if (featureAxis == "N") {
     mismatch("input \"" + binding.name + "\": feature dimension must be fixed");
   }
   const std::int64_t featureCount = fixedAxis(featureAxis);
-  if (info.shape[1] != -1 && info.shape[1] != featureCount) {
+  if (info.shape[1] != featureCount) {
     mismatch("input \"" + binding.name + "\" feature dimension does not match metadata");
   }
   if (binding.columns.size() != static_cast<size_t>(featureCount)) {
@@ -137,21 +133,23 @@ void checkOutput(const schema::OutputBinding& output, const core::ModelMetadata&
   }
 
   if (output.task == schema::Task::Regression) {
-    if (info->shape[1] != -1 && info->shape[1] != 1) {
+    // M1 requires a fixed output width: the value column cannot be dynamic.
+    if (info->shape[1] != 1) {
       mismatch("regression output must have one value column");
     }
     return;
   }
 
   // Classification: the class axis matches the label count (single-column
-  // binary [N,1] is the documented exception, §8.2.1).
+  // binary [N,1] is the documented exception, §8.2.1). The output width must be
+  // fixed in metadata, not a dynamic -1 axis.
   const bool singleColumn = output.positiveClassIndex.has_value();
   const std::int64_t classes = static_cast<std::int64_t>(output.labels.size());
   if (singleColumn) {
-    if (info->shape[1] != -1 && info->shape[1] != 1) {
+    if (info->shape[1] != 1) {
       mismatch("single-column binary output must have one value column");
     }
-  } else if (info->shape[1] != -1 && info->shape[1] != classes) {
+  } else if (info->shape[1] != classes) {
     mismatch("output class dimension does not match the labels count");
   }
 }

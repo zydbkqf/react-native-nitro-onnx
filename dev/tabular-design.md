@@ -668,11 +668,11 @@ type CastSpec =
 
 #### 8.1.3 Batch 维度检查（多输入统一）
 
-- P0 限定 `batchAxis = 0`；每个输入的 batch 维只接受 `-1`（动态）或 `1`（静态）。`0`、小于 `-1` 的值、静态 `batch > 1` 均拒绝；`batch > 1` → `STATIC_BATCH_UNSUPPORTED`，其余非法轴 → `MODEL_CONTRACT_MISMATCH`。
+- P0 限定 `batchAxis = 0`；M1 无逐行/静态 batch 调度器，只接受动态轴 `-1`。任何静态 extent（`1`、`>1`、`0`、小于 `-1`）均加载期拒绝 → `STATIC_BATCH_UNSUPPORTED`。
 - **加载期对所有 InputBinding 一起检查**：不允许一个输入动态 batch、另一个静态 batch。
 - 运行时所有输入实际 batch 大小必须相同。
-- 输出 batch 轴必须与已解析的输入 batch 契约一致：动态输入配动态输出（`-1`），静态输入 `1` 配静态输出 `1`；不一致 → `MODEL_CONTRACT_MISMATCH`。
-- 非批次静态维度必须与 metadata 一致。
+- 输出 batch 轴必须与已解析的输入 batch 契约一致：动态输入配动态输出（`-1`）；不一致 → `MODEL_CONTRACT_MISMATCH`。
+- 非批次维度（输入 feature 宽度、输出类别/值宽度）必须是固定 metadata extent 并与声明匹配；动态 `-1` 宽轴跳过检查在 M1 不允许。
 
 #### 8.1.4 JS → Native 整数精度（v0.5 补充）
 

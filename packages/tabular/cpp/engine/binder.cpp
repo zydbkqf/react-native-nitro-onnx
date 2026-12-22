@@ -4,6 +4,7 @@
 #include <limits>
 
 #include "TabularErrors.hpp"
+#include "engine/value_cast.hpp"
 #include "nitro_onnx/core/dtype.hpp"
 
 namespace nitro::onnx::tabular::engine {
@@ -89,16 +90,11 @@ std::vector<core::TensorView> buildInputs(const schema::TabularSchema& schema,
                  "feature \"" + feature + "\" has no resolved value for row " + std::to_string(row));
         }
         const double value = found->second;
-        if (!std::isfinite(value)) {
+        float converted = 0.0f;
+        if (!tryConvertFloat32(value, converted)) {
           reject(TabularErrorCode::NonFiniteValue,
-                 "feature \"" + feature + "\" is not finite for row " + std::to_string(row));
-        }
-        // A finite double can still overflow float32 to Infinity; check the
-        // converted value, not the source double, before handing it to ORT.
-        const float converted = static_cast<float>(value);
-        if (!std::isfinite(converted)) {
-          reject(TabularErrorCode::NonFiniteValue,
-                 "feature \"" + feature + "\" overflows float32 for row " + std::to_string(row));
+                 "feature \"" + feature + "\" is not finite in float32 for row " +
+                     std::to_string(row));
         }
         buffer[row * featureCount + col] = converted;
       }
