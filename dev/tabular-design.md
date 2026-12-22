@@ -862,30 +862,43 @@ export type MissingSpec =
   | { kind: "mean"; trainingMean: number };
 
 // 连续特征公共属性：transform 管线与 MissingSpec 统一承载（§5.8 / §5.9），
-// 各算子分支只声明自身来源与算子参数。
+// 各算子分支只声明自身依赖与算子参数。
 interface ContinuousBase {
   name: string;
   transform?: TransformSpec[];
   missing?: MissingSpec;
 }
 
-// ── 特征判别联合 ──────────────────────────────────────────────────
+// 依赖引用（§5.10）：column 读原始输入行单元格；feature 读 DAG 中已算节点。
+export type FeatureRef =
+  | { kind: "column"; name: string }
+  | { kind: "feature"; name: string };
 
+// 依赖互斥（§5.10）：legacy `source` 只允许原始列名；`inputs` 承载显式
+// column/feature 引用；二者不得同现，旧裸字符串不自动解释为 feature 引用。
+type FeatureDeps =
+  | { source: string[]; inputs?: never }
+  | { inputs: FeatureRef[]; source?: never };
+
+// ── 特征判别联合 ──────────────────────────────────────────────────
+// 注：rolling_*/trend_slope/cumsum 现状仍以 legacy `source: [string]` 表达，
+// 未迁入 `inputs`；其余算子走 FeatureDeps。
 export type ContinuousFeature =
-  | ContinuousBase & { op: "raw"; source: [string]; unit?: string }
-  | ContinuousBase & { op: "ratio"; source: [string, string]; denominator?: DenominatorPolicy }
-  | ContinuousBase & { op: "difference"; source: [string, string] }
-  | ContinuousBase & { op: "share"; source: [string]; grouping: GroupingSpec;
+  | ContinuousBase & FeatureDeps & { op: "raw"; unit?: string }
+  | ContinuousBase & FeatureDeps & { op: "ratio"; denominator?: DenominatorPolicy }
+  | ContinuousBase & FeatureDeps & { op: "difference" }
+  | ContinuousBase & FeatureDeps & { op: "share";
+      grouping: GroupingSpec;
       denominatorAggregate: "sum"|"mean"|"max"|"min";
       scope: "batch"|"prefix"|"history_and_self"; aggregateMissing: AggregateMissing;
       denominator?: DenominatorPolicy }
-  | ContinuousBase & { op: "unit_price"; source: [string, string]; denominator?: DenominatorPolicy }
-  | ContinuousBase & { op: "time_component"; source: [string];
+  | ContinuousBase & FeatureDeps & { op: "unit_price"; denominator?: DenominatorPolicy }
+  | ContinuousBase & FeatureDeps & { op: "time_component";
       component: "year"|"month"|"quarter"|"week"|"weekday"|"day_of_month"|"day_of_year"|"days_since";
       baseDate?: string }
-  | ContinuousBase & { op: "yoy"; source: [string]; period: "year"; alignment: PeriodAlignment;
+  | ContinuousBase & FeatureDeps & { op: "yoy"; period: "year"; alignment: PeriodAlignment;
       match: MatchSpec; missingPeriod: "missing"|"reject"; denominator?: DenominatorPolicy }
-  | ContinuousBase & { op: "mom"; source: [string]; period: "month"; alignment: PeriodAlignment;
+  | ContinuousBase & FeatureDeps & { op: "mom"; period: "month"; alignment: PeriodAlignment;
       match: MatchSpec; missingPeriod: "missing"|"reject"; denominator?: DenominatorPolicy }
   | ContinuousBase & { op: "rolling_mean"|"rolling_min"|"rolling_max"; source: [string];
       grouping: GroupingSpec; window: WindowSpec }
