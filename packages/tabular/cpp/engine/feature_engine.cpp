@@ -337,55 +337,111 @@ double rollingAggregate(const schema::ContinuousFeature& feature, const WindowAg
 
 struct WindowSample { size_t pos; double value; };
 
-// Sliding window with incremental sum/count and monotonic deques for min/max
-// (§11.2). Samples leave through evict(); the two deques drop stale heads when
-// their position matches an evicted sample. Variance stays the stable Σ(x−mean)².
+// Welford accumulator carried on each stack entry: count/mean/M2 over the
+// entries from the stack bottom up to this one.
+struct WelfordEntry {
+  double value;
+  int count;
+  double mean;
+  double m2;
+};
+
+struct WelfordStack {
+  std::deque<WelfordEntry> items;
+
+  void push(double v) {
+    if (items.empty()) {
+      items.push_back({v, 1, v, 0.0});
+    } else {
+      const WelfordEntry& t = items.back();
+      const int n = t.count + 1;
+      const double mean = t.mean + (v - t.mean) / n;
+      const double m2 = t.m2 + (v - t.mean) * (v - mean);
+      items.push_back({v, n, mean, m2});
+    }
+  }
+  void pop() { items.pop_back(); }
+  bool empty() const { return items.empty(); }
+  const WelfordEntry& top() const { return items.back(); }
+};
+
+struct WindowStats { int count; double mean; double m2; };
+
+// Combine two Welford groups (Chan et al. parallel merge): M2 keeps the stable
+// sum of squared deviations, never the E[X²] − E[X]² identity.
+WindowStats mergeStats(const WelfordStack& a, const WelfordStack& b) {
+  if (a.empty()) {
+    if (b.empty()) return {0, 0.0, 0.0};
+    return {b.top().count, b.top().mean, b.top().m2};
+  }
+  if (b.empty()) return {a.top().count, a.top().mean, a.top().m2};
+  const WelfordEntry& A = a.top();
+  const WelfordEntry& B = b.top();
+  const int n = A.count + B.count;
+  const double delta = B.mean - A.mean;
+  const double mean = A.mean + delta * B.count / n;
+  const double m2 = A.m2 + B.m2 + delta * delta * A.count * B.count / n;
+  return {n, mean, m2};
+}
+
+// Sliding window: two-stack Welford queue gives O(1)-amortized count/mean/M2;
+// monotonic deques give min/max (§11.2). Samples leave through evict(); when the
+// out stack is empty the in stack is drained into it, preserving FIFO order.
 struct SlidingWindow {
-  std::deque<WindowSample> samples;
+  std::deque<WindowSample> order;
   std::deque<WindowSample> minQ;
   std::deque<WindowSample> maxQ;
-  double sum = 0.0;
-  int n = 0;
+  WelfordStack inStack;
+  WelfordStack outStack;
 
   void push(size_t pos, double v) {
-    samples.push_back({pos, v});
-    sum += v;
-    ++n;
+    order.push_back({pos, v});
+    inStack.push(v);
     while (!minQ.empty() && minQ.back().value >= v) minQ.pop_back();
     minQ.push_back({pos, v});
     while (!maxQ.empty() && maxQ.back().value <= v) maxQ.pop_back();
     maxQ.push_back({pos, v});
   }
 
+  void evictOne() {
+    if (outStack.empty()) {
+      while (!inStack.empty()) {
+        const double v = inStack.top().value;
+        inStack.pop();
+        outStack.push(v);
+      }
+    }
+    outStack.pop();
+  }
+
   void evict(size_t lo) {
-    while (!samples.empty() && samples.front().pos < lo) {
-      const WindowSample s = samples.front();
-      samples.pop_front();
-      sum -= s.value;
-      --n;
+    while (!order.empty() && order.front().pos < lo) {
+      const WindowSample s = order.front();
+      order.pop_front();
+      evictOne();
       if (!minQ.empty() && minQ.front().pos == s.pos) minQ.pop_front();
       if (!maxQ.empty() && maxQ.front().pos == s.pos) maxQ.pop_front();
     }
   }
 
+  WindowStats stats() const { return mergeStats(inStack, outStack); }
+  int count() const { return stats().count; }
+  double mean() const { return stats().mean; }
   double min() const { return minQ.front().value; }
   double max() const { return maxQ.front().value; }
 
   double variance(schema::VarianceMode mode) const {
-    const double mean = sum / static_cast<double>(n);
-    double ss = 0.0;
-    for (const auto& s : samples) {
-      const double d = s.value - mean;
-      ss += d * d;
-    }
-    const double denom = mode == schema::VarianceMode::Sample ? static_cast<double>(n - 1)
-                                                              : static_cast<double>(n);
-    return ss / denom;
+    const WindowStats st = stats();
+    if (st.count < 2) return 0.0;
+    const double denom = mode == schema::VarianceMode::Sample
+                             ? static_cast<double>(st.count - 1)
+                             : static_cast<double>(st.count);
+    return st.m2 / denom;
   }
 };
 
 double slidingAggregate(const schema::ContinuousFeature& feature, const SlidingWindow& win) {
-  if (feature.op == "rolling_mean") return win.sum / static_cast<double>(win.n);
+  if (feature.op == "rolling_mean") return win.mean();
   if (feature.op == "rolling_min") return win.min();
   if (feature.op == "rolling_max") return win.max();
   double variance = std::max(win.variance(*feature.varianceMode), 0.0);
@@ -493,7 +549,7 @@ void applyWindowFeatures(const schema::TabularSchema& schema, const std::vector<
         if (incremental) {
           win.evict(lo);
           if (source[i]) win.push(k, *source[i]);
-          if (win.n >= minPeriods) value = slidingAggregate(feature, win);
+          if (win.count() >= minPeriods) value = slidingAggregate(feature, win);
         } else {
           WindowAgg agg;
           std::vector<std::pair<int, double>> pts;
