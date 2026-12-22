@@ -61,6 +61,33 @@ struct FeatureRef {
   std::string name;
 };
 
+// time_component calendar component (§6.2). `days_since` is a civil date
+// difference against `baseDate`, not a timestamp/86400 difference (§5.6).
+enum class TimeComponent {
+  Year,
+  Month,
+  Quarter,
+  Week,
+  Weekday,
+  DayOfMonth,
+  DayOfYear,
+  DaysSince
+};
+
+// share denominator aggregate (§6.3).
+enum class ShareAggregate { Sum, Mean, Max, Min };
+
+// share participant scope (§6.3.1). Only `batch` is implemented in this slice;
+// `prefix` / `history_and_self` belong to the window/history phase.
+enum class ShareScope { Batch, Prefix, HistoryAndSelf };
+
+// Shared grouping attributes (§6.1). An omitted / empty `groupBy` treats the
+// whole table as one sequence; `missingGroupPolicy` is required.
+struct GroupingSpec {
+  std::optional<std::vector<std::string>> groupBy;
+  std::string missingGroupPolicy;  // "reject" | "missing"
+};
+
 struct DenominatorPolicy {
   DenomZero zero = DenomZero::Reject;
   DenomNegative negative = DenomNegative::Reject;
@@ -101,6 +128,15 @@ struct ContinuousFeature {
   std::optional<DenominatorPolicy> denominator;
   std::optional<MissingSpec> missing;
   std::vector<TransformSpec> transform;
+
+  // time_component (§6.2).
+  std::optional<TimeComponent> timeComponent;
+  std::optional<std::string> baseDate;  // days_since anchor, ISO YYYY-MM-DD
+
+  // share (§6.3).
+  std::optional<GroupingSpec> grouping;
+  std::optional<ShareAggregate> denominatorAggregate;
+  std::optional<ShareScope> scope;
 };
 
 struct TabularSchema {

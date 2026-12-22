@@ -138,9 +138,8 @@ export type ContinuousFeature = ContinuousBase & FeatureDeps & {
     denominator?: DenominatorPolicy;
 } | ContinuousBase & FeatureDeps & {
     op: "difference";
-} | ContinuousBase & {
+} | ContinuousBase & FeatureDeps & {
     op: "share";
-    source: [string];
     grouping: GroupingSpec;
     denominatorAggregate: "sum" | "mean" | "max" | "min";
     scope: "batch" | "prefix" | "history_and_self";
@@ -149,9 +148,8 @@ export type ContinuousFeature = ContinuousBase & FeatureDeps & {
 } | ContinuousBase & FeatureDeps & {
     op: "unit_price";
     denominator?: DenominatorPolicy;
-} | ContinuousBase & {
+} | ContinuousBase & FeatureDeps & {
     op: "time_component";
-    source: [string];
     component: "year" | "month" | "quarter" | "week" | "weekday" | "day_of_month" | "day_of_year" | "days_since";
     baseDate?: string;
 } | ContinuousBase & {

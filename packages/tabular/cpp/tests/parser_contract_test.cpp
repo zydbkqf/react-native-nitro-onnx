@@ -130,9 +130,10 @@ static void validSamplesParse() {
 }
 
 static void schemaRejections() {
-  // A deferred operator (share / time_component / ...) is not implemented in this slice.
+  // A deferred window operator (rolling_mean / cumsum / yoy / ...) is not
+  // implemented in this slice.
   expectSchemaCode(
-      R"({"task":"classification","features":{"continuous":[{"name":"x","op":"share","source":["a","b"]}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["x"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      R"({"task":"classification","features":{"continuous":[{"name":"x","op":"rolling_mean","source":["a"]}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["x"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
       TabularErrorCode::TransformInvalid, "deferred operator");
 
   // A deferred field on a continuous feature must not be silently dropped.
@@ -1166,6 +1167,152 @@ static void dagChecks() {
       TabularErrorCode::ConfigInvalid, "unknown ref kind");
 }
 
+static void timeShareChecks() {
+  // time_component: civil date components for 2024-03-05 (Tuesday, ISO W10,
+  // leap-year day 65; four days after the 2024-03-01 base).
+  {
+    const auto schema = parseContinuousSchema(
+        R"([
+          {"name":"year","op":"time_component","source":["d"],"component":"year"},
+          {"name":"month","op":"time_component","source":["d"],"component":"month"},
+          {"name":"quarter","op":"time_component","source":["d"],"component":"quarter"},
+          {"name":"dom","op":"time_component","source":["d"],"component":"day_of_month"},
+          {"name":"doy","op":"time_component","source":["d"],"component":"day_of_year"},
+          {"name":"wday","op":"time_component","source":["d"],"component":"weekday"},
+          {"name":"week","op":"time_component","source":["d"],"component":"week"},
+          {"name":"since","op":"time_component","source":["d"],"component":"days_since","baseDate":"2024-03-01"}
+        ])",
+        R"(["year","month","quarter","dom","doy","wday","week","since"])");
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute(
+        {makeRow({{"d", engine::CellValue(std::string("2024-03-05"))}})});
+    expectNear(requireFeature(rows[0], "year"), 2024.0, "year");
+    expectNear(requireFeature(rows[0], "month"), 3.0, "month");
+    expectNear(requireFeature(rows[0], "quarter"), 1.0, "quarter");
+    expectNear(requireFeature(rows[0], "dom"), 5.0, "day of month");
+    expectNear(requireFeature(rows[0], "doy"), 65.0, "day of year");
+    expectNear(requireFeature(rows[0], "wday"), 2.0, "weekday Tuesday");
+    expectNear(requireFeature(rows[0], "week"), 10.0, "ISO week");
+    expectNear(requireFeature(rows[0], "since"), 4.0, "days since base");
+  }
+
+  // Leap year: 2024-02-29 is day 60, Thursday.
+  {
+    const auto schema = parseContinuousSchema(
+        R"([{"name":"doy","op":"time_component","source":["d"],"component":"day_of_year"}])",
+        R"(["doy"])");
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute(
+        {makeRow({{"d", engine::CellValue(std::string("2024-02-29"))}})});
+    expectNear(requireFeature(rows[0], "doy"), 60.0, "leap day of year");
+  }
+
+  // Epoch timestamp 0 resolves to 1970-01-01 (Thursday) in UTC date terms.
+  {
+    const auto schema = parseContinuousSchema(
+        R"([{"name":"wday","op":"time_component","source":["d"],"component":"weekday"}])",
+        R"(["wday"])");
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute(
+        {makeRow({{"d", engine::CellValue(0.0)}})});
+    expectNear(requireFeature(rows[0], "wday"), 4.0, "epoch Thursday");
+  }
+
+  // Invalid / non-date cells are rejected as InvalidTime.
+  {
+    const auto schema = parseContinuousSchema(
+        R"([{"name":"d","op":"time_component","source":["d"],"component":"year"}])", R"(["d"])");
+    expectEngineCode(schema, makeRow({{"d", engine::CellValue(std::string("2024-02-30"))}}),
+                     TabularErrorCode::InvalidTime, "impossible date");
+    expectEngineCode(schema, makeRow({{"d", engine::CellValue(std::string("not-a-date"))}}),
+                     TabularErrorCode::InvalidTime, "non-date string");
+    expectEngineCode(schema, makeRow({{"d", engine::CellValue(true)}}),
+                     TabularErrorCode::InvalidTime, "boolean date");
+  }
+
+  // share, batch scope, grouped by region: A sums to 40 (0.25 / 0.75), B sums
+  // to 20 (1.0).
+  {
+    const auto schema = parseContinuousSchema(
+        R"([
+          {"name":"amt","op":"raw","source":["amt"]},
+          {"name":"share","op":"share","source":["amt"],"grouping":{"groupBy":["region"],"missingGroupPolicy":"missing"},"denominatorAggregate":"sum","scope":"batch","aggregateMissing":"skip"}
+        ])",
+        R"(["amt","share"])");
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute({
+      makeRow({{"amt", engine::CellValue(10.0)}, {"region", engine::CellValue(std::string("A"))}}),
+      makeRow({{"amt", engine::CellValue(30.0)}, {"region", engine::CellValue(std::string("A"))}}),
+      makeRow({{"amt", engine::CellValue(20.0)}, {"region", engine::CellValue(std::string("B"))}}),
+    });
+    expectNear(requireFeature(rows[0], "share"), 0.25, "share A first");
+    expectNear(requireFeature(rows[1], "share"), 0.75, "share A second");
+    expectNear(requireFeature(rows[2], "share"), 1.0, "share B singleton");
+  }
+
+  // share without groupBy: whole-batch share, 10 / 40 and 30 / 40.
+  {
+    const auto schema = parseContinuousSchema(
+        R"([
+          {"name":"amt","op":"raw","source":["amt"]},
+          {"name":"share","op":"share","source":["amt"],"grouping":{"missingGroupPolicy":"missing"},"denominatorAggregate":"sum","scope":"batch","aggregateMissing":"skip"}
+        ])",
+        R"(["amt","share"])");
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute({
+      makeRow({{"amt", engine::CellValue(10.0)}}),
+      makeRow({{"amt", engine::CellValue(30.0)}}),
+    });
+    expectNear(requireFeature(rows[0], "share"), 0.25, "whole-batch share first");
+    expectNear(requireFeature(rows[1], "share"), 0.75, "whole-batch share second");
+  }
+
+  // A missing numerator skips aggregation; an empty/missing group leaves the
+  // share absent (missing), never folded into a virtual group.
+  {
+    const auto schema = parseContinuousSchema(
+        R"([
+          {"name":"amt","op":"raw","source":["amt"]},
+          {"name":"share","op":"share","source":["amt"],"grouping":{"groupBy":["region"],"missingGroupPolicy":"missing"},"denominatorAggregate":"sum","scope":"batch","aggregateMissing":"skip"}
+        ])",
+        R"(["amt","share"])");
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute({
+      makeRow({{"amt", engine::CellValue(10.0)}, {"region", engine::CellValue(std::string("A"))}}),
+      makeRow({{"region", engine::CellValue(std::string("A"))}}),  // missing numerator
+      makeRow({{"amt", engine::CellValue(5.0)}}),                 // missing group key
+    });
+    expectNear(requireFeature(rows[0], "share"), 1.0, "only participant in group A");
+    ++checks;
+    if (rows[2].find("share") != rows[2].end()) {
+      recordFailure("share missing group", "missing-key row wrote a share value");
+    }
+  }
+
+  // share prefix / history_and_self scopes belong to the window phase.
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":[{"name":"share","op":"share","source":["amt"],"grouping":{"missingGroupPolicy":"missing"},"denominatorAggregate":"sum","scope":"prefix","aggregateMissing":"skip"}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["share"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::TransformInvalid, "share prefix scope deferred");
+
+  // aggregateMissing must be the P0-only "skip".
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":[{"name":"share","op":"share","source":["amt"],"grouping":{"missingGroupPolicy":"missing"},"denominatorAggregate":"sum","scope":"batch","aggregateMissing":"propagate"}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["share"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "aggregateMissing propagate");
+
+  // Missing grouping spec / missingGroupPolicy / unknown aggregate rejected.
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":[{"name":"share","op":"share","source":["amt"],"denominatorAggregate":"sum","scope":"batch","aggregateMissing":"skip"}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["share"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "share missing grouping");
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":[{"name":"share","op":"share","source":["amt"],"grouping":{},"denominatorAggregate":"sum","scope":"batch","aggregateMissing":"skip"}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["share"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "share missing group policy");
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":[{"name":"share","op":"share","source":["amt"],"grouping":{"missingGroupPolicy":"missing"},"denominatorAggregate":"median","scope":"batch","aggregateMissing":"skip"}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["share"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "unknown share aggregate");
+
+  // days_since requires a baseDate; unknown component rejected.
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":[{"name":"d","op":"time_component","source":["d"],"component":"days_since"}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["d"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "days_since missing baseDate");
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":[{"name":"d","op":"time_component","source":["d"],"component":"era"}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["d"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "unknown time component");
+}
+
 int main() {
   validSamplesParse();
   schemaRejections();
@@ -1176,6 +1323,7 @@ int main() {
   featureEngineChecks();
   vocabLookupChecks();
   dagChecks();
+  timeShareChecks();
   containmentPathChecks();
   materializedDirChecks();
   stateMachineChecks();

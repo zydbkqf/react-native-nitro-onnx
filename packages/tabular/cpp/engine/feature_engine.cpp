@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "TabularErrors.hpp"
+#include "engine/calendar.hpp"
 #include "engine/cell.hpp"
 
 namespace nitro::onnx::tabular::engine {
@@ -98,6 +99,164 @@ std::optional<double> resolveDependency(const schema::FeatureRef& ref, const Raw
   return out;
 }
 
+// Resolves the raw date cell for a time_component feature. A `feature` reference
+// to a date node is not supported in this slice; the date column is read raw.
+bool resolveDateCell(const schema::ContinuousFeature& feature, const RawRow& row, CellValue& out) {
+  const auto refs = featureRefs(feature);
+  const auto& ref = refs[0];
+  if (ref.kind == schema::RefKind::Feature) {
+    reject(TabularErrorCode::FeatureDependencyUnsupported,
+           "feature \"" + feature.name + "\" time_component cannot reference a feature");
+  }
+  const auto it = row.find(ref.name);
+  if (it == row.end()) return false;
+  out = it->second;
+  return true;
+}
+
+double dateComponentValue(const schema::TimeComponent& comp, const CalendarDate& date,
+                          const std::optional<std::string>& baseDate) {
+  switch (comp) {
+    case schema::TimeComponent::Year: return date.year;
+    case schema::TimeComponent::Month: return date.month;
+    case schema::TimeComponent::Quarter: return (date.month - 1) / 3 + 1;
+    case schema::TimeComponent::Week: return date.isoWeek;
+    case schema::TimeComponent::Weekday: return date.weekday;
+    case schema::TimeComponent::DayOfMonth: return date.day;
+    case schema::TimeComponent::DayOfYear: return date.dayOfYear;
+    case schema::TimeComponent::DaysSince: {
+      CalendarDate base;
+      if (!parseCalendarCell(CellValue(*baseDate), true, base)) {
+        reject(TabularErrorCode::InvalidTime, "baseDate is not a valid ISO date");
+      }
+      return static_cast<double>(civilOrdinal(date.year, date.month, date.day) -
+                                 civilOrdinal(base.year, base.month, base.day));
+    }
+  }
+  return 0.0;
+}
+
+// Stable serialization of a grouping key cell. Missing/blank → nullopt.
+std::optional<std::string> groupKeyCell(const CellValue& cell) {
+  if (std::holds_alternative<std::monostate>(cell)) return std::nullopt;
+  if (const auto* text = std::get_if<std::string>(&cell)) {
+    if (isBlankString(*text)) return std::nullopt;
+    return "s:" + *text;
+  }
+  if (const auto* number = std::get_if<double>(&cell)) return "d:" + std::to_string(*number);
+  if (const auto* flag = std::get_if<bool>(&cell)) return "b:" + std::to_string(*flag);
+  return std::nullopt;
+}
+
+std::optional<std::string> groupKey(const schema::GroupingSpec& grouping, const RawRow& row) {
+  if (!grouping.groupBy || grouping.groupBy->empty()) return std::string{};
+  std::string key;
+  for (const auto& column : *grouping.groupBy) {
+    const auto it = row.find(column);
+    if (it == row.end()) return std::nullopt;
+    const auto part = groupKeyCell(it->second);
+    if (!part) return std::nullopt;
+    key += *part + '\x1f';
+  }
+  return key;
+}
+
+std::optional<double> aggregateShare(schema::ShareAggregate aggregate,
+                                     const std::vector<double>& values) {
+  if (values.empty()) return std::nullopt;
+  switch (aggregate) {
+    case schema::ShareAggregate::Sum: {
+      double sum = 0.0;
+      for (const double v : values) sum += v;
+      return sum;
+    }
+    case schema::ShareAggregate::Mean: {
+      double sum = 0.0;
+      for (const double v : values) sum += v;
+      return sum / static_cast<double>(values.size());
+    }
+    case schema::ShareAggregate::Max:
+      return *std::max_element(values.begin(), values.end());
+    case schema::ShareAggregate::Min:
+      return *std::min_element(values.begin(), values.end());
+  }
+  return std::nullopt;
+}
+
+std::optional<double> shareNumerator(const schema::ContinuousFeature& feature, const RawRow& row,
+                                     const FeatureRow& featureRow) {
+  const auto refs = featureRefs(feature);
+  return resolveDependency(refs[0], row, featureRow, feature.name);
+}
+
+// Batch-scope share pass: group this batch by `groupBy`, aggregate the numerator
+// into the per-group denominator, then write `x / denominator` per row (§6.3).
+// Missing group keys and empty groups route through the feature MissingSpec.
+void applyShareFeatures(const schema::TabularSchema& schema, const std::vector<RawRow>& rows,
+                        std::vector<FeatureRow>& featureRows) {
+  for (const auto& feature : schema.continuous) {
+    if (feature.op != "share") continue;
+    const auto& grouping = *feature.grouping;
+    const auto& policy = feature.denominator.value_or(schema::DenominatorPolicy{});
+    const bool rejectMissingKey = grouping.missingGroupPolicy == "reject";
+
+    std::unordered_map<std::string, std::vector<double>> groupValues;
+    std::vector<std::optional<std::string>> rowKey(rows.size());
+    std::vector<bool> rowMissing(rows.size(), false);
+
+    for (size_t i = 0; i < rows.size(); ++i) {
+      const auto key = groupKey(grouping, rows[i]);
+      if (!key) {
+        if (rejectMissingKey) {
+          reject(TabularErrorCode::FeatureInvalid,
+                 "share feature \"" + feature.name + "\" has a missing group key (reject policy)");
+        }
+        rowMissing[i] = true;
+        continue;
+      }
+      rowKey[i] = *key;
+      const auto numerator = shareNumerator(feature, rows[i], featureRows[i]);
+      if (numerator && std::isfinite(*numerator)) groupValues[*key].push_back(*numerator);
+    }
+
+    std::unordered_map<std::string, double> denominator;
+    for (const auto& [key, values] : groupValues) {
+      if (const auto agg = aggregateShare(*feature.denominatorAggregate, values)) {
+        denominator[key] = *agg;
+      }
+    }
+
+    for (size_t i = 0; i < rows.size(); ++i) {
+      std::optional<double> value;
+      if (!rowMissing[i]) {
+        const auto numerator = shareNumerator(feature, rows[i], featureRows[i]);
+        const auto denomIt = rowKey[i] ? denominator.find(*rowKey[i]) : denominator.end();
+        if (numerator && denomIt != denominator.end()) {
+          const double denom = denomIt->second;
+          if (denom == 0.0) {
+            if (policy.zero == schema::DenomZero::Reject) {
+              reject(TabularErrorCode::FeatureInvalid,
+                     "share feature \"" + feature.name + "\" has a zero divisor (reject policy)");
+            }
+          } else if (denom < 0.0 && policy.negative == schema::DenomNegative::Reject) {
+            reject(TabularErrorCode::FeatureInvalid,
+                   "share feature \"" + feature.name + "\" has a negative divisor (reject policy)");
+          } else {
+            value = *numerator / denom;
+          }
+        }
+      }
+      if (!value) value = fillFromSpec(feature);
+      if (!value) continue;
+      if (!std::isfinite(*value)) {
+        reject(TabularErrorCode::NonFiniteValue,
+               "share feature \"" + feature.name + "\" produced a non-finite value");
+      }
+      featureRows[i][feature.name] = *value;
+    }
+  }
+}
+
 // Computes the operator result from already-resolved input values. std::nullopt
 // means the operator produced a missing value; a reject-policy violation throws.
 std::optional<double> computeOperator(const schema::ContinuousFeature& feature,
@@ -155,21 +314,35 @@ std::vector<FeatureRow> FeatureEngine::compute(const std::vector<RawRow>& rows) 
       if (found == byName.end()) continue;
       const auto& feature = *found->second;
 
-      std::vector<double> inputs;
-      bool missing = false;
-      for (const auto& ref : featureRefs(feature)) {
-        const auto dependency = resolveDependency(ref, row, featureRow, feature.name);
-        if (!dependency) {
-          missing = true;
-          break;
+      // share is a batch-level aggregate; it is resolved in a separate pass
+      // after every single-row feature for the batch has been computed.
+      if (feature.op == "share") continue;
+
+      std::optional<double> value;
+      if (feature.op == "time_component") {
+        CellValue dateCell = std::monostate{};
+        if (resolveDateCell(feature, row, dateCell)) {
+          CalendarDate date;
+          if (parseCalendarCell(dateCell, true, date)) {
+            value = dateComponentValue(*feature.timeComponent, date, feature.baseDate);
+          }
         }
-        inputs.push_back(*dependency);
+      } else {
+        std::vector<double> inputs;
+        bool missing = false;
+        for (const auto& ref : featureRefs(feature)) {
+          const auto dependency = resolveDependency(ref, row, featureRow, feature.name);
+          if (!dependency) {
+            missing = true;
+            break;
+          }
+          inputs.push_back(*dependency);
+        }
+        if (!missing) value = computeOperator(feature, inputs);
       }
 
       // §5.8 order: operator -> first MissingSpec fill -> transform pipeline ->
       // one more MissingSpec pass for transform-produced missing -> binding.
-      std::optional<double> value;
-      if (!missing) value = computeOperator(feature, inputs);
       if (!value) value = fillFromSpec(feature);
       if (!value) continue;
 
@@ -204,6 +377,10 @@ std::vector<FeatureRow> FeatureEngine::compute(const std::vector<RawRow>& rows) 
     }
     out.push_back(std::move(featureRow));
   }
+
+  // Batch-scope share aggregates run over the resolved batch after every
+  // single-row feature and categorical encoding are in place.
+  applyShareFeatures(schema_, rows, out);
   return out;
 }
 

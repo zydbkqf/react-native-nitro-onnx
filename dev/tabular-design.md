@@ -263,7 +263,9 @@ model-package/
 
 P0 对歧义/不存在时间一律拒绝，不做自动推断；默认值 spike 后定值。
 
-> **M2-C 前待定的时间细节**（不阻塞 M0）：`week` 编号采用 ISO week 还是按 `weekStartsOn` 自定义周历；`quarter` 是日历季度还是财年季度；`days_since` 定义为 **calendar 日期差**（非时间戳差/86400，避免 DST 日 23/25 小时造成不一致）；`same_calendar_position` 的月末对齐规则（对齐月末最后一天还是视为缺同期）。
+> **已定口径（time_component 落地）**：`week` 采用 **ISO 8601 周**（周一始，含本年第一个周四的周为 W1，1–53，跨年周归 ISO 所属年）；`quarter` 为**日历季度**（1–3 月 Q1 … 10–12 Q4），财年季度只留给显式财年算子；`days_since` 为 **civil 公历日期序数差**（非时间戳/86400，规避 DST 23/25 小时），以 `baseDate` 为基准。
+>
+> **M2-C 前仍待定**：`same_calendar_position` 的月末对齐规则（对齐月末最后一天还是视为缺同期）；`weekStartsOn`/`fiscalYearStartMonth`/闰日与歧义时间策略在对应算子切片落地时补齐。本切片时间输入接受 ISO `YYYY-MM-DD` 串或 epoch 时间戳（默认毫秒，UTC 取日期），不做设备时区换算。
 
 ### 5.7 `timeColumn` 条件必选规则
 

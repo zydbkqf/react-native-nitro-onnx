@@ -124,12 +124,21 @@ implementation and are verified through the Android / iOS end-to-end harness.
     nodes run in a topological order; the binding still consumes feature names
     only. Legacy `source: [...]` (raw columns) stays supported and is mutually
     exclusive with `inputs`.
+  - `time_component`: resolves a date column to a calendar component — `year`,
+    `month`, `quarter`, ISO `week`, `weekday`, `day_of_month`, `day_of_year`, or
+    `days_since` against an ISO `baseDate`. ISO `YYYY-MM-DD` strings or epoch
+    timestamps (millisecond, UTC date) are accepted; an unparseable cell is
+    rejected as `INVALID_TIME`.
+  - `share` (batch scope): `x / aggregate(group)` over this batch's rows, grouped
+    by `groupBy` (omitted = whole batch); `denominatorAggregate` is `sum | mean |
+    max | min`, missing numerators skip, and `aggregateMissing` is P0-only `skip`.
+    The `prefix` / `history_and_self` scopes are deferred to the window/history
+    phase.
 
 **Deferred (load-time rejection)**
 
-- Derived operators: `share`, `time_component`, `yoy`, `mom`,
-  `rolling_mean/min/max/std/variance`, `trend_slope`, `cumsum`, and any
-  `grouping` / `window` / `alignment` / `match` / `reset` /
+- Derived operators: `yoy`, `mom`, `rolling_mean/min/max/std/variance`,
+  `trend_slope`, `cumsum`, and any `window` / `alignment` / `match` / `reset` /
   `missingBehavior` configuration.
 - A `raw` feature binds to exactly one dependency; there is no alias layer, so
   the feature `name` must equal its column name (legacy `source`, or a

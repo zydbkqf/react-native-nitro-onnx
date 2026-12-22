@@ -268,6 +268,69 @@ std::optional<DenominatorPolicy> parseDenominator(const JsonValue& value, const 
   return policy;
 }
 
+GroupingSpec parseGrouping(const JsonValue& value, const std::string& featureName) {
+  const auto* g = findField(value, "grouping");
+  if (g == nullptr) {
+    invalid("feature \"" + featureName + "\": grouping spec is required");
+  }
+  if (!g->isObject()) invalid("feature \"" + featureName + "\": grouping must be an object");
+  rejectUnknownKeys(*g, {"groupBy", "missingGroupPolicy"}, "grouping");
+
+  GroupingSpec spec;
+  if (const auto* gb = findField(*g, "groupBy")) {
+    if (!gb->isArray()) invalid("feature \"" + featureName + "\": grouping.groupBy must be an array");
+    std::vector<std::string> cols;
+    for (const auto& item : gb->items()) {
+      if (!item.isString()) invalid("grouping.groupBy entries must be strings");
+      if (item.string().empty()) invalid("grouping.groupBy entries must not be empty");
+      cols.push_back(item.string());
+    }
+    spec.groupBy = std::move(cols);
+  }
+  const auto* mp = findField(*g, "missingGroupPolicy");
+  if (mp == nullptr || !mp->isString()) {
+    invalid("feature \"" + featureName + "\": grouping.missingGroupPolicy is required");
+  }
+  const std::string policy = mp->string();
+  if (policy != "reject" && policy != "missing") {
+    invalid("feature \"" + featureName + "\": missingGroupPolicy must be reject|missing");
+  }
+  spec.missingGroupPolicy = policy;
+  return spec;
+}
+
+TimeComponent parseTimeComponent(const JsonValue& value, const std::string& featureName) {
+  const std::string comp = requireString(value, "component");
+  if (comp == "year") return TimeComponent::Year;
+  if (comp == "month") return TimeComponent::Month;
+  if (comp == "quarter") return TimeComponent::Quarter;
+  if (comp == "week") return TimeComponent::Week;
+  if (comp == "weekday") return TimeComponent::Weekday;
+  if (comp == "day_of_month") return TimeComponent::DayOfMonth;
+  if (comp == "day_of_year") return TimeComponent::DayOfYear;
+  if (comp == "days_since") return TimeComponent::DaysSince;
+  invalid("feature \"" + featureName + "\": unknown time_component \"" + comp + "\"");
+}
+
+ShareAggregate parseShareAggregate(const JsonValue& value, const std::string& featureName) {
+  const std::string agg = requireString(value, "denominatorAggregate");
+  if (agg == "sum") return ShareAggregate::Sum;
+  if (agg == "mean") return ShareAggregate::Mean;
+  if (agg == "max") return ShareAggregate::Max;
+  if (agg == "min") return ShareAggregate::Min;
+  invalid("feature \"" + featureName + "\": denominatorAggregate must be sum|mean|max|min");
+}
+
+ShareScope parseShareScope(const JsonValue& value, const std::string& featureName) {
+  const std::string scope = requireString(value, "scope");
+  if (scope == "batch") return ShareScope::Batch;
+  if (scope == "prefix" || scope == "history_and_self") {
+    unsupported("feature \"" + featureName + "\": share scope \"" + scope +
+                "\" belongs to the window/history phase and is not supported in this slice");
+  }
+  invalid("feature \"" + featureName + "\": scope must be batch|prefix|history_and_self");
+}
+
 std::optional<MissingSpec> parseMissing(const JsonValue& value, const std::string& featureName) {
   const auto* m = findField(value, "missing");
   if (m == nullptr) return std::nullopt;
@@ -343,11 +406,22 @@ std::vector<TransformSpec> parseTransforms(const JsonValue& value, const std::st
   return out;
 }
 
-ContinuousFeature parseContinuous(const JsonValue& value) {  rejectUnknownKeys(value, {"name", "op", "source", "inputs", "denominator", "missing", "transform"},
-                    "continuous feature");
+ContinuousFeature parseContinuous(const JsonValue& value) {
+  const std::string op = requireString(value, "op");
+  std::initializer_list<std::string_view> allowed;
+  if (op == "time_component") {
+    allowed = {"name", "op", "source", "inputs", "component", "baseDate", "missing", "transform"};
+  } else if (op == "share") {
+    allowed = {"name", "op", "source", "inputs", "grouping", "denominatorAggregate", "scope",
+               "aggregateMissing", "denominator", "missing", "transform"};
+  } else {
+    allowed = {"name", "op", "source", "inputs", "denominator", "missing", "transform"};
+  }
+  rejectUnknownKeys(value, allowed, "continuous feature");
+
   ContinuousFeature feature;
   feature.name = requireIdentifier(value, "name");
-  feature.op = requireString(value, "op");
+  feature.op = op;
 
   const bool hasSource = findField(value, "source") != nullptr;
   const bool hasInputs = findField(value, "inputs") != nullptr;
@@ -383,6 +457,33 @@ ContinuousFeature parseContinuous(const JsonValue& value) {  rejectUnknownKeys(v
   } else if (feature.op == "ratio" || feature.op == "unit_price") {
     if (depCount != 2) {
       invalid(feature.op + " feature \"" + feature.name + "\" must declare two dependencies");
+    }
+    feature.denominator = parseDenominator(value, feature.name);
+  } else if (feature.op == "time_component") {
+    if (depCount != 1) {
+      invalid("time_component feature \"" + feature.name + "\" must declare exactly one date column");
+    }
+    feature.timeComponent = parseTimeComponent(value, feature.name);
+    if (const auto* base = findField(value, "baseDate")) {
+      if (!base->isString() || base->string().empty()) {
+        invalid("feature \"" + feature.name + "\": baseDate must be a non-empty ISO date");
+      }
+      feature.baseDate = base->string();
+    }
+    if (*feature.timeComponent == TimeComponent::DaysSince && !feature.baseDate) {
+      invalid("feature \"" + feature.name + "\": days_since requires a baseDate");
+    }
+  } else if (feature.op == "share") {
+    if (depCount != 1) {
+      invalid("share feature \"" + feature.name + "\" must declare exactly one numerator column");
+    }
+    feature.grouping = parseGrouping(value, feature.name);
+    feature.denominatorAggregate = parseShareAggregate(value, feature.name);
+    feature.scope = parseShareScope(value, feature.name);
+    const auto* aggregateMissing = findField(value, "aggregateMissing");
+    if (aggregateMissing == nullptr || !aggregateMissing->isString() ||
+        aggregateMissing->string() != "skip") {
+      invalid("feature \"" + feature.name + "\": aggregateMissing must be \"skip\" in this slice");
     }
     feature.denominator = parseDenominator(value, feature.name);
   } else {
