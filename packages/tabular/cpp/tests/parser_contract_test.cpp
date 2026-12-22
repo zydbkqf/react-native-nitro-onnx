@@ -1388,6 +1388,25 @@ static void windowChecks() {
     expectNear(requireFeature(rows[3], "vs"), 100.0, "sample variance four");
   }
 
+  // Stable variance (§11.2): large, near-equal values must not lose precision
+  // to the E[X²] − E[X]² cancellation. [1e9+1, +2, +3] has population variance
+  // 2/3 and sample variance 1.0 regardless of the large offset.
+  {
+    const auto schema = parseContinuousSchema(
+        R"([
+          {"name":"vp","op":"rolling_variance","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"window":{"kind":"rows","size":3,"includeCurrent":true,"minPeriods":1,"insufficient":"missing"},"varianceMode":"population"},
+          {"name":"vs","op":"rolling_variance","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"window":{"kind":"rows","size":3,"includeCurrent":true,"minPeriods":2,"insufficient":"missing"},"varianceMode":"sample"}
+        ])",
+        R"(["vp","vs"])");
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute({
+      makeRow({{"x", engine::CellValue(1000000001.0)}}),
+      makeRow({{"x", engine::CellValue(1000000002.0)}}),
+      makeRow({{"x", engine::CellValue(1000000003.0)}}),
+    });
+    expectNear(requireFeature(rows[2], "vp"), 2.0 / 3.0, "large-offset population variance");
+    expectNear(requireFeature(rows[2], "vs"), 1.0, "large-offset sample variance");
+  }
+
   // Grouped rolling_mean: group A rows 10, 30; group B row 20, window size 2.
   {
     const auto schema = parseContinuousSchema(
