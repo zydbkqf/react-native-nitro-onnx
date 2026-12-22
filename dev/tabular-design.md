@@ -413,7 +413,7 @@ Raw Input Row  →  Feature DAG  →  FeatureRow  →  InputBinding  →  ONNX T
 | `unit_price` | 单价 | `source: [amount, quantity]`，`金额 / 数量` | 数量为 0 按分母策略 |
 | `time_component` | 时间分量 | `component` 取值见下；`days_since` 需基准日期 | 非时间列拒绝 |
 
-`time_component.component`：`year | month | quarter | week | weekday | day_of_month | day_of_year | days_since`；`days_since` 定义为 calendar 日期差（§5.6 待定清单）。
+`time_component.component`：`year | month | quarter | week | weekday | day_of_month | day_of_year | days_since`；`week` 为 ISO 8601 周、`quarter` 为日历季度、`days_since` 为 civil 公历日期序数差（口径见 §5.6，已确认）。
 
 ### 6.3 `share` 分母公式与范围（v0.5 修订）
 
@@ -1284,7 +1284,7 @@ Host 测试落盘在 `packages/tabular/cpp/tests/`，不进 npm 包（`files` �
 | 历史传入一致性 | 依赖调用方正确传 history | README/错误提示标注；缺 history 特征偏差风险 |
 | 批量上限阈值 | 未定 | M0/M1 按真机内存/延迟定值 |
 | 日期/公式单元格 | §5.5 已定 P0 解析规则：不做 locale 推断、xlsx 日期序列值在适配层转换 | formula 缓存值缺失的适配层约定 M1 明确 |
-| calendar 时间细节 | week 编号/quarter 口径/days_since/月末对齐未定 | M2-C 前按 §5.6 清单定值 |
+| calendar 周期口径 | week 编号/quarter 口径/days_since 已定值：ISO 8601 周、日历季度、civil 日期差（§5.6） | 仅余 `same_calendar_position` 月末对齐规则，M2-C 定值 |
 | calendar 默认值 | 时区/周起始/闰日/DST 默认值未定 | M0 spike 后定值 |
 | 非 CPU provider | core 支持 CoreML/NNAPI/XNNPACK/QNN | P0 默认 CPU；非 CPU provider 真机验收后开放 |
 | 量化 | 未承诺 INT8/FP16 | M3 后真机验证再开放 |
