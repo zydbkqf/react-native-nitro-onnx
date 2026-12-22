@@ -102,11 +102,11 @@ so `yarn add` from an app is enough.
 
 Prebuilt binaries are committed inside the packages that publish them. To rebuild them from source:
 
-- `scripts/build-android-libs.sh` builds sherpa-onnx v2.0.3 against the ONNX Runtime binaries
+- `scripts/build-android-libs.sh` builds sherpa-onnx v2.0.4 against the ONNX Runtime binaries
   already committed in `packages/runtime-android*` (`REUSE_ORT=1`, the default — the ORT 1.28.2
   sources are no longer published). Set `ABIS` to build a subset, `SKIP_PLAIN=1` / `SKIP_QNN=1`
   to skip a variant and `QNN_ROOT` for the QNN variant (arm64-v8a only). Dependency tarballs are
-  cached in `build/sherpa-deps/` so the configure step does not hit the network, and the patches
+  cached in `build-sherpa/sherpa-deps/` so the configure step does not hit the network, and the patches
   in `scripts/patches/` (QNN C API fields, no-hard-exit on model mismatch, offline dependency
   archives) are applied to the unpacked sherpa tree.
 - `scripts/build-ios-libs.sh` rebuilds the three iOS slices (device arm64, simulator arm64,

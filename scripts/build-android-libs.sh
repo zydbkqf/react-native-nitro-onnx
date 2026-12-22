@@ -35,7 +35,8 @@
 # imported library), and shipping it here would duplicate ~22 MB per ABI and
 # collide with runtime-android* under a host-module build.
 #
-# Sources are cloned into build/ (gitignored). The sherpa-onnx build tree is
+# Sources are cloned into build-ort/ (ONNX Runtime) and build-sherpa/
+# (sherpa-onnx), both gitignored. The sherpa-onnx build tree is
 # recreated for every ABI/variant, so each run re-fetches its dependencies.
 #
 # Env:
@@ -49,15 +50,15 @@
 #   REUSE_ORT=1        (default) build sherpa against the prebuilt onnxruntime
 #                      in packages/runtime-android*; 0 rebuilds ORT from source,
 #                      which only works where a source tree exists
-#   ORT_HEADERS_DIR    flat ORT header dir (default build/onnxruntime/headers)
+#   ORT_HEADERS_DIR    flat ORT header dir (default build-ort/headers)
 #   SKIP_PLAIN=1       skip the plain variants
-#   SHERPA_TAG / ORT_TAG  optional git refs (default v2.0.3 / v1.28.2)
+#   SHERPA_TAG / ORT_TAG  optional git refs (default v2.0.4 / v1.28.2)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD="$ROOT/build-sherpa"
 SHERPA_SRC="$BUILD/sherpa-onnx-2.0.4"
-ORT_SRC="${ORT_SRC:-$ROOT/build-core-ort/onnxruntime}"
+ORT_SRC="${ORT_SRC:-$ROOT/build-ort/onnxruntime}"
 SHERPA_TAG="${SHERPA_TAG:-v2.0.4}"
 ORT_TAG="${ORT_TAG:-v1.28.2}"
 ORT_GIT_URL="${ORT_GIT_URL:-https://gitcode.com/gh_mirrors/on/onnxruntime.git}"
@@ -78,7 +79,7 @@ GH_PROXY="${GH_PROXY:-}"
 REUSE_ORT="${REUSE_ORT:-1}"
 PREBUILT_ORT_LIBS="$ROOT/packages/runtime-android/android/src/main/jniLibs"
 PREBUILT_ORT_QNN_LIBS="$ROOT/packages/runtime-android-qnn/android/src/main/jniLibs/arm64-v8a"
-ORT_HEADERS_DIR="${ORT_HEADERS_DIR:-$BUILD/onnxruntime/headers}"
+ORT_HEADERS_DIR="${ORT_HEADERS_DIR:-$ROOT/build-ort/headers}"
 
 log() { printf '\n==> %s\n' "$*"; }
 
@@ -131,7 +132,7 @@ apply_sherpa_patches() {
 }
 
 clone_sources() {
-  # build/sherpa-onnx may be an extracted tarball rather than a git clone, so
+  # the sherpa-onnx tree under build-sherpa/ may be an extracted tarball rather than a git clone, so
   # look for the source tree itself instead of .git.
   if [ ! -f "$SHERPA_SRC/c-api/c-api.h" ] && [ ! -f "$SHERPA_SRC/sherpa-onnx/c-api/c-api.h" ] && [ ! -d "$SHERPA_SRC/.git" ]; then
     log "cloning sherpa-onnx $SHERPA_TAG"
@@ -249,7 +250,7 @@ patch_kaldi_deps() {
 }
 
 # sherpa-onnx's cmake helpers all accept a pre-downloaded archive from the build
-# directory. Keep one copy of every dependency in build/sherpa-deps so each
+# directory. Keep one copy of every dependency in build-sherpa/sherpa-deps so each
 # ABI/variant configures without touching the network.
 SHERPA_DEP_CACHE="$BUILD/sherpa-deps"
 
@@ -290,7 +291,7 @@ reuse_ort_setup() {
 }
 
 # eigen is fetched from gitlab, which the github proxy does not cover. Keep one
-# copy in build/sherpa-deps and seed every build tree from it.
+# copy in build-sherpa/sherpa-deps and seed every build tree from it.
 EIGEN_CACHE="$SHERPA_DEP_CACHE/eigen-5.0.1.tar.gz"
 
 seed_eigen() {
