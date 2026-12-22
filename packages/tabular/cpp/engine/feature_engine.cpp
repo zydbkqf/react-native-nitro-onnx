@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <deque>
 #include <limits>
 #include <optional>
 #include <unordered_map>
@@ -334,6 +335,63 @@ double rollingAggregate(const schema::ContinuousFeature& feature, const WindowAg
   return feature.op == "rolling_variance" ? variance : std::sqrt(variance);
 }
 
+struct WindowSample { size_t pos; double value; };
+
+// Sliding window with incremental sum/count and monotonic deques for min/max
+// (§11.2). Samples leave through evict(); the two deques drop stale heads when
+// their position matches an evicted sample. Variance stays the stable Σ(x−mean)².
+struct SlidingWindow {
+  std::deque<WindowSample> samples;
+  std::deque<WindowSample> minQ;
+  std::deque<WindowSample> maxQ;
+  double sum = 0.0;
+  int n = 0;
+
+  void push(size_t pos, double v) {
+    samples.push_back({pos, v});
+    sum += v;
+    ++n;
+    while (!minQ.empty() && minQ.back().value >= v) minQ.pop_back();
+    minQ.push_back({pos, v});
+    while (!maxQ.empty() && maxQ.back().value <= v) maxQ.pop_back();
+    maxQ.push_back({pos, v});
+  }
+
+  void evict(size_t lo) {
+    while (!samples.empty() && samples.front().pos < lo) {
+      const WindowSample s = samples.front();
+      samples.pop_front();
+      sum -= s.value;
+      --n;
+      if (!minQ.empty() && minQ.front().pos == s.pos) minQ.pop_front();
+      if (!maxQ.empty() && maxQ.front().pos == s.pos) maxQ.pop_front();
+    }
+  }
+
+  double min() const { return minQ.front().value; }
+  double max() const { return maxQ.front().value; }
+
+  double variance(schema::VarianceMode mode) const {
+    const double mean = sum / static_cast<double>(n);
+    double ss = 0.0;
+    for (const auto& s : samples) {
+      const double d = s.value - mean;
+      ss += d * d;
+    }
+    const double denom = mode == schema::VarianceMode::Sample ? static_cast<double>(n - 1)
+                                                              : static_cast<double>(n);
+    return ss / denom;
+  }
+};
+
+double slidingAggregate(const schema::ContinuousFeature& feature, const SlidingWindow& win) {
+  if (feature.op == "rolling_mean") return win.sum / static_cast<double>(win.n);
+  if (feature.op == "rolling_min") return win.min();
+  if (feature.op == "rolling_max") return win.max();
+  double variance = std::max(win.variance(*feature.varianceMode), 0.0);
+  return feature.op == "rolling_variance" ? variance : std::sqrt(variance);
+}
+
 // OLS slope over (group-order index, value) pairs using centered sums (§11.2):
 // slope = cov(x,y) / var(x), avoiding the n·Σx² − (Σx)² cancellation form.
 std::optional<double> indexSlope(const std::vector<std::pair<int, double>>& pts) {
@@ -425,27 +483,35 @@ void applyWindowFeatures(const schema::TabularSchema& schema, const std::vector<
 
       const size_t size = static_cast<size_t>(feature.window->size);
       const int minPeriods = feature.window->minPeriods;
+      const bool incremental = feature.window->includeCurrent && !trend;
+      SlidingWindow win;
       for (size_t k = 0; k < indices.size(); ++k) {
         const size_t i = indices[k];
         const size_t lo = k >= size ? k - size + 1 : 0;
-        WindowAgg agg;
-        std::vector<std::pair<int, double>> pts;
-        std::vector<double> samples;
-        for (size_t j = lo; j <= k; ++j) {
-          const size_t gi = indices[j];
-          if (!feature.window->includeCurrent && gi == indices[k]) continue;
-          if (source[gi]) {
-            addWindowSample(agg, *source[gi]);
-            pts.push_back({static_cast<int>(j), *source[gi]});
-            samples.push_back(*source[gi]);
-          }
-        }
 
         std::optional<double> value;
-        if (trend) {
-          if (pts.size() >= 2) value = indexSlope(pts);
+        if (incremental) {
+          win.evict(lo);
+          if (source[i]) win.push(k, *source[i]);
+          if (win.n >= minPeriods) value = slidingAggregate(feature, win);
         } else {
-          if (agg.n >= minPeriods) value = rollingAggregate(feature, agg, samples);
+          WindowAgg agg;
+          std::vector<std::pair<int, double>> pts;
+          std::vector<double> samples;
+          for (size_t j = lo; j <= k; ++j) {
+            const size_t gi = indices[j];
+            if (!feature.window->includeCurrent && gi == indices[k]) continue;
+            if (source[gi]) {
+              addWindowSample(agg, *source[gi]);
+              pts.push_back({static_cast<int>(j), *source[gi]});
+              samples.push_back(*source[gi]);
+            }
+          }
+          if (trend) {
+            if (pts.size() >= 2) value = indexSlope(pts);
+          } else {
+            if (agg.n >= minPeriods) value = rollingAggregate(feature, agg, samples);
+          }
         }
 
         if (!value) {

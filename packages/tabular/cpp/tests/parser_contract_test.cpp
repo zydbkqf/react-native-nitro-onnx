@@ -1407,6 +1407,31 @@ static void windowChecks() {
     expectNear(requireFeature(rows[2], "vs"), 1.0, "large-offset sample variance");
   }
 
+  // Sliding eviction: window size 3 over [5,1,8,2,9]; the oldest sample leaves
+  // and the monotonic deques drop its stale head. k3 window [1,8,2], k4 [8,2,9].
+  {
+    const auto schema = parseContinuousSchema(
+        R"([
+          {"name":"m","op":"rolling_mean","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"window":{"kind":"rows","size":3,"includeCurrent":true,"minPeriods":1,"insufficient":"missing"}},
+          {"name":"lo","op":"rolling_min","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"window":{"kind":"rows","size":3,"includeCurrent":true,"minPeriods":1,"insufficient":"missing"}},
+          {"name":"hi","op":"rolling_max","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"window":{"kind":"rows","size":3,"includeCurrent":true,"minPeriods":1,"insufficient":"missing"}}
+        ])",
+        R"(["m","lo","hi"])");
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute({
+      makeRow({{"x", engine::CellValue(5.0)}}),
+      makeRow({{"x", engine::CellValue(1.0)}}),
+      makeRow({{"x", engine::CellValue(8.0)}}),
+      makeRow({{"x", engine::CellValue(2.0)}}),
+      makeRow({{"x", engine::CellValue(9.0)}}),
+    });
+    expectNear(requireFeature(rows[3], "m"), 11.0 / 3.0, "sliding mean k3");
+    expectNear(requireFeature(rows[3], "lo"), 1.0, "sliding min k3");
+    expectNear(requireFeature(rows[3], "hi"), 8.0, "sliding max k3");
+    expectNear(requireFeature(rows[4], "m"), 19.0 / 3.0, "sliding mean k4");
+    expectNear(requireFeature(rows[4], "lo"), 2.0, "sliding min k4");
+    expectNear(requireFeature(rows[4], "hi"), 9.0, "sliding max k4");
+  }
+
   // Grouped rolling_mean: group A rows 10, 30; group B row 20, window size 2.
   {
     const auto schema = parseContinuousSchema(
