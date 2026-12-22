@@ -204,6 +204,16 @@ ContinuousFeature parseContinuous(const JsonValue& value) {
     unsupported("continuous operator \"" + feature.op + "\" is not supported in M1 (only raw)");
   }
   feature.source = requireStringArray(value, "source");
+  // M1 reads the source column directly, with no alias layer: a raw feature
+  // binds to exactly one source and its name must equal that source. An
+  // alias/renaming arrives with the M2 feature layer.
+  if (feature.source.size() != 1) {
+    invalid("raw continuous feature \"" + feature.name + "\" must declare exactly one source");
+  }
+  if (feature.name != feature.source[0]) {
+    invalid("raw continuous feature \"" + feature.name + "\" must name its source column \"" +
+            feature.source[0] + "\" (alias is not supported in M1)");
+  }
   return feature;
 }
 
@@ -220,6 +230,7 @@ TabularSchema parseSchema(std::string_view json, std::string_view what) {
 
   const auto& features = requireField(root, "features");
   if (!features.isObject()) invalid("\"features\" must be an object");
+  rejectUnknownKeys(features, {"continuous", "categorical"}, "features");
   const auto* continuous = findField(features, "continuous");
   const auto* categorical = findField(features, "categorical");
   if (continuous != nullptr) {

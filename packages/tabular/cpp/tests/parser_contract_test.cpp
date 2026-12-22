@@ -213,6 +213,21 @@ static void schemaRejections() {
   expectSchemaCode(
       std::string(kValidClassificationSchema) + "x",
       TabularErrorCode::ConfigInvalid, "trailing content");
+
+  // An unknown field under `features` must not be silently dropped.
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}],"embedding":[],"normalization":{}},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f0"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "unknown features field");
+
+  // A raw feature must bind to exactly one source column.
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":[{"name":"f0","op":"raw","source":["a","b"]}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",2],"columns":["a","b"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "raw multiple sources");
+
+  // M1 has no alias layer: a raw feature name must equal its source column.
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":[{"name":"normalized_income","op":"raw","source":["income"]}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["income"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "raw alias name");
 }
 
 static void manifestRejections() {
@@ -325,6 +340,68 @@ static void contractRejections() {
     }
   }
 
+  // A zero batch axis is not a valid ONNX extent and must be rejected.
+  {
+    auto schema = schema::parseSchema(kRegressionSchemaJson, "schema.json");
+    core::ModelMetadata metadata;
+    metadata.inputs.push_back(tensorInfo("input", core::DType::Float32, {0, 1}));
+    metadata.outputs.push_back(tensorInfo("y", core::DType::Float32, {-1, 1}));
+    ++checks;
+    try {
+      engine::resolveContract(schema, metadata);
+      recordFailure("zero batch", "did not reject batch axis 0");
+    } catch (const TabularException& e) {
+      checkCode(e, TabularErrorCode::ModelContractMismatch, "zero batch");
+    }
+  }
+
+  // A batch axis below -1 is not the ONNX dynamic marker and must be rejected.
+  {
+    auto schema = schema::parseSchema(kRegressionSchemaJson, "schema.json");
+    core::ModelMetadata metadata;
+    metadata.inputs.push_back(tensorInfo("input", core::DType::Float32, {-2, 1}));
+    metadata.outputs.push_back(tensorInfo("y", core::DType::Float32, {-1, 1}));
+    ++checks;
+    try {
+      engine::resolveContract(schema, metadata);
+      recordFailure("negative batch", "did not reject batch axis below -1");
+    } catch (const TabularException& e) {
+      checkCode(e, TabularErrorCode::ModelContractMismatch, "negative batch");
+    }
+  }
+
+  // A dynamic input must pair with a dynamic output; a static output batch is a
+  // contract mismatch.
+  {
+    auto schema = schema::parseSchema(kRegressionSchemaJson, "schema.json");
+    core::ModelMetadata metadata;
+    metadata.inputs.push_back(tensorInfo("input", core::DType::Float32, {-1, 1}));
+    metadata.outputs.push_back(tensorInfo("y", core::DType::Float32, {1, 1}));
+    ++checks;
+    try {
+      engine::resolveContract(schema, metadata);
+      recordFailure("output static batch", "did not reject static output batch for dynamic input");
+    } catch (const TabularException& e) {
+      checkCode(e, TabularErrorCode::ModelContractMismatch, "output static batch");
+    }
+  }
+
+  // A static input batch of 1 must pair with a static output batch of 1; a
+  // dynamic output axis mismatches the resolved contract.
+  {
+    auto schema = schema::parseSchema(kRegressionSchemaJson, "schema.json");
+    core::ModelMetadata metadata;
+    metadata.inputs.push_back(tensorInfo("input", core::DType::Float32, {1, 1}));
+    metadata.outputs.push_back(tensorInfo("y", core::DType::Float32, {-1, 1}));
+    ++checks;
+    try {
+      engine::resolveContract(schema, metadata);
+      recordFailure("output dynamic batch", "did not reject dynamic output batch for static input");
+    } catch (const TabularException& e) {
+      checkCode(e, TabularErrorCode::ModelContractMismatch, "output dynamic batch");
+    }
+  }
+
   // A regression output must carry a single value column.
   {
     auto schema = schema::parseSchema(kRegressionSchemaJson, "schema.json");
@@ -353,6 +430,20 @@ static void contractRejections() {
       recordFailure("rank-0 input", "did not reject rank-0 metadata entry");
     } catch (const TabularException& e) {
       checkCode(e, TabularErrorCode::ModelContractMismatch, "rank-0 input");
+    }
+  }
+
+  // A static batch of 1 on both input and output is the accepted static form.
+  {
+    auto schema = schema::parseSchema(kRegressionSchemaJson, "schema.json");
+    core::ModelMetadata metadata;
+    metadata.inputs.push_back(tensorInfo("input", core::DType::Float32, {1, 1}));
+    metadata.outputs.push_back(tensorInfo("y", core::DType::Float32, {1, 1}));
+    ++checks;
+    try {
+      engine::resolveContract(schema, metadata);
+    } catch (const TabularException& e) {
+      recordFailure("static batch 1", e.what());
     }
   }
 }

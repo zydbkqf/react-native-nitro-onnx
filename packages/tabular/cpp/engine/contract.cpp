@@ -68,16 +68,21 @@ void checkInput(const schema::InputBinding& binding, const core::TensorInfo& inf
     mismatch("input \"" + binding.name + "\" dtype " + binding.dtype + " does not match metadata");
   }
 
-  // Batch axis (index 0).
-  const bool infoDynamicBatch = info.shape[0] == -1;
-  if (!infoDynamicBatch) {
-    if (info.shape[0] > 1) {
-      throw TabularException(TabularErrorCode::StaticBatchUnsupported,
-                             "input \"" + binding.name + "\" has static batch " +
-                                 std::to_string(info.shape[0]));
-    }
-    contract.fixedBatch = static_cast<size_t>(info.shape[0]);
+  // Batch axis (index 0). M1 accepts only the dynamic axis -1 or a static
+  // batch of 1; 0, negative values below -1 and static extents > 1 are rejected.
+  const std::int64_t batchAxis = info.shape[0];
+  if (batchAxis == -1) {
+    contract.dynamicBatch = true;
+  } else if (batchAxis == 1) {
     contract.dynamicBatch = false;
+    contract.fixedBatch = 1;
+  } else if (batchAxis > 1) {
+    throw TabularException(TabularErrorCode::StaticBatchUnsupported,
+                           "input \"" + binding.name + "\" has static batch " +
+                               std::to_string(batchAxis));
+  } else {
+    mismatch("input \"" + binding.name + "\" batch axis " + std::to_string(batchAxis) +
+             " must be -1 or 1");
   }
 
   // Feature axis (index 1) must be a fixed extent in P0 (§8.1.1).
@@ -96,7 +101,8 @@ void checkInput(const schema::InputBinding& binding, const core::TensorInfo& inf
   contract.inputNames.push_back(binding.name);
 }
 
-void checkOutput(const schema::OutputBinding& output, const core::ModelMetadata& metadata) {
+void checkOutput(const schema::OutputBinding& output, const core::ModelMetadata& metadata,
+                 const ResolvedContract& contract) {
   const auto* info = findTensor(metadata.outputs, output.name);
   if (info == nullptr) mismatch("output \"" + output.name + "\" is not in model metadata");
   if (!info->isTensor) mismatch("output \"" + output.name + "\" is not a tensor");
@@ -104,6 +110,23 @@ void checkOutput(const schema::OutputBinding& output, const core::ModelMetadata&
   if (info->shape.size() != 2) {
     mismatch("output \"" + output.name + "\" must be two-dimensional [N, C]");
   }
+
+  // The output batch axis must match the resolved input batch contract: a
+  // dynamic input pairs with a dynamic output (-1), a static batch 1 with a
+  // static output (1).
+  const std::int64_t outputBatch = info->shape[0];
+  if (contract.dynamicBatch) {
+    if (outputBatch != -1) {
+      mismatch("output \"" + output.name + "\" batch axis " + std::to_string(outputBatch) +
+               " must be -1 to match the dynamic input batch");
+    }
+  } else {
+    if (outputBatch != 1) {
+      mismatch("output \"" + output.name + "\" batch axis " + std::to_string(outputBatch) +
+               " must be 1 to match the static input batch");
+    }
+  }
+
   const auto dtype = parseDtype(output.dtype);
   if (!dtype) {
     throw TabularException(TabularErrorCode::DtypeCastRejected,
@@ -159,7 +182,7 @@ ResolvedContract resolveContract(const schema::TabularSchema& schema,
     mismatch("inputs must agree on a dynamic or static batch axis");
   }
 
-  checkOutput(schema.output, metadata);
+  checkOutput(schema.output, metadata, contract);
   contract.outputName = schema.output.name;
   return contract;
 }

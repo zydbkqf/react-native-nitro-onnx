@@ -85,8 +85,9 @@ implementation and are verified through the Android / iOS end-to-end harness.
 
 - Package resolution, manifest parse, raw-byte SHA-256 verification and path
   containment checks.
-- Model metadata cross-check (names, dtype, rank, static feature extent, static
-  batch rejection).
+- Model metadata cross-check (names, dtype, rank, static feature extent, batch
+  axis). The batch axis accepts only `-1` (dynamic) or `1` (static); the output
+  batch axis must match the resolved input batch contract.
 - Input binding to dense FP32 tensors; output activation (softmax / sigmoid /
   identity) and probability range / sum validation; label mapping.
 
@@ -96,6 +97,9 @@ implementation and are verified through the Android / iOS end-to-end harness.
   time_component, yoy, mom, rolling_mean/min/max/std/variance, trend_slope,
   cumsum, and any `transform` / `missing` / `grouping` / `window` /
   `alignment` / `match` / `reset` / `missingBehavior` configuration.
+- A `raw` feature binds to exactly one source column; M1 has no alias layer, so
+  the feature `name` must equal its `source` column. A multi-source raw feature
+  or a renamed alias fails at load with `CONFIG_INVALID`.
 - Categorical vocab lookup, `unknownId` / `missingId` fallback encoding, and
   history / window feature assembly. In M1 a `categorical` block may be absent or
   an empty array; a non-empty one fails at load with

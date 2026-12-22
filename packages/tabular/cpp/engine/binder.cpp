@@ -93,7 +93,14 @@ std::vector<core::TensorView> buildInputs(const schema::TabularSchema& schema,
           reject(TabularErrorCode::NonFiniteValue,
                  "feature \"" + feature + "\" is not finite for row " + std::to_string(row));
         }
-        buffer[row * featureCount + col] = static_cast<float>(value);
+        // A finite double can still overflow float32 to Infinity; check the
+        // converted value, not the source double, before handing it to ORT.
+        const float converted = static_cast<float>(value);
+        if (!std::isfinite(converted)) {
+          reject(TabularErrorCode::NonFiniteValue,
+                 "feature \"" + feature + "\" overflows float32 for row " + std::to_string(row));
+        }
+        buffer[row * featureCount + col] = converted;
       }
     }
 

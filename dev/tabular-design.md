@@ -358,7 +358,7 @@ InputBinding（最终仍 missing → 绑定前拒绝）
 
 | 算子 | 含义 | source 顺序 / 计算 | 边界处理 |
 |---|---|---|---|
-| `raw` | 原始值 | 直接取用 | 类型不符拒绝 |
+| `raw` | 原始值 | 直接取用；M1 仅单 `source`，且特征 `name` 必须等于 `source` 列（无别名层） | 类型不符拒绝；多 source / 改名别名 → `CONFIG_INVALID` |
 | `ratio` | 两列比率 | `source: [numerator, denominator]`，`a / b` | 分母策略 §6.5 |
 | `difference` | 与基准差值 | `[left, right]`，`a − b` | 基准缺失按缺失策略 |
 | `share` | 分组占比 | 见 §6.3 | 分母公式见 §6.3 |
@@ -668,10 +668,10 @@ type CastSpec =
 
 #### 8.1.3 Batch 维度检查（多输入统一）
 
-- P0 限定 `batchAxis = 0`；每个输入的 batch 维必须为动态维度。
+- P0 限定 `batchAxis = 0`；每个输入的 batch 维只接受 `-1`（动态）或 `1`（静态）。`0`、小于 `-1` 的值、静态 `batch > 1` 均拒绝；`batch > 1` → `STATIC_BATCH_UNSUPPORTED`，其余非法轴 → `MODEL_CONTRACT_MISMATCH`。
 - **加载期对所有 InputBinding 一起检查**：不允许一个输入动态 batch、另一个静态 batch。
 - 运行时所有输入实际 batch 大小必须相同。
-- 静态 `batch > 1` → `STATIC_BATCH_UNSUPPORTED`；静态 `batch = 1` 留后续逐行兼容。
+- 输出 batch 轴必须与已解析的输入 batch 契约一致：动态输入配动态输出（`-1`），静态输入 `1` 配静态输出 `1`；不一致 → `MODEL_CONTRACT_MISMATCH`。
 - 非批次静态维度必须与 metadata 一致。
 
 #### 8.1.4 JS → Native 整数精度（v0.5 补充）
