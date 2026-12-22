@@ -152,17 +152,15 @@ export type ContinuousFeature = ContinuousBase & FeatureDeps & {
     op: "time_component";
     component: "year" | "month" | "quarter" | "week" | "weekday" | "day_of_month" | "day_of_year" | "days_since";
     baseDate?: string;
-} | ContinuousBase & {
+} | ContinuousBase & FeatureDeps & {
     op: "yoy";
-    source: [string];
     period: "year";
     alignment: PeriodAlignment;
     match: MatchSpec;
     missingPeriod: "missing" | "reject";
     denominator?: DenominatorPolicy;
-} | ContinuousBase & {
+} | ContinuousBase & FeatureDeps & {
     op: "mom";
-    source: [string];
     period: "month";
     alignment: PeriodAlignment;
     match: MatchSpec;

@@ -4,14 +4,14 @@ On-device structured-data prediction: schema-driven feature binding and
 classification / regression over ONNX TreeEnsemble / MLP models, built on
 `@react-native-nitro-onnx/core`.
 
-> Status: M2-A. The package loader, manifest/hash/path safety, metadata cross-check,
+> Status: M2. The package loader, manifest/hash/path safety, metadata cross-check,
 > input/output binding and labels validation are landed; the C++ session and binder
 > follow the contract in `dev/tabular-design.md`. The feature-calculation layer
-> now covers the basic single-row operators (`difference`, `ratio`, `unit_price`)
-> with divisor policies and feature-level missing fill. The ordered transform
-> pipeline (`log1p` / `clip` / `standard` / `minmax`) and categorical vocab
-> encoding are landed. Share/time_component, grouping and history/window features
-> remain deferred — see [boundary](#boundary).
+> covers single-row operators (`difference`, `ratio`, `unit_price`), the transform
+> pipeline, categorical vocab encoding, `time_component`, batch-scope `share`,
+> rolling / cumsum / trend_slope windows, and batch-internal `yoy` / `mom` period
+> growth. Cross-batch history matching and a few alignment / window variants remain
+> deferred — see [boundary](#boundary).
 
 ## Install
 
@@ -134,12 +134,30 @@ implementation and are verified through the Android / iOS end-to-end harness.
     max | min`, missing numerators skip, and `aggregateMissing` is P0-only `skip`.
     The `prefix` / `history_and_self` scopes are deferred to the window/history
     phase.
+  - Rolling windows (`rows` kind only): `rolling_mean`, `rolling_min`,
+    `rolling_max`, `rolling_std`, `rolling_variance`. The window keeps the
+    original input order; `includeCurrent` and `minPeriods` are honored, and
+    insufficient windows route to the `insufficient` policy (`missing` /
+    `reject`). `rolling_variance` / `rolling_std` take `varianceMode`
+    `population` (divide by n) or `sample` (divide by n−1).
+  - `cumsum`: ordered cumulative sum within `grouping`, `includeCurrent`, and
+    `missingBehavior` `skip_continue` / `propagate_missing`; a `missing` spec
+    is required. Only `reset.period = none` is implemented.
+  - `trend_slope`: least-squares slope against the row index axis; the `time`
+    axis is deferred.
+  - `yoy` / `mom`: period-aligned growth `(current − reference) / reference`
+    over this batch's rows. The reference is the same-group record in the prior
+    calendar year (yoy) or month (mom), aggregated by `match.aggregate`
+    (`sum | mean | max | min`); `onMultiple` is `aggregate | reject`. A missing
+    prior-period reference follows `missingPeriod` (`missing` / `reject`); the
+    divisor policy applies to the reference. Only `alignment:
+    calendar_period` is implemented.
 
 **Deferred (load-time rejection)**
 
-- Derived operators: `yoy`, `mom`, `rolling_mean/min/max/std/variance`,
-  `trend_slope`, `cumsum`, and any `window` / `alignment` / `match` / `reset` /
-  `missingBehavior` configuration.
+- Deferred window / period options: `window.kind = duration`, `trend_slope`
+  `time` axis, cumsum `reset.period` other than `none`, and period
+  `same_calendar_position` / `nearest` alignment.
 - A `raw` feature binds to exactly one dependency; there is no alias layer, so
   the feature `name` must equal its column name (legacy `source`, or a
   `kind: "column"` `inputs` entry). A multi-source raw feature or a renamed
@@ -147,11 +165,13 @@ implementation and are verified through the Android / iOS end-to-end harness.
 - History / window feature assembly. Other unsupported operators or extra fields
   fail with `TRANSFORM_INVALID` / `CONFIG_INVALID` instead of being silently
   ignored.
-- History rows are accepted on the predict call but are not consumed yet.
+- History rows are accepted on the predict call but are not consumed yet; period
+  matching in this slice is batch-internal only, and `rowKey` de-duplication is
+  not applied.
 
 **Later slices**
 
-- Rows/duration windows, grouping, history, cumsum, yoy/mom, trend_slope and
-  the share / time_component operators.
+- Cross-batch history matching, row-key repeat validation, and the share
+  `prefix` / `history_and_self` scopes.
 
 The full design contract lives in `dev/tabular-design.md`.

@@ -369,6 +369,69 @@ WindowSpec parseWindowSpec(const JsonValue& value, const std::string& featureNam
   return spec;
 }
 
+MatchSpec parseMatchSpec(const JsonValue& value, const std::string& featureName) {
+  const auto* m = findField(value, "match");
+  if (m == nullptr) invalid("feature \"" + featureName + "\": match spec is required");
+  if (!m->isObject()) invalid("feature \"" + featureName + "\": match must be an object");
+  rejectUnknownKeys(*m, {"grouping", "aggregate", "onMultiple"}, "match");
+
+  MatchSpec spec;
+  const auto* g = findField(*m, "grouping");
+  if (g == nullptr) invalid("feature \"" + featureName + "\": match.grouping is required");
+  if (!g->isObject()) invalid("feature \"" + featureName + "\": match.grouping must be an object");
+  rejectUnknownKeys(*g, {"groupBy", "missingGroupPolicy"}, "match.grouping");
+  if (const auto* gb = findField(*g, "groupBy")) {
+    if (!gb->isArray()) invalid("feature \"" + featureName + "\": match.grouping.groupBy must be an array");
+    std::vector<std::string> cols;
+    for (const auto& item : gb->items()) {
+      if (!item.isString()) invalid("match.grouping.groupBy entries must be strings");
+      if (item.string().empty()) invalid("match.grouping.groupBy entries must not be empty");
+      cols.push_back(item.string());
+    }
+    spec.grouping.groupBy = std::move(cols);
+  }
+  const auto* mp = findField(*g, "missingGroupPolicy");
+  if (mp == nullptr || !mp->isString()) {
+    invalid("feature \"" + featureName + "\": match.grouping.missingGroupPolicy is required");
+  }
+  const std::string policy = mp->string();
+  if (policy != "reject" && policy != "missing") {
+    invalid("feature \"" + featureName + "\": missingGroupPolicy must be reject|missing");
+  }
+  spec.grouping.missingGroupPolicy = policy;
+
+  const std::string agg = requireString(*m, "aggregate");
+  if (agg == "sum") spec.aggregate = PeriodAggregate::Sum;
+  else if (agg == "mean") spec.aggregate = PeriodAggregate::Mean;
+  else if (agg == "max") spec.aggregate = PeriodAggregate::Max;
+  else if (agg == "min") spec.aggregate = PeriodAggregate::Min;
+  else invalid("feature \"" + featureName + "\": match.aggregate must be sum|mean|max|min");
+
+  const std::string on = requireString(*m, "onMultiple");
+  if (on != "aggregate" && on != "reject") {
+    invalid("feature \"" + featureName + "\": match.onMultiple must be aggregate|reject");
+  }
+  spec.onMultiple = on;
+  return spec;
+}
+
+PeriodAlignment parseAlignment(const JsonValue& value, const std::string& featureName) {
+  const auto* a = findField(value, "alignment");
+  if (a == nullptr) invalid("feature \"" + featureName + "\": alignment spec is required");
+  if (!a->isObject()) invalid("feature \"" + featureName + "\": alignment must be an object");
+  const std::string kind = requireString(*a, "alignment");
+  PeriodAlignment spec;
+  if (kind == "calendar_period") {
+    spec.kind = AlignmentKind::CalendarPeriod;
+  } else if (kind == "same_calendar_position" || kind == "nearest") {
+    unsupported("feature \"" + featureName + "\": alignment \"" + kind +
+                "\" belongs to the period slice and is not supported in this slice");
+  } else {
+    invalid("feature \"" + featureName + "\": alignment must be calendar_period|same_calendar_position|nearest");
+  }
+  return spec;
+}
+
 std::optional<MissingSpec> parseMissing(const JsonValue& value, const std::string& featureName) {
   const auto* m = findField(value, "missing");
   if (m == nullptr) return std::nullopt;
@@ -462,8 +525,8 @@ ContinuousFeature parseContinuous(const JsonValue& value) {
     allowed = {"name", "op", "source", "inputs", "grouping", "reset", "includeCurrent",
                "missingBehavior", "missing"};
   } else if (op == "yoy" || op == "mom") {
-    unsupported("continuous operator \"" + op + "\" belongs to the period slice and is not "
-                "supported in this slice");
+    allowed = {"name", "op", "source", "inputs", "period", "alignment", "match",
+               "missingPeriod", "denominator"};
   } else {
     allowed = {"name", "op", "source", "inputs", "denominator", "missing", "transform"};
   }
@@ -595,6 +658,29 @@ ContinuousFeature parseContinuous(const JsonValue& value) {
     if (behavior == "skip_continue") feature.missingBehavior = MissingBehavior::SkipContinue;
     else if (behavior == "propagate_missing") feature.missingBehavior = MissingBehavior::PropagateMissing;
     else invalid("feature \"" + feature.name + "\": missingBehavior must be skip_continue|propagate_missing");
+  } else if (feature.op == "yoy" || feature.op == "mom") {
+    if (depCount != 1) {
+      invalid(feature.op + " feature \"" + feature.name + "\" must declare exactly one source column");
+    }
+    const std::string period = requireString(value, "period");
+    if (feature.op == "yoy" && period != "year") {
+      invalid("yoy feature \"" + feature.name + "\" period must be \"year\"");
+    }
+    if (feature.op == "mom" && period != "month") {
+      invalid("mom feature \"" + feature.name + "\" period must be \"month\"");
+    }
+    feature.period = feature.op == "yoy" ? PeriodKind::Year : PeriodKind::Month;
+    feature.alignment = parseAlignment(value, feature.name);
+    feature.match = parseMatchSpec(value, feature.name);
+    const auto* mp = findField(value, "missingPeriod");
+    if (mp == nullptr || !mp->isString()) {
+      invalid("feature \"" + feature.name + "\": missingPeriod is required");
+    }
+    const std::string missing = mp->string();
+    if (missing == "missing") feature.missingPeriod = MissingPeriod::Missing;
+    else if (missing == "reject") feature.missingPeriod = MissingPeriod::Reject;
+    else invalid("feature \"" + feature.name + "\": missingPeriod must be missing|reject");
+    feature.denominator = parseDenominator(value, feature.name);
   } else {
     unsupported("continuous operator \"" + feature.op + "\" is not supported in this slice");
   }
@@ -642,10 +728,32 @@ TabularSchema parseSchema(std::string_view json, std::string_view what) {
   const auto root = assets::parseJson(json, what);
   if (!root.isObject()) invalid("document must be an object");
 
-  rejectUnknownKeys(root, {"task", "features", "inputs", "output"}, "schema root");
+  rejectUnknownKeys(root, {"task", "features", "inputs", "output", "timeColumn", "sortBy",
+                           "rowKey"},
+                    "schema root");
 
   TabularSchema schema;
   schema.task = parseTask(requireString(root, "task"));
+
+  if (const auto* tc = findField(root, "timeColumn")) {
+    if (!tc->isString() || tc->string().empty()) {
+      invalid("timeColumn must be a non-empty column name");
+    }
+    schema.timeColumn = tc->string();
+  }
+  if (const auto* sb = findField(root, "sortBy")) {
+    if (!sb->isArray()) invalid("sortBy must be an array");
+    for (const auto& item : sb->items()) {
+      if (!item.isString()) invalid("sortBy entries must be strings");
+      schema.sortBy.push_back(item.string());
+    }
+  }
+  if (const auto* rk = findField(root, "rowKey")) {
+    if (!rk->isString() || rk->string().empty()) {
+      invalid("rowKey must be a non-empty column name");
+    }
+    schema.rowKey = rk->string();
+  }
 
   const auto& features = requireField(root, "features");
   if (!features.isObject()) invalid("\"features\" must be an object");
@@ -700,6 +808,15 @@ TabularSchema parseSchema(std::string_view json, std::string_view what) {
   };
   for (const auto& feature : schema.continuous) registerFeature(feature.name, "continuous");
   for (const auto& feature : schema.categorical) registerFeature(feature.name, "categorical");
+
+  // Period operators order / match by the schema time column (§5.7); it is
+  // required for yoy/mom and rejected at load when absent.
+  for (const auto& feature : schema.continuous) {
+    if ((feature.op == "yoy" || feature.op == "mom") && !schema.timeColumn) {
+      throw TabularException(TabularErrorCode::MissingTimeColumn,
+                             "schema: period feature \"" + feature.name + "\" requires a timeColumn");
+    }
+  }
 
   // A binding column that names no declared feature is a dangling reference;
   // reject it at load instead of waiting for the binder to miss a FeatureRow key.

@@ -130,9 +130,9 @@ static void validSamplesParse() {
 }
 
 static void schemaRejections() {
-  // A deferred period operator (yoy / mom) is not implemented in this slice.
+  // A deferred operator (not in this slice) is rejected at load.
   expectSchemaCode(
-      R"({"task":"classification","features":{"continuous":[{"name":"x","op":"yoy","source":["a"]}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["x"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      R"({"task":"classification","features":{"continuous":[{"name":"x","op":"expanding_mean","source":["a"]}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["x"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
       TabularErrorCode::TransformInvalid, "deferred operator");
 
   // A deferred field on a continuous feature must not be silently dropped.
@@ -166,10 +166,16 @@ static void schemaRejections() {
       R"({"task":"classification","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f0"],"cast":{"kind":"safe_widen"}}],"output":{"task":"classification","name":"probabilities","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
       TabularErrorCode::TransformInvalid, "input cast rejected");
 
-  // M2 root-level history / time fields are not accepted by the M1 reader.
-  expectSchemaCode(
-      R"({"task":"classification","timeColumn":"t","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f0"]}],"output":{"task":"classification","name":"probabilities","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
-      TabularErrorCode::ConfigInvalid, "root timeColumn rejected");
+  // timeColumn is an accepted schema-level field for period / window operators.
+  {
+    const auto json = R"({"task":"classification","timeColumn":"t","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f0"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})";
+    ++checks;
+    try {
+      schema::parseSchema(json, "schema.json");
+    } catch (const TabularException& e) {
+      recordFailure("timeColumn accepted", std::string("threw ") + tabularErrorCodeName(e.code()));
+    }
+  }
 
   // `features.categorical` present but not an array.
   expectSchemaCode(
@@ -1464,6 +1470,94 @@ static void windowChecks() {
   }
 }
 
+static schema::TabularSchema parsePeriodSchema(const std::string& continuous) {
+  std::string json =
+      "{\"task\":\"classification\",\"timeColumn\":\"t\",\"features\":{\"continuous\":" + continuous +
+      "},\"inputs\":[{\"name\":\"input\",\"dtype\":\"float32\",\"shape\":[\"N\",1],\"columns\":[\"g\"]}],"
+      "\"output\":{\"task\":\"classification\",\"name\":\"p\",\"dtype\":\"float32\",\"kind\":"
+      "\"probabilities\",\"activation\":\"identity\",\"labels\":[\"否\",\"是\"]}}";
+  return schema::parseSchema(json, "schema.json");
+}
+
+static void periodChecks() {
+  // mom: prior-calendar-month match. 2024-03-15 references 2024-02-15 (100);
+  // the February row has no January candidate and routes to missing.
+  {
+    const auto schema = parsePeriodSchema(
+        R"([{"name":"g","op":"mom","source":["amt"],"period":"month","alignment":{"alignment":"calendar_period"},"match":{"grouping":{"missingGroupPolicy":"missing"},"aggregate":"sum","onMultiple":"aggregate"},"missingPeriod":"missing"}])");
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute({
+      makeRow({{"t", engine::CellValue(std::string("2024-02-15"))}, {"amt", engine::CellValue(100.0)}}),
+      makeRow({{"t", engine::CellValue(std::string("2024-03-15"))}, {"amt", engine::CellValue(120.0)}}),
+    });
+    ++checks;
+    if (rows[0].find("g") != rows[0].end()) {
+      recordFailure("mom missing reference", "prior-month-less row wrote a growth value");
+    }
+    expectNear(requireFeature(rows[1], "g"), 0.2, "mom growth");
+  }
+
+  // yoy: prior-calendar-year match. 2024-05-10 references 2023-05-10 (200).
+  {
+    const auto schema = parsePeriodSchema(
+        R"([{"name":"g","op":"yoy","source":["amt"],"period":"year","alignment":{"alignment":"calendar_period"},"match":{"grouping":{"missingGroupPolicy":"missing"},"aggregate":"sum","onMultiple":"aggregate"},"missingPeriod":"missing"}])");
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute({
+      makeRow({{"t", engine::CellValue(std::string("2023-05-10"))}, {"amt", engine::CellValue(200.0)}}),
+      makeRow({{"t", engine::CellValue(std::string("2024-05-10"))}, {"amt", engine::CellValue(240.0)}}),
+    });
+    expectNear(requireFeature(rows[1], "g"), 0.2, "yoy growth");
+  }
+
+  // Grouped yoy: group A references 100, group B references 200; aggregate is mean.
+  {
+    const auto schema = parsePeriodSchema(
+        R"([{"name":"g","op":"yoy","source":["amt"],"period":"year","alignment":{"alignment":"calendar_period"},"match":{"grouping":{"groupBy":["region"],"missingGroupPolicy":"missing"},"aggregate":"mean","onMultiple":"aggregate"},"missingPeriod":"missing"}])");
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute({
+      makeRow({{"t", engine::CellValue(std::string("2023-05-10"))}, {"amt", engine::CellValue(100.0)}, {"region", engine::CellValue(std::string("A"))}}),
+      makeRow({{"t", engine::CellValue(std::string("2023-05-11"))}, {"amt", engine::CellValue(200.0)}, {"region", engine::CellValue(std::string("B"))}}),
+      makeRow({{"t", engine::CellValue(std::string("2024-05-10"))}, {"amt", engine::CellValue(120.0)}, {"region", engine::CellValue(std::string("A"))}}),
+      makeRow({{"t", engine::CellValue(std::string("2024-05-11"))}, {"amt", engine::CellValue(260.0)}, {"region", engine::CellValue(std::string("B"))}}),
+    });
+    expectNear(requireFeature(rows[2], "g"), 0.2, "group A yoy");
+    expectNear(requireFeature(rows[3], "g"), 0.3, "group B yoy");
+  }
+
+  // Reject: period operator without a timeColumn throws MissingTimeColumn.
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":[{"name":"g","op":"yoy","source":["amt"],"period":"year","alignment":{"alignment":"calendar_period"},"match":{"grouping":{"missingGroupPolicy":"missing"},"aggregate":"sum","onMultiple":"aggregate"},"missingPeriod":"missing"}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["g"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::MissingTimeColumn, "period missing timeColumn");
+
+  // Reject: deferred nearest alignment.
+  expectSchemaCode(
+      R"({"task":"classification","timeColumn":"t","features":{"continuous":[{"name":"g","op":"mom","source":["amt"],"period":"month","alignment":{"alignment":"nearest","nearestWithin":{"value":7,"unit":"day"}},"match":{"grouping":{"missingGroupPolicy":"missing"},"aggregate":"sum","onMultiple":"aggregate"},"missingPeriod":"missing"}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["g"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::TransformInvalid, "nearest alignment deferred");
+
+  // Reject: onMultiple=reject with two same-period candidates.
+  {
+    const auto schema = parsePeriodSchema(
+        R"([{"name":"g","op":"mom","source":["amt"],"period":"month","alignment":{"alignment":"calendar_period"},"match":{"grouping":{"missingGroupPolicy":"missing"},"aggregate":"sum","onMultiple":"reject"},"missingPeriod":"missing"}])");
+    const auto rows = std::vector<engine::RawRow>{
+      makeRow({{"t", engine::CellValue(std::string("2024-02-10"))}, {"amt", engine::CellValue(100.0)}}),
+      makeRow({{"t", engine::CellValue(std::string("2024-02-11"))}, {"amt", engine::CellValue(200.0)}}),
+      makeRow({{"t", engine::CellValue(std::string("2024-03-10"))}, {"amt", engine::CellValue(150.0)}}),
+    };
+    ++checks;
+    try {
+      engine::FeatureEngine(schema, emptyVocabs).compute(rows);
+      recordFailure("multiple candidates reject", "did not throw");
+    } catch (const TabularException& e) {
+      checkCode(e, TabularErrorCode::MatchMultipleCandidates, "multiple candidates reject");
+    }
+  }
+
+  // Reject: missingPeriod=reject when there is no prior-period reference.
+  {
+    const auto schema = parsePeriodSchema(
+        R"([{"name":"g","op":"mom","source":["amt"],"period":"month","alignment":{"alignment":"calendar_period"},"match":{"grouping":{"missingGroupPolicy":"missing"},"aggregate":"sum","onMultiple":"aggregate"},"missingPeriod":"reject"}])");
+    expectEngineCode(schema, makeRow({{"t", engine::CellValue(std::string("2024-03-10"))}, {"amt", engine::CellValue(150.0)}}),
+                     TabularErrorCode::FeatureInvalid, "missing period reject");
+  }
+}
+
 int main() {
   validSamplesParse();
   schemaRejections();
@@ -1476,6 +1570,7 @@ int main() {
   dagChecks();
   timeShareChecks();
   windowChecks();
+  periodChecks();
   containmentPathChecks();
   materializedDirChecks();
   stateMachineChecks();

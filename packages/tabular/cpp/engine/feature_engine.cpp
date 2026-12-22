@@ -411,6 +411,131 @@ void applyWindowFeatures(const schema::TabularSchema& schema, const std::vector<
   }
 }
 
+// Resolves the schema time column for one row. Missing cell → nullopt; an
+// unresolvable cell throws InvalidTime (same contract as time_component).
+std::optional<CalendarDate> rowDate(const schema::TabularSchema& schema, const RawRow& row) {
+  if (!schema.timeColumn) return std::nullopt;
+  const auto it = row.find(*schema.timeColumn);
+  if (it == row.end()) return std::nullopt;
+  CalendarDate date;
+  if (!parseCalendarCell(it->second, true, date)) return std::nullopt;
+  return date;
+}
+
+// Whether `cand` falls in the period immediately before `target` (§6.9
+// calendar_period): yoy matches the prior calendar year, mom the prior
+// calendar month (wrapping across year boundaries).
+bool priorPeriod(const CalendarDate& target, const CalendarDate& cand, schema::PeriodKind kind) {
+  if (kind == schema::PeriodKind::Year) return cand.year == target.year - 1;
+  return cand.year * 12 + cand.month == target.year * 12 + target.month - 1;
+}
+
+std::optional<double> periodAggregate(schema::PeriodAggregate aggregate, const std::vector<double>& v) {
+  if (v.empty()) return std::nullopt;
+  switch (aggregate) {
+    case schema::PeriodAggregate::Sum: {
+      double sum = 0.0;
+      for (double x : v) sum += x;
+      return sum;
+    }
+    case schema::PeriodAggregate::Mean: {
+      double sum = 0.0;
+      for (double x : v) sum += x;
+      return sum / static_cast<double>(v.size());
+    }
+    case schema::PeriodAggregate::Max:
+      return *std::max_element(v.begin(), v.end());
+    case schema::PeriodAggregate::Min:
+      return *std::min_element(v.begin(), v.end());
+  }
+  return std::nullopt;
+}
+
+// yoy / mom batch pass: match same-group records from the prior period,
+// aggregate them as the reference, and compute (current - reference) /
+// reference (§6.9). History context is not consumed in this slice.
+void applyPeriodFeatures(const schema::TabularSchema& schema, const std::vector<RawRow>& rows,
+                         std::vector<FeatureRow>& featureRows) {
+  for (const auto& feature : schema.continuous) {
+    if (feature.op != "yoy" && feature.op != "mom") continue;
+
+    const auto& match = *feature.match;
+    const auto& grouping = match.grouping;
+    const bool rejectMissingKey = grouping.missingGroupPolicy == "reject";
+    const auto& policy = feature.denominator.value_or(schema::DenominatorPolicy{});
+
+    std::vector<std::optional<std::string>> key(rows.size());
+    std::vector<std::optional<CalendarDate>> date(rows.size());
+    std::vector<std::optional<double>> source(rows.size());
+    std::vector<bool> rowMissing(rows.size(), false);
+
+    for (size_t i = 0; i < rows.size(); ++i) {
+      const auto group = groupKey(grouping, rows[i]);
+      if (!group) {
+        if (rejectMissingKey) {
+          reject(TabularErrorCode::FeatureInvalid,
+                 "period feature \"" + feature.name + "\" has a missing group key (reject policy)");
+        }
+        rowMissing[i] = true;
+        continue;
+      }
+      key[i] = *group;
+      date[i] = rowDate(schema, rows[i]);
+      if (!date[i]) {
+        rowMissing[i] = true;
+        continue;
+      }
+      const auto dep = featureRefs(feature)[0];
+      source[i] = resolveDependency(dep, rows[i], featureRows[i], feature.name);
+      if (source[i] && !std::isfinite(*source[i])) source[i] = std::nullopt;
+    }
+
+    for (size_t i = 0; i < rows.size(); ++i) {
+      if (rowMissing[i]) continue;
+      std::optional<double> value;
+      if (source[i]) {
+        std::vector<double> candidates;
+        for (size_t j = 0; j < rows.size(); ++j) {
+          if (j == i || rowMissing[j] || !key[j] || !date[j] || !source[j]) continue;
+          if (*key[j] != *key[i]) continue;
+          if (priorPeriod(*date[i], *date[j], *feature.period)) candidates.push_back(*source[j]);
+        }
+        if (match.onMultiple == "reject" && candidates.size() > 1) {
+          reject(TabularErrorCode::MatchMultipleCandidates,
+                 "period feature \"" + feature.name + "\" matched multiple same-period candidates");
+        }
+        const auto reference = periodAggregate(match.aggregate, candidates);
+        if (!reference) {
+          if (feature.missingPeriod == schema::MissingPeriod::Reject) {
+            reject(TabularErrorCode::FeatureInvalid,
+                   "period feature \"" + feature.name + "\" has no reference for the period");
+          }
+          value = std::nullopt;
+        } else {
+          if (*reference == 0.0) {
+            if (policy.zero == schema::DenomZero::Reject) {
+              reject(TabularErrorCode::FeatureInvalid,
+                     "period feature \"" + feature.name + "\" has a zero reference (reject policy)");
+            }
+          } else if (*reference < 0.0 && policy.negative == schema::DenomNegative::Reject) {
+            reject(TabularErrorCode::FeatureInvalid,
+                   "period feature \"" + feature.name + "\" has a negative reference (reject policy)");
+          } else {
+            value = (*source[i] - *reference) / *reference;
+          }
+        }
+      }
+      if (!value) value = fillFromSpec(feature);
+      if (!value) continue;
+      if (!std::isfinite(*value)) {
+        reject(TabularErrorCode::NonFiniteValue,
+               "period feature \"" + feature.name + "\" produced a non-finite value");
+      }
+      featureRows[i][feature.name] = *value;
+    }
+  }
+}
+
 // Computes the operator result from already-resolved input values. std::nullopt
 // means the operator produced a missing value; a reject-policy violation throws.
 std::optional<double> computeOperator(const schema::ContinuousFeature& feature,
@@ -472,7 +597,8 @@ std::vector<FeatureRow> FeatureEngine::compute(const std::vector<RawRow>& rows) 
       // they are resolved in a separate pass after every single-row feature
       // for the batch has been computed.
       const bool batchLevel = feature.op == "share" || feature.op.rfind("rolling_", 0) == 0 ||
-                              feature.op == "cumsum" || feature.op == "trend_slope";
+                              feature.op == "cumsum" || feature.op == "trend_slope" ||
+                              feature.op == "yoy" || feature.op == "mom";
       if (batchLevel) continue;
 
       std::optional<double> value;
@@ -541,6 +667,8 @@ std::vector<FeatureRow> FeatureEngine::compute(const std::vector<RawRow>& rows) 
   // Rolling / cumsum / trend_slope windows run after share so a numerator may
   // read an earlier computed node in the DAG.
   applyWindowFeatures(schema_, rows, out);
+  // yoy / mom period matching runs after the window pass.
+  applyPeriodFeatures(schema_, rows, out);
   return out;
 }
 

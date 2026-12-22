@@ -188,18 +188,16 @@ export type ContinuousFeature =
         | "days_since";
       baseDate?: string;
     }
-  | ContinuousBase & {
+  | ContinuousBase & FeatureDeps & {
       op: "yoy";
-      source: [string];
       period: "year";
       alignment: PeriodAlignment;
       match: MatchSpec;
       missingPeriod: "missing" | "reject";
       denominator?: DenominatorPolicy;
     }
-  | ContinuousBase & {
+  | ContinuousBase & FeatureDeps & {
       op: "mom";
-      source: [string];
       period: "month";
       alignment: PeriodAlignment;
       match: MatchSpec;

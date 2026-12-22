@@ -119,6 +119,32 @@ enum class ResetPeriod { None, Day, Week, Month, Quarter, Year, FiscalYear };
 // cumsum missing propagation (§6.8).
 enum class MissingBehavior { SkipContinue, PropagateMissing };
 
+// yoy/mom period (§6.9): yoy is year, mom is month.
+enum class PeriodKind { Year, Month };
+
+// Same-period candidate aggregate for yoy/mom (§6.9).
+enum class PeriodAggregate { Sum, Mean, Max, Min };
+
+struct MatchSpec {
+  GroupingSpec grouping;
+  PeriodAggregate aggregate;
+  std::string onMultiple;  // "aggregate" | "reject"
+};
+
+// Period alignment (§6.9). Only `calendar_period` is implemented in this slice;
+// `same_calendar_position` and `nearest` are rejected at load.
+enum class AlignmentKind { CalendarPeriod, SameCalendarPosition, Nearest };
+
+struct PeriodAlignment {
+  AlignmentKind kind = AlignmentKind::CalendarPeriod;
+  // nearest tolerance (unused until the nearest slice lands).
+  double nearestValue = 0.0;
+  std::string nearestUnit;
+};
+
+// Reference-missing policy for yoy/mom (§6.9).
+enum class MissingPeriod { Missing, Reject };
+
 struct DenominatorPolicy {
   DenomZero zero = DenomZero::Reject;
   DenomNegative negative = DenomNegative::Reject;
@@ -178,6 +204,12 @@ struct ContinuousFeature {
   std::optional<ResetPeriod> resetPeriod;
   std::optional<MissingBehavior> missingBehavior;
   bool includeCurrent = true;  // cumsum: whether the current row enters the sum
+
+  // yoy / mom period alignment (§6.9).
+  std::optional<PeriodKind> period;
+  std::optional<PeriodAlignment> alignment;
+  std::optional<MatchSpec> match;
+  std::optional<MissingPeriod> missingPeriod;
 };
 
 struct TabularSchema {
@@ -186,6 +218,10 @@ struct TabularSchema {
   std::vector<CategoricalFeature> categorical;
   std::vector<InputBinding> inputs;
   OutputBinding output;
+  // Schema-level time column for time-ordered windows / period operators (§5.7).
+  std::optional<std::string> timeColumn;
+  std::vector<std::string> sortBy;
+  std::optional<std::string> rowKey;
   // Continuous-feature names in topological execution order (§5.10); filled by
   // the DAG validation at load. The engine walks this instead of declaration order.
   std::vector<std::string> executionOrder;
