@@ -88,6 +88,37 @@ struct GroupingSpec {
   std::string missingGroupPolicy;  // "reject" | "missing"
 };
 
+// Window shape (§6.4.1). Only `rows` is implemented in this slice; `duration`
+// windows are rejected at load and arrive with the period/time-axis slice.
+enum class WindowKind { Rows, Duration };
+enum class InsufficientPolicy { Missing, Reject };
+
+struct WindowSpec {
+  WindowKind kind = WindowKind::Rows;
+  // rows kind: maximum record count in the window.
+  int size = 0;
+  // duration kind: calendar window length and unit.
+  double value = 0.0;
+  std::string unit;  // day | week | month | year
+  std::string closed;  // right | left | both
+  bool includeCurrent = true;
+  int minPeriods = 1;
+  InsufficientPolicy insufficient = InsufficientPolicy::Missing;
+};
+
+// Rolling variance denominator (§6.4.4): population divides by n, sample by n-1.
+enum class VarianceMode { Population, Sample };
+
+// trend_slope horizontal axis (§6.4.4). Only `index` is implemented in this
+// slice; the calendar-time axis arrives with the period slice.
+enum class SlopeAxis { Index, Time };
+
+// cumsum reset period (§6.8). Only `none` is implemented in this slice.
+enum class ResetPeriod { None, Day, Week, Month, Quarter, Year, FiscalYear };
+
+// cumsum missing propagation (§6.8).
+enum class MissingBehavior { SkipContinue, PropagateMissing };
+
 struct DenominatorPolicy {
   DenomZero zero = DenomZero::Reject;
   DenomNegative negative = DenomNegative::Reject;
@@ -137,6 +168,16 @@ struct ContinuousFeature {
   std::optional<GroupingSpec> grouping;
   std::optional<ShareAggregate> denominatorAggregate;
   std::optional<ShareScope> scope;
+
+  // rolling windows (§6.4).
+  std::optional<WindowSpec> window;
+  std::optional<VarianceMode> varianceMode;  // rolling_std / rolling_variance
+  std::optional<SlopeAxis> slopeAxis;       // trend_slope
+  std::optional<std::string> timeUnit;      // trend_slope time axis
+  // cumsum (§6.8).
+  std::optional<ResetPeriod> resetPeriod;
+  std::optional<MissingBehavior> missingBehavior;
+  bool includeCurrent = true;  // cumsum: whether the current row enters the sum
 };
 
 struct TabularSchema {

@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <optional>
+#include <unordered_map>
 #include <utility>
 
 #include "TabularErrors.hpp"
@@ -257,6 +259,158 @@ void applyShareFeatures(const schema::TabularSchema& schema, const std::vector<R
   }
 }
 
+// Accumulates finite, non-missing samples for a rolling window.
+struct WindowAgg {
+  int n = 0;
+  double sum = 0.0;
+  double sum2 = 0.0;
+  double min = std::numeric_limits<double>::infinity();
+  double max = -std::numeric_limits<double>::infinity();
+};
+
+void addWindowSample(WindowAgg& agg, double v) {
+  ++agg.n;
+  agg.sum += v;
+  agg.sum2 += v * v;
+  agg.min = std::min(agg.min, v);
+  agg.max = std::max(agg.max, v);
+}
+
+double rollingAggregate(const schema::ContinuousFeature& feature, const WindowAgg& agg) {
+  if (feature.op == "rolling_mean") return agg.sum / static_cast<double>(agg.n);
+  if (feature.op == "rolling_min") return agg.min;
+  if (feature.op == "rolling_max") return agg.max;
+  const double denom = feature.varianceMode == schema::VarianceMode::Sample
+                           ? static_cast<double>(agg.n - 1)
+                           : static_cast<double>(agg.n);
+  double variance = (agg.sum2 - agg.sum * agg.sum / static_cast<double>(agg.n)) / denom;
+  variance = std::max(variance, 0.0);
+  return feature.op == "rolling_variance" ? variance : std::sqrt(variance);
+}
+
+// OLS slope over (group-order index, value) pairs; returns nullopt when the
+// horizontal axis has no spread (slope undefined, §6.4.4).
+std::optional<double> indexSlope(const std::vector<std::pair<int, double>>& pts) {
+  const int n = static_cast<int>(pts.size());
+  double sx = 0.0, sy = 0.0, sxy = 0.0, sxx = 0.0;
+  for (const auto& [x, y] : pts) {
+    sx += x;
+    sy += y;
+    sxy += static_cast<double>(x) * y;
+    sxx += static_cast<double>(x) * x;
+  }
+  const double denom = static_cast<double>(n) * sxx - sx * sx;
+  if (denom == 0.0) return std::nullopt;
+  return (static_cast<double>(n) * sxy - sx * sy) / denom;
+}
+
+// Rolling / cumsum / trend_slope batch pass. Windows are ordered by the raw
+// input order for pure-rows windows (§6.4.2); period alignment and history
+// context arrive with the period slice.
+void applyWindowFeatures(const schema::TabularSchema& schema, const std::vector<RawRow>& rows,
+                         std::vector<FeatureRow>& featureRows) {
+  for (const auto& feature : schema.continuous) {
+    const bool rolling = feature.op.rfind("rolling_", 0) == 0;
+    const bool cumsum = feature.op == "cumsum";
+    const bool trend = feature.op == "trend_slope";
+    if (!rolling && !cumsum && !trend) continue;
+
+    const auto& grouping = *feature.grouping;
+    const bool rejectMissingKey = grouping.missingGroupPolicy == "reject";
+
+    std::vector<std::optional<double>> source(rows.size());
+    std::vector<bool> rowMissing(rows.size(), false);
+    std::unordered_map<std::string, std::vector<size_t>> groups;
+
+    for (size_t i = 0; i < rows.size(); ++i) {
+      const auto key = groupKey(grouping, rows[i]);
+      if (!key) {
+        if (rejectMissingKey) {
+          reject(TabularErrorCode::FeatureInvalid,
+                 "window feature \"" + feature.name + "\" has a missing group key (reject policy)");
+        }
+        rowMissing[i] = true;
+        continue;
+      }
+      const auto dep = featureRefs(feature)[0];
+      source[i] = resolveDependency(dep, rows[i], featureRows[i], feature.name);
+      if (source[i] && !std::isfinite(*source[i])) source[i] = std::nullopt;
+      groups[*key].push_back(i);
+    }
+
+    for (auto& [key, indices] : groups) {
+      if (cumsum) {
+        double running = 0.0;
+        bool hasRunning = false;
+        for (size_t k = 0; k < indices.size(); ++k) {
+          const size_t i = indices[k];
+          std::optional<double> value;
+          if (source[i]) {
+            running += *source[i];
+            hasRunning = true;
+          }
+          if (!feature.includeCurrent) {
+            // Exclude the current row: output the running sum before it.
+            if (hasRunning) value = running - (source[i].value_or(0.0));
+          } else if (source[i]) {
+            value = running;
+          } else if (feature.missingBehavior == schema::MissingBehavior::SkipContinue) {
+            if (hasRunning) value = running;
+          } else {
+            value = std::nullopt;  // propagate_missing: current row routes to missing
+          }
+          if (!value) value = fillFromSpec(feature);
+          if (!value) continue;
+          if (!std::isfinite(*value)) {
+            reject(TabularErrorCode::NonFiniteValue,
+                   "cumsum feature \"" + feature.name + "\" produced a non-finite value");
+          }
+          featureRows[i][feature.name] = *value;
+        }
+        continue;
+      }
+
+      const size_t size = static_cast<size_t>(feature.window->size);
+      const int minPeriods = feature.window->minPeriods;
+      for (size_t k = 0; k < indices.size(); ++k) {
+        const size_t i = indices[k];
+        const size_t lo = k >= size ? k - size + 1 : 0;
+        WindowAgg agg;
+        std::vector<std::pair<int, double>> pts;
+        for (size_t j = lo; j <= k; ++j) {
+          const size_t gi = indices[j];
+          if (!feature.window->includeCurrent && gi == indices[k]) continue;
+          if (source[gi]) {
+            addWindowSample(agg, *source[gi]);
+            pts.push_back({static_cast<int>(j), *source[gi]});
+          }
+        }
+
+        std::optional<double> value;
+        if (trend) {
+          if (pts.size() >= 2) value = indexSlope(pts);
+        } else {
+          if (agg.n >= minPeriods) value = rollingAggregate(feature, agg);
+        }
+
+        if (!value) {
+          if (feature.window->insufficient == schema::InsufficientPolicy::Reject) {
+            reject(TabularErrorCode::WindowSpecInvalid,
+                   "window feature \"" + feature.name + "\" has fewer than minPeriods samples");
+          }
+          value = fillFromSpec(feature);
+        }
+        if (!value) continue;
+        if (!std::isfinite(*value)) {
+          reject(TabularErrorCode::NonFiniteValue,
+                 "window feature \"" + feature.name + "\" produced a non-finite value");
+        }
+        featureRows[i][feature.name] = *value;
+      }
+    }
+  }
+}
+
 // Computes the operator result from already-resolved input values. std::nullopt
 // means the operator produced a missing value; a reject-policy violation throws.
 std::optional<double> computeOperator(const schema::ContinuousFeature& feature,
@@ -314,9 +468,12 @@ std::vector<FeatureRow> FeatureEngine::compute(const std::vector<RawRow>& rows) 
       if (found == byName.end()) continue;
       const auto& feature = *found->second;
 
-      // share is a batch-level aggregate; it is resolved in a separate pass
-      // after every single-row feature for the batch has been computed.
-      if (feature.op == "share") continue;
+      // share and window/cumsum/trend operators are batch-level aggregates;
+      // they are resolved in a separate pass after every single-row feature
+      // for the batch has been computed.
+      const bool batchLevel = feature.op == "share" || feature.op.rfind("rolling_", 0) == 0 ||
+                              feature.op == "cumsum" || feature.op == "trend_slope";
+      if (batchLevel) continue;
 
       std::optional<double> value;
       if (feature.op == "time_component") {
@@ -381,6 +538,9 @@ std::vector<FeatureRow> FeatureEngine::compute(const std::vector<RawRow>& rows) 
   // Batch-scope share aggregates run over the resolved batch after every
   // single-row feature and categorical encoding are in place.
   applyShareFeatures(schema_, rows, out);
+  // Rolling / cumsum / trend_slope windows run after share so a numerator may
+  // read an earlier computed node in the DAG.
+  applyWindowFeatures(schema_, rows, out);
   return out;
 }
 

@@ -130,10 +130,9 @@ static void validSamplesParse() {
 }
 
 static void schemaRejections() {
-  // A deferred window operator (rolling_mean / cumsum / yoy / ...) is not
-  // implemented in this slice.
+  // A deferred period operator (yoy / mom) is not implemented in this slice.
   expectSchemaCode(
-      R"({"task":"classification","features":{"continuous":[{"name":"x","op":"rolling_mean","source":["a"]}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["x"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      R"({"task":"classification","features":{"continuous":[{"name":"x","op":"yoy","source":["a"]}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["x"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
       TabularErrorCode::TransformInvalid, "deferred operator");
 
   // A deferred field on a continuous feature must not be silently dropped.
@@ -1313,6 +1312,158 @@ static void timeShareChecks() {
       TabularErrorCode::ConfigInvalid, "unknown time component");
 }
 
+static void windowChecks() {
+  // rolling_mean over the whole batch, rows window size 3, current row included.
+  {
+    const auto schema = parseContinuousSchema(
+        R"([{"name":"m","op":"rolling_mean","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"window":{"kind":"rows","size":3,"includeCurrent":true,"minPeriods":1,"insufficient":"missing"}}])",
+        R"(["m"])");
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute({
+      makeRow({{"x", engine::CellValue(10.0)}}),
+      makeRow({{"x", engine::CellValue(20.0)}}),
+      makeRow({{"x", engine::CellValue(30.0)}}),
+      makeRow({{"x", engine::CellValue(40.0)}}),
+    });
+    expectNear(requireFeature(rows[0], "m"), 10.0, "rolling mean first");
+    expectNear(requireFeature(rows[1], "m"), 15.0, "rolling mean two");
+    expectNear(requireFeature(rows[2], "m"), 20.0, "rolling mean three");
+    expectNear(requireFeature(rows[3], "m"), 30.0, "rolling mean four");
+  }
+
+  // rolling_min / rolling_max over the same sequence.
+  {
+    const auto schema = parseContinuousSchema(
+        R"([
+          {"name":"lo","op":"rolling_min","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"window":{"kind":"rows","size":3,"includeCurrent":true,"minPeriods":1,"insufficient":"missing"}},
+          {"name":"hi","op":"rolling_max","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"window":{"kind":"rows","size":3,"includeCurrent":true,"minPeriods":1,"insufficient":"missing"}}
+        ])",
+        R"(["lo","hi"])");
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute({
+      makeRow({{"x", engine::CellValue(10.0)}}),
+      makeRow({{"x", engine::CellValue(20.0)}}),
+      makeRow({{"x", engine::CellValue(30.0)}}),
+      makeRow({{"x", engine::CellValue(40.0)}}),
+    });
+    expectNear(requireFeature(rows[0], "lo"), 10.0, "rolling min first");
+    expectNear(requireFeature(rows[1], "lo"), 10.0, "rolling min two");
+    expectNear(requireFeature(rows[2], "lo"), 10.0, "rolling min three");
+    expectNear(requireFeature(rows[3], "lo"), 20.0, "rolling min four");
+    expectNear(requireFeature(rows[0], "hi"), 10.0, "rolling max first");
+    expectNear(requireFeature(rows[1], "hi"), 20.0, "rolling max two");
+    expectNear(requireFeature(rows[2], "hi"), 30.0, "rolling max three");
+    expectNear(requireFeature(rows[3], "hi"), 40.0, "rolling max four");
+  }
+
+  // rolling_variance: population divides by n; sample by n-1 (one sample is
+  // insufficient under sample mode).
+  {
+    const auto schema = parseContinuousSchema(
+        R"([
+          {"name":"vp","op":"rolling_variance","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"window":{"kind":"rows","size":3,"includeCurrent":true,"minPeriods":1,"insufficient":"missing"},"varianceMode":"population"},
+          {"name":"vs","op":"rolling_variance","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"window":{"kind":"rows","size":3,"includeCurrent":true,"minPeriods":2,"insufficient":"missing"},"varianceMode":"sample"}
+        ])",
+        R"(["vp","vs"])");
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute({
+      makeRow({{"x", engine::CellValue(10.0)}}),
+      makeRow({{"x", engine::CellValue(20.0)}}),
+      makeRow({{"x", engine::CellValue(30.0)}}),
+      makeRow({{"x", engine::CellValue(40.0)}}),
+    });
+    expectNear(requireFeature(rows[0], "vp"), 0.0, "population variance singleton");
+    expectNear(requireFeature(rows[1], "vp"), 25.0, "population variance two");
+    expectNear(requireFeature(rows[2], "vp"), 200.0 / 3.0, "population variance three");
+    expectNear(requireFeature(rows[3], "vp"), 200.0 / 3.0, "population variance four");
+    ++checks;
+    if (rows[0].find("vs") != rows[0].end()) {
+      recordFailure("sample variance singleton", "sample mode wrote a one-sample variance");
+    }
+    expectNear(requireFeature(rows[1], "vs"), 50.0, "sample variance two");
+    expectNear(requireFeature(rows[2], "vs"), 100.0, "sample variance three");
+    expectNear(requireFeature(rows[3], "vs"), 100.0, "sample variance four");
+  }
+
+  // Grouped rolling_mean: group A rows 10, 30; group B row 20, window size 2.
+  {
+    const auto schema = parseContinuousSchema(
+        R"([{"name":"m","op":"rolling_mean","source":["x"],"grouping":{"groupBy":["region"],"missingGroupPolicy":"missing"},"window":{"kind":"rows","size":2,"includeCurrent":true,"minPeriods":1,"insufficient":"missing"}}])",
+        R"(["m"])");
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute({
+      makeRow({{"x", engine::CellValue(10.0)}, {"region", engine::CellValue(std::string("A"))}}),
+      makeRow({{"x", engine::CellValue(30.0)}, {"region", engine::CellValue(std::string("A"))}}),
+      makeRow({{"x", engine::CellValue(20.0)}, {"region", engine::CellValue(std::string("B"))}}),
+    });
+    expectNear(requireFeature(rows[0], "m"), 10.0, "group A first");
+    expectNear(requireFeature(rows[1], "m"), 20.0, "group A second");
+    expectNear(requireFeature(rows[2], "m"), 20.0, "group B singleton");
+  }
+
+  // cumsum: includeCurrent=true accumulates the current row; false outputs the
+  // running sum before it.
+  {
+    const auto schema = parseContinuousSchema(
+        R"([
+          {"name":"cs","op":"cumsum","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"reset":{"period":"none"},"includeCurrent":true,"missingBehavior":"skip_continue","missing":{"kind":"fixed","value":0.0}},
+          {"name":"pc","op":"cumsum","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"reset":{"period":"none"},"includeCurrent":false,"missingBehavior":"skip_continue","missing":{"kind":"fixed","value":0.0}}
+        ])",
+        R"(["cs","pc"])");
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute({
+      makeRow({{"x", engine::CellValue(10.0)}}),
+      makeRow({{"x", engine::CellValue(20.0)}}),
+      makeRow({{"x", engine::CellValue(30.0)}}),
+    });
+    expectNear(requireFeature(rows[0], "cs"), 10.0, "cumsum first");
+    expectNear(requireFeature(rows[1], "cs"), 30.0, "cumsum two");
+    expectNear(requireFeature(rows[2], "cs"), 60.0, "cumsum three");
+    expectNear(requireFeature(rows[0], "pc"), 0.0, "prefix cumsum first");
+    expectNear(requireFeature(rows[1], "pc"), 10.0, "prefix cumsum two");
+    expectNear(requireFeature(rows[2], "pc"), 30.0, "prefix cumsum three");
+  }
+
+  // trend_slope on the index axis: y = 2x + b over 1,3,5,7 slopes to 2.
+  {
+    const auto schema = parseContinuousSchema(
+        R"([{"name":"sl","op":"trend_slope","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"window":{"kind":"rows","size":4,"includeCurrent":true,"minPeriods":2,"insufficient":"missing"},"slopeAxis":"index"}])",
+        R"(["sl"])");
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute({
+      makeRow({{"x", engine::CellValue(1.0)}}),
+      makeRow({{"x", engine::CellValue(3.0)}}),
+      makeRow({{"x", engine::CellValue(5.0)}}),
+      makeRow({{"x", engine::CellValue(7.0)}}),
+    });
+    expectNear(requireFeature(rows[3], "sl"), 2.0, "trend slope index");
+  }
+
+  // Load-time rejections: invalid window size / minPeriods, missing grouping,
+  // deferred time axis, deferred cumsum reset period, missing cumsum spec.
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":[{"name":"m","op":"rolling_mean","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"window":{"kind":"rows","size":0,"includeCurrent":true,"minPeriods":1,"insufficient":"missing"}}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["m"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "window size zero");
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":[{"name":"m","op":"rolling_mean","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"window":{"kind":"rows","size":3,"includeCurrent":true,"minPeriods":5,"insufficient":"missing"}}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["m"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "minPeriods above size");
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":[{"name":"m","op":"rolling_mean","source":["x"],"window":{"kind":"rows","size":3,"includeCurrent":true,"minPeriods":1,"insufficient":"missing"}}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["m"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "rolling missing grouping");
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":[{"name":"sl","op":"trend_slope","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"window":{"kind":"rows","size":4,"includeCurrent":true,"minPeriods":2,"insufficient":"missing"},"slopeAxis":"time","timeUnit":"day"}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["sl"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::TransformInvalid, "trend time axis deferred");
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":[{"name":"cs","op":"cumsum","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"reset":{"period":"month"},"includeCurrent":true,"missingBehavior":"skip_continue","missing":{"kind":"fixed","value":0.0}}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["cs"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::TransformInvalid, "cumsum period reset deferred");
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":[{"name":"cs","op":"cumsum","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"reset":{"period":"none"},"includeCurrent":true,"missingBehavior":"skip_continue"}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["cs"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "cumsum missing spec");
+
+  // insufficient=reject: a window below minPeriods throws WindowSpecInvalid.
+  {
+    const auto schema = parseContinuousSchema(
+        R"([{"name":"m","op":"rolling_mean","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"window":{"kind":"rows","size":3,"includeCurrent":true,"minPeriods":3,"insufficient":"reject"}}])",
+        R"(["m"])");
+    expectEngineCode(schema, makeRow({{"x", engine::CellValue(10.0)}}),
+                     TabularErrorCode::WindowSpecInvalid, "window below minPeriods reject");
+  }
+}
+
 int main() {
   validSamplesParse();
   schemaRejections();
@@ -1324,6 +1475,7 @@ int main() {
   vocabLookupChecks();
   dagChecks();
   timeShareChecks();
+  windowChecks();
   containmentPathChecks();
   materializedDirChecks();
   stateMachineChecks();

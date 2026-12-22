@@ -331,6 +331,44 @@ ShareScope parseShareScope(const JsonValue& value, const std::string& featureNam
   invalid("feature \"" + featureName + "\": scope must be batch|prefix|history_and_self");
 }
 
+WindowSpec parseWindowSpec(const JsonValue& value, const std::string& featureName) {
+  const auto* w = findField(value, "window");
+  if (w == nullptr) invalid("feature \"" + featureName + "\": window spec is required");
+  if (!w->isObject()) invalid("feature \"" + featureName + "\": window must be an object");
+
+  const std::string kind = requireString(*w, "kind");
+  WindowSpec spec;
+  if (kind == "rows") {
+    spec.kind = WindowKind::Rows;
+    rejectUnknownKeys(*w, {"kind", "size", "includeCurrent", "minPeriods", "insufficient"}, "window");
+    spec.size = parseInt(requireField(*w, "size"), "window.size");
+    if (spec.size <= 0) invalid("feature \"" + featureName + "\": window.size must be a positive integer");
+    spec.minPeriods = parseInt(requireField(*w, "minPeriods"), "window.minPeriods");
+    if (spec.minPeriods <= 0) invalid("feature \"" + featureName + "\": window.minPeriods must be positive");
+    if (spec.minPeriods > spec.size) {
+      invalid("feature \"" + featureName + "\": window.minPeriods must not exceed size");
+    }
+    const auto* inc = findField(*w, "includeCurrent");
+    if (inc != nullptr) {
+      if (!inc->isBool()) invalid("feature \"" + featureName + "\": window.includeCurrent must be a boolean");
+      spec.includeCurrent = inc->boolean();
+    }
+    const auto* ins = findField(*w, "insufficient");
+    if (ins != nullptr) {
+      const std::string policy = requireString(*w, "insufficient");
+      if (policy == "missing") spec.insufficient = InsufficientPolicy::Missing;
+      else if (policy == "reject") spec.insufficient = InsufficientPolicy::Reject;
+      else invalid("feature \"" + featureName + "\": window.insufficient must be missing|reject");
+    }
+  } else if (kind == "duration") {
+    unsupported("feature \"" + featureName + "\": duration window belongs to the period slice "
+                "and is not supported in this slice");
+  } else {
+    invalid("feature \"" + featureName + "\": window.kind must be rows|duration");
+  }
+  return spec;
+}
+
 std::optional<MissingSpec> parseMissing(const JsonValue& value, const std::string& featureName) {
   const auto* m = findField(value, "missing");
   if (m == nullptr) return std::nullopt;
@@ -414,6 +452,18 @@ ContinuousFeature parseContinuous(const JsonValue& value) {
   } else if (op == "share") {
     allowed = {"name", "op", "source", "inputs", "grouping", "denominatorAggregate", "scope",
                "aggregateMissing", "denominator", "missing", "transform"};
+  } else if (op == "rolling_mean" || op == "rolling_min" || op == "rolling_max") {
+    allowed = {"name", "op", "source", "inputs", "grouping", "window"};
+  } else if (op == "rolling_std" || op == "rolling_variance") {
+    allowed = {"name", "op", "source", "inputs", "grouping", "window", "varianceMode"};
+  } else if (op == "trend_slope") {
+    allowed = {"name", "op", "source", "inputs", "grouping", "window", "slopeAxis", "timeUnit"};
+  } else if (op == "cumsum") {
+    allowed = {"name", "op", "source", "inputs", "grouping", "reset", "includeCurrent",
+               "missingBehavior", "missing"};
+  } else if (op == "yoy" || op == "mom") {
+    unsupported("continuous operator \"" + op + "\" belongs to the period slice and is not "
+                "supported in this slice");
   } else {
     allowed = {"name", "op", "source", "inputs", "denominator", "missing", "transform"};
   }
@@ -486,12 +536,74 @@ ContinuousFeature parseContinuous(const JsonValue& value) {
       invalid("feature \"" + feature.name + "\": aggregateMissing must be \"skip\" in this slice");
     }
     feature.denominator = parseDenominator(value, feature.name);
+  } else if (feature.op == "rolling_mean" || feature.op == "rolling_min" ||
+             feature.op == "rolling_max" || feature.op == "rolling_std" ||
+             feature.op == "rolling_variance") {
+    if (depCount != 1) {
+      invalid("rolling feature \"" + feature.name + "\" must declare exactly one source column");
+    }
+    feature.grouping = parseGrouping(value, feature.name);
+    feature.window = parseWindowSpec(value, feature.name);
+    if (feature.op == "rolling_std" || feature.op == "rolling_variance") {
+      const auto* vm = findField(value, "varianceMode");
+      if (vm == nullptr) invalid("feature \"" + feature.name + "\": varianceMode is required");
+      const std::string mode = requireString(value, "varianceMode");
+      if (mode == "population") feature.varianceMode = VarianceMode::Population;
+      else if (mode == "sample") feature.varianceMode = VarianceMode::Sample;
+      else invalid("feature \"" + feature.name + "\": varianceMode must be population|sample");
+    }
+  } else if (feature.op == "trend_slope") {
+    if (depCount != 1) {
+      invalid("trend_slope feature \"" + feature.name + "\" must declare exactly one source column");
+    }
+    feature.grouping = parseGrouping(value, feature.name);
+    feature.window = parseWindowSpec(value, feature.name);
+    const std::string axis = requireString(value, "slopeAxis");
+    if (axis == "index") {
+      feature.slopeAxis = SlopeAxis::Index;
+    } else if (axis == "time") {
+      unsupported("feature \"" + feature.name + "\": trend_slope time axis belongs to the period slice");
+    } else {
+      invalid("feature \"" + feature.name + "\": slopeAxis must be index|time");
+    }
+  } else if (feature.op == "cumsum") {
+    if (depCount != 1) {
+      invalid("cumsum feature \"" + feature.name + "\" must declare exactly one source column");
+    }
+    feature.grouping = parseGrouping(value, feature.name);
+    const auto* reset = findField(value, "reset");
+    if (reset == nullptr) invalid("feature \"" + feature.name + "\": reset spec is required");
+    if (!reset->isObject()) invalid("feature \"" + feature.name + "\": reset must be an object");
+    rejectUnknownKeys(*reset, {"period"}, "reset");
+    const std::string period = requireString(*reset, "period");
+    if (period == "none") {
+      feature.resetPeriod = ResetPeriod::None;
+    } else {
+      unsupported("feature \"" + feature.name + "\": cumsum reset period \"" + period +
+                  "\" belongs to the period slice");
+    }
+    const auto* inc = findField(value, "includeCurrent");
+    if (inc == nullptr || !inc->isBool()) {
+      invalid("feature \"" + feature.name + "\": includeCurrent must be a boolean");
+    }
+    feature.includeCurrent = inc->boolean();
+    const auto* mb = findField(value, "missingBehavior");
+    if (mb == nullptr || !mb->isString()) {
+      invalid("feature \"" + feature.name + "\": missingBehavior is required");
+    }
+    const std::string behavior = mb->string();
+    if (behavior == "skip_continue") feature.missingBehavior = MissingBehavior::SkipContinue;
+    else if (behavior == "propagate_missing") feature.missingBehavior = MissingBehavior::PropagateMissing;
+    else invalid("feature \"" + feature.name + "\": missingBehavior must be skip_continue|propagate_missing");
   } else {
     unsupported("continuous operator \"" + feature.op + "\" is not supported in this slice");
   }
 
   feature.missing = parseMissing(value, feature.name);
   feature.transform = parseTransforms(value, feature.name);
+  if (feature.op == "cumsum" && !feature.missing) {
+    invalid("feature \"" + feature.name + "\": cumsum requires a missing spec");
+  }
   return feature;
 }
 
