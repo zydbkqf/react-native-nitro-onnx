@@ -58,12 +58,19 @@ std::string requireString(const JsonValue& object, std::string_view key) {
   return value.string();
 }
 
+std::string requireIdentifier(const JsonValue& object, std::string_view key) {
+  std::string value = requireString(object, key);
+  if (value.empty()) invalid("\"" + std::string(key) + "\" must not be empty");
+  return value;
+}
+
 std::vector<std::string> requireStringArray(const JsonValue& object, std::string_view key) {
   const auto& value = requireField(object, key);
   if (!value.isArray()) invalid("\"" + std::string(key) + "\" must be an array");
   std::vector<std::string> out;
   for (const auto& item : value.items()) {
     if (!item.isString()) invalid("\"" + std::string(key) + "\" entries must be strings");
+    if (item.string().empty()) invalid("\"" + std::string(key) + "\" entries must not be empty");
     out.push_back(item.string());
   }
   return out;
@@ -135,7 +142,7 @@ InputBinding parseInput(const JsonValue& value) {
   }
   rejectUnknownKeys(value, {"name", "dtype", "shape", "columns"}, "input binding");
   InputBinding input;
-  input.name = requireString(value, "name");
+  input.name = requireIdentifier(value, "name");
   input.dtype = requireString(value, "dtype");
 
   const auto& shape = requireField(value, "shape");
@@ -312,7 +319,7 @@ std::vector<TransformSpec> parseTransforms(const JsonValue& value, const std::st
 ContinuousFeature parseContinuous(const JsonValue& value) {  rejectUnknownKeys(value, {"name", "op", "source", "denominator", "missing", "transform"},
                     "continuous feature");
   ContinuousFeature feature;
-  feature.name = requireString(value, "name");
+  feature.name = requireIdentifier(value, "name");
   feature.op = requireString(value, "op");
   feature.source = requireStringArray(value, "source");
 
@@ -351,8 +358,8 @@ CategoricalFeature parseCategorical(const JsonValue& value) {
   rejectUnknownKeys(value, {"name", "source", "vocab", "unknownId", "missingId"},
                     "categorical feature");
   CategoricalFeature feature;
-  feature.name = requireString(value, "name");
-  feature.source = requireString(value, "source");
+  feature.name = requireIdentifier(value, "name");
+  feature.source = requireIdentifier(value, "source");
 
   const auto* vocab = findField(value, "vocab");
   if (vocab == nullptr) {
@@ -404,25 +411,36 @@ TabularSchema parseSchema(std::string_view json, std::string_view what) {
   if (!inputs.isArray()) invalid("\"inputs\" must be an array");
   for (const auto& item : inputs.items()) schema.inputs.push_back(parseInput(item));
 
-  // Every feature source must map onto a declared input binding column;
-  // otherwise the feature is declared but has no channel into the model and the
-  // value would be silently ignored.
-  std::unordered_set<std::string> boundColumns;
+  // Binding columns name the feature positions the model consumes. A column
+  // names an output feature (a FeatureRow key), never a raw source column; the
+  // raw source cells are read from the JS row and never written back as output.
+  std::unordered_set<std::string> boundFeatures;
   for (const auto& binding : schema.inputs) {
-    boundColumns.insert(binding.columns.begin(), binding.columns.end());
-  }
-  for (const auto& feature : schema.continuous) {
-    for (const auto& source : feature.source) {
-      if (!boundColumns.count(source)) {
-        invalid("continuous feature \"" + feature.name + "\" source \"" + source +
-                "\" is not an input binding column");
+    for (const auto& column : binding.columns) {
+      if (!boundFeatures.insert(column).second) {
+        invalid("input binding \"" + binding.name + "\" column \"" + column +
+                "\" is duplicated");
       }
     }
   }
-  for (const auto& feature : schema.categorical) {
-    if (!boundColumns.count(feature.source)) {
-      invalid("categorical feature \"" + feature.name + "\" source \"" + feature.source +
-              "\" is not an input binding column");
+
+  std::unordered_set<std::string> featureNames;
+  auto registerFeature = [&](const std::string& name, const std::string& kind) {
+    if (!featureNames.insert(name).second) {
+      invalid(kind + " feature \"" + name + "\" is declared more than once");
+    }
+    if (!boundFeatures.count(name)) {
+      invalid(kind + " feature \"" + name + "\" is not consumed by any input binding");
+    }
+  };
+  for (const auto& feature : schema.continuous) registerFeature(feature.name, "continuous");
+  for (const auto& feature : schema.categorical) registerFeature(feature.name, "categorical");
+
+  // A binding column that names no declared feature is a dangling reference;
+  // reject it at load instead of waiting for the binder to miss a FeatureRow key.
+  for (const auto& column : boundFeatures) {
+    if (!featureNames.count(column)) {
+      invalid("input binding column \"" + column + "\" does not match any declared feature");
     }
   }
 

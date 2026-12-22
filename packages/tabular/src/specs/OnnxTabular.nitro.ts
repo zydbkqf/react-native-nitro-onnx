@@ -7,10 +7,11 @@
 // onto the model's actual inputs. The model family and tensor layout stay out
 // of the feature layer.
 //
-// M1 native scope: the reader accepts only the raw direct-read subset (raw
-// continuous features, scalar numeric inputs, fp32 tensors). Derived operators,
-// categorical encoding, history/window config and any `cast` are rejected at
-// load; see the package README "M1 boundary".
+// M2-A native scope: the reader accepts raw direct-read continuous features,
+// single-row derived operators (`difference` / `ratio` / `unit_price`), the
+// ordered transform pipeline and categorical vocab encoding. `share`,
+// `time_component`, history/window grouping and any `cast` are rejected at
+// load; see the package README "Boundary".
 //
 // Every data-returning method is async; the factory creates the session object
 // synchronously. Schema/metadata/session errors surface as a coded rejection
@@ -29,7 +30,7 @@ export type TabularPlatforms = { ios: "c++"; android: "c++" };
 /** A cell carried across the boundary. `number` is an IEEE-754 double. */
 export type CellValue = string | number | boolean | null;
 
-/** One input record. Keys are source-column / feature names. */
+/** One input record. Keys are the raw source-column names the features read from. */
 export type TabularRow = Record<string, CellValue>;
 
 // ------------------------------------------------------------------------------
@@ -137,6 +138,7 @@ export type MissingSpec =
  * the transform itself produced (no iterative fill) -> InputBinding.
  */
 interface ContinuousBase {
+  /** Feature name; the FeatureRow key and the name an input binding consumes. */
   name: string;
   transform?: TransformSpec[];
   missing?: MissingSpec;
@@ -224,7 +226,9 @@ export type ContinuousFeature =
 // ------------------------------------------------------------------------------
 
 export interface CategoricalFeature {
+  /** Feature name; the FeatureRow key and the name an input binding consumes. */
   name: string;
+  /** Raw source column read from the input row; it is not written back as a feature key. */
   source: string;
   vocab?: string;
   /** Id for a value absent from the vocab; distinct from `missingId`. */
@@ -246,7 +250,7 @@ export interface InputBindingSpec {
   dtype: string;
   /** `N` marks the dynamic batch axis; the remaining dimensions must match metadata. */
   shape: Array<string | number>;
-  /** One scalar feature position per column; length must equal the feature dimension. */
+  /** One scalar feature position per column; each entry names an output feature. */
   columns: string[];
   cast?: CastSpec;
 }

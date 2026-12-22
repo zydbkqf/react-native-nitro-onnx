@@ -226,11 +226,48 @@ static void schemaRejections() {
       R"({"task":"classification","features":{"categorical":[{"name":"f3","source":"f3","unknownId":-1,"missingId":-2}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f3"]}],"output":{"task":"classification","name":"probabilities","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
       TabularErrorCode::ConfigInvalid, "categorical missing vocab");
 
-  // A raw continuous source that no input binding column carries would be
-  // silently ignored; reject it at load.
+  // An output feature no input binding column carries would be silently ignored;
+  // reject it at load. Columns name features, not raw source columns.
   expectSchemaCode(
       R"({"task":"classification","features":{"continuous":[{"name":"ghost","op":"raw","source":["ghost"]}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f0"]}],"output":{"task":"classification","name":"probabilities","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
-      TabularErrorCode::ConfigInvalid, "unbound continuous source");
+      TabularErrorCode::ConfigInvalid, "unbound continuous feature");
+
+  // A derived feature whose name is not listed in any binding column cannot be
+  // consumed by the model; columns must name the feature, not the source column.
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":[{"name":"debt_ratio","op":"ratio","source":["debt","income"]}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["debt","income"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "derived feature not bound by name");
+
+  // Two features must not share a name: the second would overwrite the first in
+  // the FeatureRow.
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":[{"name":"dup","op":"raw","source":["dup"]},{"name":"dup","op":"difference","source":["a","b"]}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",2],"columns":["dup","a","b"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "duplicate continuous feature name");
+
+  // A continuous and a categorical feature must not share a name either.
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":[{"name":"region","op":"raw","source":["region"]}],"categorical":[{"name":"region","source":"region","vocab":"vocab/r.json","unknownId":9,"missingId":-1}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["region"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "cross-type duplicate feature name");
+
+  // A binding must not list the same feature column twice.
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",2],"columns":["f0","f0"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "duplicate binding column");
+
+  // A column that names no declared feature is a dangling reference.
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",2],"columns":["f0","ghost"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "dangling binding column");
+
+  // An empty source column identifier is rejected.
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":[{"name":"f0","op":"raw","source":[""]}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f0"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "empty source identifier");
+
+  // An empty binding column identifier is rejected.
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":[""]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "empty binding column");
 
   // A trailing comma inside an array is not valid JSON.
   expectSchemaCode(
@@ -773,6 +810,69 @@ static void valueCastChecks() {
       recordFailure("cast inf", "did not reject Infinity");
     }
   }
+
+  // Symmetric negative overflow: a finite double below -float32 max is rejected.
+  ++checks;
+  {
+    float out = 0.0f;
+    if (engine::tryConvertFloat32(-1e100, out)) {
+      recordFailure("cast negative overflow", "did not reject negative double overflowing float32");
+    }
+  }
+
+  // -float32 max stays finite after conversion.
+  ++checks;
+  {
+    const float fmax = std::numeric_limits<float>::max();
+    float out = 0.0f;
+    if (!engine::tryConvertFloat32(-static_cast<double>(fmax), out) || out != -fmax) {
+      recordFailure("cast negative float max", "-float max did not round-trip");
+    }
+  }
+}
+
+static void expectVocabCode(std::string_view json, TabularErrorCode code,
+                            const std::string& label) {
+  ++checks;
+  try {
+    const auto root = assets::parseJson(json, "vocab.json");
+    engine::VocabLookup::parse(root);
+    recordFailure(label, "did not throw");
+  } catch (const TabularException& e) {
+    checkCode(e, code, label);
+  }
+}
+
+static void vocabLookupChecks() {
+  // Unknown vocab field is rejected by allow-list, not silently ignored.
+  expectVocabCode(
+      R"({"values":["a","b"],"normalization":"lowercase"})",
+      TabularErrorCode::ConfigInvalid, "vocab unknown field");
+
+  // Duplicate value rejected.
+  expectVocabCode(
+      R"({"values":["a","a"]})",
+      TabularErrorCode::ConfigInvalid, "vocab duplicate value");
+
+  // Non-string entry rejected.
+  expectVocabCode(
+      R"({"values":["a",1]})",
+      TabularErrorCode::ConfigInvalid, "vocab non-string entry");
+
+  // Empty vocab is legal: every cell falls back to unknown/missing id.
+  ++checks;
+  try {
+    const auto root = assets::parseJson(R"({"values":[]})", "vocab.json");
+    engine::VocabLookup::parse(root);
+  } catch (const TabularException& e) {
+    recordFailure("empty vocab", std::string("threw: ") + e.what());
+  }
+
+  // Entry count above the configured limit rejected.
+  std::string big = R"({"values":["v0")";
+  for (int i = 1; i <= 65537; ++i) big += ",\"v" + std::to_string(i) + "\"";
+  big += "]}";
+  expectVocabCode(big, TabularErrorCode::ConfigInvalid, "vocab exceeds entry limit");
 }
 
 static schema::TabularSchema parseContinuousSchema(const std::string& continuous,
@@ -822,7 +922,7 @@ static void featureEngineChecks() {
         R"([{"name":"diff","op":"difference","source":["a","b"]},)"
         R"({"name":"ratio","op":"ratio","source":["a","b"],"denominator":{"zero":"reject","negative":"reject"}},)"
         R"({"name":"unit","op":"unit_price","source":["c","d"]}])",
-        R"(["diff","ratio","unit","a","b","c","d"])");
+        R"(["diff","ratio","unit"])");
     const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute(
         {makeRow({{"a", engine::CellValue(6.0)}, {"b", engine::CellValue(2.0)},
                   {"c", engine::CellValue(100.0)}, {"d", engine::CellValue(5.0)}})});
@@ -836,7 +936,7 @@ static void featureEngineChecks() {
     const auto schema = parseContinuousSchema(
         R"([{"name":"f","op":"difference","source":["x","y"],"missing":{"kind":"fixed","value":-1.0}},)"
         R"({"name":"g","op":"ratio","source":["x","y"],"missing":{"kind":"mean","trainingMean":7.0}}])",
-        R"(["f","g","x","y"])");
+        R"(["f","g"])");
     const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute(
         {makeRow({{"x", engine::CellValue(std::monostate{})}, {"y", engine::CellValue(3.0)}})});
     expectNear(requireFeature(rows[0], "f"), -1.0, "fixed missing fill");
@@ -847,14 +947,14 @@ static void featureEngineChecks() {
   {
     const auto missing = parseContinuousSchema(
         R"([{"name":"zm","op":"ratio","source":["n","d"],"denominator":{"zero":"missing"},"missing":{"kind":"fixed","value":-99.0}}])",
-        R"(["zm","n","d"])");
+        R"(["zm"])");
     const auto rows = engine::FeatureEngine(missing, emptyVocabs).compute(
         {makeRow({{"n", engine::CellValue(1.0)}, {"d", engine::CellValue(0.0)}})});
     expectNear(requireFeature(rows[0], "zm"), -99.0, "zero divisor missing fill");
 
     const auto reject = parseContinuousSchema(
         R"([{"name":"zr","op":"ratio","source":["n","d"],"denominator":{"zero":"reject"}}])",
-        R"(["zr","n","d"])");
+        R"(["zr"])");
     expectEngineCode(reject,
                       makeRow({{"n", engine::CellValue(1.0)}, {"d", engine::CellValue(0.0)}}),
                       TabularErrorCode::FeatureInvalid, "zero divisor reject");
@@ -864,14 +964,14 @@ static void featureEngineChecks() {
   {
     const auto reject = parseContinuousSchema(
         R"([{"name":"nr","op":"ratio","source":["n","d"],"denominator":{"negative":"reject"}}])",
-        R"(["nr","n","d"])");
+        R"(["nr"])");
     expectEngineCode(reject,
                      makeRow({{"n", engine::CellValue(1.0)}, {"d", engine::CellValue(-2.0)}}),
                      TabularErrorCode::FeatureInvalid, "negative divisor reject");
 
     const auto allow = parseContinuousSchema(
         R"([{"name":"na","op":"ratio","source":["n","d"],"denominator":{"negative":"allow"}}])",
-        R"(["na","n","d"])");
+        R"(["na"])");
     const auto rows = engine::FeatureEngine(allow, emptyVocabs).compute(
         {makeRow({{"n", engine::CellValue(6.0)}, {"d", engine::CellValue(-2.0)}})});
     expectNear(requireFeature(rows[0], "na"), -3.0, "negative divisor allowed");
@@ -934,14 +1034,16 @@ static void featureEngineChecks() {
   }
 
   // H: categorical vocab lookup: known index, unknownId, missingId and type mismatch.
+  // The feature name differs from the source column: the FeatureRow key is the
+  // feature name only; the raw source column is read but never written back.
   {
     const auto schema = schema::parseSchema(
-        R"({"task":"classification","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}],"categorical":[{"name":"region","source":"region","vocab":"vocab/region.json","unknownId":99,"missingId":-1}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",2],"columns":["f0","region"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+        R"({"task":"classification","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}],"categorical":[{"name":"region_id","source":"region","vocab":"vocab/region.json","unknownId":99,"missingId":-1}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",2],"columns":["f0","region_id"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
         "schema.json");
     const auto vocabRoot =
         assets::parseJson(R"({"values":["region_a","region_b"]})", "vocab/region.json");
     std::unordered_map<std::string, engine::VocabLookup> vocabs;
-    vocabs.emplace("region", engine::VocabLookup::parse(vocabRoot));
+    vocabs.emplace("region_id", engine::VocabLookup::parse(vocabRoot));
 
     const auto rows = engine::FeatureEngine(schema, vocabs).compute({
         makeRow({{"f0", engine::CellValue(1.0)}, {"region", engine::CellValue(std::string("region_a"))}}),
@@ -950,11 +1052,15 @@ static void featureEngineChecks() {
         makeRow({{"f0", engine::CellValue(4.0)}, {"region", engine::CellValue(std::monostate{})}}),
         makeRow({{"f0", engine::CellValue(5.0)}, {"region", engine::CellValue(std::string("   "))}}),
     });
-    expectNear(requireFeature(rows[0], "region"), 0.0, "known region_a");
-    expectNear(requireFeature(rows[1], "region"), 1.0, "known region_b");
-    expectNear(requireFeature(rows[2], "region"), 99.0, "unknown region");
-    expectNear(requireFeature(rows[3], "region"), -1.0, "null region missing");
-    expectNear(requireFeature(rows[4], "region"), -1.0, "blank region missing");
+    expectNear(requireFeature(rows[0], "region_id"), 0.0, "known region_a");
+    expectNear(requireFeature(rows[1], "region_id"), 1.0, "known region_b");
+    expectNear(requireFeature(rows[2], "region_id"), 99.0, "unknown region");
+    expectNear(requireFeature(rows[3], "region_id"), -1.0, "null region missing");
+    expectNear(requireFeature(rows[4], "region_id"), -1.0, "blank region missing");
+    ++checks;
+    if (rows[0].find("region") != rows[0].end()) {
+      recordFailure("categorical source", "raw source column written back as a FeatureRow key");
+    }
 
     const engine::RawRow bad =
         makeRow({{"f0", engine::CellValue(1.0)}, {"region", engine::CellValue(5.0)}});
@@ -975,6 +1081,7 @@ int main() {
   contractRejections();
   valueCastChecks();
   featureEngineChecks();
+  vocabLookupChecks();
   containmentPathChecks();
   materializedDirChecks();
   stateMachineChecks();

@@ -189,7 +189,7 @@ model-package/
 
 - `schema.json` 与 ONNX metadata 交叉核对；不一致加载期拒绝。
 - 词表路径由 schema 内声明，相对模型包根目录解析；不由 JS 单独传 `vocabPath`。
-- 词表文件格式：`{"values": ["region_a", "region_b"]}`，数组下标即类别 id（0..n-1）；`unknownId` / `missingId` 由 schema 特征显式配置，不写入词表文件，且二者必须不同。
+- 词表文件格式：`{"values": ["region_a", "region_b"]}`，数组下标即类别 id（0..n-1）；词表文件只允许 `values` 字段（其余字段加载期拒绝，不静默忽略），条目上限 65536；`unknownId` / `missingId` 由 schema 特征显式配置，不写入词表文件，且二者必须不同。
 
 ### 5.2 Schema 来源与 hash 校验（v0.5 修订）
 
@@ -614,8 +614,8 @@ P0 先实现：`raw / ratio / difference / share / unit_price / time_component`�
 
 ### 7.2 两层特征与绑定
 
-- **语义特征层**：FeatureEngine 产出 `Map<featureName, double | int>`，与模型家族、张量布局无关。
-- **输入绑定层**：InputBinder 按 `inputs[].columns` 取值组装 `[N,F]` 输入。
+- **语义特征层**：FeatureEngine 产出 `Map<featureName, double | int>`，与模型家族、张量布局无关。FeatureRow 的键只有特征名；原始 source 单元格从 JS 行读取、不作为输出键写回。
+- **输入绑定层**：InputBinder 按 `inputs[].columns` 取值组装 `[N,F]` 输入；每个 column 命名一个语义特征（FeatureRow 键），不绑定原始 source 列。加载期校验特征名全局唯一、每个输出特征都被某个 binding 消费，且每个 column 都对应一个已声明特征。
 - **输出绑定层**：OutputBinder 按 `output` 解析并做 shape/dtype/范围/labels 校验；标签映射在 C++ 侧完成。
 
 ### 7.3 复用 core 的能力
@@ -644,7 +644,7 @@ inputs:
 #### 8.1.1 形状与列映射
 
 - P0 输入限定二维 `[N, F]`；`columns.length` 必须与 `F` 完全一致。
-- **一个 `columns` 项对应一个标量特征位置**；one-hot 展开、embedding 向量等多元素展开在 ONNX 图内部完成，InputBinder 不猜测一个语义特征如何展开成多维。
+- **一个 `columns` 项对应一个标量特征位置**；one-hot 展开、embedding 向量等多元素展开在 ONNX 图内部完成，InputBinder 不猜测一个语义特征如何展开成多维。column 名是语义特征名（FeatureRow 键），不是特征的原始 source 列。
 - 高维/序列输入（`[N, 2, 6]` 等）不在 P0 绑定范围。
 
 #### 8.1.2 dtype 转换白名单

@@ -157,8 +157,9 @@ std::vector<FeatureRow> FeatureEngine::compute(const std::vector<RawRow>& rows) 
       CellValue cell = std::monostate{};
       if (const auto it = row.find(feature.source); it != row.end()) cell = it->second;
       const int id = vocab->second.lookup(cell, feature.unknownId, feature.missingId);
+      // The FeatureRow key is the feature name only; the raw source column is a
+      // read-only input cell and must not be written back as an output key.
       featureRow[feature.name] = static_cast<double>(id);
-      featureRow[feature.source] = static_cast<double>(id);
     }
     out.push_back(std::move(featureRow));
   }

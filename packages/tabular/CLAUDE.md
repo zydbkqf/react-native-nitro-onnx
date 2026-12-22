@@ -27,6 +27,10 @@ an app. When you suggest a feature, binding or provider, follow this.
   `grouping: GroupingSpec`, never a flat `groupBy` on the branch.
 - Execution order: source parse → operator → MissingSpec fill → transform →
   one more MissingSpec pass for transform-produced missing → InputBinding.
+- FeatureRow keys are feature names only; a source column is a read-only input
+  and must not be written back as a feature key. Binding `columns` name declared
+  features, not raw sources; load-time rejects duplicate names, unconsumed
+  features, dangling columns and empty identifiers.
 - Reuse `core` for Environment / Session / Tensor / Metadata / EP; do not open
   a second ORT instance or expose an ORT handle.
 

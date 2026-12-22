@@ -12,13 +12,25 @@ namespace {
   throw TabularException(code, message);
 }
 
+// Upper bound on category ids per vocab, so a malformed package cannot drive an
+// oversized index. 65536 entries keep the int id comfortably within range.
+constexpr std::size_t kMaxVocabEntries = 1u << 16;
+
 }  // namespace
 
 VocabLookup VocabLookup::parse(const assets::JsonValue& root) {
   if (!root.isObject()) reject(TabularErrorCode::ConfigInvalid, "vocab must be an object");
+  for (const auto& [key, _] : root.members()) {
+    if (key != "values") {
+      reject(TabularErrorCode::ConfigInvalid, "vocab has unsupported field \"" + key + "\"");
+    }
+  }
   const auto* values = root.find("values");
   if (values == nullptr) reject(TabularErrorCode::ConfigInvalid, "vocab requires a \"values\" array");
   if (!values->isArray()) reject(TabularErrorCode::ConfigInvalid, "vocab \"values\" must be an array");
+  if (values->items().size() > kMaxVocabEntries) {
+    reject(TabularErrorCode::ConfigInvalid, "vocab exceeds the entry limit");
+  }
 
   VocabLookup vocab;
   int id = 0;

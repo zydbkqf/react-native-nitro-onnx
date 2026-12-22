@@ -46,9 +46,9 @@ await session.load({
   modelPackage: { path: "models/credit-default", base: "absolute" },
 });
 
-// Each row's values are numeric scalars (or strict numeric strings). Booleans and
-// non-numeric strings are rejected; categorical encoding and the deferred derived
-// operators are produced by later feature-layer slices.
+// Numeric scalars (or strict numeric strings) feed the continuous features; a
+// categorical column carries the category label string. Booleans and non-numeric
+// strings on a numeric column are rejected.
 const predictions = await session.predict([
   { age: 42, income: 8.4, debt: 1.1, credit: 0.6 },
 ]);
@@ -114,6 +114,8 @@ implementation and are verified through the Android / iOS end-to-end harness.
     a verified vocab asset `{"values": [...]}`; the array index is the category
     id. An unknown string routes to `unknownId`, a null/blank cell to
     `missingId`; the two ids must differ. A non-string cell is a type mismatch.
+    The FeatureRow key is the feature name only; a binding `columns` list names
+    the output features it consumes, never the raw source column.
 
 **Deferred (load-time rejection)**
 
@@ -132,6 +134,6 @@ implementation and are verified through the Android / iOS end-to-end harness.
 **Later slices**
 
 - Rows/duration windows, grouping, history, cumsum, yoy/mom, trend_slope and
-  the categorical/feature encoding layer.
+  the share / time_component operators.
 
 The full design contract lives in `dev/tabular-design.md`.

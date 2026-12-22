@@ -7,10 +7,11 @@
 // onto the model's actual inputs. The model family and tensor layout stay out
 // of the feature layer.
 //
-// M1 native scope: the reader accepts only the raw direct-read subset (raw
-// continuous features, scalar numeric inputs, fp32 tensors). Derived operators,
-// categorical encoding, history/window config and any `cast` are rejected at
-// load; see the package README "M1 boundary".
+// M2-A native scope: the reader accepts raw direct-read continuous features,
+// single-row derived operators (`difference` / `ratio` / `unit_price`), the
+// ordered transform pipeline and categorical vocab encoding. `share`,
+// `time_component`, history/window grouping and any `cast` are rejected at
+// load; see the package README "Boundary".
 //
 // Every data-returning method is async; the factory creates the session object
 // synchronously. Schema/metadata/session errors surface as a coded rejection

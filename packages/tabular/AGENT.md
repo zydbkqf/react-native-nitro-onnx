@@ -39,7 +39,9 @@ error. Always state that deployment must be verified on a real device.
 ## Feature contract reminders
 
 - P0 input is two-dimensional `[N, F]`; one `columns` entry maps to one scalar
-  feature position. One-hot / embedding expansion happens inside the ONNX graph.
+  feature position. A column names a declared feature (the FeatureRow key), never
+  a raw source column; source cells are read-only inputs and are not written back
+  as feature keys. One-hot / embedding expansion happens inside the ONNX graph.
 - `predict` keeps no cross-call state; history rows are passed explicitly in
   `options.history`.
 - Missing values follow the two-level rule: operator-level `reject` cannot be
