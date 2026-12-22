@@ -1,0 +1,1237 @@
+# react-native-nitro-onnx Tabular — P0 Design v0.6（第五轮评审修订版）
+
+状态：方向定稿，骨架未开工。v0.6 收口 M1 前契约缺口：连续特征公共基类（transform/missing 统一承载）、分组策略合入特征类型、transform 唯一执行顺序、yoy/mom 公式与候选约束、排序表补 prefix、批次校验 envelope 模型、聚合缺失 P0 只 skip、会话状态机、WindowSpec 参数合法性、原始解析收口、materialize 与 schema 缓存语义。v0.5 修订了 share 分母公式、历史按目标行过滤、特征级排序、slope 单位与恢复规则、周期对齐判别、缺失层级、类别缺失策略、依赖错误拆分、JS 安全整数、聚合缺失、usesFutureRows 一致性、schemaSource 改名与输出 labels 严格校验。已拍板结论见 §0。具体算子数值口径与真机指标在 spike 阶段补。
+
+关联仓库：`react-native-nitro-onnx`（推理侧，本包落在此仓库）、`react-native-nitro-xlsx`（表格 IO 侧，只做数据源与结果回写，不感知模型）。
+
+## 0. 已拍板结论
+
+1. **方向**：端侧「xlsx 报表数据 → 语义化特征（含窗口派生）→ ONNX 推理 → 结果回写 xlsx」的表格预测链路；首发覆盖 Classification、Regression，Time Series Forecasting 为 P2 独立子任务。
+2. **窗口派生纳入首发（P0）**：同比、环比、移动平均、方差/标准差、累计、趋势斜率等窗口算子在 P0 范围内。
+3. **派生计算放 C++**：特征工程（原始列解析、单行派生、窗口统计、编码/变换）全部在原生 C++ 侧完成；JS wrapper 只做入参校验、默认值填充、错误码归一化。
+4. **复用 core runtime**：不另起 ORT 实例；Session / Tensor / ModelMetadata / EP 选择复用 `packages/core` 的 C++ 接口。
+5. **训练期统计量随模型携带**：均值/方差、类别词表、分箱边界、裁剪阈值来自训练期，随模型包下发；端侧不现算训练统计量。
+6. **两层契约**：语义特征层与模型绑定层分离。FeatureEngine 产出「特征名 → 值」语义特征表；InputBinding / OutputBinding 再按 schema 与 ONNX metadata 映射到实际模型输入输出。
+7. **历史上下文：显式历史输入模式**：P0 不做跨调用有状态流式；`predict(rows, { history })` 由调用方显式传入历史行，只返回 `rows` 的结果。
+8. **模型包是契约唯一事实来源**：schema、词表、绑定、calendar policy 随模型包下发；JS 只传模型包路径与运行配置。
+9. **P0 仅支持动态 batch，batchAxis=0**：静态 batch>1 拒绝，静态 batch=1 逐行兼容留后续；多输入 batch 维统一检查。
+10. **非有限数值默认拒绝**：原始输入、中间计算、Tensor 构造三层出现 NaN/Infinity 均前置拒绝。
+11. **Schema 只指定来源，不支持内容覆盖（v0.5 拍板，v0.6 收口）**：P0 不提供 schema 内容覆盖能力；`schemaSource` 仅指定 schema **文件路径**（字节 buffer 输入形式留后续），Native 按原始字节校验 hash。真正的 schema 改写需另一套可信 revision/hash 授权机制，留后续。
+12. **P0 输入限定二维 `[N, F]`**：一个 `columns` 项对应一个标量特征位置；one-hot/embedding 展开在 ONNX 图内完成，绑定层不猜测展开。
+13. **连续特征公共基类（v0.6 拍板）**：所有连续算子共享 `name / source / transform? / missing? / 分组属性`；`transform` 与 `MissingSpec` 不再由各联合分支各自维护。执行顺序唯一：source parse → 算子计算 → MissingSpec 填充 → transform → transform 产出的 missing 再由同一 MissingSpec 填充一次（不重复循环填充）。
+14. **分组缺失语义（v0.6 拍板）**：`missingGroupPolicy: missing` 时**当前目标特征**产生 missing；**不得**把所有缺失 group key 合并进同一个虚拟分组（避免跨记录污染）。
+15. **聚合缺失 P0 只 skip（v0.6 拍板）**：`aggregateMissing` P0 取值仅 `"skip"`；`propagate` 作为可选后续策略，不进首发测试矩阵。
+16. **批次校验 envelope（v0.6 拍板）**：输入与特征计算阶段的逐行校验失败走统一 `BATCH_VALIDATION_FAILED` envelope，`cause` 复用顶层错误码集合；模型加载错误、模型输出错误不走该 envelope。
+17. **周期匹配候选只取过去（v0.6 拍板）**：P0 `nearest` 仅允许匹配目标时间**之前**的记录；双向最近匹配需显式 `usesFutureRows`。
+18. **materialize 是性能提示，不可关闭安全物化（v0.6 拍板）**：`ModelPath.materialize` 仅作偏好；平台要求物化才能访问 ORT 时，Native 必须自动物化，不能由调用方关闭可访问性或 TOCTOU 防护。
+
+## 1. 定位与原则
+
+Tabular 是面向 React Native 端侧的结构化数据预测能力包，不是通用表格训练框架，也不内置表格数据集。
+
+设计原则：
+
+1. JS 只使用高层会话对象，不直接操作 Session 或 Tensor（对齐 text/vision 约定）。
+2. 原始行解析、特征派生、类别编码、张量构造、推理、输出解析全部在 Native 完成。
+3. 特征以业务语义为准：对外不暴露裸「连续数值」，每个特征带名称、来源列、派生算子、单位、变换方式。
+4. 模型契约以模型包内 schema 与 ONNX Session metadata 交叉核对为准；两者不一致时加载期报错。
+5. 可选能力不能成为基础用户的强制依赖；模型缺失、算子未编译、词表缺失等状态显式区分。
+6. 非法输入显式拒绝：缺列、类型不符、缺时间排序键、窗口不足、除零等，在调用原生推理前 reject。
+7. Native 对象明确资源所有权、并发与 unload 语义：同一对象单飞，一次只允许一个 load/predict/unload。
+8. 本包不写 xlsx；读表、写表由 xlsx 包承担，边界见 §10。
+
+## 2. P0 范围
+
+### 2.1 包含
+
+- 任务：Tabular Classification（二分类/多分类）、Tabular Regression。
+- 输入：一批行记录（`Array<Record<列名, 单元格值>>`），历史行通过 `history` 显式传入。
+- 特征族：原始连续/类别/时间/布尔列；单行派生；窗口派生（含分组、周期对齐、累计）。
+- 模型家族：GBDT 导出 ONNX（TreeEnsemble）；小 MLP / 线性头（core ops）。
+- 输出：分类 → 标签 + 各类概率；回归 → 预测数值。
+
+### 2.2 不包含（移至后续阶段）
+
+- Time Series Forecasting（滑窗序列、多步 horizon）：P2，独立契约。
+- 有状态流式增量预测（跨调用保存窗口状态）：P2。
+- 静态 batch=1 逐行推理、静态 batch>1 分批调度：后续兼容。
+- 高维/序列输入（one-hot 展开、embedding 向量作为独立输入）：由 ONNX 图内部完成，绑定层不扩展。
+- Schema 内容覆盖 / 可信授权改写：后续。
+- TabTransformer / FT-Transformer / TabNet：P1 备选评估。
+- 表格预训练 / 零样本迁移、schema 自动对齐、跨数据集泛化：不在范围。
+- 模型训练、特征选择、超参搜索：训练侧离线完成。
+- 图表绘制、条件格式编辑：属 xlsx 包能力。
+
+### 2.3 明确排除的模型形态
+
+| 形态 | 排除理由 |
+|---|---|
+| TabPFN / TabICL / TabDPT 等表格基础模型 | 参数 27M–63M 量级，推理依赖整批训练上下文，端侧不可行。 |
+| ARIMA / Prophet 等统计时序模型 | 不产出 ONNX，不走本包链路。 |
+| H2O / Spark MLlib / libsvm 转换器 | 转换链路或算子在端侧无收益。 |
+
+## 3. 模型选型与导出契约
+
+### 3.1 P0 可用模型
+
+| 模型家族 | 离线导出路径 | ONNX 算子 | 端侧判断 | 典型场景 |
+|---|---|---|---|---|
+| GBDT（XGBoost / LightGBM / CatBoost） | onnxmltools 转换器；CatBoost 自带导出；支持 classifier / regressor | `TreeEnsembleRegressor` / `TreeEnsembleClassifier`（ML 3 域） | ORT 1.28.2 原生支持 ML 域树算子；体积小、CPU 友好，工业基线首选 | 风控二分类、信用评分、销量/价格回归、流失预测 |
+| 小 MLP / 线性头 | PyTorch `torch.onnx.export`，训练期完成编码与变换 | `Gemm / Relu / Sigmoid / Softmax` 等 core ops | 算子最基础，端侧零风险；延迟最低 | 嵌入交叉、迁移融合、端侧轻量打分 |
+
+两类家族不共用固定张量布局：GBDT 导出后可能是单个 `float` 矩阵、多个独立输入，或类别已编码进数值列。实际形态由 InputBinding 描述（§8.1），运行时用 metadata 核对。
+
+### 3.2 P1 备选（需真机评估）
+
+| 模型 | 说明 | 风险点 |
+|---|---|---|
+| TabTransformer / FT-Transformer | 类别嵌入 + 注意力，类别多/迁移场景更强 | 嵌入表与注意力带来体积、算力开销；需真机测 p99 |
+| TabNet | 带可解释特征掩码，分类/回归/多任务 | 决策步堆叠在端侧偏重；INT8 量化收益有限 |
+
+### 3.3 接入前的通路验证（spike，先于包骨架）
+
+1. 在 core 现有 ORT 1.28.2 上分别加载 `TreeEnsembleClassifier`、`TreeEnsembleRegressor`，确认 Android arm64 与 iOS 均能 Run，ML 域算子未被端侧 runtime 裁剪。**不能只依据 ORT 上游支持列表判定可用。**
+2. 加载小 MLP 导出件，确认 core ops 链路与现有 vision/text 一致。
+3. 记录每个输入/输出名、dtype、shape、动态维度、类别轴，核对绑定映射规则。
+4. **两层解耦验证（v0.5 补充）**：同一份语义特征定义，分别用「XGBoost 单输入 `[N,F]`」和「小 MLP 多输入 `[N,F]`」两种 InputBinding 跑通，确认 FeatureEngine 不随模型家族改变。
+5. 量化边界：P0 只承诺 FP32；INT8/FP16 待真机验证后开放。
+
+## 4. 端到端架构
+
+### 4.1 数据流（两层契约）
+
+```text
+xlsx 包                          tabular 包（C++ 为主）                     ONNX Runtime
+─────────────                    ──────────────────────────────             ────────────
+openWorkbook(path/buffer)
+  sheet.toJSON(keys)
+        │  Array<Record<col, cell>>（rows + 可选 history）
+        ▼
+  ┌─ 语义特征层 FeatureEngine ─────────────────────────────────────┐
+  │ 1. Schema 对齐：列名/类型/缺失/非有限/特征 DAG 校验             │
+  │ 2. 原始列解析（金额/数量/类别/时间/布尔）                       │
+  │ 3. 派生算子：单行 + 分组窗口（C++，按特征各自规则排序）          │
+  │ 4. 类别编码（查词表/缺失 id）、有序变换管线                     │
+  │ 5. 产出语义特征表：featureName → 数值 / 类别 id                  │
+  └───────────────────────────────────────────────────────────────┘
+        │ 语义特征表（不假设张量布局）
+        ▼
+  ┌─ 模型绑定层 Binding ──────────────────────────────────────────┐
+  │ 6. InputBinding：按 columns 组装 [N,F] 输入（含白名单 dtype 转换）│
+  └───────────────────────────────────────────────────────────────┘
+        │ 各模型输入 Tensor
+        ▼
+  ┌─ 7. Session::run（core 封装，多输入 batch 统一检查） ──────────▶ 模型推理
+  │ 8. OutputBinding：解析 + 输出 shape/dtype/范围/labels 校验
+  │ 9. 标签由 schema labels 映射，不读 ONNX classifier label 输出
+  ▼
+TabularResult（判别联合类型，按输入行序返回）
+        │
+        ▼
+xlsx 包 getOrAddWorksheet / writeNumber / writeString / getBuffer
+```
+
+### 4.2 目录规划
+
+```text
+packages/tabular/
+├── src/
+│   ├── index.ts                # 唯一公开入口：校验、默认值、错误码归一化
+│   ├── specs/
+│   │   └── OnnxTabular.nitro.ts # Nitro Spec（§9）
+│   └── internal/
+│       ├── config.ts
+│       ├── schema.ts
+│       └── errors.ts
+├── cpp/
+│   ├── objects/
+│   │   └── TabularSessionObject.{hpp,cpp}   # Nitro 接口、状态机、生命周期、析构
+│   ├── engine/
+│   │   ├── SchemaMatcher.{hpp,cpp}          # 列名/类型/缺失对齐、schema 核对
+│   │   ├── SchemaParser.{hpp,cpp}           # schema.json 解析、DAG/一致性/输出校验
+│   │   ├── FeatureEngine.{hpp,cpp}          # 语义特征：派生 + 编码 + 变换管线
+│   │   ├── WindowEngine.{hpp,cpp}          # 合并 history、特征级排序、分组、窗口切片
+│   │   ├── VocabLookup.{hpp,cpp}            # 类别词表 / unknownId / missingId
+│   │   ├── PackageLoader.{hpp,cpp}         # 模型包解析、manifest/hash/路径安全、物化缓存
+│   │   ├── InputBinder.{hpp,cpp}            # 语义特征表 → 各模型 [N,F] 输入
+│   │   ├── OutputBinder.{hpp,cpp}          # 模型输出校验 → 类型化结果
+│   │   ├── TabularSession.{hpp,cpp}        # run 封装、metadata 核对
+│   │   └── errors.{hpp,cpp}
+│   └── tests/
+├── docs/
+├── android/  ios/
+├── nitro.json
+└── package.json
+```
+
+### 4.3 职责分层
+
+| 层 | 职责 |
+|---|---|
+| Native Object（Nitro 层） | Nitro 接口、参数二次校验、Promise 生命周期、状态机、Engine 所有权、安全析构 |
+| FeatureEngine（语义层） | Schema 对齐、特征派生、窗口/分组统计、编码、有序变换；产出与模型家族无关的语义特征表 |
+| Binding（绑定层） | InputBinding 组装输入与白名单转换；OutputBinding 解析与输出校验；只做映射，不含特征算法 |
+| JS wrapper | 入参校验、默认值填充、错误码归一化；不做派生计算 |
+
+## 5. 模型包与 Schema 契约
+
+### 5.1 模型包是唯一事实来源
+
+```text
+model-package/
+├── model.onnx
+├── schema.json
+├── manifest.json          # revision/hash、opset、导出框架、导出时间、精度、资产清单、usesFutureRows
+└── vocab/
+    ├── region.json
+    └── channel.json
+```
+
+- `schema.json` 与 ONNX metadata 交叉核对；不一致加载期拒绝。
+- 词表路径由 schema 内声明，相对模型包根目录解析；不由 JS 单独传 `vocabPath`。
+
+### 5.2 Schema 来源与 hash 校验（v0.5 修订）
+
+- **P0 只指定 schema 文件来源，不支持内容覆盖**：`schemaSource: { path }` 传 schema **文件路径**（字节 buffer 输入留后续），Native 读取原始字节并与 `schemaSha256`、`schemaRevision` 校验；校验通过后复制进会话独占缓存（§5.4）。
+- 由于 hash 必须匹配，该路径下的 schema 与模型包内 schema 是**字节一致的副本**，不能改写内容；字段命名 `schemaSource`（不再叫 `schemaOverride`），避免 API 语义误导。
+- **禁止**对 JS 侧已解析对象 `JSON.stringify` 后算 hash：属性顺序、空白、Unicode 转义、数字格式都会造成字节差异。
+- 真正允许用户修改 schema，需要另一套可信 revision/hash 授权机制，留后续版本；canonical JSON 规范化哈希（方案 B）同样留后续。
+
+### 5.3 模型包目录解析与资源形态
+
+模型包是目录而非单文件。解析层先统一得到一个**可访问的本地根目录**，再加载包内文件：
+
+| `base` | 解析规则 |
+|---|---|
+| `absolute` | Native 可访问目录，直接作为根目录 |
+| `bundle`（iOS） | 不支持目录访问时整体 materialize 到可写临时目录再取根目录 |
+| `asset`（Android） | **不假设 asset 天然对应可供 ORT 直接打开的文件系统目录**；需要时 materialize 到缓存目录再取根目录 |
+| `resource` | 按平台映射规则解析；映射不到可访问目录时 materialize |
+
+**`materialize` 语义（v0.6 拍板）**：
+
+- `ModelPath.materialize` 只是**性能提示偏好**，不是安全开关。平台要求物化后才能被 ORT/Native 访问时，**Native 必须自动物化**，调用方传 `materialize: false` 不能关闭可访问性或 §5.4 的 TOCTOU 防护。
+- `absolute` 一般无需物化；是否物化由 Native 按当前平台可访问性决定，不依赖调用方声明。
+- 物化缓存目录由 Native 会话独占管理，会话结束 / unload 时清理；调用方不指定缓存路径，也不直接读缓存内文件。
+
+**M1 落地口径**：core Session 从 model **bytes** 构造，ORT 不要求文件系统路径，因此 bundle / asset / resource 这些包内只读源直接读入字节快照（快照即已校验副本，不再 reopen 源文件），不落盘。`absolute` 是可写外部目录（存在 TOCTOU 面）：每个资产先惰性写入会话独占的 `MaterializedDir` 不可变副本（`.tmp-` 侧文件 + 原子 rename），再读快照字节校验、构造会话。`MaterializedDir` 由 `LoadedModelSession` 以类型擦除句柄持有，`unload()` 即递归删除整棵暂存目录，不等进程退出。后续若有原生消费者需要真实路径（如外置数据 / 词表 ifstream），复用该会话目录取副本路径。
+
+### 5.4 路径安全与 TOCTOU
+
+`PackageLoader` 对每个资产路径做 canonical 检查，不只过滤 `../`：
+
+1. 规范化相对路径；拒绝绝对路径、空路径、非法组件。
+2. 解析符号链接后确认最终路径仍在模型包根目录内；不允许符号链接的平台资源目录直接拒绝符号链接。
+3. **避免 TOCTOU**：资产先物化到会话独占的不可变缓存目录，hash 校验通过后再由 ORT 从该目录加载；校验完成后文件不被替换。
+4. **schema 已验证副本**：外部 `schemaSource` 经 hash / revision 校验通过后，把校验过的 schema 字节复制进会话独占缓存目录；后续解析与绑定读取统一使用该副本，不在校验与解析之间重新打开外部原始文件。
+5. 缺失 → `ASSET_MISSING`；hash 不匹配 → `ASSET_HASH_MISMATCH`；路径越界/逃逸 → `ASSET_PATH_ESCAPE`。
+
+### 5.5 原始列语义类型
+
+| 语义类型 | 例子 | 处理约定 |
+|---|---|---|
+| 金额 | 销售额、成本、客单价 | 携带币种/单位；负金额按分母策略处理 |
+| 数量 | 件数、笔数、库存 | 非负校验（契约可放宽） |
+| 单价/比率 | 单价、毛利率、转化率 | 比率区间按契约约定 |
+| 类别 | 地区、渠道、品类、客户等级 | 端侧查词表得 id；词表随模型包 |
+| 日期/时间 | 下单日期、账期、月份 | 转时间戳；时间算子排序键 |
+| 布尔/标记 | 是否违约、是否复购 | 0/1 映射 |
+
+**原始值解析规则（v0.6 收口，P0）**：
+
+- **不做设备 locale 推断**：数值字符串按 schema 声明的固定解析格式处理；不符合格式 → `SCHEMA_TYPE_MISMATCH`，不猜测千分位/小数点习惯。`"1,234.56"`（千分位点小数）与 `"1.234,56"`（欧式）是否允许，由显式解析格式声明，未声明即拒绝。
+- `null` → missing；**空字符串与纯空白字符串** → 等同 missing（不按 0 处理）。
+- `boolean` **不参与数值运算**：连续特征收到 boolean → `SCHEMA_TYPE_MISMATCH`；布尔标记需经显式编码映射到 0/1 或类别 id。
+- **xlsx 日期序列值**（Excel serial date）→ calendar 时间的转换在 xlsx 包 / 明确适配层完成；tabular 不猜测 1900 / 1904 日期系统来源与口径。
+- formula cell 取 raw value 时缓存值缺失：由适配层约定按 missing 或拒绝处理，tabular 不回退计算公式。
+
+### 5.6 Calendar policy（统一时间规范）
+
+时间解析与周期计算全部按 schema calendar 执行，**不得回退设备本地时区或区域设置**。
+
+| 字段 | 含义 |
+|---|---|
+| `timezone` | IANA 时区名称（含 DST 规则） |
+| `dateFormat` | 日期字符串格式；时间戳按 `timestampUnit` 解析 |
+| `timestampUnit` | `second` / `millisecond` |
+| `weekStartsOn` | `monday` / `sunday` |
+| `fiscalYearStartMonth` | 财年起始月（1–12）；**只影响显式依赖财年的算子**（如财年 cumsum），不改普通 `yoy` 日历年口径 |
+| `leapDayPolicy` | `previous_day`（2/29→2/28）或 `omit`（视为缺同期） |
+| `ambiguousTimePolicy` | DST 回拨时间重复：`reject`（P0 默认） |
+| `nonexistentTimePolicy` | DST 前瞻时间不存在：`reject`（P0 默认） |
+
+P0 对歧义/不存在时间一律拒绝，不做自动推断；默认值 spike 后定值。
+
+> **M2-C 前待定的时间细节**（不阻塞 M0）：`week` 编号采用 ISO week 还是按 `weekStartsOn` 自定义周历；`quarter` 是日历季度还是财年季度；`days_since` 定义为 **calendar 日期差**（非时间戳差/86400，避免 DST 日 23/25 小时造成不一致）；`same_calendar_position` 的月末对齐规则（对齐月末最后一天还是视为缺同期）。
+
+### 5.7 `timeColumn` 条件必选规则
+
+| 场景 | `timeColumn` 要求 |
+|---|---|
+| 不使用时间相关算子 | 可省略 |
+| 使用 `yoy / mom / duration 窗口 / 周期 cumsum` 等时间排序算子 | **必须声明**，加载期校验缺失即拒绝 |
+| 纯 `rows` 窗口 | 可不依赖时间；`history`/`rows` 先后由传入顺序决定（§6.4.2） |
+
+### 5.8 变换管线（有序）
+
+`log1p / clip / standard / minmax` 拆成有序 `transform` 数组，**执行顺序必须与训练时完全一致**。
+
+| 变换 | 参数 | 边界规则 |
+|---|---|---|
+| `log1p` | 无 | `x <= -1` 按 `onInvalid: reject | missing` 处理，不只靠 clip 兜底 |
+| `clip` | `min`, `max` | 边界来自训练期 |
+| `standard` | `mean`, `std`（训练期） | `std == 0` 加载期拒绝 |
+| `minmax` | `min`, `max`（训练期） | `max == min` 加载期拒绝 |
+
+加载期拒绝：`standard.std=0`、`minmax.max=min`、`clip.min>max`、变换引用缺失来源列。
+
+**归属与执行顺序（v0.6 拍板）**：
+
+- `transform` 是连续特征公共属性，所有连续算子（`raw / ratio / difference / share / unit_price / time_component / yoy / mom / rolling_* / trend_slope / cumsum`）均可挂载同一有序管线，不再只对 `raw / ratio` 开放。
+- 单条特征的唯一处理顺序：
+
+```text
+source parse（原始列解析/类型校验）
+    ↓
+operator calculation（算子计算，产出数值或 missing）
+    ↓
+MissingSpec 填充（算子级 missing → 特征级填充）
+    ↓
+transform（按数组顺序依次执行）
+    ↓
+transform 自身产出的 missing（如 log1p.onInvalid: missing）→ 同一 MissingSpec 再填充一次
+    ↓
+InputBinding（最终仍 missing → 绑定前拒绝）
+```
+
+- MissingSpec 只对 transform 产出的 missing **再填充一轮**，不对填充结果反复迭代；填充后仍为 missing 则进入绑定前拒绝。
+- transform 的输入在进入管线前已完成算子级缺失处理；`log1p` 等对定义域敏感的变换，其 `onInvalid: missing` 结果由上一步规则统一兜底，不靠顺序隐式决定。
+
+### 5.9 缺失值层级与策略（v0.5 修订）
+
+缺失处理分两层，**算子级决定是否产生 missing，特征级决定 missing 后如何填充**：
+
+1. **算子级策略**：`insufficient`（窗口不足）、`missingPeriod`（缺同期）、分组缺失等决定该特征是否产生 missing。
+2. **特征级 `MissingSpec`**：产生 missing 后按 `fixed` / `mean(trainingMean)` 填充。
+3. **最终仍为 missing**：InputBinder 拒绝（`FEATURE_INVALID` / 绑定前校验），**不得自行填零**。
+
+`MissingSpec` 适用于所有算子结果，包括 `yoy/mom`、窗口不足、缺失分组结果；`mean` 必须使用训练期均值，**禁止批次内重算**。
+
+- **`missingPeriod` / `insufficient: reject` / `missingGroupPolicy: reject` 属于算子级拒绝**：命中即整批拒绝，**不得**被后续 `MissingSpec` 回填成填充值；只有算子级策略为 `missing`（产生 missing）时，才进入特征级 MissingSpec 填充。
+- 类型层面所有可能产出数值 missing 的连续算子分支都携带 `missing?: MissingSpec`（§9.1），与本规则一致。
+
+| 缺失来源 | 说明 | 策略位置 |
+|---|---|---|
+| 原始单元格缺失（连续） | 空值 / null | 特征级 `MissingSpec` |
+| 类别原始缺失 | 类别列空值 | 类别 `missingId`（与未命中分开） |
+| 类别词表未命中 | 取值不在词表 | `unknownId` |
+| 窗口历史不足 | 无足够历史样本 | 算子级 `insufficient` |
+| 派生无效 | 除零、负分母命中、非法数值 | 算子级边界策略 |
+| 日期不可解析 | 无法按 calendar 解析 | 前置校验拒绝 |
+
+### 5.10 特征依赖 DAG
+
+- **节点范围**：P0 连续特征可引用原始列或已定义的单行连续派生特征；**不允许跨类型引用**（连续特征引用类别编码结果），也不允许类别特征引用其他特征。
+- **允许**：单行 → 单行依赖。
+- **不允许**：窗口特征依赖窗口特征；窗口特征依赖单行特征以外的来源。
+- 加载期校验：被引用特征存在、无循环依赖、拓扑顺序可确定。
+  - 真正形成环 → `FEATURE_DEPENDENCY_CYCLE`；
+  - 无环但属于 P0 不支持的依赖形态（如窗口→窗口、跨类型引用）→ `CONFIG_INVALID`（不谎报为循环依赖）。
+
+## 6. 派生算子规范（C++ 侧）
+
+### 6.1 通用分组属性
+
+窗口算子、`cumsum`、`yoy/mom`、`share` 共用同一分组属性 `GroupingSpec`（§9.1）：`groupBy?: string[]` + `missingGroupPolicy: "reject" | "missing"`。
+
+| 配置 | 语义 |
+|---|---|
+| `groupBy` 省略或空数组 | 全表作为一个序列；空数组与省略等价，不视为缺列 |
+| `groupBy` 非空 | 每个分组独立排序、独立计算窗口/累计/同期匹配 |
+| 分组键缺失 + `missingGroupPolicy: reject` | 整批拒绝（算子级，不进 MissingSpec 回填） |
+| 分组键缺失 + `missingGroupPolicy: missing` | **当前目标特征**对该行产出 missing（再按 MissingSpec 填充）；**不得**把所有缺失键合并进同一个虚拟分组，避免跨记录污染 |
+
+- `match.grouping.groupBy`（yoy/mom 同期匹配分组）遵循同一空数组语义：省略/空数组表示全表范围匹配。
+- `missingGroupPolicy` 是分组算子的必填策略字段；不允许只声明 `groupBy` 而缺失策略（加载期 `CONFIG_INVALID`）。
+
+### 6.2 单行算子
+
+| 算子 | 含义 | source 顺序 / 计算 | 边界处理 |
+|---|---|---|---|
+| `raw` | 原始值 | 直接取用 | 类型不符拒绝 |
+| `ratio` | 两列比率 | `source: [numerator, denominator]`，`a / b` | 分母策略 §6.5 |
+| `difference` | 与基准差值 | `[left, right]`，`a − b` | 基准缺失按缺失策略 |
+| `share` | 分组占比 | 见 §6.3 | 分母公式见 §6.3 |
+| `unit_price` | 单价 | `source: [amount, quantity]`，`金额 / 数量` | 数量为 0 按分母策略 |
+| `time_component` | 时间分量 | `component` 取值见下；`days_since` 需基准日期 | 非时间列拒绝 |
+
+`time_component.component`：`year | month | quarter | week | weekday | day_of_month | day_of_year | days_since`；`days_since` 定义为 calendar 日期差（§5.6 待定清单）。
+
+### 6.3 `share` 分母公式与范围（v0.5 修订）
+
+```yaml
+- op: share
+  source: ["销售额"]
+  grouping:                        # GroupingSpec；省略/空 groupBy = 全表占比（§6.1）
+    groupBy: ["日期", "地区"]
+    missingGroupPolicy: missing
+  denominatorAggregate: sum        # sum | mean | max | min（原 aggregate 改名）
+  scope: batch                    # batch | prefix | history_and_self
+  aggregateMissing: skip           # P0 仅 skip（§6.6）
+```
+
+**计算公式**：
+
+```text
+share_i = x_i / Agg_{j ∈ G_i}(x_j)
+```
+
+- `source`（`x_i`）是当前行**分子**；`denominatorAggregate` 对 scope 参与者的 `source` 值聚合，作为**分母**。
+- `groupBy` 省略或空数组时 `G_i` 为全表参与者，用于表达全表占比；与其他分组算子空数组语义一致（§6.1）。
+- 当前行是否参与分母，完全由 `scope` 决定（§6.3.1）；`denominatorAggregate: mean` 时分母为组内均值，`x_i / mean(G_i)` 是合法定义，但**不称为业务意义上的「占比 / percentage」**，导出文档与命名应区分「均值比」与「份额」。
+- `scope=batch` 下当前行**一定参与分母**。
+- 分母聚合参与者为空、全部缺失或非有限：按 §6.6 聚合缺失规则与 §5.9 层级处理。
+
+#### 6.3.1 scope 参与者
+
+| `scope` | 聚合参与者 |
+|---|---|
+| `batch` | 当前 `rows` 中同组的所有行（含同批次其他行，当前行必参与） |
+| `prefix` | `history` + `rows` 中排序位置不晚于当前行的同组记录；同时间戳记录是否参与由稳定排序次序决定 |
+| `history_and_self` | 全部 `history` + 当前行；**不含 `rows` 中其他记录**；history 满足当前行时间约束（§6.4.3） |
+
+- **训练侧与推理侧必须使用相同 scope**；模型包 manifest 标注 scope。
+- `batch` 模式可能引入同批未来行，属训练-推理一致性风险；由导出工具在 manifest 声明 `usesFutureRows: true`（§12.2 一致性检查）。
+
+### 6.4 窗口公共契约
+
+#### 6.4.1 窗口形态
+
+```ts
+type InsufficientPolicy = "missing" | "reject";
+
+type WindowSpec =
+  | {
+      kind: "rows";
+      size: number;                 // 窗口最多记录数
+      includeCurrent: boolean;
+      minPeriods: number;          // 最少有效数值样本数
+      insufficient: InsufficientPolicy;
+    }
+  | {
+      kind: "duration";
+      value: number;
+      unit: "day" | "week" | "month" | "year";
+      direction: "trailing";       // P0 仅 trailing
+      closed: "right" | "left" | "both";
+      includeCurrent: boolean;
+      minPeriods: number;
+      insufficient: InsufficientPolicy;
+    };
+```
+
+- `size`：窗口最多记录数；`minPeriods`：最少有效数值样本数。null/missing **占据记录位置但不计入有效样本数**。
+- `closed` 只负责**时间区间边界**开闭；`includeCurrent` 只负责**是否排除当前记录本身**。即使当前记录时间戳与其他记录相同，也只排除当前记录，不排除其他同时间戳记录。两者独立：`closed: left` 下当前时间点本不在区间内时，`includeCurrent: true` 仍可把当前记录单独加入参与者，不改变其他记录的时间边界。
+- `duration` 锚点：以当前记录的 calendar 时间为准，按 calendar 做月/年运算（日历月/年），**不按固定秒数换算**。
+
+**加载期参数合法性（v0.6 补充，违反 → `WINDOW_SPEC_INVALID`）**：
+
+- `rows.size`：正整数；`minPeriods`：正整数，且 `minPeriods ≤ size`。
+- `duration.value`：有限正数；`unit` 为合法 `CalendarUnit`。
+- `varianceMode: sample` 要求至少两个有效样本（仅 1 个有效样本按 `insufficient` 处理）。
+- `trend_slope` 至少需要两个有效且横轴不同的样本；横轴全部相同按 `insufficient` 处理，不产生 NaN 再到下游报错。
+
+#### 6.4.2 特征级排序（v0.5 修订）
+
+排序规则定义到**特征级**，不是模型级：
+
+| 特征类型 | 排序规则 |
+|---|---|
+| 纯 `rows` 窗口 | `history` 原始顺序拼接 `rows` 原始顺序，不依赖 `timeColumn` |
+| 时间相关窗口 / 周期特征 | `timeColumn → sortBy（次级列）→ 输入序号` |
+| `share.scope = prefix` | 按其声明的时间排序规则（有 `timeColumn` 走 `timeColumn → sortBy → 输入序号`）；无时间列时按 `history` 原始顺序 + `rows` 原始顺序，必要时再按 `sortBy` 稳定排序 |
+| 单行算子 | 无需排序 |
+
+- 同一特征只使用其自身定义的排序规则；不同特征可采用不同内部顺序。
+- 所有特征的最终结果统一回填到**原始 `rows` 顺序**（§9.3）。
+- `sortBy` 次级列必须在 schema 声明；未声明时以输入序号作为 tie-breaker，排序稳定。
+
+#### 6.4.3 历史按目标行过滤（v0.5 修订）
+
+- **窗口历史计算**：每条目标记录只使用时间不晚于自身的历史记录；是否允许同时间戳由稳定排序及当前算子规则决定。
+- **`history_and_self` 同时间戳语义**：包含所有满足「时间不晚于目标行」的 history；同时间戳 history 是否可用，由该特征的 `sortBy` 与稳定输入序号决定。**不得**在没有明确 tie-break 规则时，仅因某条 history 与目标行时间戳相同就任意纳入或排除。
+- **`prefix` 与 `history_and_self` 区别**：`prefix` 可纳入 `rows` 中排序位置不晚于当前行的记录；`history_and_self` 只纳入 `history` 与当前行，**不含** `rows` 的其他记录。
+- **不做整组「history 不晚于最早 rows」的全局拒绝**：历史在算子计算时按目标行逐条过滤可用历史，允许同一批次中 history B 对较晚的 rows B 合法、对较早的 rows A 不可用。
+- 若未来保留更严格的全局历史约束，必须在文档标注为**有意的保守限制**，而非窗口算法的必然要求。
+- `history` 重复 rowKey 校验见 §6.7。
+
+#### 6.4.4 窗口算子清单
+
+| 算子 | 含义 | 口径要点 |
+|---|---|---|
+| `rolling_mean` | 窗口均值 | 窗口公共契约 §6.4.1 |
+| `rolling_std` / `rolling_variance` | 窗口波动 | 方差口径 `varianceMode`，std 由同一口径开方；数值稳定算法 §11.2 |
+| `rolling_min` / `rolling_max` | 窗口极值 | 同上 |
+| `cumsum` | 分组累计 | 见 §6.8 |
+| `trend_slope` | 窗口趋势斜率 | 见下 |
+
+`varianceMode: population | sample`：`population` 除以 `n`；`sample` 除以 `n − 1`；`sample` 模式有效样本数为 1 时按 `insufficient` 处理。
+
+`trend_slope` 横轴：
+
+| `slopeAxis` | 口径 |
+|---|---|
+| `index` | 窗口记录序号；missing 数值仍占据 index 位置 |
+| `time` | 横轴按 `timeUnit` 取日历差（见下）；`timeUnit: day | week | month | year`，`slopeAxis: time` 时必填；同时间戳样本按稳定次序处理 |
+
+`slopeAxis: time` 的横轴距离按日历口径（v0.6 定值，避免固定天数折算受月长/闰年/DST 影响）：
+
+| `timeUnit` | 横轴距离 |
+|---|---|
+| `day` | calendar date 的整数日差 |
+| `week` | calendar date 差 / 7 |
+| `month` | 日历月份序号差（`year*12 + month`） |
+| `year` | 日历年份差 |
+
+- 有效样本的时间值全部相同 → 斜率无定义，按 `insufficient` 策略处理，不产生 NaN 再到下游报错。
+- 横轴取日历差，不按固定秒数 / 86400 折算，不受 DST 23/25 小时影响。
+
+### 6.5 分母与负数策略
+
+含除法算子（`ratio / share / unit_price / yoy / mom`）各自声明：
+
+```yaml
+denominator:
+  zero: reject | missing      # 分母为 0
+  negative: allow | reject     # 分母为负（负收入/负利润/冲销）
+```
+
+命中策略后按 `missing` 填充或整批拒绝；负分母 `allow` 时允许负比率/负增速。
+
+### 6.6 聚合缺失与非有限（v0.5 补充）
+
+聚合算子（`sum / mean / max / min`，含 share 分母、周期匹配聚合）参与者中的缺失值：
+
+- **P0 仅 `aggregateMissing: skip`**：missing 不参与聚合；类型层面 P0 取值收窄为 `"skip"`，不开放 `propagate`。
+- 有效样本数为 0 → 产生 missing（按特征级 MissingSpec 填充，最终仍 missing 则绑定前拒绝）。
+- 聚合结果非有限 → `NON_FINITE_VALUE`。
+- `propagate`（缺失传播到聚合结果）留作可选后续策略，不进首发测试矩阵；启用前需补齐 share 分母、同期匹配聚合等所有聚合入口的传播规则。
+
+### 6.7 历史上下文与重复校验
+
+`predict(rows, { history })`：
+
+- `history` 先于 `rows`；按 §6.4.3 逐目标行过滤可用历史；结果只对 `rows` 按原始顺序返回。
+- **重复 rowKey 校验**（配置 `rowKey` 时）：
+
+| 范围 | 策略 |
+|---|---|
+| `history` 内部重复 rowKey | 拒绝 `DUPLICATE_ROW_KEY` |
+| `history` ↔ `rows` 重复 rowKey | 拒绝 `DUPLICATE_ROW_KEY` |
+| `rows` 内部重复 rowKey | 允许（待预测行不一定代表历史重复） |
+| 未配置 `rowKey` | 不去重，完全保留输入记录 |
+
+- 同时间戳允许（多条记录合法）。
+- `history` 为空时退化为批次内窗口；训练依赖跨批次历史时不传 history 会有特征偏差，README 显式警示。
+- 不保存跨调用状态；有状态流式留 P2。
+
+### 6.8 `cumsum` 口径与恢复规则
+
+```yaml
+- op: cumsum
+  source: ["销售额"]
+  grouping:
+    groupBy: ["地区"]
+    missingGroupPolicy: missing
+  reset:
+    period: none | day | week | month | quarter | year | fiscal_year
+  includeCurrent: true
+  missingBehavior: skip_continue   # skip_continue | propagate_missing
+```
+
+- `reset.period`：累计重置周期；`none` 不重置，`fiscal_year` 按 `fiscalYearStartMonth`。
+- `missingBehavior`：
+  - `skip_continue`（P0 默认）：missing 不参与累计，后续累计继续输出；
+  - `propagate_missing`：**缺失行**输出 missing，但累计状态不受影响；下一条有效记录恢复输出累计值。即「当前行缺失传播」，**不是**对后续序列永久传播。永久传播需另设明确语义。
+- `groupBy` 为空时全表累计；分组键缺失按 §6.1 策略。
+
+### 6.9 周期对齐（yoy / mom）
+
+```yaml
+- op: mom                          # yoy / mom
+  source: ["销售额"]
+  period: month                   # yoy 限定 year；mom 限定 month
+  alignment:
+    alignment: calendar_period    # calendar_period | same_calendar_position | nearest
+    nearestWithin: { value: 7, unit: day }   # 仅 nearest 时
+  match:
+    grouping:
+      groupBy: ["地区"]
+      missingGroupPolicy: missing
+    aggregate: sum               # sum | mean | max | min
+    onMultiple: aggregate         # aggregate | reject
+  missingPeriod: missing
+  denominator: { zero: reject, negative: allow }
+```
+
+- **period 限制（P0）**：`yoy` 仅 `period: year`，`mom` 仅 `period: month`；其他周期组合留通用 `period_change` 算子（后续）。
+
+**计算公式（v0.6 明确）**：
+
+```text
+growth = (current − reference) / reference
+```
+
+- `current`：当前行 `source` 值；`reference`：匹配到的同期候选经 `match.aggregate` 聚合后的值。
+- `denominator` 的 `zero / negative` 策略作用于 **`reference`**（分母）；`reference` 为 0/负按 §6.5 处理。
+- `reference` 缺失（无候选 / 候选全部 skip 后为空）→ 走 `missingPeriod`；`current` 缺失 → 按特征级 MissingSpec 处理。
+- 注意是 `(current − reference) / reference`（增速/变化率），**不是** `current / reference`（比值）；两者差一个 1，训练与推理口径必须一致。
+
+**候选定义（v0.6 补充）**：
+
+| `alignment` | 候选区间 |
+|---|---|
+| `calendar_period` | 上一个完整同类型周期：`yoy` 取上一日历年、`mom` 取上一日历月内的全部同组记录 |
+| `same_calendar_position` | 周期内同位匹配：按月内日序 / 年内日序（对齐规则见 §5.6 月末待定项），无容差 |
+| `nearest` | 在 `nearestWithin` 容差内按 calendar 时间差取最近记录；**P0 仅允许目标时间之前（含同时间戳，按稳定次序）的候选**；候选晚于当前行不纳入。双向最近匹配需显式 `usesFutureRows`（§12.2） |
+
+- **重复候选**：同一分组同一周期多条候选时，按 `match.aggregate` 聚合；`onMultiple: reject` 时多候选拒绝。`nearest` 下出现两个距离相同的候选，同样按 `onMultiple` 处理（拒绝或聚合），不只依赖排序取首条。
+- `match.grouping.groupBy` 省略/空数组表示全表范围匹配（§6.1）。
+- 缺同期按 `missingPeriod`；闰日/月末对齐按 `leapDayPolicy` 与 §5.6 待定清单。
+
+### 6.10 算子落地顺序
+
+P0 先实现：`raw / ratio / difference / share / unit_price / time_component`（单行）+ `yoy / mom / rolling_mean / rolling_std / cumsum / trend_slope`（窗口）。`rolling_min / rolling_max / rolling_variance` 紧随其后；其余按反馈补。
+
+## 7. Native 架构要点
+
+### 7.1 会话与对象
+
+- 工厂 `createSession()` 创建 `TabularSession`；对象可先创建，`load()` 完成后才可 predict。
+- 一个 `TabularSession` 绑定一个模型包；多模型需多对象。
+- Session 封装 core `NativeSession`；metadata 读取走 core 接口，不暴露 ORT 句柄。
+
+### 7.2 两层特征与绑定
+
+- **语义特征层**：FeatureEngine 产出 `Map<featureName, double | int>`，与模型家族、张量布局无关。
+- **输入绑定层**：InputBinder 按 `inputs[].columns` 取值组装 `[N,F]` 输入。
+- **输出绑定层**：OutputBinder 按 `output` 解析并做 shape/dtype/范围/labels 校验；标签映射在 C++ 侧完成。
+
+### 7.3 复用 core 的能力
+
+| core 能力 | 复用方式 |
+|---|---|
+| Environment | 进程级，懒加载，不显式销毁 |
+| Session | 路径/内存加载、同步 run、metadata |
+| Tensor | move-only、零拷贝输入、owned 输出 |
+| ModelMetadata | 输入/输出名、dtype、shape、动态维度、类别轴 |
+| EP | CPU 默认；CoreML / NNAPI / XNNPACK 等按 core 注册路径，非 CPU provider 真机验收后开放 |
+
+## 8. 模型输入 / 输出绑定契约
+
+### 8.1 InputBinding（schema 驱动的多输入，P0 二维 `[N,F]`）
+
+```yaml
+inputs:
+  - name: "input"
+    dtype: "float32"
+    shape: ["N", 12]
+    columns: [revenue, quantity, gross_margin, region_encoded]
+    cast: { kind: "safe_widen" }
+```
+
+#### 8.1.1 形状与列映射
+
+- P0 输入限定二维 `[N, F]`；`columns.length` 必须与 `F` 完全一致。
+- **一个 `columns` 项对应一个标量特征位置**；one-hot 展开、embedding 向量等多元素展开在 ONNX 图内部完成，InputBinder 不猜测一个语义特征如何展开成多维。
+- 高维/序列输入（`[N, 2, 6]` 等）不在 P0 绑定范围。
+
+#### 8.1.2 dtype 转换白名单
+
+默认拒绝隐式有损转换；`cast` 为枚举，仅以下白名单允许：
+
+| 转换 | P0 策略 |
+|---|---|
+| `int32 → float32` | 允许，检查精确表示范围（按 float32 可精确表示整数集合，不只查最大值） |
+| `int32 → int64` | 允许（`safe_widen`） |
+| `float64 → float32` | 允许显式声明，检查有限值与溢出（`precisionLoss: allow`） |
+| `int64 → int32` | 默认拒绝 |
+| `float → int` | 拒绝（取整策略不开放） |
+
+```ts
+type CastSpec =
+  | { kind: "safe_widen" }
+  | { kind: "float64_to_float32"; precisionLoss: "allow" };
+```
+
+未在白名单内或未声明的 dtype 不符 → `DTYPE_CAST_REJECTED`。
+
+#### 8.1.3 Batch 维度检查（多输入统一）
+
+- P0 限定 `batchAxis = 0`；每个输入的 batch 维必须为动态维度。
+- **加载期对所有 InputBinding 一起检查**：不允许一个输入动态 batch、另一个静态 batch。
+- 运行时所有输入实际 batch 大小必须相同。
+- 静态 `batch > 1` → `STATIC_BATCH_UNSUPPORTED`；静态 `batch = 1` 留后续逐行兼容。
+- 非批次静态维度必须与 metadata 一致。
+
+#### 8.1.4 JS → Native 整数精度（v0.5 补充）
+
+- `CellValue` 的 `number` 是 IEEE-754 double；整数语义输入必须是安全整数（`|x| ≤ Number.MAX_SAFE_INTEGER`），超出拒绝。
+- 未来完整 int64 输入应另设字符串或专用整数传输形式，不假设 JS number 承载全部 int64。
+- 类别 id、索引等整数在进入 Native 前同样做安全整数校验。
+
+### 8.2 OutputBinding（判别联合）
+
+#### 8.2.1 分类输出
+
+```yaml
+output:
+  task: classification
+  name: "probabilities"
+  dtype: "float32"
+  kind: probabilities            # probabilities | logits
+  activation: identity
+  classAxis: 1
+  labels: ["否", "是"]
+  positiveClassIndex: 1
+```
+
+**输出形态 × activation 组合（加载期校验）：**
+
+| 输出形态 | 允许组合 |
+|---|---|
+| 二分类 `[N, 1]` | `sigmoid`（logits）；概率 `identity` |
+| 二分类 `[N, 2]` | `softmax`；**禁止 `sigmoid` 分列后当互补概率** |
+| 多分类 `[N, C]` | `softmax` |
+| 回归 `[N, 1]` | 不适用 activation（见下） |
+
+**kind × activation 校验：**
+
+| kind | activation | 处理 |
+|---|---|---|
+| `probabilities` | `identity` | 接受 |
+| `probabilities` | `softmax` / `sigmoid` | 拒绝 `CONFIG_INVALID` |
+| `logits` | `softmax` | 多分类 / 二分类两列，C++ 侧 softmax |
+| `logits` | `sigmoid` | 二分类单列，C++ 侧 sigmoid |
+| `logits` | `identity` | 拒绝 `CONFIG_INVALID` |
+
+**labels 严格校验（SchemaParser 加载期，v0.5 补充）：**
+
+| 形态 | 校验规则 |
+|---|---|
+| 单列二分类 `[N,1]` | `labels.length === 2`；`positiveClassIndex` 必填且 ∈ {0, 1} |
+| 两列二分类 `[N,2]` | `labels.length === 2`；**不允许** `positiveClassIndex` |
+| 多分类 `[N,C]` | `labels.length === C`；**不允许** `positiveClassIndex` |
+| 通用 | `labels` 必须唯一，不同 class index 不得映射到相同标签 |
+
+- 单列概率 `positiveClassIndex` 表示 `P(labels[positiveClassIndex])`，另一类由 `1 − p` 派生。
+- **标签由 schema labels 映射**，不读 ONNX classifier label 输出。
+
+#### 8.2.2 回归输出
+
+```yaml
+output:
+  task: regression
+  name: "value"
+  dtype: "float32"
+  kind: regression
+  activation: identity
+```
+
+回归分支不携带 `labels / classAxis / positiveClassIndex / kind: probabilities|logits`。
+
+#### 8.2.3 输出 shape 与元素校验
+
+- 输出 batch 维与输入 batch 一致；分类类别维与 `labels` 数量一致（单列二分类为例外）；其他维度符合 schema。
+- 拒绝意外 rank 变化或额外维度；运行时检查输出 Tensor 实际元素数量，不只信 metadata。
+- **未绑定输出可以存在**：TreeEnsemble 导出件可能同时输出 label 与 probabilities；schema 只声明使用哪个输出，不要求模型仅有一个输出。
+- 输出运行时校验：概率有限且 `[0,1]`；多分类概率和在容差内接近 1（不为 1 不静默归一化）；回归值有限。越界 → `OUT_OF_RANGE_OUTPUT`；rank/元素不符 → `MODEL_CONTRACT_MISMATCH`。
+
+### 8.3 与 metadata 交叉核对
+
+加载期核对：输入名/dtype/静态维度/batch 类型、输出名/dtype/classAxis、类别数与 labels 长度；任一不符 → `MODEL_CONTRACT_MISMATCH`。
+
+## 9. Nitro 契约草案
+
+### 9.1 Schema 类型分层（判别联合）
+
+```ts
+import type { HybridObject } from "react-native-nitro-modules";
+
+export type TabularTask = "classification" | "regression";
+export type CellValue = string | number | boolean | null;
+export type TabularRow = Record<string, CellValue>;
+
+export interface ModelPath {
+  path: string;
+  base: "resource" | "bundle" | "asset" | "absolute";
+  // 性能提示偏好；平台要求物化才能被 ORT 访问时 Native 必须自动物化，
+  // 调用方不能用 false 关闭可访问性或 TOCTOU 防护（§5.3 / §5.4）。
+  materialize?: boolean;
+}
+
+// ── 窗口 / 分组 / 匹配 ────────────────────────────────────────────
+
+export type InsufficientPolicy = "missing" | "reject";
+export type CalendarUnit = "day" | "week" | "month" | "year";
+
+export type WindowSpec =
+  | { kind: "rows"; size: number; includeCurrent: boolean; minPeriods: number; insufficient: InsufficientPolicy }
+  | { kind: "duration"; value: number; unit: CalendarUnit; direction: "trailing";
+      closed: "right" | "left" | "both"; includeCurrent: boolean; minPeriods: number; insufficient: InsufficientPolicy };
+
+// 分组属性（§6.1）：groupBy 省略/空数组 = 全表；missingGroupPolicy 必填。
+export interface GroupingSpec {
+  groupBy?: string[];
+  missingGroupPolicy: "reject" | "missing";
+}
+
+export interface MatchSpec extends GroupingSpec {
+  aggregate: "sum" | "mean" | "max" | "min";
+  onMultiple: "aggregate" | "reject";
+}
+
+export interface DurationTolerance { value: number; unit: CalendarUnit; }
+
+export type PeriodAlignment =
+  | { alignment: "calendar_period" | "same_calendar_position" }
+  | { alignment: "nearest"; nearestWithin: DurationTolerance };
+
+export type DenominatorPolicy = { zero: "reject" | "missing"; negative: "allow" | "reject" };
+// P0 仅 skip；propagate 留后续策略，不进首发测试矩阵（§6.6）。
+export type AggregateMissing = "skip";
+
+// ── 变换 / 缺失 ──────────────────────────────────────────────────
+
+export type TransformSpec =
+  | { kind: "log1p"; onInvalid: "reject" | "missing" }
+  | { kind: "clip"; min: number; max: number }
+  | { kind: "standard"; mean: number; std: number }
+  | { kind: "minmax"; min: number; max: number };
+
+export type MissingSpec =
+  | { kind: "fixed"; value: number }
+  | { kind: "mean"; trainingMean: number };
+
+// 连续特征公共属性：transform 管线与 MissingSpec 统一承载（§5.8 / §5.9），
+// 各算子分支只声明自身来源与算子参数。
+interface ContinuousBase {
+  name: string;
+  transform?: TransformSpec[];
+  missing?: MissingSpec;
+}
+
+// ── 特征判别联合 ──────────────────────────────────────────────────
+
+export type ContinuousFeature =
+  | ContinuousBase & { op: "raw"; source: [string]; unit?: string }
+  | ContinuousBase & { op: "ratio"; source: [string, string]; denominator?: DenominatorPolicy }
+  | ContinuousBase & { op: "difference"; source: [string, string] }
+  | ContinuousBase & { op: "share"; source: [string]; grouping: GroupingSpec;
+      denominatorAggregate: "sum"|"mean"|"max"|"min";
+      scope: "batch"|"prefix"|"history_and_self"; aggregateMissing: AggregateMissing;
+      denominator?: DenominatorPolicy }
+  | ContinuousBase & { op: "unit_price"; source: [string, string]; denominator?: DenominatorPolicy }
+  | ContinuousBase & { op: "time_component"; source: [string];
+      component: "year"|"month"|"quarter"|"week"|"weekday"|"day_of_month"|"day_of_year"|"days_since";
+      baseDate?: string }
+  | ContinuousBase & { op: "yoy"; source: [string]; period: "year"; alignment: PeriodAlignment;
+      match: MatchSpec; missingPeriod: "missing"|"reject"; denominator?: DenominatorPolicy }
+  | ContinuousBase & { op: "mom"; source: [string]; period: "month"; alignment: PeriodAlignment;
+      match: MatchSpec; missingPeriod: "missing"|"reject"; denominator?: DenominatorPolicy }
+  | ContinuousBase & { op: "rolling_mean"|"rolling_min"|"rolling_max"; source: [string];
+      grouping: GroupingSpec; window: WindowSpec }
+  | ContinuousBase & { op: "rolling_std"|"rolling_variance"; source: [string]; grouping: GroupingSpec;
+      window: WindowSpec; varianceMode: "population"|"sample" }
+  | ContinuousBase & { op: "trend_slope"; source: [string]; grouping: GroupingSpec; window: WindowSpec;
+      slopeAxis: "index"|"time"; timeUnit?: CalendarUnit }
+  | ContinuousBase & { op: "cumsum"; source: [string]; grouping: GroupingSpec;
+      reset: { period: "none"|"day"|"week"|"month"|"quarter"|"year"|"fiscal_year" };
+      includeCurrent: boolean; missingBehavior: "skip_continue"|"propagate_missing"; missing: MissingSpec };
+
+export interface CategoricalFeature {
+  name: string;
+  source: string;
+  vocab?: string;
+  unknownId: number;        // 词表未命中
+  missingId: number;         // 类别原始缺失；与 unknownId 不冲突
+}
+
+// ── 绑定 ──────────────────────────────────────────────────────────
+
+export type CastSpec =
+  | { kind: "safe_widen" }
+  | { kind: "float64_to_float32"; precisionLoss: "allow" };
+
+export interface InputBindingSpec {
+  name: string;
+  dtype: string;
+  shape: Array<string | number>;
+  columns: string[];
+  cast?: CastSpec;
+}
+
+export type OutputBindingSpec =
+  | {
+      task: "classification";
+      name: string;
+      dtype: "float32";
+      kind: "probabilities" | "logits";
+      activation: "identity" | "softmax" | "sigmoid";
+      classAxis: 1;
+      labels: string[];
+      positiveClassIndex?: number;
+    }
+  | {
+      task: "regression";
+      name: string;
+      dtype: "float32";
+      kind: "regression";
+      activation: "identity";
+    };
+
+export interface CalendarSpec {
+  timezone: string;
+  dateFormat: string;
+  timestampUnit: "second" | "millisecond";
+  weekStartsOn: "monday" | "sunday";
+  fiscalYearStartMonth: number;
+  leapDayPolicy: "previous_day" | "omit";
+  ambiguousTimePolicy: "reject";
+  nonexistentTimePolicy: "reject";
+}
+
+export interface TabularSchema {
+  task: TabularTask;
+  timeColumn?: string;
+  calendar?: CalendarSpec;
+  sortBy?: string[];
+  rowKey?: string;
+  features: { continuous: ContinuousFeature[]; categorical: CategoricalFeature[] };
+  inputs: InputBindingSpec[];
+  output: OutputBindingSpec;
+}
+
+export interface TabularConfig {
+  modelPackage: ModelPath;
+  provider?: string;
+  schemaSource?: { path: ModelPath };   // P0 仅文件路径（字节 buffer 留后续）；原始字节 hash 校验，不支持内容覆盖
+}
+
+export type TabularPrediction =
+  | { task: "classification"; label: string; classIndex: number; probabilities: number[] }
+  | { task: "regression"; value: number };
+
+export interface PredictOptions {
+  history?: TabularRow[];
+}
+
+export interface TabularSession extends HybridObject<{ ios: "c++"; android: "c++" }> {
+  load(config: TabularConfig): Promise<void>;
+  predict(rows: TabularRow[], options?: PredictOptions): Promise<TabularPrediction[]>;
+  unload(): Promise<void>;
+}
+
+export interface OnnxTabular extends HybridObject<{ ios: "c++"; android: "c++" }> {
+  createSession(): TabularSession;
+}
+```
+
+**Schema 一致性要求**：M1 之前完成 Schema JSON / TS 类型 / C++ SchemaParser 三者一致性检查；优先从同一份 schema 定义生成或自动校验。判别联合保证：`share` 才出现 `scope/denominatorAggregate`，`rolling_*` 才出现 `window`，`ratio` 才双 source，回归输出不带分类字段；分组算子统一走 `grouping: GroupingSpec`，`transform/missing` 由公共基类承载。
+
+### 9.2 方法语义
+
+- `load(config)`：解析模型包 → 校验 manifest/hash/路径安全/输出 labels 规则 → 读 schema/词表 → 加载模型 → 读 metadata → 交叉核对绑定；失败返回对应错误码。
+- `predict(rows, options?)`：Schema 对齐 → 合并 history 校验重复 → 按特征级排序派生 → 编码/变换 → 绑定组装 → run → 输出校验；空表、未加载、并发在飞拒绝。
+- `unload()`：释放 session 与词表；有 predict 在飞时拒绝。
+
+**会话状态机（v0.6 补齐）**：
+
+| 当前状态 | 操作 | 结果 |
+|---|---|---|
+| `Created`（已创建未 load） | `load` | 进入 `Loading` |
+| `Loading` | `load` | `LOAD_IN_PROGRESS` |
+| `Loading` | `predict` / `unload` | 拒绝（未就绪；`predict` → `NOT_LOADED`，`unload` 等待或拒绝） |
+| `Loaded` | `load` | `ALREADY_LOADED` |
+| `Loaded` | `predict` | 正常执行 |
+| `Loaded` | `unload` | 释放资源 → `Unloaded` |
+| `Unloaded` | `unload` | 幂等 no-op，不抛错 |
+| `Unloaded` | `predict` | `NOT_LOADED` |
+| `Unloaded` | `load` | 允许重新加载 |
+| `Failed`（load 失败） | `load` | 资源清理完成后回到 `Created`，允许修正配置重试；清理未完成则不允许进入加载 |
+
+- `load` 失败进入 `Failed`：仅当已分配资源清理完成才回到 `Created` 允许重试；资源清理未完成时保持 `Failed`。
+- 对象创建后尚未 `load` 即调用 `unload`：按幂等 no-op 处理，**不**返回 `NOT_LOADED`。
+- 两次并发 `load`：第二次返回 `LOAD_IN_PROGRESS`，不进入重复加载。
+
+### 9.3 顺序与失败语义
+
+- 返回顺序始终与 `rows` 输入顺序一致；内部排序保存原始 row index，结果按原始索引回填。
+- 不静默丢弃非法行；一批中任意行校验/派生失败，默认整批 reject。
+- 错误详情携带**原始 `rows` 索引**（非合并 history 后内部索引）、特征名、原因、来源（rows / history）。
+
+### 9.4 错误码（对齐 text `.def` 单一来源约定）
+
+| 错误码（wire） | 触发条件 |
+|---|---|
+| `NOT_LOADED` | 未 load 完成即 predict/unload（显式 unload 重复调用按 §13 幂等处理） |
+| `ALREADY_LOADED` | 重复 load |
+| `LOAD_IN_PROGRESS` | load 在飞 |
+| `RUN_IN_PROGRESS` | 另一 predict 在飞（单飞） |
+| `UNLOAD_IN_FLIGHT` | 有任务在飞时 unload |
+| `CONFIG_INVALID` | schema 结构非法、任务与输出不符、kind×activation/形态组合非法、无环但不支持的依赖形态、输出 labels 规则不符 |
+| `MODEL_LOAD_FAILED` | 模型加载失败 |
+| `MODEL_RUN_FAILED` | 会话已加载后，推理（run）期 core 失败：推理异常、provider 运行期不可用/初始化失败、内部错误、超时、取消、内存不足 |
+| `MODEL_CONTRACT_MISMATCH` | metadata 与 schema 输入/输出名、dtype、维度、rank、元素数量不符 |
+| `SCHEMA_REVISION_MISMATCH` | schemaSource 与 manifest revision/schema hash 不匹配 |
+| `SCHEMA_COLUMN_MISSING` | 缺来源列 / `grouping.groupBy` 列 / sortBy 列 |
+| `SCHEMA_TYPE_MISMATCH` | 列类型与语义类型不符 |
+| `MISSING_TIME_COLUMN` | 时间算子需要时间列但缺失/未声明 |
+| `INVALID_TIME` | 时间值不可按 calendar 解析（含 DST 歧义/不存在时间） |
+| `DUPLICATE_ROW_KEY` | history 内部或 history↔rows 重复 rowKey |
+| `WINDOW_SPEC_INVALID` | 窗口形态/参数非法（rows size ≤ 0、duration unit 未知等） |
+| `TRANSFORM_INVALID` | std=0、max=min、clip min>max 等加载期非法变换 |
+| `FEATURE_INVALID` | 除零、负分母命中、派生非法数值、最终仍 missing 进入绑定 |
+| `MATCH_MULTIPLE_CANDIDATES` | 周期匹配多候选且 `onMultiple: reject`（详情带候选数） |
+| `NON_FINITE_VALUE` | 原始/中间/张量层出现 NaN 或 Infinity |
+| `BATCH_EMPTY` | 传入空行 |
+| `BATCH_TOO_LARGE` | 批次超过上限阈值 |
+| `BATCH_VALIDATION_FAILED` | **envelope 码**：输入与特征计算阶段的逐行/结构校验失败，整批拒绝；顶层固定为此码，具体原因放 `cause`（复用本错误码集合，见下） |
+| `VOCAB_MISSING` | 类别词表缺失或加载失败 |
+| `ASSET_MISSING` | manifest 引用资产缺失 |
+| `ASSET_HASH_MISMATCH` | 资产 / schema / 模型 hash 不匹配 |
+| `ASSET_PATH_ESCAPE` | 路径规范化/符号链接解析后越出模型包根目录 |
+| `MANIFEST_INVALID` | manifest 缺失、JSON 格式错误或字段不全 |
+| `STATIC_BATCH_UNSUPPORTED` | 模型静态 batch（>1 拒绝；=1 留后续） |
+| `DTYPE_CAST_REJECTED` | 非白名单或未声明的 dtype 转换被拒绝 |
+| `OUT_OF_RANGE_OUTPUT` | 概率越界 [0,1] 或多分类概率和偏离 1 超容差 |
+| `FEATURE_DEPENDENCY_CYCLE` | 特征引用真正形成循环依赖 |
+| `FEATURE_DEPENDENCY_UNSUPPORTED` | 无环但属 P0 不支持的依赖形态（窗口→窗口、跨类型引用） |
+
+C++ `.def` 生成 enum 与 wire 名表；JS `internal/errors.ts` 与测试对齐同一集合。**错误码生成测试自动核对 `.def`、JS 表、Nitro 类型三者一致**。
+
+**错误分层模型（v0.6 拍板，方案 B：统一 envelope）**：
+
+- **走 envelope**：仅输入解析与特征计算阶段的逐行/结构校验失败。顶层 `code` 固定 `BATCH_VALIDATION_FAILED`，具体原因放 `cause`，`cause` **直接复用上表错误码集合**，不另建一套不完整的原因字符串。
+- **不走 envelope**：模型加载阶段错误（`MODEL_LOAD_FAILED` / `MANIFEST_INVALID` / `ASSET_*` / `SCHEMA_REVISION_MISMATCH` / `VOCAB_MISSING` 等）、推理运行期错误（`MODEL_RUN_FAILED`）与模型输出校验错误（`OUT_OF_RANGE_OUTPUT` / `MODEL_CONTRACT_MISMATCH`）直接以顶层 code 返回，不包进批次 envelope。
+
+```ts
+{
+  code: "BATCH_VALIDATION_FAILED";
+  rowIndex: number;            // 原始 rows 索引（非合并 history 后内部索引）
+  feature: string;
+  source: "rows" | "history";
+  cause:
+    | "FEATURE_INVALID"
+    | "SCHEMA_TYPE_MISMATCH"
+    | "SCHEMA_COLUMN_MISSING"
+    | "NON_FINITE_VALUE"
+    | "MISSING_TIME_COLUMN"
+    | "INVALID_TIME"
+    | "DUPLICATE_ROW_KEY"
+    | "MATCH_MULTIPLE_CANDIDATES";
+}
+```
+
+- 窗口历史不足 → 算子级 `insufficient`；缺同期 → `missingPeriod`；分组过滤后无可用历史不单独成全局错误码。`history` 为空本身不是错误（§6.7）。
+
+## 10. 与 xlsx 的衔接边界
+
+### 10.1 职责划分
+
+| 动作 | 归属 |
+|---|---|
+| 打开 xlsx（路径 / buffer） | xlsx 包 `openWorkbook` / `openWorkbookFromBuffer` |
+| 按列读成行记录 | xlsx `sheet.toJSON(keys?)` → `Array<Record<col, value>>` |
+| 特征派生 / 编码 / 推理 | tabular 包 C++ |
+| 结果写回 | xlsx `getOrAddWorksheet` / `writeNumber` / `writeString`；`getBuffer` 落盘/分享 |
+
+### 10.2 衔接约定
+
+- tabular 不依赖 xlsx 包；通过 JS 层行记录结构衔接，可独立测试。
+- xlsx `toJSON` 输出统一为 `string | number | boolean | null`；P0 只承诺 number/string/boolean；date 按 calendar 时间戳转换，formula 按 raw value 或先拒绝。
+
+回写示例：
+
+```ts
+const wb = xlsx.openWorkbook(path);
+const rows = wb.getWorksheet(0).toJSON(schemaSourceColumns);
+const history = historySheet?.toJSON(schemaSourceColumns);
+
+const session = onnxTabular.createSession();
+await session.load({ modelPackage: { path: modelDir, base: "absolute" } });
+const preds = await session.predict(rows, { history });
+
+const out = wb.getOrAddWorksheet("predictions");
+preds.forEach((p, i) => {
+  if (p.task === "classification") out.writeString(i, 0, p.label);
+  else out.writeNumber(i, 1, p.value);
+});
+const buffer = await wb.getBuffer();
+```
+
+## 11. 性能与资源
+
+### 11.1 批次规模验证（spike）
+
+P0 保留 `Record` 行 API；测量从 JS 参数进入 C++ 到推理完成的总耗时与峰值内存：
+
+| 规模 | 观察项 |
+|---|---|
+| 1,000 行 | 基线开销 |
+| 10,000 行 | 对象跨边界传递成本 |
+| 100,000 行 | 峰值内存、派生与推理耗时 |
+| 10k history + 1k rows | 历史拼接与窗口成本 |
+| 100k history + 1k rows | 大历史基线 |
+| 多次 predict 复用相同 history | 重复传输成本（评估未来只读历史上下文对象） |
+
+若对象传递成为瓶颈，再评估列式输入 API；**P0 不同时实现两套 API**。P0 不引入状态化历史缓存。
+
+### 11.2 窗口引擎算法要求
+
+- 窗口统计用**增量算法**，不得对每行重复扫描全历史：均值/累计用前缀和；滑动窗口维护增量和与计数。
+- `rolling_std / variance` 用**数值稳定算法**（Welford 或滑动窗口增量方差）；**禁用** `Var(X) = E[X²] − E[X]²`。
+- `cumsum` 用前缀和按周期边界重置；`trend_slope` 复用增量统计量。
+
+### 11.3 数值有效性三层校验
+
+| 层次 | 校验 |
+|---|---|
+| 原始输入 | 拒绝 NaN / Infinity 单元格值；整数安全范围校验 |
+| 特征计算 | 中间结果非有限即中止该批，不继续传播 |
+| Tensor 构造 | 进入模型前再次确认全部有限；非有限 → `NON_FINITE_VALUE` |
+
+### 11.4 内存与批次上限
+
+- 批量上限在契约中声明，超限 `BATCH_TOO_LARGE`（阈值 spike 后定值）。
+- 词表内存与加载耗时在 M2 实测评估。
+
+## 12. 校验与错误处理
+
+### 12.1 前置校验
+
+- **推理前前置校验**：模型未加载、schema 缺失、列名不符、静态维度不符、空表、缺时间键、窗口不足、除零/非法数值/非有限，全部调用 ORT 前 reject。
+- **状态区分**：编译缺失、资产缺失、Session 未加载、契约不匹配、revision 不符、hash 不匹配分别落错误码。
+- **不静默替换**：不静默填默认类别、不截断批量、不把未知类别混入已知类、不丢弃非法行、不静默归一化概率。
+- **训练-推理一致性**：变换顺序、聚合 scope、窗口口径、缺失策略、周期对齐、分组口径必须与训练一致；模型包 README 标注依赖跨批次历史的特征与 scope。
+
+### 12.2 `usesFutureRows` 一致性检查（v0.5 补充）
+
+加载期核对 schema 与 manifest 标注是否一致：
+
+- schema 存在 `share.scope = batch`、周期 `nearest` 双向最近匹配（或其他可使用同批/历史未来行的形态）时，manifest 必须声明 `usesFutureRows: true`。
+- schema 不存在未来行依赖时，manifest 不应误标 `true`。
+- 无法静态判断的未来依赖，保守标记 `true`。
+- 不一致 → `CONFIG_INVALID`。该字段是模型包契约的一部分，不是导出工具随意填写的 README 提示。
+
+## 13. 并发、所有权与析构生命周期
+
+- 同一 `TabularSession` 单飞：`load / predict / unload` 共享同一 admission/state machine，in-flight 为 0 才进入下一阶段。
+- 不同会话对象互不干扰；共享 core Session 线程安全由 core 保证。
+- **异步任务持有对象引用**：每个 `load/predict/unload` 异步操作持有必要 Native 对象引用，资源生命周期覆盖整个异步执行。
+- **安全析构**：析构不得释放仍被异步任务使用的资源；即使 JS 已不持引用，析构路径也必须安全。不引入复杂异步队列。
+- **unload 幂等语义**：显式调用 `unload()` 重复调用为幂等 no-op（已卸载再调用不抛 `NOT_LOADED`）；Native destructor 始终幂等清理，不向 JS 抛错。
+- 张量所有权对齐 core：输入借用调用方缓冲、输出 core owned；跨线程 move-only，不拷贝。
+
+## 14. 模型包完整性与交付物
+
+### 14.1 manifest 完整性规则
+
+```json
+{
+  "schemaRevision": "1",
+  "schemaSha256": "…",
+  "modelSha256": "…",
+  "usesFutureRows": false,
+  "assets": { "vocab/region.json": "…" }
+}
+```
+
+- **hash 按文件原始字节计算**，避免 JSON 规范化歧义。
+- `schemaSha256` 覆盖 `schema.json` 原始字节；`modelSha256` 加载时校验；schema 引用的所有词表/资产纳入 `assets`。
+- 资产路径 canonical 检查 + 符号链接解析（§5.4）；物化到会话独占不可变缓存目录后再加载。
+- 缺失 → `ASSET_MISSING`；不匹配 → `ASSET_HASH_MISMATCH`；manifest 缺失/JSON 错误/字段不全 → `MANIFEST_INVALID`。
+- schemaSource 同时匹配 `schemaRevision` 与 `schemaSha256`；校验通过后把已验证 schema 复制进会话独占缓存，后续解析统一读该副本（§5.4）。
+- `usesFutureRows` 与 schema 一致性按 §12.2 检查。
+
+### 14.2 离线导出检查项
+
+| 交付物 | 说明 |
+|---|---|
+| `model.onnx` | 导出推理模型（GBDT TreeEnsemble 或 MLP） |
+| `schema.json` | 任务、时间列、calendar、特征 DAG、算子、窗口、变换、Input/Output 绑定、labels |
+| `manifest.json` | revision、schema/model/资产 sha256、opset、导出框架、导出时间、精度、`usesFutureRows` |
+| `vocab/` | 类别列 id 映射（按需） |
+
+- 预处理（编码、标准化、分箱）固化进 ONNX 图或参数进 schema；不在端侧重算训练统计量。
+- GBDT 导出 `zipmap=false`，输出为张量；记录实际输出 dtype/shape/类别轴。
+- logits 在 `activation` 显式标注；已是概率标 `identity`。
+- 模型 checker 通过；端侧 ORT opset/ML opset 在支持范围内。
+
+### 14.3 M0 留存资产（v0.5 补充）
+
+M0 保留以下原始数据，供后续 C++ golden fixtures 生成，不只依赖人工合成数据：
+
+- 真实模型文件；
+- 导出脚本；
+- schema 与 manifest；
+- 参考推理结果；
+- 输入/输出 metadata；
+- 两端测试日志；
+- 性能分项计时（JS 构造对象 / Nitro 传参 / Native 解析与特征计算 / Tensor 构造 / ORT Run / 峰值内存，见 §15.1）。
+
+## 15. 分期里程碑
+
+| 阶段 | 目标 | 交付 / 验证 |
+|---|---|---|
+| **M0 Spike** | core 通路 + schema 可表达性 + 两层解耦 + 规模基线 | 真实导出模型：XGBoost classifier、LightGBM regressor、小 MLP（单/多输入、动态 batch）、单列二分类、类别编码案例；**同一语义特征两种 InputBinding 跑通**；核对输入输出名/dtype/shape/概率；两端 runtime 验 ML 算子；测 1k/10k/100k 行与 history 规模基线；留存 §14.3 资产。验收拆四条独立证据链（§15.1） |
+| **M1 骨架** | 包结构与契约落地 | 模型包解析/manifest/路径安全、Nitro spec、Schema 三者一致性检查、错误码、Session 封装、Input/Output 绑定与 labels 校验；单行特征 + 小 MLP 跑通 classification/regression |
+| **M2-A 单行特征** | 单行派生、类别编码、变换管线 | ratio/difference/share/unit_price/time_component、词表编码/缺失 id、有序变换；golden fixtures |
+| **M2-B rows 窗口** | rows 窗口、分组、history、cumsum | rows 窗口、groupBy、history 拼接与重复校验、cumsum 重置与恢复；稳定增量统计 |
+| **M2-C duration 与周期** | duration 窗口、yoy/mom 对齐、稳定统计 | duration 边界、周期对齐/重复候选/同距离候选、rolling_std 稳定方差；落地 §5.6 时间细节；分组交错/周期边界 fixtures |
+| **M3 闭环** | xlsx 端到端 | 读表 → 派生 → 推理 → 回写；缺失/边界/并发/顺序/输出校验用例；真机延迟与稳定性 |
+| **P1** | 深度模型评估 | TabTransformer/FT-Transformer/TabNet 体积、算子、真机 p99；静态 batch=1 逐行兼容评估；schema 可信覆盖授权 |
+| **P2** | 时序预测 / 有状态流式 | 滑窗切片、多步 horizon；跨调用窗口状态生命周期与恢复语义 |
+
+M2 各子阶段用独立参考实现生成 golden fixtures 再验证 C++ 结果；窗口覆盖重复时间戳、缺失值、分组交错、周期边界、history/rows 拼接等情况，不只手工写几条断言。
+
+### 15.1 M0 验收证据链与分项计时
+
+M0 不再只记录端到端总耗时，验收拆成四条独立证据链：
+
+| 证据链 | 必须证明 |
+|---|---|
+| ORT 通路 | Android / iOS 真实环境可加载并运行 TreeEnsemble 与 MLP |
+| Binding 通路 | 单输入、多输入、动态 batch 的 metadata 与实际 Tensor 名/dtype/shape 一致 |
+| Feature 解耦 | 同一份语义特征定义能通过不同 InputBinding 跑通 |
+| 性能通路 | Record 跨 Nitro 边界、Native 特征计算、Tensor 构造、ORT Run 的耗时与峰值内存可分解 |
+
+100k rows 基线必须分项记录，避免端到端变慢时无法定位瓶颈：
+
+- JS 构造输入对象（`Array<Record<string, CellValue>>`）耗时；
+- Nitro 参数传递（JS → C++ 序列化/反序列化）耗时；
+- Native 解析与特征计算耗时；
+- Tensor 构造耗时；
+- ORT Run 耗时；
+- 峰值内存。
+
+> 当前输入是 `Array<Record<string, CellValue>>`，最大未知数未必是 ORT 推理，而可能是大量 JS 对象进入 Native 的成本；分项数据用于判断是否需要改列式 API（见 §16 备选）。
+
+## 16. 风险与待定项
+
+| 项 | 现状 | 待办 |
+|---|---|---|
+| TreeEnsemble 端侧裁剪 | M0 两端 runtime 已确认 ML 域算子可用 | 后续新模型族回归验证 |
+| 窗口样本不足口径 | `missing` vs `reject` 默认值未定 | M2 在 schema 级配置，文档补默认值 |
+| 历史传入一致性 | 依赖调用方正确传 history | README/错误提示标注；缺 history 特征偏差风险 |
+| 批量上限阈值 | 未定 | M0/M1 按真机内存/延迟定值 |
+| 日期/公式单元格 | §5.5 已定 P0 解析规则：不做 locale 推断、xlsx 日期序列值在适配层转换 | formula 缓存值缺失的适配层约定 M1 明确 |
+| calendar 时间细节 | week 编号/quarter 口径/days_since/月末对齐未定 | M2-C 前按 §5.6 清单定值 |
+| calendar 默认值 | 时区/周起始/闰日/DST 默认值未定 | M0 spike 后定值 |
+| 非 CPU provider | core 支持 CoreML/NNAPI/XNNPACK/QNN | P0 默认 CPU；非 CPU provider 真机验收后开放 |
+| 量化 | 未承诺 INT8/FP16 | M3 后真机验证再开放 |
+| 词表规模与体积 | 未评估 | M2 测端侧词表内存与加载耗时 |
+| 列式输入 API | 备选 | 仅 Record API 成瓶颈时再评估（M0 分项计时判定） |
+| 概率和容差 | 未定值 | M3 定多分类概率和允许偏差 |
+| 只读历史上下文对象 | 备选 | M0/M2 重复传输数据显示需要时再评估 |
+| aggregateMissing propagate | P0 类型收窄为 `skip`，未实现 | 按业务需要在 M2 后评估，启用前补齐所有聚合入口传播规则 |

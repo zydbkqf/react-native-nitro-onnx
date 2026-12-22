@@ -1,0 +1,44 @@
+#pragma once
+
+#include <atomic>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <unordered_map>
+#include <variant>
+#include <vector>
+
+#include "HybridTabularSessionSpec.hpp"
+
+#include "engine/tabular_engine.hpp"
+#include "state/TabularLoadState.hpp"
+
+namespace margelo::nitro::onnx::tabular {
+
+// One loaded model package. State machine per design §9.2; the engine behind it
+// is state-free and only called once loaded. The platform assembly (resource
+// resolution, manifest/schema load, core session construction) lives in the
+// platform layer and is handed to `attachEngine` by the load path.
+class NitroTabularSession final : public HybridTabularSessionSpec {
+ public:
+  NitroTabularSession();
+  ~NitroTabularSession() override;
+
+  std::shared_ptr<Promise<void>> load(const TabularConfig& config) override;
+  std::shared_ptr<Promise<std::vector<std::variant<ClassificationPrediction, RegressionPrediction>>>>
+  predict(const std::vector<std::unordered_map<std::string, std::variant<nitro::NullType, bool, std::string, double>>>& rows,
+          const std::optional<PredictOptions>& options) override;
+  std::shared_ptr<Promise<void>> unload() override;
+
+ private:
+  void assertLoadedUnderLock();
+
+  mutable std::mutex mutex_;
+  ::nitro::onnx::tabular::TabularLoadState state_ =
+      ::nitro::onnx::tabular::TabularLoadState::Created;
+  std::atomic<int> inFlight_{0};
+  ::nitro::onnx::tabular::engine::TabularEngine engine_;
+};
+
+}  // namespace margelo::nitro::onnx::tabular

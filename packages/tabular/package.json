@@ -1,0 +1,70 @@
+{
+  "name": "@react-native-nitro-onnx/tabular",
+  "version": "0.3.20",
+  "description": "On-device structured-data prediction for react-native-nitro-onnx: schema-driven feature binding, classification and regression over ONNX TreeEnsemble / MLP models",
+  "license": "MIT",
+  "author": {
+    "name": "Denis Cheung",
+    "email": "zydbkqf@gmail.com"
+  },
+  "homepage": "https://github.com/zydbkqf/react-native-nitro-onnx",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zydbkqf/react-native-nitro-onnx.git",
+    "directory": "packages/tabular"
+  },
+  "dependencies": {
+    "@react-native-nitro-onnx/core": "0.3.19",
+    "@react-native-nitro-onnx/runtime-android": "0.3.19",
+    "@react-native-nitro-onnx/runtime-ios": "0.3.18"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "source": "src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    }
+  },
+  "files": [
+    "src",
+    "lib",
+    "cpp",
+    "!cpp/tests",
+    "include",
+    "android",
+    "!android/build",
+    "!android/.cxx",
+    "nitrogen",
+    "react-native.config.cjs",
+    "nitro.json",
+    "CMakeLists.txt",
+    "NitroOnnxTabular.podspec",
+    "README.md",
+    "AGENT.md",
+    "CLAUDE.md",
+    "NOTICE"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "specs": "nitrogen",
+    "typecheck": "tsc --noEmit",
+    "test:errors": "npm run build && node --test tests/error_codes_test.mjs"
+  },
+  "peerDependencies": {
+    "react": "*",
+    "react-native": ">=0.78.0",
+    "react-native-nitro-modules": ">=0.35.8"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "nitrogen": "^0.37.2",
+    "react-native-nitro-modules": "^0.37.2",
+    "typescript": "^5.9.3"
+  }
+}

@@ -107,9 +107,11 @@ package.lock
 packages/nitro-onnx/lib/
 
 # Local design / scratch notes (vision P1 and later). Never committed.
-# Tracked internal docs live under dev/vision/; everything else in dev/ is local.
+# Tracked internal docs live under dev/vision/ and the tabular contract doc;
+# everything else in dev/ is local.
 dev/*
 !dev/vision/
+!dev/tabular-design.md
 packages/*/dev/
 /packages/integration/lib/
 /packages/vision/lib-test/

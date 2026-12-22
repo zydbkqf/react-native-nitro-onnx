@@ -1,0 +1,53 @@
+#include "engine/tabular_engine.hpp"
+
+#include <variant>
+
+#include "TabularErrors.hpp"
+#include "engine/error_mapping.hpp"
+#include "nitro_onnx/core/native_result.hpp"
+
+namespace nitro::onnx::tabular::engine {
+
+namespace core = ::nitro_onnx::core;
+
+void TabularEngine::attach(LoadedModelSession model, schema::TabularSchema schema,
+                           schema::Manifest manifest, ResolvedContract contract) {
+  model_ = std::move(model);
+  schema_ = std::move(schema);
+  manifest_ = std::move(manifest);
+  contract_ = std::move(contract);
+}
+
+void TabularEngine::unload() {
+  model_.session.reset();
+  // Release the session-private staged directory now, not at engine destruction
+  // (§5.3: the cache is cleaned on unload, not on process teardown).
+  model_.materializedDir.reset();
+  model_.metadata = {};
+}
+
+std::vector<Prediction> TabularEngine::predict(const std::vector<FeatureRow>& rows,
+                                               const std::vector<FeatureRow>* /*history*/) const {
+  if (!model_.session) {
+    throw TabularException(TabularErrorCode::NotLoaded, "engine has no loaded session");
+  }
+  if (rows.empty()) {
+    throw TabularException(TabularErrorCode::BatchEmpty, "predict received an empty batch");
+  }
+
+  std::vector<std::vector<float>> scratch;
+  auto views = buildInputs(schema_, rows, scratch);
+
+  const auto result = model_.session->run(contract_.inputNames, views, {contract_.outputName});
+  if (const auto* error = std::get_if<core::NativeError>(&result)) {
+    throw TabularException(tabularCodeForCoreError(error->code, ErrorStage::Run), error->message);
+  }
+
+  const auto& tensors = std::get<std::vector<core::Tensor>>(result);
+  if (tensors.empty()) {
+    throw TabularException(TabularErrorCode::ModelContractMismatch, "model returned no output");
+  }
+  return readOutputs(schema_.output, tensors.front());
+}
+
+}  // namespace nitro::onnx::tabular::engine

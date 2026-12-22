@@ -1,0 +1,289 @@
+import type { HybridObject } from "react-native-nitro-modules";
+/** Both platforms implement tabular objects in C++. */
+export type TabularPlatforms = {
+    ios: "c++";
+    android: "c++";
+};
+/** A cell carried across the boundary. `number` is an IEEE-754 double. */
+export type CellValue = string | number | boolean | null;
+/** One input record. Keys are source-column / feature names. */
+export type TabularRow = Record<string, CellValue>;
+export type ModelPathBase = "resource" | "bundle" | "asset" | "absolute";
+/**
+ * Where a model-package asset lives. `materialize` is a performance hint only:
+ * when the platform must materialize before ORT can access it, Native copies
+ * the asset anyway; a `false` here cannot disable accessibility or TOCTOU
+ * protection (design §5.3 / §5.4).
+ */
+export interface ModelPath {
+    path: string;
+    base: ModelPathBase;
+    materialize?: boolean;
+}
+export type InsufficientPolicy = "missing" | "reject";
+export type CalendarUnit = "day" | "week" | "month" | "year";
+export type WindowSpec = {
+    kind: "rows";
+    size: number;
+    includeCurrent: boolean;
+    minPeriods: number;
+    insufficient: InsufficientPolicy;
+} | {
+    kind: "duration";
+    value: number;
+    unit: CalendarUnit;
+    direction: "trailing";
+    closed: "right" | "left" | "both";
+    includeCurrent: boolean;
+    minPeriods: number;
+    insufficient: InsufficientPolicy;
+};
+/**
+ * Shared grouping attributes. `groupBy` omitted / empty array means the whole
+ * table is one sequence; `missingGroupPolicy` is required. A missing group key
+ * under `missing` produces a missing value for the current feature — it must
+ * not be folded into a single virtual group (design §6.1).
+ */
+export interface GroupingSpec {
+    groupBy?: string[];
+    missingGroupPolicy: "reject" | "missing";
+}
+/** Same-period candidate selection for yoy/mom. */
+export interface MatchSpec extends GroupingSpec {
+    aggregate: "sum" | "mean" | "max" | "min";
+    onMultiple: "aggregate" | "reject";
+}
+export interface DurationTolerance {
+    value: number;
+    unit: CalendarUnit;
+}
+export type PeriodAlignment = {
+    alignment: "calendar_period" | "same_calendar_position";
+} | {
+    alignment: "nearest";
+    nearestWithin: DurationTolerance;
+};
+export type DenominatorPolicy = {
+    zero: "reject" | "missing";
+    negative: "allow" | "reject";
+};
+/** P0 only: missing values skip aggregation; propagation is a later strategy. */
+export type AggregateMissing = "skip";
+export type TransformSpec = {
+    kind: "log1p";
+    onInvalid: "reject" | "missing";
+} | {
+    kind: "clip";
+    min: number;
+    max: number;
+} | {
+    kind: "standard";
+    mean: number;
+    std: number;
+} | {
+    kind: "minmax";
+    min: number;
+    max: number;
+};
+export type MissingSpec = {
+    kind: "fixed";
+    value: number;
+} | {
+    kind: "mean";
+    trainingMean: number;
+};
+/**
+ * Common attributes carried by every continuous operator. `transform` and
+ * `MissingSpec` live here instead of being repeated on each union member.
+ *
+ * Execution order (design §5.8): source parse -> operator calculation ->
+ * MissingSpec fill -> transform -> a second MissingSpec pass for missing values
+ * the transform itself produced (no iterative fill) -> InputBinding.
+ */
+interface ContinuousBase {
+    name: string;
+    transform?: TransformSpec[];
+    missing?: MissingSpec;
+}
+export type ContinuousFeature = ContinuousBase & {
+    op: "raw";
+    source: [string];
+    unit?: string;
+} | ContinuousBase & {
+    op: "ratio";
+    source: [string, string];
+    denominator?: DenominatorPolicy;
+} | ContinuousBase & {
+    op: "difference";
+    source: [string, string];
+} | ContinuousBase & {
+    op: "share";
+    source: [string];
+    grouping: GroupingSpec;
+    denominatorAggregate: "sum" | "mean" | "max" | "min";
+    scope: "batch" | "prefix" | "history_and_self";
+    aggregateMissing: AggregateMissing;
+    denominator?: DenominatorPolicy;
+} | ContinuousBase & {
+    op: "unit_price";
+    source: [string, string];
+    denominator?: DenominatorPolicy;
+} | ContinuousBase & {
+    op: "time_component";
+    source: [string];
+    component: "year" | "month" | "quarter" | "week" | "weekday" | "day_of_month" | "day_of_year" | "days_since";
+    baseDate?: string;
+} | ContinuousBase & {
+    op: "yoy";
+    source: [string];
+    period: "year";
+    alignment: PeriodAlignment;
+    match: MatchSpec;
+    missingPeriod: "missing" | "reject";
+    denominator?: DenominatorPolicy;
+} | ContinuousBase & {
+    op: "mom";
+    source: [string];
+    period: "month";
+    alignment: PeriodAlignment;
+    match: MatchSpec;
+    missingPeriod: "missing" | "reject";
+    denominator?: DenominatorPolicy;
+} | ContinuousBase & {
+    op: "rolling_mean" | "rolling_min" | "rolling_max";
+    source: [string];
+    grouping: GroupingSpec;
+    window: WindowSpec;
+} | ContinuousBase & {
+    op: "rolling_std" | "rolling_variance";
+    source: [string];
+    grouping: GroupingSpec;
+    window: WindowSpec;
+    varianceMode: "population" | "sample";
+} | ContinuousBase & {
+    op: "trend_slope";
+    source: [string];
+    grouping: GroupingSpec;
+    window: WindowSpec;
+    slopeAxis: "index" | "time";
+    timeUnit?: CalendarUnit;
+} | ContinuousBase & {
+    op: "cumsum";
+    source: [string];
+    grouping: GroupingSpec;
+    reset: {
+        period: "none" | "day" | "week" | "month" | "quarter" | "year" | "fiscal_year";
+    };
+    includeCurrent: boolean;
+    missingBehavior: "skip_continue" | "propagate_missing";
+    missing: MissingSpec;
+};
+export interface CategoricalFeature {
+    name: string;
+    source: string;
+    vocab?: string;
+    /** Id for a value absent from the vocab; distinct from `missingId`. */
+    unknownId: number;
+    /** Id for a missing category cell; distinct from `unknownId`. */
+    missingId: number;
+}
+export type CastSpec = {
+    kind: "safe_widen";
+} | {
+    kind: "float64_to_float32";
+    precisionLoss: "allow";
+};
+export interface InputBindingSpec {
+    name: string;
+    dtype: string;
+    /** `N` marks the dynamic batch axis; the remaining dimensions must match metadata. */
+    shape: Array<string | number>;
+    /** One scalar feature position per column; length must equal the feature dimension. */
+    columns: string[];
+    cast?: CastSpec;
+}
+export type OutputBindingSpec = {
+    task: "classification";
+    name: string;
+    dtype: "float32";
+    kind: "probabilities" | "logits";
+    activation: "identity" | "softmax" | "sigmoid";
+    classAxis: 1;
+    labels: string[];
+    positiveClassIndex?: number;
+} | {
+    task: "regression";
+    name: string;
+    dtype: "float32";
+    kind: "regression";
+    activation: "identity";
+};
+export interface CalendarSpec {
+    timezone: string;
+    dateFormat: string;
+    timestampUnit: "second" | "millisecond";
+    weekStartsOn: "monday" | "sunday";
+    fiscalYearStartMonth: number;
+    leapDayPolicy: "previous_day" | "omit";
+    ambiguousTimePolicy: "reject";
+    nonexistentTimePolicy: "reject";
+}
+export type TabularTask = "classification" | "regression";
+export interface TabularSchema {
+    task: TabularTask;
+    timeColumn?: string;
+    calendar?: CalendarSpec;
+    sortBy?: string[];
+    rowKey?: string;
+    features: {
+        continuous: ContinuousFeature[];
+        categorical: CategoricalFeature[];
+    };
+    inputs: InputBindingSpec[];
+    output: OutputBindingSpec;
+}
+/** Where an external schema file lives. P0 file-path only; a byte-buffer source is later. */
+export interface SchemaSource {
+    path: ModelPath;
+}
+export interface TabularConfig {
+    /** Model package root (manifest / schema / vocab / model resolve under it). */
+    modelPackage: ModelPath;
+    /** Shorthand EP preference, forwarded to core; omitted defaults to CPU. */
+    provider?: string;
+    /** P0 file-path schema source only; a byte-buffer input is left for later. */
+    schemaSource?: SchemaSource;
+}
+export interface ClassificationPrediction {
+    task: "classification";
+    label: string;
+    classIndex: number;
+    probabilities: number[];
+}
+export interface RegressionPrediction {
+    task: "regression";
+    value: number;
+}
+export type TabularPrediction = ClassificationPrediction | RegressionPrediction;
+export interface PredictOptions {
+    /** 显式历史行；P0 keeps no cross-call state. */
+    history?: Record<string, CellValue>[];
+}
+/**
+ * One model package, one owner. State machine per design §9.2:
+ * Created -> Loading -> Loaded -> Unloaded; a failed load returns to Created
+ * only after its resources are cleaned up.
+ */
+export interface TabularSession extends HybridObject<TabularPlatforms> {
+    load(config: TabularConfig): Promise<void>;
+    predict(rows: Record<string, CellValue>[], options?: PredictOptions): Promise<TabularPrediction[]>;
+    unload(): Promise<void>;
+}
+/** Shared Nitro module, created with `getOnnxTabular()`. */
+export interface OnnxTabular extends HybridObject<TabularPlatforms> {
+    /** A session that owns its loaded model package, schema and label table. */
+    createSession(): TabularSession;
+    /** Native library version. */
+    readonly version: string;
+}
+export {};

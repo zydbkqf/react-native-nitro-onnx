@@ -1,0 +1,42 @@
+# Claude Code Guide — `@react-native-nitro-onnx/tabular`
+
+Project-specific guidance for Claude Code wiring structured-data prediction into
+an app. When you suggest a feature, binding or provider, follow this.
+
+## What this package owns
+
+- Semantic feature layer + model binding layer for tabular inputs over a `core`
+  session: schema-driven feature selection, Input/Output tensor binding, label
+  mapping, session lifecycle. No on-device training, no recomputed training
+  statistics.
+- Factory: `getOnnxTabular()` → `createSession()` → `TabularSession`
+  (`load` / `predict` / `unload`).
+- Models, schema, vocab, manifest come from the host at runtime; the package
+  ships no trained models.
+- Contract source of truth: `dev/tabular-design.md` v0.6. TS spec:
+  `src/specs/OnnxTabular.nitro.ts`; native mirror in `cpp/`.
+
+## Editing rules
+
+- Keep the TS discriminant union, schema JSON and C++ SchemaParser in agreement;
+  a new feature operator means adding it to all three in the same change.
+- Add a wire error code to both `src/internal/errors.ts` and the C++
+  `cpp/TabularErrors.def`; the consistency test fails when the two sets differ.
+- Continuous features share the `ContinuousBase` attributes (`transform`,
+  `missing`); do not reintroduce per-branch copies. Grouping goes through
+  `grouping: GroupingSpec`, never a flat `groupBy` on the branch.
+- Execution order: source parse → operator → MissingSpec fill → transform →
+  one more MissingSpec pass for transform-produced missing → InputBinding.
+- Reuse `core` for Environment / Session / Tensor / Metadata / EP; do not open
+  a second ORT instance or expose an ORT handle.
+
+## M1 scope vs later
+
+- M1: package resolution, manifest/hash/path safety, metadata cross-check,
+  binder + labels validation, single-row features + small MLP clf/reg.
+- M2: rows/duration windows, grouping, history, cumsum, yoy/mom, trend_slope.
+
+## Non-CPU provider
+
+`provider` is an EP preference; CPU is guaranteed. Non-CPU EPs need real-device
+acceptance before being advertised; state the device-test requirement explicitly.

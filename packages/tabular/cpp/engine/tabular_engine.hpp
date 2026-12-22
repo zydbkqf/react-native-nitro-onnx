@@ -1,0 +1,49 @@
+#pragma once
+
+#include <memory>
+#include <vector>
+
+#include "engine/binder.hpp"
+#include "engine/contract.hpp"
+#include "engine/loaded_model.hpp"
+#include "schema/tabular_schema.hpp"
+
+namespace nitro::onnx::tabular::engine {
+
+// The orchestration half of one loaded session: it owns the core session, the
+// verified schema/manifest and the resolved contract, and turns resolved feature
+// rows into predictions. State machine / admission lives in the Nitro object
+// layer (state/TabularLoadState.hpp); this class is only called once loaded.
+//
+// The feature-calculation layer (M2) produces the FeatureRow map; this engine
+// does not derive features yet. History rows are accepted for the M2 window
+// phase and are not consumed by M1 single-row inference.
+class TabularEngine {
+ public:
+  TabularEngine() = default;
+
+  // Attaches a loaded core session plus its parsed schema, manifest and the
+  // contract check that already ran. Called by the load assembly path.
+  void attach(LoadedModelSession model, schema::TabularSchema schema, schema::Manifest manifest,
+              ResolvedContract contract);
+
+  // Releases the core session and cached schema/manifest. Idempotent.
+  void unload();
+
+  bool isLoaded() const { return static_cast<bool>(model_.session); }
+
+  // Runs one batch. Throws BATCH_EMPTY on an empty batch, and a coded
+  // TabularException on a core failure or output validation violation.
+  std::vector<Prediction> predict(const std::vector<FeatureRow>& rows,
+                                  const std::vector<FeatureRow>* history = nullptr) const;
+
+  const schema::TabularSchema& schema() const { return schema_; }
+
+ private:
+  LoadedModelSession model_;
+  schema::TabularSchema schema_;
+  schema::Manifest manifest_;
+  ResolvedContract contract_;
+};
+
+}  // namespace nitro::onnx::tabular::engine

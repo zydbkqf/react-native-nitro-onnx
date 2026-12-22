@@ -1,0 +1,34 @@
+{
+  "cxxNamespace": [
+    "onnx",
+    "tabular"
+  ],
+  "ios": {
+    "iosModuleName": "NitroOnnxTabular"
+  },
+  "android": {
+    "androidNamespace": [
+      "onnx",
+      "tabular"
+    ],
+    "androidCxxLibName": "NitroOnnxTabular"
+  },
+  "autolinking": {
+    "OnnxTabular": {
+      "all": {
+        "language": "c++",
+        "implementationClassName": "NitroOnnxTabular"
+      }
+    },
+    "TabularSession": {
+      "all": {
+        "language": "c++",
+        "implementationClassName": "NitroTabularSession"
+      }
+    }
+  },
+  "ignorePaths": [
+    "node_modules",
+    "lib"
+  ]
+}

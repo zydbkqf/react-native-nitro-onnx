@@ -1,0 +1,47 @@
+// Wire error codes, one line each (design §9.4):
+//
+//   NITRO_TABULAR_ERROR_CODE(CppEnumerator, "WIRE_NAME")
+//
+// This file is the single source for the C++ half of the contract: the enum and
+// the wire-name table are both generated from it by TabularErrors.hpp, so the
+// two cannot drift apart. A consistency test reads the same lines to check that
+// src/internal/errors.ts declares exactly this set. Adding a code means one
+// line here plus one entry in TABULAR_ERROR_CODES; skipping either half fails a
+// test.
+//
+// Order is irrelevant on the wire (the name travels, not the index), so new
+// codes are appended rather than inserted.
+
+NITRO_TABULAR_ERROR_CODE(NotLoaded, "NOT_LOADED")
+NITRO_TABULAR_ERROR_CODE(AlreadyLoaded, "ALREADY_LOADED")
+NITRO_TABULAR_ERROR_CODE(LoadInProgress, "LOAD_IN_PROGRESS")
+NITRO_TABULAR_ERROR_CODE(RunInProgress, "RUN_IN_PROGRESS")
+NITRO_TABULAR_ERROR_CODE(UnloadInFlight, "UNLOAD_IN_FLIGHT")
+NITRO_TABULAR_ERROR_CODE(ConfigInvalid, "CONFIG_INVALID")
+NITRO_TABULAR_ERROR_CODE(ModelLoadFailed, "MODEL_LOAD_FAILED")
+NITRO_TABULAR_ERROR_CODE(ModelContractMismatch, "MODEL_CONTRACT_MISMATCH")
+NITRO_TABULAR_ERROR_CODE(SchemaRevisionMismatch, "SCHEMA_REVISION_MISMATCH")
+NITRO_TABULAR_ERROR_CODE(SchemaColumnMissing, "SCHEMA_COLUMN_MISSING")
+NITRO_TABULAR_ERROR_CODE(SchemaTypeMismatch, "SCHEMA_TYPE_MISMATCH")
+NITRO_TABULAR_ERROR_CODE(MissingTimeColumn, "MISSING_TIME_COLUMN")
+NITRO_TABULAR_ERROR_CODE(InvalidTime, "INVALID_TIME")
+NITRO_TABULAR_ERROR_CODE(DuplicateRowKey, "DUPLICATE_ROW_KEY")
+NITRO_TABULAR_ERROR_CODE(WindowSpecInvalid, "WINDOW_SPEC_INVALID")
+NITRO_TABULAR_ERROR_CODE(TransformInvalid, "TRANSFORM_INVALID")
+NITRO_TABULAR_ERROR_CODE(FeatureInvalid, "FEATURE_INVALID")
+NITRO_TABULAR_ERROR_CODE(MatchMultipleCandidates, "MATCH_MULTIPLE_CANDIDATES")
+NITRO_TABULAR_ERROR_CODE(NonFiniteValue, "NON_FINITE_VALUE")
+NITRO_TABULAR_ERROR_CODE(BatchEmpty, "BATCH_EMPTY")
+NITRO_TABULAR_ERROR_CODE(BatchTooLarge, "BATCH_TOO_LARGE")
+NITRO_TABULAR_ERROR_CODE(BatchValidationFailed, "BATCH_VALIDATION_FAILED")
+NITRO_TABULAR_ERROR_CODE(VocabMissing, "VOCAB_MISSING")
+NITRO_TABULAR_ERROR_CODE(AssetMissing, "ASSET_MISSING")
+NITRO_TABULAR_ERROR_CODE(AssetHashMismatch, "ASSET_HASH_MISMATCH")
+NITRO_TABULAR_ERROR_CODE(AssetPathEscape, "ASSET_PATH_ESCAPE")
+NITRO_TABULAR_ERROR_CODE(ManifestInvalid, "MANIFEST_INVALID")
+NITRO_TABULAR_ERROR_CODE(StaticBatchUnsupported, "STATIC_BATCH_UNSUPPORTED")
+NITRO_TABULAR_ERROR_CODE(DtypeCastRejected, "DTYPE_CAST_REJECTED")
+NITRO_TABULAR_ERROR_CODE(OutOfRangeOutput, "OUT_OF_RANGE_OUTPUT")
+NITRO_TABULAR_ERROR_CODE(FeatureDependencyCycle, "FEATURE_DEPENDENCY_CYCLE")
+NITRO_TABULAR_ERROR_CODE(FeatureDependencyUnsupported, "FEATURE_DEPENDENCY_UNSUPPORTED")
+NITRO_TABULAR_ERROR_CODE(ModelRunFailed, "MODEL_RUN_FAILED")

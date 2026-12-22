@@ -1,0 +1,51 @@
+// ------------------------------------------------------------------------------
+// Public entry point for @react-native-nitro-onnx/tabular.
+//
+// One install, one surface: a session that owns its loaded model package, schema
+// and label table. Rows stay plain records; JavaScript only hands a package
+// path and records in and gets predictions out.
+// ------------------------------------------------------------------------------
+import { NitroModules } from "react-native-nitro-modules";
+import { toTabularError } from "./internal/errors.js";
+export { TabularError } from "./internal/errors.js";
+// In-place method wrapper for a Nitro hybrid. Two narrow jobs only:
+//  1. Map a rejected Promise from a method through `toTabularError` so coded
+//     native failures surface as `TabularError`.
+//  2. Wrap a hybrid returned synchronously by a method the same way.
+// It deliberately does NOT:
+//  - unwrap a Promise and wrap the hybrid it resolves to (async results such as
+//    predictions are returned raw);
+//  - catch a synchronous native exception thrown by `method.apply`; those remain
+//    a plain `Error`.
+// Methods are shadowed on the object itself rather than through a Proxy: a Proxy
+// hides the JSI NativeState and fails when the hybrid is passed back to native.
+function wrapHybrid(object) {
+    const prototype = Object.getPrototypeOf(object);
+    const descriptors = Object.assign({}, prototype ? Object.getOwnPropertyDescriptors(prototype) : {}, Object.getOwnPropertyDescriptors(object));
+    for (const [key, descriptor] of Object.entries(descriptors)) {
+        if (key === "constructor" || typeof descriptor.value !== "function") {
+            continue;
+        }
+        const method = descriptor.value;
+        Object.defineProperty(object, key, {
+            configurable: true,
+            writable: true,
+            value: (...args) => {
+                const result = method.apply(object, args);
+                if (result instanceof Promise) {
+                    return toTabularError(result);
+                }
+                if (result !== null && typeof result === "object" && !Array.isArray(result)) {
+                    return wrapHybrid(result);
+                }
+                return result;
+            },
+        });
+    }
+    return object;
+}
+/** The shared module: sessions hang off it. */
+export function getOnnxTabular() {
+    const raw = NitroModules.createHybridObject("OnnxTabular");
+    return wrapHybrid(raw);
+}

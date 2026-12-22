@@ -1,0 +1,165 @@
+#include "engine/contract.hpp"
+
+#include <cstdlib>
+#include <optional>
+
+#include "TabularErrors.hpp"
+#include "nitro_onnx/core/dtype.hpp"
+
+namespace nitro::onnx::tabular::engine {
+
+namespace {
+
+namespace core = ::nitro_onnx::core;
+
+[[noreturn]] void mismatch(const std::string& message) {
+  throw TabularException(TabularErrorCode::ModelContractMismatch, "contract: " + message);
+}
+
+std::optional<core::DType> parseDtype(std::string_view value) {
+  static const std::pair<std::string_view, core::DType> table[] = {
+      {"float32", core::DType::Float32}, {"float16", core::DType::Float16},
+      {"float64", core::DType::Float64}, {"int8", core::DType::Int8},
+      {"uint8", core::DType::UInt8},     {"int16", core::DType::Int16},
+      {"uint16", core::DType::UInt16},    {"int32", core::DType::Int32},
+      {"uint32", core::DType::UInt32},    {"int64", core::DType::Int64},
+      {"bool", core::DType::Bool},
+  };
+  for (const auto& [name, dtype] : table) {
+    if (value == name) return dtype;
+  }
+  return std::nullopt;
+}
+
+const core::TensorInfo* findTensor(const std::vector<core::TensorInfo>& infos,
+                                   std::string_view name) {
+  for (const auto& info : infos) {
+    if (info.name == name) return &info;
+  }
+  return nullptr;
+}
+
+// Parses a fixed axis entry ("12"); "-1" / "N" are handled by the caller.
+std::int64_t fixedAxis(const std::string& axis) {
+  if (axis.empty()) mismatch("shape axis is empty");
+  char* end = nullptr;
+  const long long value = std::strtoll(axis.c_str(), &end, 10);
+  if (end == axis.c_str() || *end != '\0' || value < 0) {
+    mismatch("shape axis \"" + axis + "\" is not a non-negative integer");
+  }
+  return static_cast<std::int64_t>(value);
+}
+
+void checkInput(const schema::InputBinding& binding, const core::ModelMetadata& metadata,
+                ResolvedContract& contract) {
+  const auto* info = findTensor(metadata.inputs, binding.name);
+  if (info == nullptr) mismatch("input \"" + binding.name + "\" is not in model metadata");
+  if (!info->isTensor) mismatch("input \"" + binding.name + "\" is not a tensor");
+
+  if (binding.shape.size() != info->shape.size()) {
+    mismatch("input \"" + binding.name + "\" rank does not match metadata");
+  }
+  if (binding.shape.size() != 2) {
+    mismatch("input \"" + binding.name + "\" must be two-dimensional [N, F]");
+  }
+
+  const auto dtype = parseDtype(binding.dtype);
+  if (!dtype) {
+    throw TabularException(TabularErrorCode::DtypeCastRejected,
+                           "input \"" + binding.name + "\": unsupported dtype \"" + binding.dtype + "\"");
+  }
+  if (*dtype != info->dtype) {
+    mismatch("input \"" + binding.name + "\" dtype " + binding.dtype + " does not match metadata");
+  }
+
+  // Batch axis (index 0).
+  const bool infoDynamicBatch = info->shape[0] == -1;
+  if (!infoDynamicBatch) {
+    if (info->shape[0] > 1) {
+      throw TabularException(TabularErrorCode::StaticBatchUnsupported,
+                             "input \"" + binding.name + "\" has static batch " +
+                                 std::to_string(info->shape[0]));
+    }
+    contract.fixedBatch = static_cast<size_t>(info->shape[0]);
+    contract.dynamicBatch = false;
+  }
+
+  // Feature axis (index 1) must be a fixed extent in P0 (§8.1.1).
+  const std::string& featureAxis = binding.shape[1];
+  if (featureAxis == "N") {
+    mismatch("input \"" + binding.name + "\": feature dimension must be fixed");
+  }
+  const std::int64_t featureCount = fixedAxis(featureAxis);
+  if (info->shape[1] != -1 && info->shape[1] != featureCount) {
+    mismatch("input \"" + binding.name + "\" feature dimension does not match metadata");
+  }
+  if (binding.columns.size() != static_cast<size_t>(featureCount)) {
+    mismatch("input \"" + binding.name + "\": columns.length must equal the feature dimension");
+  }
+
+  contract.inputNames.push_back(binding.name);
+}
+
+void checkOutput(const schema::OutputBinding& output, const core::ModelMetadata& metadata) {
+  const auto* info = findTensor(metadata.outputs, output.name);
+  if (info == nullptr) mismatch("output \"" + output.name + "\" is not in model metadata");
+  if (!info->isTensor) mismatch("output \"" + output.name + "\" is not a tensor");
+
+  if (info->shape.size() != 2) {
+    mismatch("output \"" + output.name + "\" must be two-dimensional [N, C]");
+  }
+  const auto dtype = parseDtype(output.dtype);
+  if (!dtype || *dtype != info->dtype) {
+    mismatch("output \"" + output.name + "\" dtype does not match metadata");
+  }
+
+  if (output.task == schema::Task::Regression) {
+    if (info->shape[1] != -1 && info->shape[1] != 1) {
+      mismatch("regression output must have one value column");
+    }
+    return;
+  }
+
+  // Classification: the class axis matches the label count (single-column
+  // binary [N,1] is the documented exception, §8.2.1).
+  const bool singleColumn = output.positiveClassIndex.has_value();
+  const std::int64_t classes = static_cast<std::int64_t>(output.labels.size());
+  if (singleColumn) {
+    if (info->shape[1] != -1 && info->shape[1] != 1) {
+      mismatch("single-column binary output must have one value column");
+    }
+  } else if (info->shape[1] != -1 && info->shape[1] != classes) {
+    mismatch("output class dimension does not match the labels count");
+  }
+}
+
+}  // namespace
+
+ResolvedContract resolveContract(const schema::TabularSchema& schema,
+                                 const core::ModelMetadata& metadata) {
+  ResolvedContract contract;
+  bool sawDynamicBatch = false;
+  bool sawStaticBatch = false;
+
+  for (const auto& binding : schema.inputs) {
+    const auto* info = findTensor(metadata.inputs, binding.name);
+    if (info == nullptr) mismatch("input \"" + binding.name + "\" is not in model metadata");
+    if (info->shape[0] == -1) {
+      sawDynamicBatch = true;
+    } else {
+      sawStaticBatch = true;
+    }
+    checkInput(binding, metadata, contract);
+  }
+
+  // §8.1.3: one dynamic-batch input and one static-batch input is not allowed.
+  if (sawDynamicBatch && sawStaticBatch) {
+    mismatch("inputs must agree on a dynamic or static batch axis");
+  }
+
+  checkOutput(schema.output, metadata);
+  contract.outputName = schema.output.name;
+  return contract;
+}
+
+}  // namespace nitro::onnx::tabular::engine

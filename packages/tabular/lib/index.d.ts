@@ -1,0 +1,6 @@
+import type { OnnxTabular } from "./specs/OnnxTabular.nitro.js";
+export type { TabularErrorCode, BatchValidationCause, RowSource } from "./internal/errors.js";
+export { TabularError } from "./internal/errors.js";
+export type { TabularPlatforms, CellValue, TabularRow, ModelPathBase, ModelPath, InsufficientPolicy, CalendarUnit, WindowSpec, GroupingSpec, MatchSpec, DurationTolerance, PeriodAlignment, DenominatorPolicy, AggregateMissing, TransformSpec, MissingSpec, ContinuousFeature, CategoricalFeature, CastSpec, InputBindingSpec, OutputBindingSpec, CalendarSpec, TabularTask, TabularSchema, TabularConfig, TabularPrediction, PredictOptions, TabularSession, OnnxTabular, } from "./specs/OnnxTabular.nitro.js";
+/** The shared module: sessions hang off it. */
+export declare function getOnnxTabular(): OnnxTabular;

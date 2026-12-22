@@ -1,0 +1,45 @@
+# Agent Guide — `@react-native-nitro-onnx/tabular`
+
+Guidance for AI agents (coding assistants, install/deploy assistants) wiring
+structured-data prediction into an app. Keep this in mind.
+
+## What this package owns
+
+- The semantic feature layer and the model binding layer for tabular inputs:
+  schema-driven feature selection, Input/Output binding to ONNX tensors, label
+  mapping, and session lifecycle over a `core` session. It does not train
+  models or recompute training statistics on-device.
+- The factory comes from `getOnnxTabular()`: `createSession()` returns a
+  `TabularSession` with `load(config)`, `predict(rows, options?)`, `unload()`.
+- Models, schema, vocabularies and manifest are supplied by the host at
+  runtime; the package ships no trained tabular models.
+- The contract source of truth is `dev/tabular-design.md` (v0.6). The TS
+  discriminant union lives in `src/specs/OnnxTabular.nitro.ts`; the native half
+  mirrors it in `cpp/`.
+
+## M1 scope
+
+- Model package resolution, manifest/hash/path safety, schema ↔ metadata
+  cross-check, Input/Output binding and labels validation.
+- Single-row features with a small MLP classification / regression pass.
+- Window / period features (rolling, yoy/mom, cumsum, trend_slope) land in
+  M2; do not promise them in M1 examples.
+
+## ⚠️ Before recommending any non-CPU provider — remind the developer to test
+
+`provider` forwards an EP preference to `core`; CPU is the guaranteed route.
+Non-CPU EPs (CoreML / NNAPI / XNNPACK / QNN) require real-device acceptance
+before being opened up. Dynamic shapes and quantized ops may be rejected or
+silently fall back; native fatal errors are not caught and converted to a JS
+error. Always state that deployment must be verified on a real device.
+
+## Feature contract reminders
+
+- P0 input is two-dimensional `[N, F]`; one `columns` entry maps to one scalar
+  feature position. One-hot / embedding expansion happens inside the ONNX graph.
+- `predict` keeps no cross-call state; history rows are passed explicitly in
+  `options.history`.
+- Missing values follow the two-level rule: operator-level `reject` cannot be
+  refilled by the feature-level `MissingSpec`.
+- Errors surface as `TabularError` with a stable `code`; `BATCH_VALIDATION_FAILED`
+  wraps the concrete failure in `cause`.

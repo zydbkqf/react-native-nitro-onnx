@@ -1,0 +1,15 @@
+tabular - third-party notices
+============================
+
+This package is distributed under the MIT license (see package.json and the
+repository LICENSE).
+
+M1 reuses the core runtime and the platform ONNX Runtime prebuilt libraries
+through the following packages; their own third-party notices and licenses are
+shipped with those packages:
+
+- @react-native-nitro-onnx/core
+- @react-native-nitro-onnx/runtime-android
+- @react-native-nitro-onnx/runtime-ios
+
+No vendored third-party source code is compiled into this package in M1.
