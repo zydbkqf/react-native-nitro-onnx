@@ -439,6 +439,12 @@ if(NITRO_ONNX_TEXT_BUILD_TESTS)
       target_compile_definitions(${test_name} PRIVATE
         NITRO_ONNX_TEXT_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
       )
+    elseif(test_name STREQUAL "grapheme_test")
+      # Reads the shared grapheme golden fixture, so it needs the JSON reader too.
+      target_link_libraries(${test_name} PRIVATE nitro_onnx_text_assets)
+      target_compile_definitions(${test_name} PRIVATE
+        NITRO_ONNX_TEXT_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+      )
     elseif(test_name STREQUAL "cjk_spell_test")
       target_link_libraries(${test_name} PRIVATE nitro_onnx_text_spell)
       target_compile_definitions(${test_name} PRIVATE

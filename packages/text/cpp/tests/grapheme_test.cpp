@@ -2,21 +2,25 @@
 // (P1 §5.2, §3.9).
 
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
+#include "assets/json.hpp"
 #include "base/grapheme.hpp"
 #include "utf8proc.h"
 
 using namespace nitro::onnx::text;
+using nitro::onnx::text::assets::JsonValue;
+using nitro::onnx::text::assets::parseJson;
 
 namespace {
 
 int g_failures = 0;
 
-void check(bool ok, const char* what) {
+void check(bool ok, const std::string& what) {
   if (!ok) {
-    std::fprintf(stderr, "FAIL: %s\n", what);
+    std::fprintf(stderr, "FAIL: %s\n", what.c_str());
     ++g_failures;
   }
 }
@@ -121,6 +125,66 @@ void testRevision() {
   check(std::string(kGraphemeRevision) == expected, "revision matches utf8proc");
 }
 
+// Shared golden fixture: the same UTF-16 offsets and cluster counts are asserted
+// on desktop, iOS and Android against one vendored utf8proc table, so the three
+// platforms cannot drift into three definitions of a grapheme cluster.
+#ifndef NITRO_ONNX_TEXT_FIXTURE_DIR
+#error "NITRO_ONNX_TEXT_FIXTURE_DIR must point at tests/fixtures"
+#endif
+
+std::string readFixtureFile(const std::string& path) {
+  std::FILE* file = std::fopen(path.c_str(), "rb");
+  if (file == nullptr) return {};
+  std::string out;
+  char buffer[4096];
+  while (const std::size_t read = std::fread(buffer, 1, sizeof(buffer), file)) out.append(buffer, read);
+  std::fclose(file);
+  return out;
+}
+
+void testGoldenFixture() {
+  const std::string source = readFixtureFile(std::string(NITRO_ONNX_TEXT_FIXTURE_DIR) + "/grapheme-golden.json");
+  check(!source.empty(), "grapheme-golden.json reads");
+  if (source.empty()) return;
+
+  const JsonValue document = parseJson(source, "grapheme-golden.json");
+
+  const JsonValue* version = document.find("unicodeVersion");
+  const std::string tableVersion = utf8proc_unicode_version();
+  check(version != nullptr && version->isString() && version->string() == tableVersion,
+        "fixture unicodeVersion matches the vendored table");
+
+  const JsonValue* cases = document.find("cases");
+  check(cases != nullptr && cases->isArray() && !cases->items().empty(), "fixture has cases");
+  if (cases == nullptr || !cases->isArray()) return;
+
+  for (const JsonValue& entry : cases->items()) {
+    const JsonValue* inputValue = entry.find("input");
+    const JsonValue* countValue = entry.find("expectedCount");
+    const JsonValue* offsetsValue = entry.find("expectedOffsets");
+    check(inputValue != nullptr && inputValue->isString(), "case declares input");
+    check(countValue != nullptr && countValue->isNumber(), "case declares expectedCount");
+    check(offsetsValue != nullptr && offsetsValue->isArray(), "case declares expectedOffsets");
+    if (inputValue == nullptr || countValue == nullptr || offsetsValue == nullptr) continue;
+
+    const std::string input = inputValue->string();
+    const GraphemeBoundaries boundaries = graphemeBoundaries(input);
+    const std::string label = "fixture case: " + input;
+
+    check(boundaries.status == GraphemeStatus::Ok, label + ": status ok");
+    if (boundaries.status != GraphemeStatus::Ok) continue;
+
+    std::vector<int32_t> expectedOffsets;
+    for (const JsonValue& point : offsetsValue->items()) expectedOffsets.push_back(static_cast<int32_t>(point.uint64()));
+    check(boundaries.offsets == expectedOffsets, label + ": UTF-16 offsets match");
+
+    const auto expectedCount = static_cast<int64_t>(countValue->uint64());
+    check(graphemeCount(input) == expectedCount, label + ": cluster count matches");
+    check(static_cast<int64_t>(boundaries.offsets.size()) - 1 == expectedCount,
+          label + ": offsets table size agrees with count");
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -132,6 +196,7 @@ int main() {
   testLookup();
   testCount();
   testRevision();
+  testGoldenFixture();
 
   if (g_failures == 0) {
     std::printf("grapheme_test: all checks passed\n");

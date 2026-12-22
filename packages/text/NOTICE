@@ -30,7 +30,31 @@ cppjieba and limonp are header-only and are compiled into the JIEBA component
 (`cpp/jieba/jieba_adapter.cpp`). Their dictionaries are data, not code: see
 section 5.
 
-### 1.1 Hunspell licence election and provenance
+### 1.1 utf8proc provenance
+
+utf8proc 2.12.0 (Unicode 18.0.0) is vendored from
+<https://github.com/JuliaStrings/utf8proc> tag `v2.12.0` (commit
+`79cdd5ab40c79afa559f689ffc13b76812dee1ac`). Only the runtime subset is kept;
+upstream build tooling (CMake/Makefile/Zig, bench, test, data generator, docs)
+is not. The vendored sources carry no local modification: each file is
+byte-identical to the matching file in the `utf8proc-2.12.0.tar.gz` release
+artifact, so the three runtime files below come from the same upstream release
+rather than a hand-mixed combination.
+
+| Vendored file | Upstream release path | SHA-256 |
+|---|---|---|
+| `thirdparty/utf8proc/utf8proc.c` | `utf8proc-2.12.0/utf8proc.c` | `f38438eb986ba7eedad0f2e820a70fae1aaf05197364ba0381a5e84775099ef8` |
+| `thirdparty/utf8proc/utf8proc_data.c` | `utf8proc-2.12.0/utf8proc_data.c` | `b4911d4162d216afa612317a9b981851e15d672f4d93b25f3a1eb986f8c0aedb` |
+| `thirdparty/utf8proc/include/utf8proc.h` | `utf8proc-2.12.0/utf8proc.h` | `08da85e820efaa3613500946c26b2dc427a07f76001ed7c16bc90f298b814c35` |
+| `thirdparty/utf8proc/LICENSE.md` | `utf8proc-2.12.0/LICENSE.md` | `3b510150d34f248a221bb88e1d811238d6c6c18b51231822c42974c39bb07256` |
+
+Layout difference from the upstream tarball: the public header sits under
+`include/` (`utf8proc.h` in the tarball root); this is the only structural
+rearrangement, and the header itself is unchanged. The previous vendored
+release was 2.9.0 (tag `v2.9.0`, commit `34db3f7954e9298e89f42641ac78e0450f80a70d`,
+Unicode 15.1.0).
+
+### 1.2 Hunspell licence election and provenance
 
 Hunspell 1.7.2 is vendored from <https://github.com/hunspell/hunspell> tag
 `v1.7.2` (commit `2969be996acad84b91ab3875b1816636fe61a40e`); only the
