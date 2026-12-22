@@ -127,10 +127,21 @@ static void schemaRejections() {
       R"({"task":"classification","features":{"continuous":[{"name":"x","op":"share","source":["a","b"]}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["x"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
       TabularErrorCode::TransformInvalid, "deferred operator");
 
-  // An M2-only field on a continuous feature must not be silently dropped.
+  // A deferred field on a continuous feature must not be silently dropped.
   expectSchemaCode(
-      R"({"task":"classification","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"],"transform":[]}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f0"]}],"output":{"task":"classification","name":"probabilities","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      R"({"task":"classification","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"],"grouping":{}}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f0"]}],"output":{"task":"classification","name":"probabilities","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
       TabularErrorCode::ConfigInvalid, "unknown continuous field");
+
+  // Load-time transform bounds: standard std=0, minmax max==min, clip min>max.
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"],"transform":[{"kind":"standard","mean":0,"std":0}]}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f0"]}],"output":{"task":"classification","name":"probabilities","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "standard std zero");
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"],"transform":[{"kind":"minmax","min":5,"max":5}]}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f0"]}],"output":{"task":"classification","name":"probabilities","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "minmax degenerate range");
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"],"transform":[{"kind":"clip","min":3,"max":1}]}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f0"]}],"output":{"task":"classification","name":"probabilities","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "clip min above max");
 
   // A feature element that is not an object (string here) must be rejected.
   expectSchemaCode(
@@ -872,6 +883,42 @@ static void featureEngineChecks() {
                   {"w", engine::CellValue(std::string("   "))}})});
     expectNear(requireFeature(rows[0], "n"), 3.5, "numeric string parses");
     expectNear(requireFeature(rows[0], "w"), 0.0, "blank string fills");
+  }
+
+  // F: ordered transform pipeline: clip / standard / minmax / log1p and a chain.
+  {
+    const auto schema = parseContinuousSchema(
+        R"([{"name":"c","op":"raw","source":["c"],"transform":[{"kind":"clip","min":0,"max":1}]},)"
+        R"({"name":"s","op":"raw","source":["s"],"transform":[{"kind":"standard","mean":10,"std":2}]},)"
+        R"({"name":"m","op":"raw","source":["m"],"transform":[{"kind":"minmax","min":0,"max":10}]},)"
+        R"({"name":"l","op":"raw","source":["l"],"transform":[{"kind":"log1p","onInvalid":"reject"}]},)"
+        R"({"name":"x","op":"raw","source":["x"],"transform":[{"kind":"standard","mean":10,"std":2},{"kind":"clip","min":0,"max":100}]}])",
+        R"(["c","s","m","l","x"])");
+    const auto rows = engine::FeatureEngine(schema).compute(
+        {makeRow({{"c", engine::CellValue(5.0)}, {"s", engine::CellValue(14.0)},
+                  {"m", engine::CellValue(7.0)}, {"l", engine::CellValue(2.0)},
+                  {"x", engine::CellValue(14.0)}})});
+    expectNear(requireFeature(rows[0], "c"), 1.0, "clip upper bound");
+    expectNear(requireFeature(rows[0], "s"), 2.0, "standardize");
+    expectNear(requireFeature(rows[0], "m"), 0.7, "minmax scale");
+    expectNear(requireFeature(rows[0], "l"), std::log1p(2.0), "log1p");
+    expectNear(requireFeature(rows[0], "x"), 2.0, "standard then clip");
+  }
+
+  // G: log1p domain invalid: missing routes to the second MissingSpec fill; reject throws.
+  {
+    const auto missing = parseContinuousSchema(
+        R"([{"name":"l","op":"raw","source":["l"],"transform":[{"kind":"log1p","onInvalid":"missing"}],"missing":{"kind":"fixed","value":-1.0}}])",
+        R"(["l"])");
+    const auto rows = engine::FeatureEngine(missing).compute(
+        {makeRow({{"l", engine::CellValue(-2.0)}})});
+    expectNear(requireFeature(rows[0], "l"), -1.0, "log1p missing fills");
+
+    const auto reject = parseContinuousSchema(
+        R"([{"name":"l","op":"raw","source":["l"],"transform":[{"kind":"log1p","onInvalid":"reject"}]}])",
+        R"(["l"])");
+    expectEngineCode(reject, makeRow({{"l", engine::CellValue(-1.0)}}),
+                     TabularErrorCode::FeatureInvalid, "log1p reject domain");
   }
 }
 

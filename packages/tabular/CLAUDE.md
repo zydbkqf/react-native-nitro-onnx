@@ -44,9 +44,10 @@ podspec sources.
 
 - Landed: package resolution, manifest/hash/path safety, metadata cross-check,
   binder + labels validation, basic single-row features (`difference`, `ratio`,
-  `unit_price`) with divisor policies and `MissingSpec` fill.
-- Deferred: categorical encoding, `share` / `time_component`, transforms,
-  grouping, rows/duration windows, history, cumsum, yoy/mom, trend_slope.
+  `unit_price`) with divisor policies and `MissingSpec` fill, and the ordered
+  transform pipeline (`log1p` / `clip` / `standard` / `minmax`).
+- Deferred: categorical encoding, `share` / `time_component`, grouping,
+  rows/duration windows, history, cumsum, yoy/mom, trend_slope.
 
 ## Non-CPU provider
 

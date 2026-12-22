@@ -65,15 +65,28 @@ struct MissingSpec {
   double trainingMean = 0.0;  // kind == Mean
 };
 
-// Single-row feature: the operator and its source columns, divisor policy and
-// feature-level missing fill. Window / grouping / transform operators arrive
-// with the M2 feature layer.
+// Ordered transform pipeline (§5.8). One entry per transform in array order.
+enum class TransformKind { Log1p, Clip, Standard, MinMax };
+enum class InvalidPolicy { Reject, Missing };
+
+struct TransformSpec {
+  TransformKind kind;
+  InvalidPolicy onInvalid = InvalidPolicy::Reject;  // log1p only
+  double min = 0.0;    // clip / minmax
+  double max = 0.0;    // clip / minmax
+  double mean = 0.0;    // standard
+  double std = 0.0;    // standard
+};
+
+// Single-row feature: the operator and its source columns, divisor policy,
+// feature-level missing fill and ordered transform pipeline.
 struct ContinuousFeature {
   std::string name;
   std::string op;  // raw | ratio | difference | unit_price | share | time_component | ...
   std::vector<std::string> source;
   std::optional<DenominatorPolicy> denominator;
   std::optional<MissingSpec> missing;
+  std::vector<TransformSpec> transform;
 };
 
 struct TabularSchema {

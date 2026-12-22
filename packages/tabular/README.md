@@ -8,8 +8,9 @@ classification / regression over ONNX TreeEnsemble / MLP models, built on
 > input/output binding and labels validation are landed; the C++ session and binder
 > follow the contract in `dev/tabular-design.md`. The feature-calculation layer
 > now covers the basic single-row operators (`difference`, `ratio`, `unit_price`)
-> with divisor policies and feature-level missing fill. Categorical encoding,
-> share/time_component, transforms, grouping and history/window features remain
+> with divisor policies and feature-level missing fill. The ordered transform
+> pipeline (`log1p` / `clip` / `standard` / `minmax`) is landed. Categorical
+> encoding, share/time_component, grouping and history/window features remain
 > deferred — see [boundary](#boundary).
 
 ## Install
@@ -104,12 +105,17 @@ implementation and are verified through the Android / iOS end-to-end harness.
   - Cell parsing: `null`, empty and whitespace-only strings are missing; numbers
     pass through; strict numeric strings parse; booleans and non-numeric strings
     are a type mismatch (never coerced).
+  - Ordered transform pipeline (`transform[]`, array order preserved):
+    `log1p` (`onInvalid`: `reject` / `missing`), `clip` (`min`, `max`),
+    `standard` (`mean`, `std`), `minmax` (`min`, `max`). Load-time rejects:
+    `standard.std == 0`, `minmax.max == min`, `clip.min > max`. A transform
+    that produces a missing value routes to the same `MissingSpec` once more.
 
 **Deferred (load-time rejection)**
 
 - Derived operators: `share`, `time_component`, `yoy`, `mom`,
   `rolling_mean/min/max/std/variance`, `trend_slope`, `cumsum`, and any
-  `transform` / `grouping` / `window` / `alignment` / `match` / `reset` /
+  `grouping` / `window` / `alignment` / `match` / `reset` /
   `missingBehavior` configuration.
 - A `raw` feature binds to exactly one source column; there is no alias layer, so
   the feature `name` must equal its `source` column. A multi-source raw feature

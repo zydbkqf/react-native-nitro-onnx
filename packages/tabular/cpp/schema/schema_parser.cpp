@@ -258,8 +258,60 @@ std::optional<MissingSpec> parseMissing(const JsonValue& value, const std::strin
   return spec;
 }
 
+std::vector<TransformSpec> parseTransforms(const JsonValue& value, const std::string& featureName) {
+  const auto* t = findField(value, "transform");
+  if (t == nullptr) return {};
+  if (!t->isArray()) invalid("feature \"" + featureName + "\": transform must be an array");
+
+  std::vector<TransformSpec> out;
+  for (const auto& entry : t->items()) {
+    if (!entry.isObject()) invalid("feature \"" + featureName + "\": transform entry must be an object");
+    const std::string kind = requireString(entry, "kind");
+    TransformSpec spec;
+
+    if (kind == "log1p") {
+      spec.kind = TransformKind::Log1p;
+      rejectUnknownKeys(entry, {"kind", "onInvalid"}, "transform");
+      const auto* oi = findField(entry, "onInvalid");
+      if (oi != nullptr) {
+        if (!oi->isString()) invalid("feature \"" + featureName + "\": log1p.onInvalid must be a string");
+        if (oi->string() == "reject") {
+          spec.onInvalid = InvalidPolicy::Reject;
+        } else if (oi->string() == "missing") {
+          spec.onInvalid = InvalidPolicy::Missing;
+        } else {
+          invalid("feature \"" + featureName + "\": log1p.onInvalid must be reject|missing");
+        }
+      }
+    } else if (kind == "clip") {
+      spec.kind = TransformKind::Clip;
+      rejectUnknownKeys(entry, {"kind", "min", "max"}, "transform");
+      spec.min = parseDouble(requireField(entry, "min"), "transform.min");
+      spec.max = parseDouble(requireField(entry, "max"), "transform.max");
+      if (spec.min > spec.max) invalid("feature \"" + featureName + "\": clip min must not exceed max");
+    } else if (kind == "standard") {
+      spec.kind = TransformKind::Standard;
+      rejectUnknownKeys(entry, {"kind", "mean", "std"}, "transform");
+      spec.mean = parseDouble(requireField(entry, "mean"), "transform.mean");
+      spec.std = parseDouble(requireField(entry, "std"), "transform.std");
+      if (spec.std == 0.0) invalid("feature \"" + featureName + "\": standard std must not be zero");
+    } else if (kind == "minmax") {
+      spec.kind = TransformKind::MinMax;
+      rejectUnknownKeys(entry, {"kind", "min", "max"}, "transform");
+      spec.min = parseDouble(requireField(entry, "min"), "transform.min");
+      spec.max = parseDouble(requireField(entry, "max"), "transform.max");
+      if (spec.max == spec.min) invalid("feature \"" + featureName + "\": minmax max must differ from min");
+    } else {
+      invalid("feature \"" + featureName + "\": unknown transform kind \"" + kind + "\"");
+    }
+    out.push_back(spec);
+  }
+  return out;
+}
+
 ContinuousFeature parseContinuous(const JsonValue& value) {
-  rejectUnknownKeys(value, {"name", "op", "source", "denominator", "missing"}, "continuous feature");
+  rejectUnknownKeys(value, {"name", "op", "source", "denominator", "missing", "transform"},
+                    "continuous feature");
   ContinuousFeature feature;
   feature.name = requireString(value, "name");
   feature.op = requireString(value, "op");
@@ -292,6 +344,7 @@ ContinuousFeature parseContinuous(const JsonValue& value) {
   }
 
   feature.missing = parseMissing(value, feature.name);
+  feature.transform = parseTransforms(value, feature.name);
   return feature;
 }
 
