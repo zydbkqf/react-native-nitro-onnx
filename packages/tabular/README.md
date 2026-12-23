@@ -4,7 +4,7 @@ On-device structured-data prediction: schema-driven feature binding and
 classification / regression over ONNX TreeEnsemble / MLP models, built on
 `@react-native-nitro-onnx/core`.
 
-> Status: M2. The package loader, manifest/hash/path safety, metadata cross-check,
+> Status: M3. The package loader, manifest/hash/path safety, metadata cross-check,
 > input/output binding and labels validation are landed; the C++ session and binder
 > follow the contract in `dev/tabular-design.md`. The feature-calculation layer
 > covers single-row operators (`raw`, `difference`, `ratio`, `unit_price`), the transform
@@ -15,7 +15,10 @@ classification / regression over ONNX TreeEnsemble / MLP models, built on
 > time axes, `yoy` / `mom` period growth with `calendar_period` /
 > `same_calendar_position` / `nearest` alignment, time-ordered history
 > filtering, and explicit history rows as batch candidates with `rowKey`
-> repeat validation. Remaining deferred options are listed under
+> repeat validation. M3 adds the output-parsing pure-logic core with shape/width/
+> overflow validation, the spreadsheet read → predict → write-back orchestration,
+> a scale baseline on the lowest-end target device, and a fail-closed batch-size
+> safeguard placeholder. Remaining deferred options are listed under
 > [boundary](#boundary).
 
 ## Install
