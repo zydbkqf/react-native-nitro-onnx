@@ -411,13 +411,13 @@ static void contractRejections() {
     }
   }
 
-  // M1 has no static/per-row scheduler, so any static batch extent is rejected
-  // at load, not just extents greater than one.
+  // A static batch extent greater than one is rejected at load; only the
+  // dynamic axis and static extent 1 are accepted.
   {
     auto schema = schema::parseSchema(kRegressionSchemaJson, "schema.json");
     core::ModelMetadata metadata;
     metadata.inputs.push_back(tensorInfo("input", core::DType::Float32, {2, 1}));
-    metadata.outputs.push_back(tensorInfo("y", core::DType::Float32, {-1, 1}));
+    metadata.outputs.push_back(tensorInfo("y", core::DType::Float32, {1, 1}));
     ++checks;
     try {
       engine::resolveContract(schema, metadata);
@@ -427,7 +427,23 @@ static void contractRejections() {
     }
   }
 
-  // A static batch of 1 is also unsupported in M1 (no per-row run-time guard).
+  // A static batch of 1 pairs with a static output of 1 and resolves for the
+  // per-row path; the run-time row-count guard sits in the engine predict.
+  {
+    auto schema = schema::parseSchema(kRegressionSchemaJson, "schema.json");
+    core::ModelMetadata metadata;
+    metadata.inputs.push_back(tensorInfo("input", core::DType::Float32, {1, 1}));
+    metadata.outputs.push_back(tensorInfo("y", core::DType::Float32, {1, 1}));
+    ++checks;
+    try {
+      engine::resolveContract(schema, metadata);
+    } catch (const TabularException& e) {
+      recordFailure("static batch 1", e.what());
+    }
+  }
+
+  // A static batch of 1 must pair with a static output of 1; a dynamic output
+  // for a static input is a contract mismatch.
   {
     auto schema = schema::parseSchema(kRegressionSchemaJson, "schema.json");
     core::ModelMetadata metadata;
@@ -436,9 +452,9 @@ static void contractRejections() {
     ++checks;
     try {
       engine::resolveContract(schema, metadata);
-      recordFailure("static batch 1", "did not reject static batch 1");
+      recordFailure("static input dynamic output", "did not reject dynamic output for static input");
     } catch (const TabularException& e) {
-      checkCode(e, TabularErrorCode::StaticBatchUnsupported, "static batch 1");
+      checkCode(e, TabularErrorCode::ModelContractMismatch, "static input dynamic output");
     }
   }
 
@@ -1361,6 +1377,31 @@ static void timeShareChecks() {
     }
   }
 
+  // propagate: a missing participant poisons the whole group denominator; both
+  // A rows stay missing, while an intact singleton group still resolves.
+  {
+    const auto schema = parseContinuousSchema(
+        R"([
+          {"name":"amt","op":"raw","source":["amt"]},
+          {"name":"share","op":"share","source":["amt"],"grouping":{"groupBy":["region"],"missingGroupPolicy":"missing"},"denominatorAggregate":"sum","scope":"batch","aggregateMissing":"propagate"}
+        ])",
+        R"(["amt","share"])");
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute({
+      makeRow({{"amt", engine::CellValue(10.0)}, {"region", engine::CellValue(std::string("A"))}}),
+      makeRow({{"region", engine::CellValue(std::string("A"))}}),  // missing numerator
+      makeRow({{"amt", engine::CellValue(20.0)}, {"region", engine::CellValue(std::string("B"))}}),
+    });
+    ++checks;
+    if (rows.has(0, "share")) {
+      recordFailure("propagate batch A0", "missing participant still wrote group A row 0");
+    }
+    ++checks;
+    if (rows.has(1, "share")) {
+      recordFailure("propagate batch A1", "missing participant still wrote group A row 1");
+    }
+    expectNear(requireFeature(rows, 2, "share"), 1.0, "propagate batch intact singleton");
+  }
+
   // share prefix: denominator is the running same-group sum up to and including
   // the current row (input order when there is no time column): 10/10, 30/40,
   // 20/60.
@@ -1379,6 +1420,31 @@ static void timeShareChecks() {
     expectNear(requireFeature(rows, 0, "share"), 1.0, "prefix share first");
     expectNear(requireFeature(rows, 1, "share"), 0.75, "prefix share two");
     expectNear(requireFeature(rows, 2, "share"), 20.0 / 60.0, "prefix share three");
+  }
+
+  // prefix propagate: a missing earlier participant poisons the running
+  // denominator for every later row; the intact first row still resolves.
+  {
+    const auto schema = parseContinuousSchema(
+        R"([
+          {"name":"amt","op":"raw","source":["amt"]},
+          {"name":"share","op":"share","source":["amt"],"grouping":{"groupBy":["region"],"missingGroupPolicy":"missing"},"denominatorAggregate":"sum","scope":"prefix","aggregateMissing":"propagate"}
+        ])",
+        R"(["amt","share"])");
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute({
+      makeRow({{"amt", engine::CellValue(10.0)}, {"region", engine::CellValue(std::string("A"))}}),
+      makeRow({{"region", engine::CellValue(std::string("A"))}}),  // missing numerator
+      makeRow({{"amt", engine::CellValue(20.0)}, {"region", engine::CellValue(std::string("A"))}}),
+    });
+    expectNear(requireFeature(rows, 0, "share"), 1.0, "prefix propagate first");
+    ++checks;
+    if (rows.has(1, "share")) {
+      recordFailure("prefix propagate two", "missing earlier participant still wrote row 1");
+    }
+    ++checks;
+    if (rows.has(2, "share")) {
+      recordFailure("prefix propagate three", "missing earlier participant still wrote row 2");
+    }
   }
 
   // share history_and_self: denominator is eligible history plus the current
@@ -1400,10 +1466,35 @@ static void timeShareChecks() {
     expectNear(requireFeature(rows, 1, "share"), 20.0 / 120.0, "history_and_self share second");
   }
 
-  // aggregateMissing must be the P0-only "skip".
+  // history_and_self propagate: a missing history participant poisons the
+  // eligible denominator for every current row.
+  {
+    const auto schema = schema::parseSchema(
+        R"({"task":"classification","timeColumn":"t","features":{"continuous":[{"name":"share","op":"share","source":["amt"],"grouping":{"groupBy":["region"],"missingGroupPolicy":"missing"},"denominatorAggregate":"sum","scope":"history_and_self","aggregateMissing":"propagate"}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["share"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+        "schema.json");
+    const std::vector<engine::RawRow> history = {
+      makeRow({{"t", engine::CellValue(std::string("2024-01-01"))},
+               {"region", engine::CellValue(std::string("A"))}})};  // missing numerator
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute(
+        {makeRow({{"t", engine::CellValue(std::string("2024-01-02"))}, {"amt", engine::CellValue(30.0)},
+                  {"region", engine::CellValue(std::string("A"))}}),
+         makeRow({{"t", engine::CellValue(std::string("2024-01-03"))}, {"amt", engine::CellValue(20.0)},
+                  {"region", engine::CellValue(std::string("A"))}})},
+        &history);
+    ++checks;
+    if (rows.has(0, "share")) {
+      recordFailure("history propagate first", "missing history participant still wrote row 0");
+    }
+    ++checks;
+    if (rows.has(1, "share")) {
+      recordFailure("history propagate second", "missing history participant still wrote row 1");
+    }
+  }
+
+  // aggregateMissing accepts skip|propagate; any other value is rejected.
   expectSchemaCode(
-      R"({"task":"classification","features":{"continuous":[{"name":"share","op":"share","source":["amt"],"grouping":{"missingGroupPolicy":"missing"},"denominatorAggregate":"sum","scope":"batch","aggregateMissing":"propagate"}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["share"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
-      TabularErrorCode::ConfigInvalid, "aggregateMissing propagate");
+      R"({"task":"classification","features":{"continuous":[{"name":"share","op":"share","source":["amt"],"grouping":{"missingGroupPolicy":"missing"},"denominatorAggregate":"sum","scope":"batch","aggregateMissing":"median"}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["share"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "aggregateMissing unknown policy");
 
   // Missing grouping spec / missingGroupPolicy / unknown aggregate rejected.
   expectSchemaCode(

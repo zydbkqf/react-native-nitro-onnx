@@ -14,13 +14,13 @@
 6. **两层契约**：语义特征层与模型绑定层分离。FeatureEngine 产出「特征名 → 值」语义特征表；InputBinding / OutputBinding 再按 schema 与 ONNX metadata 映射到实际模型输入输出。
 7. **历史上下文：显式历史输入模式**：P0 不做跨调用有状态流式；`predict(rows, { history })` 由调用方显式传入历史行，只返回 `rows` 的结果。
 8. **模型包是契约唯一事实来源**：schema、词表、绑定、calendar policy 随模型包下发；JS 只传模型包路径与运行配置。
-9. **P0 仅支持动态 batch，batchAxis=0**：静态 batch>1 拒绝，静态 batch=1 逐行兼容留后续；多输入 batch 维统一检查。
+9. **batch 维度（v0.6 拍板，本轮收口）**：静态 batch `>1` 拒绝；静态 batch `=1` 逐行兼容已落地（加载期配对静态输出 `1`，运行期校验行数 `== fixedBatch`），真机 ORT 静态 batch 行为留待跟验；多输入 batch 维统一检查，动静混斥。
 10. **非有限数值默认拒绝**：原始输入、中间计算、Tensor 构造三层出现 NaN/Infinity 均前置拒绝。
 11. **Schema 只指定来源，不支持内容覆盖（v0.5 拍板，v0.6 收口）**：P0 不提供 schema 内容覆盖能力；`schemaSource` 仅指定 schema **文件路径**（字节 buffer 输入形式留后续），Native 按原始字节校验 hash。真正的 schema 改写需另一套可信 revision/hash 授权机制，留后续。
 12. **P0 输入限定二维 `[N, F]`**：一个 `columns` 项对应一个标量特征位置；one-hot/embedding 展开在 ONNX 图内完成，绑定层不猜测展开。
 13. **连续特征公共基类（v0.6 拍板）**：所有连续算子共享 `name / source / transform? / missing? / 分组属性`；`transform` 与 `MissingSpec` 不再由各联合分支各自维护。执行顺序唯一：source parse → 算子计算 → MissingSpec 填充 → transform → transform 产出的 missing 再由同一 MissingSpec 填充一次（不重复循环填充）。
 14. **分组缺失语义（v0.6 拍板）**：`missingGroupPolicy: missing` 时**当前目标特征**产生 missing；**不得**把所有缺失 group key 合并进同一个虚拟分组（避免跨记录污染）。
-15. **聚合缺失 P0 只 skip（v0.6 拍板）**：`aggregateMissing` P0 取值仅 `"skip"`；`propagate` 作为可选后续策略，不进首发测试矩阵。
+15. **聚合缺失（v0.6 拍板，本轮收口 share 侧）**：share 分母聚合支持 `skip`（缺失参与者剔除）与 `propagate`（任一参与者缺失则该组聚合 missing），覆盖 `sum/mean/max/min` × `batch/prefix/history_and_self`；period（yoy/mom）同期匹配聚合暂不挂 `propagate`，维持 `missingPeriod` 既有语义。
 16. **批次校验 envelope（v0.6 拍板）**：输入与特征计算阶段的逐行校验失败走统一 `BATCH_VALIDATION_FAILED` envelope，`cause` 复用顶层错误码集合；模型加载错误、模型输出错误不走该 envelope。
 17. **周期匹配候选只取过去（v0.6 拍板）**：P0 `nearest` 仅允许匹配目标时间**之前**的记录；双向最近匹配需显式 `usesFutureRows`。
 18. **materialize 是性能提示，不可关闭安全物化（v0.6 拍板）**：`ModelPath.materialize` 仅作偏好；平台要求物化才能访问 ORT 时，Native 必须自动物化，不能由调用方关闭可访问性或 TOCTOU 防护。
@@ -54,7 +54,7 @@ Tabular 是面向 React Native 端侧的结构化数据预测能力包，不是�
 
 - Time Series Forecasting（滑窗序列、多步 horizon）：P2，独立契约。
 - 有状态流式增量预测（跨调用保存窗口状态）：P2。
-- 静态 batch=1 逐行推理、静态 batch>1 分批调度：后续兼容。
+- 静态 batch>1 分批调度：后续兼容。静态 batch=1 逐行推理已落地（加载期配对静态输出 `1`，运行期行数 guard），真机 ORT 静态 batch 行为留待跟验。
 - 高维/序列输入（one-hot 展开、embedding 向量作为独立输入）：由 ONNX 图内部完成，绑定层不扩展。
 - Schema 内容覆盖 / 可信授权改写：后续。
 - TabTransformer / FT-Transformer / TabNet：P1 备选评估。
@@ -514,7 +514,7 @@ Raw Input Row  →  Feature DAG  →  FeatureMatrix  →  InputBinding  →  ONN
     missingGroupPolicy: missing
   denominatorAggregate: sum        # sum | mean | max | min（原 aggregate 改名）
   scope: batch                    # batch | prefix | history_and_self
-  aggregateMissing: skip           # P0 仅 skip（§6.6）
+  aggregateMissing: skip           # skip | propagate（§6.6，仅 share 分母聚合）
 ```
 
 **计算公式**：
@@ -645,14 +645,15 @@ denominator:
 
 命中策略后按 `missing` 填充或整批拒绝；负分母 `allow` 时允许负比率/负增速。
 
-### 6.6 聚合缺失与非有限（v0.5 补充）
+### 6.6 聚合缺失与非有限（v0.5 补充，本轮收口 share 侧）
 
 聚合算子（`sum / mean / max / min`，含 share 分母、周期匹配聚合）参与者中的缺失值：
 
-- **P0 仅 `aggregateMissing: skip`**：missing 不参与聚合；类型层面 P0 取值收窄为 `"skip"`，不开放 `propagate`。
+- **`aggregateMissing: skip`**：missing 参与者剔除，不参与聚合。
+- **`aggregateMissing: propagate`（share 分母聚合已落地）**：任一参与者缺失，则该组（该 scope 槽位）聚合结果 missing，覆盖 `sum/mean/max/min` × `batch/prefix/history_and_self`。
 - 有效样本数为 0 → 产生 missing（按特征级 MissingSpec 填充，最终仍 missing 则绑定前拒绝）。
 - 聚合结果非有限 → `NON_FINITE_VALUE`。
-- `propagate`（缺失传播到聚合结果）留作可选后续策略，不进首发测试矩阵；启用前需补齐 share 分母、同期匹配聚合等所有聚合入口的传播规则。
+- **period（yoy/mom）同期匹配聚合暂不挂 `propagate`**：维持 `missingPeriod`（missing/reject）既有语义；若后续开放，需另行定义缺失候选与 `missingPeriod` 的交互规则。
 
 ### 6.7 历史上下文与重复校验
 
@@ -805,7 +806,7 @@ type CastSpec =
 
 #### 8.1.3 Batch 维度检查（多输入统一）
 
-- P0 限定 `batchAxis = 0`；M1 无逐行/静态 batch 调度器，只接受动态轴 `-1`。任何静态 extent（`1`、`>1`、`0`、小于 `-1`）均加载期拒绝 → `STATIC_BATCH_UNSUPPORTED`。
+- P0 限定 `batchAxis = 0`；接受动态轴 `-1` 或静态 extent `1`（逐行）；其余静态 extent（`>1`、`0`、小于 `-1`）加载期拒绝 → `STATIC_BATCH_UNSUPPORTED`。静态 `=1` 配对静态输出 `1`，运行期校验实际行数 `== fixedBatch`；真机 ORT 静态 batch 行为留待跟验。
 - **加载期对所有 InputBinding 一起检查**：不允许一个输入动态 batch、另一个静态 batch。
 - 运行时所有输入实际 batch 大小必须相同。
 - 输出 batch 轴必须与已解析的输入 batch 契约一致：动态输入配动态输出（`-1`）；不一致 → `MODEL_CONTRACT_MISMATCH`。
@@ -937,8 +938,8 @@ export type PeriodAlignment =
   | { alignment: "nearest"; nearestWithin: DurationTolerance };
 
 export type DenominatorPolicy = { zero: "reject" | "missing"; negative: "allow" | "reject" };
-// P0 仅 skip；propagate 留后续策略，不进首发测试矩阵（§6.6）。
-export type AggregateMissing = "skip";
+// share 分母聚合：skip 剔除缺失参与者；propagate 任一参与者缺失则聚合 missing（§6.6）。
+export type AggregateMissing = "skip" | "propagate";
 
 // ── 变换 / 缺失 ──────────────────────────────────────────────────
 
@@ -1154,7 +1155,7 @@ export interface OnnxTabular extends HybridObject<{ ios: "c++"; android: "c++" }
 | `ASSET_HASH_MISMATCH` | 资产 / schema / 模型 hash 不匹配 |
 | `ASSET_PATH_ESCAPE` | 路径规范化/符号链接解析后越出模型包根目录 |
 | `MANIFEST_INVALID` | manifest 缺失、JSON 格式错误或字段不全 |
-| `STATIC_BATCH_UNSUPPORTED` | 模型静态 batch（>1 拒绝；=1 留后续） |
+| `STATIC_BATCH_UNSUPPORTED` | 模型静态 batch extent 除 `1` 外均拒绝（`>1`、`0`、小于 `-1`）；静态 `=1` 已开放逐行路径 |
 | `DTYPE_CAST_REJECTED` | 非白名单或未声明的 dtype 转换被拒绝 |
 | `OUT_OF_RANGE_OUTPUT` | 概率越界 [0,1] 或多分类概率和偏离 1 超容差 |
 | `FEATURE_DEPENDENCY_CYCLE` | 特征引用真正形成循环依赖 |
@@ -1348,7 +1349,7 @@ M0 保留以下原始数据，供后续 C++ golden fixtures 生成，不只依�
 | **M2-C duration 与周期** | duration 窗口、yoy/mom 对齐、稳定统计 | 已落地：`duration` 日历区间窗口（`closed` right/left/both）、`yoy`/`mom` 周期对齐（calendar_period / same_calendar_position / nearest 容差）、重复与同距离候选处理。host 单测覆盖；duration 窗口与 mom/yoy/nearest/same_position（含分组 yoy/mom 与分组 nearest 容差对齐）已端侧 Identity fixture 两端贯通 |
 | **M2-D 时间序依赖** | 特征级排序、share scope、time 轴、周期重置 | 已落地：timeColumn→sortBy→稳定序号排序底座、history 按目标行时间过滤、share `prefix`/`history_and_self`、`trend_slope` time 轴、`cumsum` day/month/quarter/year/week/fiscal_year 重置；`nearest` 默认仅过去候选，`usesFutureRows: true` 放开双向；DAG 依赖形态加载期校验（batch 输出不可被引用、跨类型拒绝）。host 单测覆盖；share `prefix`/`history_and_self`、time/index 轴 trend、cumsum month/week/fiscal_year 重置（含分组累计）已端侧 Identity fixture 两端贯通 |
 | **M3 闭环** | xlsx 端到端 | 已落地：输出解析抽离为纯逻辑 TU `output_reader`（rank/batch 对齐、dtype、有限、`[0,1]`、概率和、argmax+label 映射，host 单测覆盖正向与拒绝路径）；概率和容差定值 `1e-2`；harness 接入真实模型 clf / clf_multi（双 binding）/ reg / reg_mlp / wide_reg 的 8 行批量逐行对拍、batch 顺序对齐，iOS 模拟器 + Android 真机两端实跑通过；xlsx 读表→推理→回写编排两端贯通；批量安全阀 part ① 输入总量闸 + part ④ 结果上界闸（占位阈值，见 §16）；两端规模基线（§15.1.1，4 列 / 32 列两宽度，多轮 median/p90 + JS 堆 + Android Native 内存 + native 四段计时 `lastRunTiming`）；工厂 `listProviders()` 设备探测与会话 `activeProviders()` IO 端点归因出口，非 CPU provider 两端探测与透传实跑（§16）；量化可行性评估与复核（§16.1）。**仍差**：批量生产阈值定值（part ② 分组 map/字符串与 part ③ ORT scratch 未建模，宽列大头尚未纳入预算）、p99 延迟与长稳基线（5 轮样本、单台最低机型 Android 真机 + iOS 模拟器）、框架级 marshaling 与 Native 峰值内存的端内埋点、节点级 EP 落位判定（端点归因已通，缺 profiling / EP 日志级证据）、更多宽度 / 多 binding 叠加 / 其他机型 / 模型族回归；流式小批路径见 §16.2 |
-| **P1** | 深度模型评估 | TabTransformer/FT-Transformer/TabNet 体积、算子、真机 p99；静态 batch=1 逐行兼容评估；schema 可信覆盖授权 |
+| **P1** | 深度模型评估 | TabTransformer/FT-Transformer/TabNet 体积、算子、真机 p99；schema 可信覆盖授权 |
 | **P2** | 时序预测 / 有状态流式 | 滑窗切片、多步 horizon；跨调用窗口状态生命周期与恢复语义 |
 
 M2 各子阶段用独立参考实现生成 golden fixtures 再验证 C++ 结果；窗口覆盖重复时间戳、缺失值、分组交错、周期边界、history/rows 拼接等情况，不只手工写几条断言。
@@ -1477,7 +1478,7 @@ Host 测试落盘在 `packages/tabular/cpp/tests/`，不进 npm 包（`files` �
 | 列式输入 API | 备选。现有基线 100k 档 boundary 段（Native Record→variant→RawRow 转换）约占 native 总时长 18–22%（4 列 / 32 列两端一致），feature 段仍是大头；框架级 JS↔Native marshaling 未被四段计时覆盖，列式化（逐列 TypedArray 直传）能省 Record 编组，但其收益无法从现有基线量化 | 判据保留：boundary/编组占比在宽列、多 binding 叠加下持续上升、Record 编组成为瓶颈时，再评估列式 API；当前不预改造 |
 | 概率和容差 | 已定：多分类概率和允许偏差 `1e-2`（1%），硬编码常量，P0 不开放 schema 配置 | — |
 | 只读历史上下文对象 | 备选。history 随单次 `predict` 一次性编组：session 层 `rowsFromSpec` 深拷贝为 `vector<RawRow>` 后 move 进协程，engine 收只读指针；无会话常驻缓存，历史不跨批保留 | 判据保留：同一历史在多批间重复传输、编组拷贝成为可观成本时，再评估只读引用 / 会话级缓存；当前契约 history 随请求进、随请求出 |
-| aggregateMissing propagate | P0 收窄为 `skip`，未实现 propagate。现状：share 聚合收集成员时跳过 `nullopt`，`mean` 分母仅计非缺失成员（`aggregateShare`）；propagate 语义可静态界定为组内任一成员缺失则该组聚合 `nullopt`，覆盖 `sum/mean/max/min` × `batch/prefix/history_and_self` 三 scope。注意与 `cumsum` 的 `skip_continue`/`propagate_missing` 互不重叠：后者已在累计和路径落地，share 聚合缺失传播是独立缺口 | 属业务决策项；启用前补齐四个聚合入口的传播规则与对应 host 拒绝/正向测试，不在本轮实现 |
+| share 聚合 propagate | 已落地：share 分母聚合支持 `skip`/`propagate`；`propagate` 下组内任一参与者缺失则该组（scope 槽位）聚合 `nullopt`，覆盖 `sum/mean/max/min` × `batch/prefix/history_and_self`，host 正向/拒绝断言已覆盖。与 `cumsum` 的 `skip_continue`/`propagate_missing` 互不重叠 | period（yoy/mom）同期匹配聚合暂不挂 `propagate`，维持 `missingPeriod`；若开放需另行定义缺失候选与 `missingPeriod` 的交互规则 |
 | 批次校验 envelope | predict 会话边界按 cause 白名单（`FEATURE_INVALID` / `SCHEMA_TYPE_MISMATCH` / `NON_FINITE_VALUE` / `MISSING_TIME_COLUMN` / `INVALID_TIME` / `DUPLICATE_ROW_KEY` / `MATCH_MULTIPLE_CANDIDATES`）把输入解析与特征计算阶段拒绝重包成 `BATCH_VALIDATION_FAILED` envelope；加载期、运行期、输出校验码原样透传。`cause` 与原 detail 已携带；`rowIndex` / `feature` / `source` 目前从 detail 文本恢复，未在抛点链路逐点结构化透传 | 契约允许字段可选；若端侧调用方需要稳定的结构化 rowIndex/feature/source，再在抛点与异常对象上补结构化上下文，当前不预改造 |
 
 ### 16.1 量化 / 半精度接入缺口（可行性评估，未开放）

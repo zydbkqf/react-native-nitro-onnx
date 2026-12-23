@@ -406,6 +406,17 @@ ShareScope parseShareScope(const JsonValue& value, const std::string& featureNam
   invalid("feature \"" + featureName + "\": scope must be batch|prefix|history_and_self");
 }
 
+AggregateMissing parseAggregateMissing(const JsonValue& value, const std::string& featureName) {
+  const auto* field = findField(value, "aggregateMissing");
+  if (field == nullptr || !field->isString()) {
+    invalid("feature \"" + featureName + "\": aggregateMissing must be skip|propagate");
+  }
+  const std::string policy = field->string();
+  if (policy == "skip") return AggregateMissing::Skip;
+  if (policy == "propagate") return AggregateMissing::Propagate;
+  invalid("feature \"" + featureName + "\": aggregateMissing must be skip|propagate");
+}
+
 WindowSpec parseWindowSpec(const JsonValue& value, const std::string& featureName) {
   const auto* w = findField(value, "window");
   if (w == nullptr) invalid("feature \"" + featureName + "\": window spec is required");
@@ -720,11 +731,7 @@ ContinuousFeature parseContinuous(const JsonValue& value) {
     feature.grouping = parseGrouping(value, feature.name);
     feature.denominatorAggregate = parseShareAggregate(value, feature.name);
     feature.scope = parseShareScope(value, feature.name);
-    const auto* aggregateMissing = findField(value, "aggregateMissing");
-    if (aggregateMissing == nullptr || !aggregateMissing->isString() ||
-        aggregateMissing->string() != "skip") {
-      invalid("feature \"" + feature.name + "\": aggregateMissing must be \"skip\" in this slice");
-    }
+    feature.aggregateMissing = parseAggregateMissing(value, feature.name);
     feature.denominator = parseDenominator(value, feature.name);
   } else if (feature.op == "rolling_mean" || feature.op == "rolling_min" ||
              feature.op == "rolling_max" || feature.op == "rolling_std" ||

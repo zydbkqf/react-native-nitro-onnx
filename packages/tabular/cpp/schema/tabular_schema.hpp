@@ -79,6 +79,11 @@ enum class ShareAggregate { Sum, Mean, Max, Min };
 // share participant scope (§6.3.1): batch / prefix / history_and_self.
 enum class ShareScope { Batch, Prefix, HistoryAndSelf };
 
+// share denominator aggregation missing policy (§6.6): Skip drops missing
+// participants; Propagate reports the aggregate as missing when any participant
+// is missing.
+enum class AggregateMissing { Skip, Propagate };
+
 // Calendar policy (§5.6). Carried on the schema so every date resolution,
 // ordering, window and period operator shares one configured calendar context.
 enum class WeekStart { Monday, Sunday };
@@ -215,6 +220,7 @@ struct ContinuousFeature {
   std::optional<GroupingSpec> grouping;
   std::optional<ShareAggregate> denominatorAggregate;
   std::optional<ShareScope> scope;
+  std::optional<AggregateMissing> aggregateMissing;
 
   // rolling windows (§6.4).
   std::optional<WindowSpec> window;

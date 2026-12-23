@@ -68,17 +68,21 @@ void checkInput(const schema::InputBinding& binding, const core::TensorInfo& inf
     mismatch("input \"" + binding.name + "\" dtype " + binding.dtype + " does not match metadata");
   }
 
-  // Batch axis (index 0). M1 has no per-row / static-batch scheduler yet, so
-  // only the dynamic axis -1 is accepted; a static extent of any size (1, >1,
-  // 0 or below -1) is rejected at load instead of accepted without a run-time
-  // batch-size guard.
+  // Batch axis (index 0). A static extent of 1 is accepted for the per-row
+  // (fixedBatch=1) path; extents >1, 0 or below -1 are rejected at load. The
+  // run-time row-count guard for the static path lives in the engine predict.
   const std::int64_t batchAxis = info.shape[0];
-  if (batchAxis != -1) {
+  if (batchAxis == -1) {
+    contract.dynamicBatch = true;
+    contract.fixedBatch = 0;
+  } else if (batchAxis == 1) {
+    contract.dynamicBatch = false;
+    contract.fixedBatch = 1;
+  } else {
     throw TabularException(TabularErrorCode::StaticBatchUnsupported,
                            "input \"" + binding.name + "\" batch axis " +
-                               std::to_string(batchAxis) + " must be -1 (dynamic) in M1");
+                               std::to_string(batchAxis) + " must be -1 or 1");
   }
-  contract.dynamicBatch = true;
 
   // Feature axis (index 1) must be a fixed extent in P0 (§8.1.1): the metadata
   // feature dimension cannot be dynamic (-1) and must match the declared count.

@@ -48,6 +48,12 @@ std::vector<Prediction> TabularEngine::predict(const std::vector<RawRow>& rows,
   if (rows.empty()) {
     throw TabularException(TabularErrorCode::BatchEmpty, "predict received an empty batch");
   }
+  if (!contract_.dynamicBatch && rows.size() != contract_.fixedBatch) {
+    throw TabularException(TabularErrorCode::ModelContractMismatch,
+                           "predict batch of " + std::to_string(rows.size()) +
+                               " rows does not match the static batch of " +
+                               std::to_string(contract_.fixedBatch));
+  }
   if (!batchWithinLimit(rows.size())) {
     throw TabularException(TabularErrorCode::BatchTooLarge,
                            "predict batch of " + std::to_string(rows.size()) +

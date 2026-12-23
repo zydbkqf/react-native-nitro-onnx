@@ -109,8 +109,10 @@ export type DenominatorPolicy = {
   negative: "allow" | "reject";
 };
 
-/** P0 only: missing values skip aggregation; propagation is a later strategy. */
-export type AggregateMissing = "skip";
+/** Share denominator missing policy: missing participants are dropped ("skip"),
+ * or the aggregate is reported missing when any participant is missing
+ * ("propagate"). */
+export type AggregateMissing = "skip" | "propagate";
 
 // ------------------------------------------------------------------------------
 // Transform / missing (design §5.8, §5.9)

@@ -148,9 +148,10 @@ implementation and are verified through the Android / iOS end-to-end harness.
 - Package resolution, manifest parse, raw-byte SHA-256 verification and path
   containment checks.
 - Model metadata cross-check (names, dtype, rank, fixed feature/output widths,
-  batch axis). The batch axis accepts only `-1` (dynamic); a static batch of any
-  extent is rejected at load because there is no per-row/static-batch scheduler.
-  The output batch axis matches the resolved input batch contract.
+  batch axis). The batch axis accepts `-1` (dynamic) or a static extent of `1`
+  (per-row); any other static extent is rejected at load. A static batch of 1
+  pairs with a static output of 1, and the run-time row count must equal the
+  fixed batch. The output batch axis matches the resolved input batch contract.
 - Input binding to dense FP32 tensors; output activation (softmax / sigmoid /
   identity) and probability range / sum validation (multiclass probability sum
   within `1e-2` of 1; no silent renormalization); label mapping.
@@ -196,11 +197,12 @@ implementation and are verified through the Android / iOS end-to-end harness.
     under the configured calendar timezone. An unparseable cell is rejected as
     `INVALID_TIME`.
   - `share`: `x / aggregate(group)`, grouped by `groupBy` (omitted = whole
-    batch); `denominatorAggregate` is `sum | mean | max | min`, missing
-    numerators skip, and `aggregateMissing` is P0-only `skip`. `scope` is
-    `batch` (whole group), `prefix` (same-group records up to and including the
-    current row, time-ordered), or `history_and_self` (eligible history plus
-    the current row only).
+    batch); `denominatorAggregate` is `sum | mean | max | min`.
+    `aggregateMissing` is `skip` (missing participants are dropped) or
+    `propagate` (a missing participant reports the group aggregate as missing).
+    `scope` is `batch` (whole group), `prefix` (same-group records up to and
+    including the current row, time-ordered), or `history_and_self` (eligible
+    history plus the current row only).
   - Rolling windows: `rolling_mean`, `rolling_min`, `rolling_max`,
     `rolling_std`, `rolling_variance`. The `rows` kind keeps N records; the
     `duration` kind keeps records inside a trailing calendar interval

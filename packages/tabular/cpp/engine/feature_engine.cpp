@@ -243,6 +243,25 @@ std::optional<double> aggregateShare(schema::ShareAggregate aggregate,
   return std::nullopt;
 }
 
+// Collected denominator participants for one share group / scope slot.
+// `hasMissing` tracks a participant whose numerator was absent, separately from
+// the finite values passed to the aggregation.
+struct ShareSamples {
+  std::vector<double> values;
+  bool hasMissing = false;
+};
+
+// Skip drops missing participants before aggregating; Propagate reports the
+// aggregate as missing whenever any participant is missing (§6.6).
+std::optional<double> aggregateShareWithPolicy(schema::ShareAggregate aggregate,
+                                               schema::AggregateMissing policy,
+                                               const ShareSamples& samples) {
+  if (policy == schema::AggregateMissing::Propagate && samples.hasMissing) {
+    return std::nullopt;
+  }
+  return aggregateShare(aggregate, samples.values);
+}
+
 std::optional<double> shareNumerator(const schema::ContinuousFeature& feature, const RawRow& row,
                                      const FeatureMatrix& matrix, size_t rowIdx) {
   const auto refs = featureRefs(feature);
@@ -269,6 +288,7 @@ void applyShareFeatures(const schema::TabularSchema& schema, const std::vector<R
     const auto& grouping = *feature.grouping;
     const auto& policy = feature.denominator.value_or(schema::DenominatorPolicy{});
     const auto scope = feature.scope.value_or(schema::ShareScope::Batch);
+    const auto missingPolicy = feature.aggregateMissing.value_or(schema::AggregateMissing::Skip);
     const bool rejectMissingKey = grouping.missingGroupPolicy == "reject";
 
     const bool ordered = featureTimeOrdered(feature);
@@ -297,11 +317,16 @@ void applyShareFeatures(const schema::TabularSchema& schema, const std::vector<R
     std::unordered_map<std::string, double> batchDenom;
     if (scope == schema::ShareScope::Batch) {
       for (const auto& [key, members] : groups) {
-        std::vector<double> values;
+        ShareSamples samples;
         for (size_t j : members) {
-          if (const auto n = shareNumerator(feature, rows[j], featureRows, j)) values.push_back(*n);
+          if (const auto n = shareNumerator(feature, rows[j], featureRows, j)) {
+            samples.values.push_back(*n);
+          } else {
+            samples.hasMissing = true;
+          }
         }
-        if (const auto agg = aggregateShare(*feature.denominatorAggregate, values)) {
+        if (const auto agg =
+                aggregateShareWithPolicy(*feature.denominatorAggregate, missingPolicy, samples)) {
           batchDenom[key] = *agg;
         }
       }
@@ -318,7 +343,7 @@ void applyShareFeatures(const schema::TabularSchema& schema, const std::vector<R
         } else {
           const auto it = rowKey[i] ? groups.find(*rowKey[i]) : groups.end();
           if (it != groups.end()) {
-            std::vector<double> participants;
+            ShareSamples participants;
             const auto di = rowDate(schema, rows[i], tz);
             for (size_t j : it->second) {
               bool include;
@@ -338,11 +363,14 @@ void applyShareFeatures(const schema::TabularSchema& schema, const std::vector<R
               }
               if (include) {
                 if (const auto n = shareNumerator(feature, rows[j], featureRows, j)) {
-                  participants.push_back(*n);
+                  participants.values.push_back(*n);
+                } else {
+                  participants.hasMissing = true;
                 }
               }
             }
-            if (const auto agg = aggregateShare(*feature.denominatorAggregate, participants)) {
+            if (const auto agg =
+                    aggregateShareWithPolicy(*feature.denominatorAggregate, missingPolicy, participants)) {
               denom = *agg;
             }
           }
