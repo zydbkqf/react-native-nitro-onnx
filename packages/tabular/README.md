@@ -71,9 +71,11 @@ await session.unload();
 - **Model package**: `model.onnx`, `schema.json`, `manifest.json` (revision,
   hashes, `usesFutureRows`), optional `vocab/`.
 - **Errors**: coded `TabularError`; an empty batch rejects as `BATCH_EMPTY`,
-  a batch above the placeholder row ceiling rejects as `BATCH_TOO_LARGE` (the
-  ceiling is a placeholder pending real-device scale baselines, not a capacity
-  commitment), and feature/contract failures return a
+  a batch above the placeholder row ceiling rejects as `BATCH_TOO_LARGE`. The
+  row ceiling is a fail-closed placeholder pending real-device scale baselines,
+  not a capacity or memory commitment; it counts rows only and does not reflect
+  feature width or byte volume, and no total element/byte ceiling across multiple
+  bindings is enforced yet. Feature/contract failures return a
   `BATCH_VALIDATION_FAILED` envelope with a `cause` reused from the top-level
   code set.
 - **Table IO boundary**: this package does not open, read, or write spreadsheet

@@ -881,6 +881,7 @@ output:
 
 - 输出 batch 维与输入 batch 一致；分类类别维与 `labels` 数量一致（单列二分类为例外）；其他维度符合 schema。
 - 拒绝意外 rank 变化或额外维度；运行时检查输出 Tensor 实际元素数量，不只信 metadata。
+- 维度边界在解析内核自洽：两个维度必须非负、批次维大于零；回归与单列二分类宽度必须为 1，多分类宽度至少 2；元素总数（rows × classes）先做乘法溢出检查再做任何 `row*classes` 寻址。负维度、零宽列、宽度不符或溢出均按 `MODEL_CONTRACT_MISMATCH` 拒绝，不依赖调用方替内核保证边界。
 - **未绑定输出可以存在**：TreeEnsemble 导出件可能同时输出 label 与 probabilities；schema 只声明使用哪个输出，不要求模型仅有一个输出。
 - 输出运行时校验：概率有限且 `[0,1]`；多分类概率和在容差内接近 1（允许偏差 `1e-2`，即 1%；不为 1 不静默归一化）；回归值有限。越界 → `OUT_OF_RANGE_OUTPUT`；rank/元素不符 → `MODEL_CONTRACT_MISMATCH`。
 - **实现位置**：解析内核在纯逻辑 TU `cpp/engine/output_reader`（不依赖 core `Tensor`/ORT，host 测试可链）；`binder` 仅校验 dtype 后取数据/shape 转调内核。
@@ -1256,7 +1257,9 @@ P0 保留 `Record` 行 API；测量从 JS 参数进入 C++ 到推理完成的总
 
 ### 11.4 内存与批次上限
 
-- 批量上限在契约中声明，超限 `BATCH_TOO_LARGE`（阈值 spike 后定值）。
+- 行数闸 `kMaxBatchRows`（占位，超限 `BATCH_TOO_LARGE`）只看行数，**不反映特征宽度或字节量**：同一行数下 4 列与 100 列的输入规模完全不同，现有行数闸不区分。它是 fail-closed 占位安全阀，不是经实测校准的内存安全上限。
+- 单 binding 元素闸 `kMaxInputElements = 1<<28`（float 元素，`buildInputs` 内按 `rows × featureCount` 校验并防溢出）。
+- **尚未建模的总量限制**：多个 binding 的元素/字节总量未做累计闸；按预计 Tensor 字节量、特征计算中间数据与输出缓冲、结合设备内存余量的真正阈值，待更高档位与多机型基线后定值（§15.1.1 / §16）。
 - 词表内存与加载耗时在 M2 实测评估。
 
 ## 12. 校验与错误处理
@@ -1406,7 +1409,7 @@ iOS 模拟器 host RSS：563 MB → 稳态 ~367 MB。模拟器 RSS 含共享框�
 **可观测段与缺口（与 §15.1 六段分解对照）：**
 
 - JS 侧可观测：JS 构造输入对象、`predict` 端到端（含 Nitro 传参 → Native 解析特征 → Tensor 构造 → ORT Run → 输出回传）、JS 堆。
-- **缺口（本轮未埋点）**：Nitro 传参、Native 解析与特征计算、Tensor 构造、ORT Run 四段端内无计时出口；Native 峰值内存只能外部 `dumpsys` / host ps 观察，端内无埋点。分段需后续在原生层加计时/内存埋点或走 profiler 才能分解。
+- **缺口（本轮未埋点）**：Nitro 传参、Native 解析与特征计算、Tensor 构造、ORT Run 四段端内无计时出口；Native 峰值内存只能外部 `dumpsys` / host ps 观察，端内无埋点。分段计时作为**后续独立性能任务**单独立项，不在 M3 功能闭环内仓促引入一套不成熟的 profiler；在分段数据出来前，无法判定 100k 瓶颈主要在 JS 跨 Nitro 边界、Native FeatureEngine 还是 ORT 推理（这一结论直接影响是否需要列式输入 API，见 §16 备选）。
 
 **阈值评估（A1）**：100k 在该真机峰值 Total PSS 394MB、Native HeapAlloc 202MB；占位 1M 行线性外推 Native 约 2GB，超出端侧可行范围。本轮仅测到 100k 一个高档位、单台 Android 真机 + iOS 模拟器，未覆盖 250k/500k 与低端机型内存档位，**生产阈值仍不定值**：安全阀保持 fail-closed，待更高档位与多机型内存采样后，按最低目标机型峰值内存余量定值。当前 1M 占位不会误拦 100k 基线；基线不构成容量或延迟承诺。
 
@@ -1427,7 +1430,7 @@ Host 测试落盘在 `packages/tabular/cpp/tests/`，不进 npm 包（`files` �
 | TreeEnsemble 端侧裁剪 | M0 两端 runtime 已确认 ML 域算子可用 | 后续新模型族回归验证 |
 | 窗口样本不足口径 | schema 级 `insufficient: missing` 或 `reject`，默认 `missing` | 已定（§6.4.1） |
 | 历史传入一致性 | 依赖调用方正确传 history | README/错误提示标注；缺 history 特征偏差风险 |
-| 批量上限阈值 | 安全阀骨架已落地（占位 `kMaxBatchRows = 1,000,000`，`BATCH_TOO_LARGE`），阈值未定；100k 真机水位已测（峰值 Total PSS 394MB / Native HeapAlloc 202MB，§15.1.1） | 补 250k/500k 档位与多机型内存采样后，按最低目标机型峰值内存余量定值 |
+| 批量上限阈值 | 安全阀骨架已落地（占位 `kMaxBatchRows = 1,000,000`，`BATCH_TOO_LARGE`），阈值未定；100k 真机水位已测（峰值 Total PSS 394MB / Native HeapAlloc 202MB，§15.1.1）。行数闸不反映特征宽度/字节量；单 binding 元素闸 `1<<28` 在位，多 binding 元素/字节总量闸尚未建模 | 补 250k/500k 档位与多机型内存采样后，按最低目标机型峰值内存余量定值；总量限制需纳入特征中间数据、输出缓冲与多 binding 叠加 |
 | 日期/公式单元格 | §5.5 已定 P0 解析规则：不做 locale 推断、xlsx 日期序列值在适配层转换 | formula 缓存值缺失的适配层约定 M1 明确 |
 | calendar 周期口径 | week 编号/quarter 口径/days_since 已定值：ISO 8601 周、日历季度、civil 日期差（§5.6）；`same_calendar_position` 月末对齐到周期最后一天、闰日 `previous_day` 已定 | 无 |
 | calendar 字段 | `timezone` / `weekStartsOn` / `fiscalYearStartMonth` 加载期必填校验；闰日 `previous_day`；DST 歧义与不存在时间固定 `reject`；反向候选接口与 `parseDateInput` 统一入口已落地；内置 `2026f` tzdb 子集两端同源，POSIX footer 未来规则展开为年度区间、初始默认 type 已落地，footer 无法识别时 fail closed，无 footer（v1）沿用最后 offset 作固定延伸、不承诺未来 DST，naive civil 年份限 1900..2200、raw epoch 不受限，标定脚本 `scripts/gen_tz_calibration.py`，真机/模拟器一致性验收通过；子集外 IANA id 加载期抛 `TIMEZONE_UNSUPPORTED`，不兜底 UTC | 更宽时区子集；footer 的 `Jn`/年日形式与秒级 offset；非 ISO 模板暂不支持带 offset 输入 |
