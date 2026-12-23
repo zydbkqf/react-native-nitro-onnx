@@ -4,6 +4,7 @@
 #include <cmath>
 #include <deque>
 #include <limits>
+#include <numeric>
 #include <optional>
 #include <unordered_map>
 #include <unordered_set>
@@ -20,6 +21,16 @@ namespace {
 [[noreturn]] void reject(TabularErrorCode code, const std::string& message) {
   throw TabularException(code, message);
 }
+
+// §6.4.2 ordering helpers (defined below): row date resolution, secondary-cell
+// comparison, feature-level stable order, and the time-ordered classification.
+std::optional<CalendarDate> rowDate(const schema::TabularSchema&, const RawRow&);
+int compareSortCell(const CellValue&, const CellValue&);
+std::vector<size_t> featureOrder(const schema::TabularSchema&, const std::vector<RawRow>&, bool);
+bool featureTimeOrdered(const schema::ContinuousFeature&);
+long long durationLeftOrdinal(const CalendarDate&, double, const std::string&);
+bool withinDuration(long long, long long, long long, const std::string&);
+long long cumsumPeriodKey(const CalendarDate&, schema::ResetPeriod);
 
 // Resolves one source cell for a numeric feature. Returns true with `out` set
 // when present; false when the cell is missing; throws on a type mismatch.
@@ -225,18 +236,27 @@ std::optional<double> shareNumerator(const schema::ContinuousFeature& feature, c
   return resolveDependency(refs[0], row, featureRow, feature.name);
 }
 
-// Batch-scope share pass: group this batch by `groupBy`, aggregate the numerator
-// into the per-group denominator, then write `x / denominator` per row (§6.3).
-// Missing group keys and empty groups route through the feature MissingSpec.
+// Share pass: group by `groupBy`, aggregate the scope participants' numerator
+// into the denominator, then write `x / denominator` per row (§6.3). `batch`
+// uses every same-group row; `prefix` uses the same-group records at or before
+// the current row's ordered position; `history_and_self` uses all eligible
+// history plus the current row (no other rows from `rows`). Missing group keys
+// and empty groups route through the feature MissingSpec.
 void applyShareFeatures(const schema::TabularSchema& schema, const std::vector<RawRow>& rows,
-                        std::vector<FeatureRow>& featureRows) {
+                        std::vector<FeatureRow>& featureRows, size_t historySize) {
   for (const auto& feature : schema.continuous) {
     if (feature.op != "share") continue;
     const auto& grouping = *feature.grouping;
     const auto& policy = feature.denominator.value_or(schema::DenominatorPolicy{});
+    const auto scope = feature.scope.value_or(schema::ShareScope::Batch);
     const bool rejectMissingKey = grouping.missingGroupPolicy == "reject";
 
-    std::unordered_map<std::string, std::vector<double>> groupValues;
+    const bool ordered = featureTimeOrdered(feature);
+    const auto order = featureOrder(schema, rows, ordered);
+    std::vector<size_t> rank(rows.size());
+    for (size_t p = 0; p < order.size(); ++p) rank[order[p]] = p;
+
+    std::unordered_map<std::string, std::vector<size_t>> groups;
     std::vector<std::optional<std::string>> rowKey(rows.size());
     std::vector<bool> rowMissing(rows.size(), false);
 
@@ -251,14 +271,19 @@ void applyShareFeatures(const schema::TabularSchema& schema, const std::vector<R
         continue;
       }
       rowKey[i] = *key;
-      const auto numerator = shareNumerator(feature, rows[i], featureRows[i]);
-      if (numerator && std::isfinite(*numerator)) groupValues[*key].push_back(*numerator);
+      groups[*key].push_back(i);
     }
 
-    std::unordered_map<std::string, double> denominator;
-    for (const auto& [key, values] : groupValues) {
-      if (const auto agg = aggregateShare(*feature.denominatorAggregate, values)) {
-        denominator[key] = *agg;
+    std::unordered_map<std::string, double> batchDenom;
+    if (scope == schema::ShareScope::Batch) {
+      for (const auto& [key, members] : groups) {
+        std::vector<double> values;
+        for (size_t j : members) {
+          if (const auto n = shareNumerator(feature, rows[j], featureRows[j])) values.push_back(*n);
+        }
+        if (const auto agg = aggregateShare(*feature.denominatorAggregate, values)) {
+          batchDenom[key] = *agg;
+        }
       }
     }
 
@@ -266,19 +291,53 @@ void applyShareFeatures(const schema::TabularSchema& schema, const std::vector<R
       std::optional<double> value;
       if (!rowMissing[i]) {
         const auto numerator = shareNumerator(feature, rows[i], featureRows[i]);
-        const auto denomIt = rowKey[i] ? denominator.find(*rowKey[i]) : denominator.end();
-        if (numerator && denomIt != denominator.end()) {
-          const double denom = denomIt->second;
-          if (denom == 0.0) {
+        std::optional<double> denom;
+        if (scope == schema::ShareScope::Batch) {
+          const auto it = rowKey[i] ? batchDenom.find(*rowKey[i]) : batchDenom.end();
+          if (it != batchDenom.end()) denom = it->second;
+        } else {
+          const auto it = rowKey[i] ? groups.find(*rowKey[i]) : groups.end();
+          if (it != groups.end()) {
+            std::vector<double> participants;
+            const auto di = rowDate(schema, rows[i]);
+            for (size_t j : it->second) {
+              bool include;
+              if (scope == schema::ShareScope::Prefix) {
+                include = rank[j] <= rank[i];
+              } else {
+                include = j < historySize || j == i;
+                if (include && j < historySize) {
+                  // §6.4.3: a history candidate later than the target row is excluded.
+                  const auto dj = rowDate(schema, rows[j]);
+                  if (dj && di &&
+                      civilOrdinal(dj->year, dj->month, dj->day) >
+                          civilOrdinal(di->year, di->month, di->day)) {
+                    include = false;
+                  }
+                }
+              }
+              if (include) {
+                if (const auto n = shareNumerator(feature, rows[j], featureRows[j])) {
+                  participants.push_back(*n);
+                }
+              }
+            }
+            if (const auto agg = aggregateShare(*feature.denominatorAggregate, participants)) {
+              denom = *agg;
+            }
+          }
+        }
+        if (numerator && denom) {
+          if (*denom == 0.0) {
             if (policy.zero == schema::DenomZero::Reject) {
               reject(TabularErrorCode::FeatureInvalid,
                      "share feature \"" + feature.name + "\" has a zero divisor (reject policy)");
             }
-          } else if (denom < 0.0 && policy.negative == schema::DenomNegative::Reject) {
+          } else if (*denom < 0.0 && policy.negative == schema::DenomNegative::Reject) {
             reject(TabularErrorCode::FeatureInvalid,
                    "share feature \"" + feature.name + "\" has a negative divisor (reject policy)");
           } else {
-            value = *numerator / denom;
+            value = *numerator / *denom;
           }
         }
       }
@@ -450,19 +509,28 @@ double slidingAggregate(const schema::ContinuousFeature& feature, const SlidingW
 
 // OLS slope over (group-order index, value) pairs using centered sums (§11.2):
 // slope = cov(x,y) / var(x), avoiding the n·Σx² − (Σx)² cancellation form.
-std::optional<double> indexSlope(const std::vector<std::pair<int, double>>& pts) {
+double trendTimeX(const CalendarDate& base, const CalendarDate& d, const std::string& unit) {
+  const long long ordBase = civilOrdinal(base.year, base.month, base.day);
+  const long long ordD = civilOrdinal(d.year, d.month, d.day);
+  if (unit == "week") return static_cast<double>(ordD - ordBase) / 7.0;
+  if (unit == "month") return static_cast<double>(d.year * 12 + d.month - (base.year * 12 + base.month));
+  if (unit == "year") return static_cast<double>(d.year - base.year);
+  return static_cast<double>(ordD - ordBase);
+}
+
+std::optional<double> indexSlope(const std::vector<std::pair<double, double>>& pts) {
   const int n = static_cast<int>(pts.size());
   if (n < 2) return std::nullopt;
   double meanX = 0.0, meanY = 0.0;
   for (const auto& [x, y] : pts) {
-    meanX += static_cast<double>(x);
+    meanX += x;
     meanY += y;
   }
   meanX /= static_cast<double>(n);
   meanY /= static_cast<double>(n);
   double cov = 0.0, varX = 0.0;
   for (const auto& [x, y] : pts) {
-    const double dx = static_cast<double>(x) - meanX;
+    const double dx = x - meanX;
     const double dy = y - meanY;
     cov += dx * dy;
     varX += dx * dx;
@@ -485,6 +553,11 @@ void applyWindowFeatures(const schema::TabularSchema& schema, const std::vector<
     const auto& grouping = *feature.grouping;
     const bool rejectMissingKey = grouping.missingGroupPolicy == "reject";
 
+    const bool timeOrdered = featureTimeOrdered(feature);
+    const auto order = featureOrder(schema, rows, timeOrdered);
+    std::vector<size_t> rank(rows.size());
+    for (size_t p = 0; p < order.size(); ++p) rank[order[p]] = p;
+
     std::vector<std::optional<double>> source(rows.size());
     std::vector<bool> rowMissing(rows.size(), false);
     std::unordered_map<std::string, std::vector<size_t>> groups;
@@ -506,11 +579,28 @@ void applyWindowFeatures(const schema::TabularSchema& schema, const std::vector<
     }
 
     for (auto& [key, indices] : groups) {
+      if (timeOrdered) {
+        std::stable_sort(indices.begin(), indices.end(), [&](size_t a, size_t b) {
+          return rank[a] < rank[b];
+        });
+      }
       if (cumsum) {
         double running = 0.0;
         bool hasRunning = false;
+        std::optional<long long> prevKey;
+        const bool resetPeriod = feature.resetPeriod != schema::ResetPeriod::None;
         for (size_t k = 0; k < indices.size(); ++k) {
           const size_t i = indices[k];
+          if (resetPeriod) {
+            if (const auto td = rowDate(schema, rows[i])) {
+              const long long key = cumsumPeriodKey(*td, *feature.resetPeriod);
+              if (prevKey && key != *prevKey) {
+                running = 0.0;
+                hasRunning = false;
+              }
+              prevKey = key;
+            }
+          }
           std::optional<double> value;
           if (source[i]) {
             running += *source[i];
@@ -539,29 +629,61 @@ void applyWindowFeatures(const schema::TabularSchema& schema, const std::vector<
 
       const size_t size = static_cast<size_t>(feature.window->size);
       const int minPeriods = feature.window->minPeriods;
-      const bool incremental = feature.window->includeCurrent && !trend;
+      const bool duration = feature.window->kind == schema::WindowKind::Duration;
+      const bool incremental = feature.window->includeCurrent && !trend && !duration;
+      const bool timeAxis = trend && feature.slopeAxis == schema::SlopeAxis::Time;
+      std::optional<CalendarDate> baseDate;
+      if (timeAxis) {
+        for (size_t gi : indices) {
+          if (auto bd = rowDate(schema, rows[gi])) { baseDate = bd; break; }
+        }
+      }
       SlidingWindow win;
       for (size_t k = 0; k < indices.size(); ++k) {
         const size_t i = indices[k];
         const size_t lo = k >= size ? k - size + 1 : 0;
 
         std::optional<double> value;
-        if (incremental) {
+        if (duration) {
+          const auto td = rowDate(schema, rows[i]);
+          if (td) {
+            const long long targetOrd = civilOrdinal(td->year, td->month, td->day);
+            const long long leftOrd = durationLeftOrdinal(*td, feature.window->value, feature.window->unit);
+            WindowAgg agg;
+            std::vector<double> samples;
+            for (size_t gj : indices) {
+              if (!feature.window->includeCurrent && gj == i) continue;
+              if (!source[gj]) continue;
+              const auto gjd = rowDate(schema, rows[gj]);
+              if (!gjd) continue;
+              const long long gjOrd = civilOrdinal(gjd->year, gjd->month, gjd->day);
+              if (!withinDuration(gjOrd, leftOrd, targetOrd, feature.window->closed)) continue;
+              addWindowSample(agg, *source[gj]);
+              samples.push_back(*source[gj]);
+            }
+            if (agg.n >= minPeriods) value = rollingAggregate(feature, agg, samples);
+          }
+        } else if (incremental) {
           win.evict(lo);
           if (source[i]) win.push(k, *source[i]);
           if (win.count() >= minPeriods) value = slidingAggregate(feature, win);
         } else {
           WindowAgg agg;
-          std::vector<std::pair<int, double>> pts;
+          std::vector<std::pair<double, double>> pts;
           std::vector<double> samples;
           for (size_t j = lo; j <= k; ++j) {
             const size_t gi = indices[j];
             if (!feature.window->includeCurrent && gi == indices[k]) continue;
-            if (source[gi]) {
-              addWindowSample(agg, *source[gi]);
-              pts.push_back({static_cast<int>(j), *source[gi]});
-              samples.push_back(*source[gi]);
+            if (!source[gi]) continue;
+            double x = static_cast<double>(j);
+            if (timeAxis) {
+              const auto dd = rowDate(schema, rows[gi]);
+              if (!dd || !baseDate) continue;
+              x = trendTimeX(*baseDate, *dd, *feature.timeUnit);
             }
+            addWindowSample(agg, *source[gi]);
+            pts.push_back({x, *source[gi]});
+            samples.push_back(*source[gi]);
           }
           if (trend) {
             if (pts.size() >= 2) value = indexSlope(pts);
@@ -599,12 +721,165 @@ std::optional<CalendarDate> rowDate(const schema::TabularSchema& schema, const R
   return date;
 }
 
+// §6.4.2 secondary sort cell ordering. Missing/blank sorts last; a present
+// value orders booleans before numbers before strings, then natural order.
+int compareSortCell(const CellValue& a, const CellValue& b) {
+  auto rank = [](const CellValue& c) -> int {
+    if (std::holds_alternative<std::monostate>(c)) return 3;
+    if (std::holds_alternative<bool>(c)) return 0;
+    if (std::holds_alternative<double>(c)) return 1;
+    return 2;
+  };
+  const int ra = rank(a), rb = rank(b);
+  if (ra != rb) return ra < rb ? -1 : 1;
+  if (ra == 3) return 0;
+  if (ra == 0) {
+    const bool ba = std::get<bool>(a), bb = std::get<bool>(b);
+    return (ba == bb) ? 0 : (ba ? 1 : -1);
+  }
+  if (ra == 1) {
+    const double da = std::get<double>(a), db = std::get<double>(b);
+    return da < db ? -1 : (da > db ? 1 : 0);
+  }
+  const auto& sa = std::get<std::string>(a);
+  const auto& sb = std::get<std::string>(b);
+  return sa < sb ? -1 : (sa > sb ? 1 : 0);
+}
+
+// §6.4.2 feature-level ordering. Time-ordered features sort by the timeColumn
+// civil ordinal → declared sortBy secondary columns → stable input index;
+// rows without a resolvable date sort last. Non-time-ordered features keep the
+// original input order (history then rows, unchanged).
+std::vector<size_t> featureOrder(const schema::TabularSchema& schema,
+                                 const std::vector<RawRow>& rows,
+                                 bool timeOrdered) {
+  const size_t n = rows.size();
+  std::vector<size_t> order(n);
+  std::iota(order.begin(), order.end(), size_t{0});
+  if (!timeOrdered || !schema.timeColumn) return order;
+
+  std::vector<std::optional<long long>> ord(n);
+  for (size_t i = 0; i < n; ++i) {
+    if (const auto d = rowDate(schema, rows[i])) {
+      ord[i] = civilOrdinal(d->year, d->month, d->day);
+    }
+  }
+  std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+    const auto& oa = ord[a];
+    const auto& ob = ord[b];
+    if (oa && ob) {
+      if (*oa != *ob) return *oa < *ob;
+    } else if (oa || ob) {
+      return oa.has_value();  // unresolved date sorts last
+    }
+    for (const auto& col : schema.sortBy) {
+      const auto ca = rows[a].count(col) ? rows[a].at(col) : CellValue{};
+      const auto cb = rows[b].count(col) ? rows[b].at(col) : CellValue{};
+      const int c = compareSortCell(ca, cb);
+      if (c != 0) return c < 0;
+    }
+    return a < b;
+  });
+  return order;
+}
+
+// Whether a feature's candidate sequence follows the time-ordered rule (§6.4.2).
+// Pure rows windows keep input order; period features, the time trend axis,
+// period-reset cumsum, and the prefix/history share scopes are time-ordered.
+bool featureTimeOrdered(const schema::ContinuousFeature& f) {
+  if (f.op == "yoy" || f.op == "mom") return true;
+  if (f.op == "trend_slope") return f.slopeAxis == schema::SlopeAxis::Time;
+  if (f.op == "cumsum") return f.resetPeriod != schema::ResetPeriod::None;
+  if (f.op == "share") {
+    return f.scope == schema::ShareScope::Prefix ||
+           f.scope == schema::ShareScope::HistoryAndSelf;
+  }
+  if (f.op.rfind("rolling_", 0) == 0 && f.window) {
+    return f.window->kind == schema::WindowKind::Duration;
+  }
+  return false;
+}
+
 // Whether `cand` falls in the period immediately before `target` (§6.9
 // calendar_period): yoy matches the prior calendar year, mom the prior
 // calendar month (wrapping across year boundaries).
 bool priorPeriod(const CalendarDate& target, const CalendarDate& cand, schema::PeriodKind kind) {
   if (kind == schema::PeriodKind::Year) return cand.year == target.year - 1;
   return cand.year * 12 + cand.month == target.year * 12 + target.month - 1;
+}
+
+// Calendar distance from a past `cand` to the `target`, expressed in the
+// nearest-tolerance unit (§6.9). Positive when cand precedes target.
+double periodDistance(const CalendarDate& target, const CalendarDate& cand, const std::string& unit) {
+  const long long tOrd = civilOrdinal(target.year, target.month, target.day);
+  const long long cOrd = civilOrdinal(cand.year, cand.month, cand.day);
+  if (unit == "week") return static_cast<double>(tOrd - cOrd) / 7.0;
+  if (unit == "month") {
+    return static_cast<double>(target.year * 12 + target.month - (cand.year * 12 + cand.month));
+  }
+  if (unit == "year") return static_cast<double>(target.year - cand.year);
+  return static_cast<double>(tOrd - cOrd);
+}
+
+// Same-calendar-position match (§6.9): the candidate is in the prior period
+// (checked by the caller) and occupies the same intra-period position. A
+// position that does not exist in the prior period clamps to its last day; the
+// leap day 2/29 maps to the previous day 2/28 (leapDayPolicy=previous_day).
+bool samePositionMatch(const CalendarDate& target, const CalendarDate& cand, schema::PeriodKind kind) {
+  if (kind == schema::PeriodKind::Month) {
+    const int last = daysInMonth(cand.year, cand.month);
+    return cand.day == std::min(target.day, last);
+  }
+  if (target.month == 2 && target.day == 29) {
+    return cand.month == 2 && cand.day == 28;
+  }
+  const int yearLen = isLeapYear(cand.year) ? 366 : 365;
+  return cand.dayOfYear == std::min(target.dayOfYear, yearLen);
+}
+
+// Left-boundary civil ordinal for a trailing duration window (calendar month/
+// year arithmetic, clamped to the boundary month's last day; §6.4.1).
+long long durationLeftOrdinal(const CalendarDate& target, double value, const std::string& unit) {
+  const long long tOrd = civilOrdinal(target.year, target.month, target.day);
+  if (unit == "day") return tOrd - static_cast<long long>(std::round(value));
+  if (unit == "week") return tOrd - static_cast<long long>(std::round(value * 7.0));
+  if (unit == "month") {
+    const int total = target.year * 12 + (target.month - 1) - static_cast<int>(std::round(value));
+    const int ly = total / 12;
+    const int lm = total % 12 + 1;
+    const int lday = std::min(target.day, daysInMonth(ly, lm));
+    return civilOrdinal(ly, lm, lday);
+  }
+  const int ly = target.year - static_cast<int>(std::round(value));
+  const int lday = std::min(target.day, daysInMonth(ly, target.month));
+  return civilOrdinal(ly, target.month, lday);
+}
+
+// Whether a candidate ordinal falls in the trailing duration interval under
+// the configured closed boundary. Future candidates are always excluded.
+bool withinDuration(long long candOrd, long long leftOrd, long long targetOrd,
+                    const std::string& closed) {
+  if (candOrd > targetOrd) return false;
+  if (closed == "right") return candOrd > leftOrd;  // (left, target]
+  if (closed == "left") return candOrd < targetOrd;  // [left, target)
+  return candOrd >= leftOrd;                            // [left, target]
+}
+
+// Period identity for a period-reset cumsum (§6.8). Week / fiscal-year are
+// rejected at load and never reach here.
+long long cumsumPeriodKey(const CalendarDate& d, schema::ResetPeriod period) {
+  switch (period) {
+    case schema::ResetPeriod::Day:
+      return civilOrdinal(d.year, d.month, d.day);
+    case schema::ResetPeriod::Month:
+      return d.year * 12 + d.month;
+    case schema::ResetPeriod::Quarter:
+      return d.year * 4 + ((d.month - 1) / 3);
+    case schema::ResetPeriod::Year:
+      return d.year;
+    default:
+      return 0;
+  }
 }
 
 std::optional<double> periodAggregate(schema::PeriodAggregate aggregate, const std::vector<double>& v) {
@@ -630,7 +905,8 @@ std::optional<double> periodAggregate(schema::PeriodAggregate aggregate, const s
 
 // yoy / mom batch pass: match same-group records from the prior period,
 // aggregate them as the reference, and compute (current - reference) /
-// reference (§6.9). History context is not consumed in this slice.
+// reference (§6.9). History rows are eligible candidates, but per §6.4.3 a
+// target row only uses records no later than its own date.
 void applyPeriodFeatures(const schema::TabularSchema& schema, const std::vector<RawRow>& rows,
                          std::vector<FeatureRow>& featureRows) {
   for (const auto& feature : schema.continuous) {
@@ -671,11 +947,36 @@ void applyPeriodFeatures(const schema::TabularSchema& schema, const std::vector<
       if (rowMissing[i]) continue;
       std::optional<double> value;
       if (source[i]) {
+        const auto& align = feature.alignment.value_or(schema::PeriodAlignment{});
+        const bool nearest = align.kind == schema::AlignmentKind::Nearest;
+        std::vector<std::pair<double, double>> near;  // distance, value (nearest only)
         std::vector<double> candidates;
         for (size_t j = 0; j < rows.size(); ++j) {
           if (j == i || rowMissing[j] || !key[j] || !date[j] || !source[j]) continue;
           if (*key[j] != *key[i]) continue;
-          if (priorPeriod(*date[i], *date[j], *feature.period)) candidates.push_back(*source[j]);
+          // §6.4.3: skip candidates later than the target row; same timestamp
+          // stays eligible (tie-break by stable input order, not dropped).
+          const long long targetOrd = civilOrdinal(date[i]->year, date[i]->month, date[i]->day);
+          const long long candOrd = civilOrdinal(date[j]->year, date[j]->month, date[j]->day);
+          if (candOrd > targetOrd) continue;
+          if (nearest) {
+            const double d = periodDistance(*date[i], *date[j], align.nearestUnit);
+            if (d >= 0.0 && d <= align.nearestValue) near.push_back({d, *source[j]});
+          } else if (align.kind == schema::AlignmentKind::SameCalendarPosition) {
+            if (priorPeriod(*date[i], *date[j], *feature.period) &&
+                samePositionMatch(*date[i], *date[j], *feature.period)) {
+              candidates.push_back(*source[j]);
+            }
+          } else if (priorPeriod(*date[i], *date[j], *feature.period)) {
+            candidates.push_back(*source[j]);
+          }
+        }
+        if (nearest) {
+          double minDist = std::numeric_limits<double>::infinity();
+          for (const auto& [d, v] : near) minDist = std::min(minDist, d);
+          for (const auto& [d, v] : near) {
+            if (d == minDist) candidates.push_back(v);
+          }
         }
         if (match.onMultiple == "reject" && candidates.size() > 1) {
           reject(TabularErrorCode::MatchMultipleCandidates,
@@ -852,7 +1153,7 @@ std::vector<FeatureRow> FeatureEngine::compute(const std::vector<RawRow>& rows,
 
   // Batch-scope share aggregates run over the resolved combined sequence after
   // every single-row feature and categorical encoding are in place.
-  applyShareFeatures(schema_, combined, out);
+  applyShareFeatures(schema_, combined, out, hist.size());
   // Rolling / cumsum / trend_slope windows run after share so a numerator may
   // read an earlier computed node in the DAG.
   applyWindowFeatures(schema_, combined, out);

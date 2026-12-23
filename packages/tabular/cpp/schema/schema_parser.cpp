@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cmath>
 #include <cstdlib>
 #include <limits>
 #include <optional>
@@ -324,10 +325,8 @@ ShareAggregate parseShareAggregate(const JsonValue& value, const std::string& fe
 ShareScope parseShareScope(const JsonValue& value, const std::string& featureName) {
   const std::string scope = requireString(value, "scope");
   if (scope == "batch") return ShareScope::Batch;
-  if (scope == "prefix" || scope == "history_and_self") {
-    unsupported("feature \"" + featureName + "\": share scope \"" + scope +
-                "\" belongs to the window/history phase and is not supported in this slice");
-  }
+  if (scope == "prefix") return ShareScope::Prefix;
+  if (scope == "history_and_self") return ShareScope::HistoryAndSelf;
   invalid("feature \"" + featureName + "\": scope must be batch|prefix|history_and_self");
 }
 
@@ -361,8 +360,42 @@ WindowSpec parseWindowSpec(const JsonValue& value, const std::string& featureNam
       else invalid("feature \"" + featureName + "\": window.insufficient must be missing|reject");
     }
   } else if (kind == "duration") {
-    unsupported("feature \"" + featureName + "\": duration window belongs to the period slice "
-                "and is not supported in this slice");
+    spec.kind = WindowKind::Duration;
+    rejectUnknownKeys(*w, {"kind", "value", "unit", "direction", "closed", "includeCurrent",
+                          "minPeriods", "insufficient"},
+                     "window");
+    spec.value = parseDouble(requireField(*w, "value"), "window.value");
+    if (!std::isfinite(spec.value) || spec.value <= 0.0) {
+      invalid("feature \"" + featureName + "\": window.value must be a positive finite number");
+    }
+    const std::string unit = requireString(*w, "unit");
+    if (unit != "day" && unit != "week" && unit != "month" && unit != "year") {
+      invalid("feature \"" + featureName + "\": window.unit must be day|week|month|year");
+    }
+    spec.unit = unit;
+    const auto* dir = findField(*w, "direction");
+    if (dir != nullptr && (!dir->isString() || dir->string() != "trailing")) {
+      invalid("feature \"" + featureName + "\": duration window direction is trailing only in P0");
+    }
+    const auto* cl = findField(*w, "closed");
+    spec.closed = cl != nullptr ? cl->string() : "both";
+    if (spec.closed != "right" && spec.closed != "left" && spec.closed != "both") {
+      invalid("feature \"" + featureName + "\": window.closed must be right|left|both");
+    }
+    spec.minPeriods = parseInt(requireField(*w, "minPeriods"), "window.minPeriods");
+    if (spec.minPeriods <= 0) invalid("feature \"" + featureName + "\": window.minPeriods must be positive");
+    const auto* inc = findField(*w, "includeCurrent");
+    if (inc != nullptr) {
+      if (!inc->isBool()) invalid("feature \"" + featureName + "\": window.includeCurrent must be a boolean");
+      spec.includeCurrent = inc->boolean();
+    }
+    const auto* ins = findField(*w, "insufficient");
+    if (ins != nullptr) {
+      const std::string policy = requireString(*w, "insufficient");
+      if (policy == "missing") spec.insufficient = InsufficientPolicy::Missing;
+      else if (policy == "reject") spec.insufficient = InsufficientPolicy::Reject;
+      else invalid("feature \"" + featureName + "\": window.insufficient must be missing|reject");
+    }
   } else {
     invalid("feature \"" + featureName + "\": window.kind must be rows|duration");
   }
@@ -423,9 +456,27 @@ PeriodAlignment parseAlignment(const JsonValue& value, const std::string& featur
   PeriodAlignment spec;
   if (kind == "calendar_period") {
     spec.kind = AlignmentKind::CalendarPeriod;
-  } else if (kind == "same_calendar_position" || kind == "nearest") {
-    unsupported("feature \"" + featureName + "\": alignment \"" + kind +
-                "\" belongs to the period slice and is not supported in this slice");
+  } else if (kind == "nearest") {
+    spec.kind = AlignmentKind::Nearest;
+    rejectUnknownKeys(*a, {"alignment", "nearestWithin"}, "alignment");
+    const auto* w = findField(*a, "nearestWithin");
+    if (w == nullptr || !w->isObject()) {
+      invalid("feature \"" + featureName + "\": nearest alignment requires nearestWithin");
+    }
+    rejectUnknownKeys(*w, {"value", "unit"}, "alignment.nearestWithin");
+    const auto* v = findField(*w, "value");
+    const auto* u = findField(*w, "unit");
+    if (v == nullptr || !v->isNumber()) invalid("feature \"" + featureName + "\": nearestWithin.value must be a number");
+    if (u == nullptr || !u->isString()) invalid("feature \"" + featureName + "\": nearestWithin.unit must be a string");
+    spec.nearestValue = parseDouble(*v, "nearestWithin.value");
+    spec.nearestUnit = u->string();
+    if (spec.nearestValue < 0) invalid("feature \"" + featureName + "\": nearestWithin.value must be non-negative");
+    if (spec.nearestUnit != "day" && spec.nearestUnit != "week" && spec.nearestUnit != "month" &&
+        spec.nearestUnit != "year") {
+      invalid("feature \"" + featureName + "\": nearestWithin.unit must be day|week|month|year");
+    }
+  } else if (kind == "same_calendar_position") {
+    spec.kind = AlignmentKind::SameCalendarPosition;
   } else {
     invalid("feature \"" + featureName + "\": alignment must be calendar_period|same_calendar_position|nearest");
   }
@@ -625,7 +676,17 @@ ContinuousFeature parseContinuous(const JsonValue& value) {
     if (axis == "index") {
       feature.slopeAxis = SlopeAxis::Index;
     } else if (axis == "time") {
-      unsupported("feature \"" + feature.name + "\": trend_slope time axis belongs to the period slice");
+      feature.slopeAxis = SlopeAxis::Time;
+      const auto* tu = findField(value, "timeUnit");
+      if (tu == nullptr || !tu->isString()) {
+        invalid("trend_slope time axis \"" + feature.name + "\" requires a timeUnit");
+      }
+      const std::string unit = tu->string();
+      if (unit == "day" || unit == "week" || unit == "month" || unit == "year") {
+        feature.timeUnit = unit;
+      } else {
+        invalid("trend_slope \"" + feature.name + "\": timeUnit must be day|week|month|year");
+      }
     } else {
       invalid("feature \"" + feature.name + "\": slopeAxis must be index|time");
     }
@@ -641,9 +702,19 @@ ContinuousFeature parseContinuous(const JsonValue& value) {
     const std::string period = requireString(*reset, "period");
     if (period == "none") {
       feature.resetPeriod = ResetPeriod::None;
-    } else {
+    } else if (period == "day") {
+      feature.resetPeriod = ResetPeriod::Day;
+    } else if (period == "month") {
+      feature.resetPeriod = ResetPeriod::Month;
+    } else if (period == "quarter") {
+      feature.resetPeriod = ResetPeriod::Quarter;
+    } else if (period == "year") {
+      feature.resetPeriod = ResetPeriod::Year;
+    } else if (period == "week" || period == "fiscal_year") {
       unsupported("feature \"" + feature.name + "\": cumsum reset period \"" + period +
-                  "\" belongs to the period slice");
+                  "\" waits on the week-start / fiscal-year-start configuration");
+    } else {
+      invalid("feature \"" + feature.name + "\": reset.period must be none|day|week|month|quarter|year|fiscal_year");
     }
     const auto* inc = findField(value, "includeCurrent");
     if (inc == nullptr || !inc->isBool()) {
@@ -809,12 +880,17 @@ TabularSchema parseSchema(std::string_view json, std::string_view what) {
   for (const auto& feature : schema.continuous) registerFeature(feature.name, "continuous");
   for (const auto& feature : schema.categorical) registerFeature(feature.name, "categorical");
 
-  // Period operators order / match by the schema time column (§5.7); it is
-  // required for yoy/mom and rejected at load when absent.
+  // Period operators, the time trend axis, and period-reset cumsum order / match
+  // by the schema time column (§5.7); it is required and rejected at load when absent.
   for (const auto& feature : schema.continuous) {
-    if ((feature.op == "yoy" || feature.op == "mom") && !schema.timeColumn) {
+    const bool needsTime = feature.op == "yoy" || feature.op == "mom" ||
+                           (feature.op == "trend_slope" &&
+                            feature.slopeAxis == schema::SlopeAxis::Time) ||
+                           (feature.op == "cumsum" &&
+                            feature.resetPeriod != schema::ResetPeriod::None);
+    if (needsTime && !schema.timeColumn) {
       throw TabularException(TabularErrorCode::MissingTimeColumn,
-                             "schema: period feature \"" + feature.name + "\" requires a timeColumn");
+                             "schema: feature \"" + feature.name + "\" requires a timeColumn");
     }
   }
 

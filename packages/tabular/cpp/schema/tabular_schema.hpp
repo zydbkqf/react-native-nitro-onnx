@@ -77,8 +77,7 @@ enum class TimeComponent {
 // share denominator aggregate (§6.3).
 enum class ShareAggregate { Sum, Mean, Max, Min };
 
-// share participant scope (§6.3.1). Only `batch` is implemented in this slice;
-// `prefix` / `history_and_self` belong to the window/history phase.
+// share participant scope (§6.3.1): batch / prefix / history_and_self.
 enum class ShareScope { Batch, Prefix, HistoryAndSelf };
 
 // Shared grouping attributes (§6.1). An omitted / empty `groupBy` treats the
@@ -109,11 +108,10 @@ struct WindowSpec {
 // Rolling variance denominator (§6.4.4): population divides by n, sample by n-1.
 enum class VarianceMode { Population, Sample };
 
-// trend_slope horizontal axis (§6.4.4). Only `index` is implemented in this
-// slice; the calendar-time axis arrives with the period slice.
+// trend_slope horizontal axis (§6.4.4): index position or calendar time.
 enum class SlopeAxis { Index, Time };
 
-// cumsum reset period (§6.8). Only `none` is implemented in this slice.
+// cumsum reset period (§6.8). Week / fiscal_year wait on the start configuration.
 enum class ResetPeriod { None, Day, Week, Month, Quarter, Year, FiscalYear };
 
 // cumsum missing propagation (§6.8).
@@ -131,8 +129,7 @@ struct MatchSpec {
   std::string onMultiple;  // "aggregate" | "reject"
 };
 
-// Period alignment (§6.9). Only `calendar_period` is implemented in this slice;
-// `same_calendar_position` and `nearest` are rejected at load.
+// Period alignment (§6.9): calendar_period, same_calendar_position, nearest.
 enum class AlignmentKind { CalendarPeriod, SameCalendarPosition, Nearest };
 
 struct PeriodAlignment {

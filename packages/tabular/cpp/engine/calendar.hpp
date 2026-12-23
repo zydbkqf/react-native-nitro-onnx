@@ -22,6 +22,12 @@ struct CalendarDate {
 // §5.6).
 long long civilOrdinal(int year, int month, int day);
 
+// Whether `year` is a proleptic Gregorian leap year.
+bool isLeapYear(int year);
+
+// Number of days in the given month (1-12) of `year`.
+int daysInMonth(int year, int month);
+
 // Parses a date cell: an ISO YYYY-MM-DD string (a trailing time part is
 // truncated) or a numeric epoch timestamp. Returns false when the cell is
 // missing; throws InvalidTime when it cannot be resolved to a calendar date.

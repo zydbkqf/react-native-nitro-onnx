@@ -111,6 +111,16 @@ long long civilOrdinal(int year, int month, int day) {
   return daysFromCivil(year, month, day);
 }
 
+bool isLeapYear(int year) {
+  return year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+}
+
+int daysInMonth(int year, int month) {
+  static constexpr int kDays[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+  if (month == 2 && isLeapYear(year)) return 29;
+  return kDays[month - 1];
+}
+
 bool parseCalendarCell(const CellValue& cell, bool timestampMilliseconds, CalendarDate& out) {
   if (std::holds_alternative<std::monostate>(cell)) return false;
 

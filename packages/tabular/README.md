@@ -8,11 +8,14 @@ classification / regression over ONNX TreeEnsemble / MLP models, built on
 > input/output binding and labels validation are landed; the C++ session and binder
 > follow the contract in `dev/tabular-design.md`. The feature-calculation layer
 > covers single-row operators (`difference`, `ratio`, `unit_price`), the transform
-> pipeline, categorical vocab encoding, `time_component`, batch-scope `share`,
-> rolling / cumsum / trend_slope windows, `yoy` / `mom` period growth, and
-> explicit history rows as batch candidates with `rowKey` repeat validation.
-> Time-ordered history filtering and a few alignment / window variants remain
-> deferred — see [boundary](#boundary).
+> pipeline, categorical vocab encoding, `time_component`, `share` (batch /
+> prefix / history_and_self scopes), `rows` and `duration` rolling windows,
+> ordered and period-reset `cumsum`, `trend_slope` index and time axes,
+> `yoy` / `mom` period growth with `calendar_period` /
+> `same_calendar_position` / `nearest` alignment, time-ordered history
+> filtering, and explicit history rows as batch candidates with `rowKey`
+> repeat validation. Remaining deferred options are listed under
+> [boundary](#boundary).
 
 ## Install
 
@@ -130,41 +133,52 @@ implementation and are verified through the Android / iOS end-to-end harness.
     `days_since` against an ISO `baseDate`. ISO `YYYY-MM-DD` strings or epoch
     timestamps (millisecond, UTC date) are accepted; an unparseable cell is
     rejected as `INVALID_TIME`.
-  - `share` (batch scope): `x / aggregate(group)` over this batch's rows, grouped
-    by `groupBy` (omitted = whole batch); `denominatorAggregate` is `sum | mean |
-    max | min`, missing numerators skip, and `aggregateMissing` is P0-only `skip`.
-    The `prefix` / `history_and_self` scopes are deferred to the window/history
-    phase.
-  - Rolling windows (`rows` kind only): `rolling_mean`, `rolling_min`,
-    `rolling_max`, `rolling_std`, `rolling_variance`. The window keeps the
-    original input order; `includeCurrent` and `minPeriods` are honored, and
-    insufficient windows route to the `insufficient` policy (`missing` /
-    `reject`). `rolling_variance` / `rolling_std` take `varianceMode`
-    `population` (divide by n) or `sample` (divide by n−1).
+  - `share`: `x / aggregate(group)`, grouped by `groupBy` (omitted = whole
+    batch); `denominatorAggregate` is `sum | mean | max | min`, missing
+    numerators skip, and `aggregateMissing` is P0-only `skip`. `scope` is
+    `batch` (whole group), `prefix` (same-group records up to and including the
+    current row, time-ordered), or `history_and_self` (eligible history plus
+    the current row only).
+  - Rolling windows: `rolling_mean`, `rolling_min`, `rolling_max`,
+    `rolling_std`, `rolling_variance`. The `rows` kind keeps N records; the
+    `duration` kind keeps records inside a trailing calendar interval
+    (`value` + `unit: day | week | month | year`, `direction: trailing`,
+    `closed: right | left | both`). `includeCurrent` and `minPeriods` are
+    honored, and insufficient windows route to the `insufficient` policy
+    (`missing` / `reject`). `rolling_variance` / `rolling_std` take
+    `varianceMode` `population` (divide by n) or `sample` (divide by n−1).
   - `cumsum`: ordered cumulative sum within `grouping`, `includeCurrent`, and
     `missingBehavior` `skip_continue` / `propagate_missing`; a `missing` spec
-    is required. Only `reset.period = none` is implemented.
-  - `trend_slope`: least-squares slope against the row index axis; the `time`
-    axis is deferred.
+    is required. `reset.period` may be `none`, `day`, `month`, `quarter`, or
+    `year` (the running sum clears at the period boundary); `week` and
+    `fiscal_year` are rejected until the start-of-week / fiscal-year
+    configuration lands.
+  - `trend_slope`: least-squares slope. The `index` axis uses the row position;
+    the `time` axis uses calendar distance (`timeUnit: day | week | month |
+    year`) and requires a `timeColumn`.
   - `yoy` / `mom`: period-aligned growth `(current − reference) / reference`
     over this batch's rows. The reference is the same-group record in the prior
     calendar year (yoy) or month (mom), aggregated by `match.aggregate`
-    (`sum | mean | max | min`); `onMultiple` is `aggregate | reject`. A missing
-    prior-period reference follows `missingPeriod` (`missing` / `reject`); the
-    divisor policy applies to the reference. Only `alignment:
-    calendar_period` is implemented.
+    (`sum | mean | max | min`); `onMultiple` is `aggregate | reject`. Alignment
+    is `calendar_period` (prior period), `same_calendar_position` (same
+    intra-period position, clamped to the prior period's last day; leap day maps
+    to the previous day), or `nearest` (closest past record within
+    `nearestWithin`). A missing prior-period reference follows `missingPeriod`
+    (`missing` / `reject`); the divisor policy applies to the reference.
   - History context: explicit `history` rows are prepended to the batch and
-    participate as share / window / cumsum / period candidates; feature rows
-    are returned for `rows` only. When a schema declares `rowKey`, duplicate
-    keys inside `history` and keys shared between `history` and `rows` are
-    rejected as `DUPLICATE_ROW_KEY`; repeats inside `rows` are allowed. Without
-    a `rowKey` no de-duplication is applied.
+    participate as share / window / cumsum / period candidates; time-ordered
+    features sort by `timeColumn` → `sortBy` → stable input order, and a target
+    row only uses history candidates no later than its own timestamp. Feature
+    rows are returned for `rows` only. When a schema declares `rowKey`,
+    duplicate keys inside `history` and keys shared between `history` and `rows`
+    are rejected as `DUPLICATE_ROW_KEY`; repeats inside `rows` are allowed.
+    Without a `rowKey` no de-duplication is applied.
 
 **Deferred (load-time rejection)**
 
-- Deferred window / period options: `window.kind = duration`, `trend_slope`
-  `time` axis, cumsum `reset.period` other than `none`, and period
-  `same_calendar_position` / `nearest` alignment.
+- cumsum `reset.period` `week` and `fiscal_year` wait on the week-start /
+  fiscal-year-start configuration; nearest two-sided (future-row) matching is
+  not opened without an explicit `usesFutureRows` declaration.
 - A `raw` feature binds to exactly one dependency; there is no alias layer, so
   the feature `name` must equal its column name (legacy `source`, or a
   `kind: "column"` `inputs` entry). A multi-source raw feature or a renamed
@@ -172,13 +186,10 @@ implementation and are verified through the Android / iOS end-to-end harness.
 - History / window feature assembly. Other unsupported operators or extra fields
   fail with `TRANSFORM_INVALID` / `CONFIG_INVALID` instead of being silently
   ignored.
-- History rows are concatenated in input order; this slice does not sort by
-  `timeColumn` / `sortBy` or filter history to rows whose timestamp is no later
-  than the target row.
 
 **Later slices**
 
-- Time-ordered history filtering, the share `prefix` / `history_and_self`
-  scopes, and any duration-bounded window.
+- Week-start / fiscal-year-start calendar configuration and the cumsum reset
+  periods that depend on it; bidirectional nearest matching.
 
 The full design contract lives in `dev/tabular-design.md`.

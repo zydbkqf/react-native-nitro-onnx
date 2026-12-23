@@ -1288,10 +1288,44 @@ static void timeShareChecks() {
     }
   }
 
-  // share prefix / history_and_self scopes belong to the window phase.
-  expectSchemaCode(
-      R"({"task":"classification","features":{"continuous":[{"name":"share","op":"share","source":["amt"],"grouping":{"missingGroupPolicy":"missing"},"denominatorAggregate":"sum","scope":"prefix","aggregateMissing":"skip"}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["share"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
-      TabularErrorCode::TransformInvalid, "share prefix scope deferred");
+  // share prefix: denominator is the running same-group sum up to and including
+  // the current row (input order when there is no time column): 10/10, 30/40,
+  // 20/60.
+  {
+    const auto schema = parseContinuousSchema(
+        R"([
+          {"name":"amt","op":"raw","source":["amt"]},
+          {"name":"share","op":"share","source":["amt"],"grouping":{"groupBy":["region"],"missingGroupPolicy":"missing"},"denominatorAggregate":"sum","scope":"prefix","aggregateMissing":"skip"}
+        ])",
+        R"(["amt","share"])");
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute({
+      makeRow({{"amt", engine::CellValue(10.0)}, {"region", engine::CellValue(std::string("A"))}}),
+      makeRow({{"amt", engine::CellValue(30.0)}, {"region", engine::CellValue(std::string("A"))}}),
+      makeRow({{"amt", engine::CellValue(20.0)}, {"region", engine::CellValue(std::string("A"))}}),
+    });
+    expectNear(requireFeature(rows[0], "share"), 1.0, "prefix share first");
+    expectNear(requireFeature(rows[1], "share"), 0.75, "prefix share two");
+    expectNear(requireFeature(rows[2], "share"), 20.0 / 60.0, "prefix share three");
+  }
+
+  // share history_and_self: denominator is eligible history plus the current
+  // row only; other rows from `rows` are excluded.
+  {
+    const auto schema = schema::parseSchema(
+        R"({"task":"classification","timeColumn":"t","features":{"continuous":[{"name":"share","op":"share","source":["amt"],"grouping":{"groupBy":["region"],"missingGroupPolicy":"missing"},"denominatorAggregate":"sum","scope":"history_and_self","aggregateMissing":"skip"}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["share"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+        "schema.json");
+    const std::vector<engine::RawRow> history = {
+      makeRow({{"t", engine::CellValue(std::string("2024-01-01"))}, {"amt", engine::CellValue(100.0)},
+               {"region", engine::CellValue(std::string("A"))}})};
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute(
+        {makeRow({{"t", engine::CellValue(std::string("2024-01-02"))}, {"amt", engine::CellValue(30.0)},
+                  {"region", engine::CellValue(std::string("A"))}}),
+         makeRow({{"t", engine::CellValue(std::string("2024-01-03"))}, {"amt", engine::CellValue(20.0)},
+                  {"region", engine::CellValue(std::string("A"))}})},
+        &history);
+    expectNear(requireFeature(rows[0], "share"), 30.0 / 130.0, "history_and_self share first");
+    expectNear(requireFeature(rows[1], "share"), 20.0 / 120.0, "history_and_self share second");
+  }
 
   // aggregateMissing must be the P0-only "skip".
   expectSchemaCode(
@@ -1447,6 +1481,22 @@ static void windowChecks() {
     expectNear(requireFeature(rows[2], "m"), 20.0, "group B singleton");
   }
 
+  // Duration window: rolling_mean over a trailing 7-day closed interval ending
+  // 03-10. 03-04 (6d, 10) and 03-08 (2d, 30) and the current 03-10 (40) are
+  // inside; 03-02 (8d, 20) is outside. mean = (10+30+40)/3.
+  {
+    const auto schema = schema::parseSchema(
+        R"({"task":"classification","timeColumn":"t","features":{"continuous":[{"name":"m","op":"rolling_mean","source":["amt"],"grouping":{"missingGroupPolicy":"missing"},"window":{"kind":"duration","value":7,"unit":"day","direction":"trailing","closed":"both","includeCurrent":true,"minPeriods":1,"insufficient":"missing"}}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["m"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+        "schema.json");
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute({
+      makeRow({{"t", engine::CellValue(std::string("2024-03-02"))}, {"amt", engine::CellValue(20.0)}}),
+      makeRow({{"t", engine::CellValue(std::string("2024-03-04"))}, {"amt", engine::CellValue(10.0)}}),
+      makeRow({{"t", engine::CellValue(std::string("2024-03-08"))}, {"amt", engine::CellValue(30.0)}}),
+      makeRow({{"t", engine::CellValue(std::string("2024-03-10"))}, {"amt", engine::CellValue(40.0)}}),
+    });
+    expectNear(requireFeature(rows[3], "m"), 80.0 / 3.0, "duration 7-day mean");
+  }
+
   // cumsum: includeCurrent=true accumulates the current row; false outputs the
   // running sum before it.
   {
@@ -1469,6 +1519,24 @@ static void windowChecks() {
     expectNear(requireFeature(rows[2], "pc"), 30.0, "prefix cumsum three");
   }
 
+  // cumsum month reset: the running sum clears at the month boundary. March:
+  // 10 then 30; April restarts at 30 then 70.
+  {
+    const auto schema = schema::parseSchema(
+        R"({"task":"classification","timeColumn":"t","features":{"continuous":[{"name":"cs","op":"cumsum","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"reset":{"period":"month"},"includeCurrent":true,"missingBehavior":"skip_continue","missing":{"kind":"fixed","value":0.0}}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["cs"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+        "schema.json");
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute({
+      makeRow({{"t", engine::CellValue(std::string("2024-03-05"))}, {"x", engine::CellValue(10.0)}}),
+      makeRow({{"t", engine::CellValue(std::string("2024-03-15"))}, {"x", engine::CellValue(20.0)}}),
+      makeRow({{"t", engine::CellValue(std::string("2024-04-02"))}, {"x", engine::CellValue(30.0)}}),
+      makeRow({{"t", engine::CellValue(std::string("2024-04-10"))}, {"x", engine::CellValue(40.0)}}),
+    });
+    expectNear(requireFeature(rows[0], "cs"), 10.0, "month reset march first");
+    expectNear(requireFeature(rows[1], "cs"), 30.0, "month reset march two");
+    expectNear(requireFeature(rows[2], "cs"), 30.0, "month reset april first");
+    expectNear(requireFeature(rows[3], "cs"), 70.0, "month reset april two");
+  }
+
   // trend_slope on the index axis: y = 2x + b over 1,3,5,7 slopes to 2.
   {
     const auto schema = parseContinuousSchema(
@@ -1481,6 +1549,20 @@ static void windowChecks() {
       makeRow({{"x", engine::CellValue(7.0)}}),
     });
     expectNear(requireFeature(rows[3], "sl"), 2.0, "trend slope index");
+  }
+
+  // trend_slope on the day axis: dates 01-01/01-02/01-04 are unevenly spaced
+  // (x = 0,1,3); the day-axis slope is 10.0, distinct from the index-axis 15.0.
+  {
+    const auto schema = schema::parseSchema(
+        R"({"task":"classification","timeColumn":"t","features":{"continuous":[{"name":"sl","op":"trend_slope","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"window":{"kind":"rows","size":4,"includeCurrent":true,"minPeriods":2,"insufficient":"missing"},"slopeAxis":"time","timeUnit":"day"}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["sl"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+        "schema.json");
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute({
+      makeRow({{"t", engine::CellValue(std::string("2024-01-01"))}, {"x", engine::CellValue(10.0)}}),
+      makeRow({{"t", engine::CellValue(std::string("2024-01-02"))}, {"x", engine::CellValue(20.0)}}),
+      makeRow({{"t", engine::CellValue(std::string("2024-01-04"))}, {"x", engine::CellValue(40.0)}}),
+    });
+    expectNear(requireFeature(rows[2], "sl"), 10.0, "trend slope day axis");
   }
 
   // Load-time rejections: invalid window size / minPeriods, missing grouping,
@@ -1496,10 +1578,13 @@ static void windowChecks() {
       TabularErrorCode::ConfigInvalid, "rolling missing grouping");
   expectSchemaCode(
       R"({"task":"classification","features":{"continuous":[{"name":"sl","op":"trend_slope","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"window":{"kind":"rows","size":4,"includeCurrent":true,"minPeriods":2,"insufficient":"missing"},"slopeAxis":"time","timeUnit":"day"}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["sl"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
-      TabularErrorCode::TransformInvalid, "trend time axis deferred");
+      TabularErrorCode::MissingTimeColumn, "trend time axis requires timeColumn");
   expectSchemaCode(
       R"({"task":"classification","features":{"continuous":[{"name":"cs","op":"cumsum","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"reset":{"period":"month"},"includeCurrent":true,"missingBehavior":"skip_continue","missing":{"kind":"fixed","value":0.0}}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["cs"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
-      TabularErrorCode::TransformInvalid, "cumsum period reset deferred");
+      TabularErrorCode::MissingTimeColumn, "cumsum period reset requires timeColumn");
+  expectSchemaCode(
+      R"({"task":"classification","timeColumn":"t","features":{"continuous":[{"name":"cs","op":"cumsum","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"reset":{"period":"week"},"includeCurrent":true,"missingBehavior":"skip_continue","missing":{"kind":"fixed","value":0.0}}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["cs"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::TransformInvalid, "cumsum week reset deferred");
   expectSchemaCode(
       R"({"task":"classification","features":{"continuous":[{"name":"cs","op":"cumsum","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"reset":{"period":"none"},"includeCurrent":true,"missingBehavior":"skip_continue"}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["cs"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
       TabularErrorCode::ConfigInvalid, "cumsum missing spec");
@@ -1570,10 +1655,54 @@ static void periodChecks() {
       R"({"task":"classification","features":{"continuous":[{"name":"g","op":"yoy","source":["amt"],"period":"year","alignment":{"alignment":"calendar_period"},"match":{"grouping":{"missingGroupPolicy":"missing"},"aggregate":"sum","onMultiple":"aggregate"},"missingPeriod":"missing"}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["g"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
       TabularErrorCode::MissingTimeColumn, "period missing timeColumn");
 
-  // Reject: deferred nearest alignment.
+  // nearest alignment: within 7 days, only the closest past candidate is the
+  // reference. 03-10 (5d, 80) wins over 03-05 (10d, 60) and 02-20 (24d, 100);
+  // reference 80, growth on 120 = (120-80)/80 = 0.5.
+  {
+    const auto schema = schema::parseSchema(
+        R"({"task":"classification","timeColumn":"t","features":{"continuous":[{"name":"g","op":"mom","source":["amt"],"period":"month","alignment":{"alignment":"nearest","nearestWithin":{"value":7,"unit":"day"}},"match":{"grouping":{"missingGroupPolicy":"missing"},"aggregate":"sum","onMultiple":"aggregate"},"missingPeriod":"missing"}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["g"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+        "schema.json");
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute({
+      makeRow({{"t", engine::CellValue(std::string("2024-03-05"))}, {"amt", engine::CellValue(60.0)}}),
+      makeRow({{"t", engine::CellValue(std::string("2024-03-10"))}, {"amt", engine::CellValue(80.0)}}),
+      makeRow({{"t", engine::CellValue(std::string("2024-02-20"))}, {"amt", engine::CellValue(100.0)}}),
+      makeRow({{"t", engine::CellValue(std::string("2024-03-15"))}, {"amt", engine::CellValue(120.0)}}),
+    });
+    expectNear(requireFeature(rows[3], "g"), 0.5, "nearest reference growth");
+  }
+
+  // Reject: nearest alignment without nearestWithin.
   expectSchemaCode(
-      R"({"task":"classification","timeColumn":"t","features":{"continuous":[{"name":"g","op":"mom","source":["amt"],"period":"month","alignment":{"alignment":"nearest","nearestWithin":{"value":7,"unit":"day"}},"match":{"grouping":{"missingGroupPolicy":"missing"},"aggregate":"sum","onMultiple":"aggregate"},"missingPeriod":"missing"}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["g"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
-      TabularErrorCode::TransformInvalid, "nearest alignment deferred");
+      R"({"task":"classification","timeColumn":"t","features":{"continuous":[{"name":"g","op":"mom","source":["amt"],"period":"month","alignment":{"alignment":"nearest"},"match":{"grouping":{"missingGroupPolicy":"missing"},"aggregate":"sum","onMultiple":"aggregate"},"missingPeriod":"missing"}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["g"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "nearest requires nearestWithin");
+
+  // same_calendar_position, mom: target 03-31 has no 31st in the prior
+  // February, so it clamps to the month's last day 02-29 (80); 02-28 (60)
+  // does not match. reference 80, growth on 120 = 0.5.
+  {
+    const auto schema = schema::parseSchema(
+        R"({"task":"classification","timeColumn":"t","features":{"continuous":[{"name":"g","op":"mom","source":["amt"],"period":"month","alignment":{"alignment":"same_calendar_position"},"match":{"grouping":{"missingGroupPolicy":"missing"},"aggregate":"sum","onMultiple":"aggregate"},"missingPeriod":"missing"}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["g"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+        "schema.json");
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute({
+      makeRow({{"t", engine::CellValue(std::string("2024-02-28"))}, {"amt", engine::CellValue(60.0)}}),
+      makeRow({{"t", engine::CellValue(std::string("2024-02-29"))}, {"amt", engine::CellValue(80.0)}}),
+      makeRow({{"t", engine::CellValue(std::string("2024-03-31"))}, {"amt", engine::CellValue(120.0)}}),
+    });
+    expectNear(requireFeature(rows[2], "g"), 0.5, "same-position month clamp growth");
+  }
+
+  // same_calendar_position, yoy: leap day 2024-02-29 maps by previous_day to
+  // the prior year's 2023-02-28 (70). reference 70, growth on 140 = 1.0.
+  {
+    const auto schema = schema::parseSchema(
+        R"({"task":"classification","timeColumn":"t","features":{"continuous":[{"name":"g","op":"yoy","source":["amt"],"period":"year","alignment":{"alignment":"same_calendar_position"},"match":{"grouping":{"missingGroupPolicy":"missing"},"aggregate":"sum","onMultiple":"aggregate"},"missingPeriod":"missing"}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["g"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+        "schema.json");
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute({
+      makeRow({{"t", engine::CellValue(std::string("2023-02-28"))}, {"amt", engine::CellValue(70.0)}}),
+      makeRow({{"t", engine::CellValue(std::string("2024-02-29"))}, {"amt", engine::CellValue(140.0)}}),
+    });
+    expectNear(requireFeature(rows[1], "g"), 1.0, "same-position leap day growth");
+  }
 
   // Reject: onMultiple=reject with two same-period candidates.
   {
