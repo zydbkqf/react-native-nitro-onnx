@@ -25,6 +25,7 @@
 #include "base/tzdb_zones.hpp"
 #include "engine/cell.hpp"
 #include "engine/calendar.hpp"
+#include "engine/batch_limit.hpp"
 #include "engine/contract.hpp"
 #include "engine/feature_engine.hpp"
 #include "engine/output_reader.hpp"
@@ -2585,6 +2586,34 @@ static void expectReaderCode(const schema::OutputBinding& output, const std::vec
   }
 }
 
+// Batch safeguard limit: boundary admission and the +1 rejection. The limit
+// itself is a placeholder pending the on-device baseline; this only pins the
+// inclusive-boundary behavior of the pure-logic check.
+static void batchLimitChecks() {
+  const auto limit = engine::kMaxBatchRows;
+
+  ++checks;
+  if (!engine::batchWithinLimit(0)) {
+    recordFailure("batch limit empty admitted", "0 rows should pass the limit check");
+  }
+  ++checks;
+  if (!engine::batchWithinLimit(1)) {
+    recordFailure("batch limit one admitted", "1 row should pass the limit check");
+  }
+  ++checks;
+  if (!engine::batchWithinLimit(limit)) {
+    recordFailure("batch limit boundary admitted", "limit rows should be admitted");
+  }
+  ++checks;
+  if (engine::batchWithinLimit(limit + 1)) {
+    recordFailure("batch limit one over rejected", "limit+1 rows should exceed the limit");
+  }
+  ++checks;
+  if (engine::batchWithinLimit(limit * 2)) {
+    recordFailure("batch limit overflow rejected", "2x limit rows should exceed the limit");
+  }
+}
+
 // Pure-logic output binding reader (no ORT): shape/batch alignment, activation
 // dispatch, finite / [0,1] / probability-sum checks and label mapping.
 static void outputReaderChecks() {
@@ -2952,6 +2981,7 @@ int main() {
   templateDateOnlyChecks();
   providerConsistencyChecks();
   outputReaderChecks();
+  batchLimitChecks();
   zonefileHistoryAndFooterChecks();
   footerFailClosedChecks();
   tzdbRealRuleChecks();

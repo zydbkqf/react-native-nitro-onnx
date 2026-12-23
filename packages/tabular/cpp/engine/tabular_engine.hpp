@@ -36,8 +36,9 @@ class TabularEngine {
 
   bool isLoaded() const { return static_cast<bool>(model_.session); }
 
-  // Runs one batch. Throws BATCH_EMPTY on an empty batch, and a coded
-  // TabularException on a core failure or output validation violation.
+  // Runs one batch. Throws BATCH_EMPTY on an empty batch, BATCH_TOO_LARGE when
+  // the row count exceeds the safeguard limit, and a coded TabularException on
+  // a core failure or output validation violation.
   std::vector<Prediction> predict(const std::vector<RawRow>& rows,
                                   const std::vector<RawRow>* history = nullptr) const;
 

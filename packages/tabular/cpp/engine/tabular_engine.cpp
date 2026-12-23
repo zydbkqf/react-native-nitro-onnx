@@ -3,6 +3,7 @@
 #include <variant>
 
 #include "TabularErrors.hpp"
+#include "engine/batch_limit.hpp"
 #include "engine/error_mapping.hpp"
 #include "engine/feature_engine.hpp"
 #include "nitro_onnx/core/native_result.hpp"
@@ -38,6 +39,12 @@ std::vector<Prediction> TabularEngine::predict(const std::vector<RawRow>& rows,
   }
   if (rows.empty()) {
     throw TabularException(TabularErrorCode::BatchEmpty, "predict received an empty batch");
+  }
+  if (!batchWithinLimit(rows.size())) {
+    throw TabularException(TabularErrorCode::BatchTooLarge,
+                           "predict batch of " + std::to_string(rows.size()) +
+                               " rows exceeds the limit of " +
+                               std::to_string(kMaxBatchRows));
   }
 
   const FeatureEngine features(schema_, vocabs_,
