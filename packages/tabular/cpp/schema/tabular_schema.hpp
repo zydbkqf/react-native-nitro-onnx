@@ -79,6 +79,31 @@ enum class ShareAggregate { Sum, Mean, Max, Min };
 // share participant scope (§6.3.1): batch / prefix / history_and_self.
 enum class ShareScope { Batch, Prefix, HistoryAndSelf };
 
+// Calendar policy (§5.6). Carried on the schema so every date resolution,
+// ordering, window and period operator shares one configured calendar context.
+enum class WeekStart { Monday, Sunday };
+enum class TimestampUnit { Second, Millisecond };
+enum class LeapDayPolicy { PreviousDay, Omit };
+// DST ambiguity / nonexistent time are fixed to reject in this slice; later
+// policies extend these enums rather than the load contract.
+enum class AmbiguousTimePolicy { Reject };
+enum class NonexistentTimePolicy { Reject };
+
+struct CalendarSpec {
+  // IANA timezone id (e.g. "America/Los_Angeles"); not an abbreviation or a
+  // fixed offset. Rule resolution belongs to the P1 timezone adapter.
+  std::string timezone;
+  // Format for non-ISO date strings; ISO YYYY-MM-DD always parses as ISO.
+  std::string dateFormat;
+  TimestampUnit timestampUnit = TimestampUnit::Millisecond;
+  WeekStart weekStart = WeekStart::Monday;
+  // Fiscal year start month, 1..12; only affects explicit fiscal-year operators.
+  int fiscalYearStartMonth = 1;
+  LeapDayPolicy leapDay = LeapDayPolicy::PreviousDay;
+  AmbiguousTimePolicy ambiguousTime = AmbiguousTimePolicy::Reject;
+  NonexistentTimePolicy nonexistentTime = NonexistentTimePolicy::Reject;
+};
+
 // Shared grouping attributes (§6.1). An omitted / empty `groupBy` treats the
 // whole table as one sequence; `missingGroupPolicy` is required.
 struct GroupingSpec {
@@ -218,6 +243,9 @@ struct TabularSchema {
   std::optional<std::string> timeColumn;
   std::vector<std::string> sortBy;
   std::optional<std::string> rowKey;
+  // Unified calendar context (§5.6); optional at schema level, required by the
+  // week / fiscal-year operators that depend on its week-start / fiscal-start.
+  std::optional<CalendarSpec> calendar;
   // Continuous-feature names in topological execution order (§5.10); filled by
   // the DAG validation at load. The engine walks this instead of declaration order.
   std::vector<std::string> executionOrder;

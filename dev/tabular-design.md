@@ -252,8 +252,8 @@ model-package/
 
 | 字段 | 含义 |
 |---|---|
-| `timezone` | IANA 时区名称（含 DST 规则） |
-| `dateFormat` | 日期字符串格式；时间戳按 `timestampUnit` 解析 |
+| `timezone` | IANA 时区 id（`Area/City`，如 `America/Los_Angeles`；拒绝缩写与固定偏移）；DST 规则由端侧 provider 按一致规则集解析 |
+| `dateFormat` | 非 ISO 日期串的格式；ISO `YYYY-MM-DD` 优先按 ISO 规则解析。非 ISO 串解析在本切片预留，未接入 |
 | `timestampUnit` | `second` / `millisecond` |
 | `weekStartsOn` | `monday` / `sunday` |
 | `fiscalYearStartMonth` | 财年起始月（1–12）；**只影响显式依赖财年的算子**（如财年 cumsum），不改普通 `yoy` 日历年口径 |
@@ -263,16 +263,27 @@ model-package/
 
 P0 对歧义/不存在时间一律拒绝，不做自动推断；除 `leapDayPolicy` 已定 `previous_day` 外，其余默认值在对应算子切片落地前定值。
 
+**时间输入语义（P1 贯通）**：
+
+| 输入形式 | 语义 | 时区是否参与 |
+|---|---|---|
+| `YYYY-MM-DD`（长度 10 的纯日期串） | civil 日历日期 | 不参与，直填 local date |
+| epoch 数字（`timestampUnit` 指定秒/毫秒） | 绝对时间点 | 先转配置时区，再取 local date |
+| ISO datetime 带 offset（`Z` 或 `±HH:mm`） | 绝对时间点 | 转配置时区取 local date |
+| ISO datetime 无 offset | 配置时区下的 wall-clock 时间 | 保留墙钟 civil date，不做 instant 换算 |
+
+所有日历运算（排序、窗口、周期对齐、cumsum 重置、`time_component`）一律使用 local civil date。epoch 时间戳本身不存在 DST 歧义；DST 歧义/不存在判定只作用于无 offset 的本地 datetime，本切片固定 `reject`。端侧两端必须使用一致版本的 IANA 规则集，不直连系统 API 的默认行为。
+
 **配置边界**：
 
 - 上表字段是 schema calendar 的**可配置项**，随模型包下发；默认值由 schema/包固定，**缺省不读设备**。
 - **可配置 ≠ 跟设备**：不静默回退设备本地时区或 locale。设备本地时区最多作为调用方显式传入的运行时入参覆盖，且 manifest 标注该包时区敏感；`weekStartsOn`/日历季度/财年口径始终固定，不随设备地区变化。
 - **日期系统归适配层**：xlsx 1900/1904 序列值起点、1900 闰年兼容在 xlsx 包 / 明确适配层处理（§5.5），tabular 只消费已转好的日期或行，不在 calendar policy 重复配置。
-- **落地节奏**：当前切片只接受 ISO `YYYY-MM-DD` 串或 epoch 毫秒（UTC 取日期）；尚未用到的字段先留枚举/加载期拒绝，对应时间算子切片落地时再放开成可配，不提前暴露半套配置。
+- **落地节奏**：时间输入按四类分流（见下「时间输入语义」）；`timestampUnit` 贯通解析（默认毫秒）。时区转换经独立的 `ITimezoneProvider` adapter 注入，host/headless 默认 UTC；端侧 IANA 规则 provider（Android JNI / iOS NSTimeZone）接线为后续切片。歧义/不存在时间本切片固定 `reject`，不做自动推断。
 
 > **已定口径（time_component 落地）**：`week` 采用 **ISO 8601 周**（周一始，含本年第一个周四的周为 W1，1–53，跨年周归 ISO 所属年）；`quarter` 为**日历季度**（1–3 月 Q1 … 10–12 Q4），财年季度只留给显式财年算子；`days_since` 为 **civil 公历日期序数差**（非时间戳/86400，规避 DST 23/25 小时），以 `baseDate` 为基准。
 >
-> **已定口径（M2-C 拍板）**：`same_calendar_position` 同位日在目标周期不存在时，**对齐到该周期最后一天**（不视为缺同期）；闰日 `2/29` 匹配按 `leapDayPolicy = previous_day`（顺延到 `2/28`）。仍待定：`weekStartsOn`/`fiscalYearStartMonth`/DST 歧义与不存在时间策略在对应算子切片落地时补齐。本切片时间输入接受 ISO `YYYY-MM-DD` 串或 epoch 时间戳（默认毫秒，UTC 取日期），不做设备时区换算。
+> **已定口径（M2-C 拍板）**：`same_calendar_position` 同位日在目标周期不存在时，**对齐到该周期最后一天**（不视为缺同期）；闰日 `2/29` 匹配按 `leapDayPolicy = previous_day`（顺延到 `2/28`）。`weekStartsOn`/`fiscalYearStartMonth` 已在 schema 加载期校验，周/财年周期键按配置计算；DST 歧义与不存在时间本切片固定 `reject`。时间输入按 §5.6 四类分流，绝对时间点经配置时区 provider 取 local civil，不回退设备时区。
 
 ### 5.7 `timeColumn` 条件必选规则
 

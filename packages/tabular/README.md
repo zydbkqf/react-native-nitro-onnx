@@ -147,9 +147,11 @@ implementation and are verified through the Android / iOS end-to-end harness.
     supported and is mutually exclusive with `inputs`.
   - `time_component`: resolves a date column to a calendar component — `year`,
     `month`, `quarter`, ISO `week`, `weekday`, `day_of_month`, `day_of_year`, or
-    `days_since` against an ISO `baseDate`. ISO `YYYY-MM-DD` strings or epoch
-    timestamps (millisecond, UTC date) are accepted; an unparseable cell is
-    rejected as `INVALID_TIME`.
+    `days_since` against an ISO `baseDate`. Accepted inputs: `YYYY-MM-DD` civil
+    dates, epoch timestamps (`timestampUnit` second/millisecond), and offset /
+    offset-less ISO datetimes; absolute instants resolve to the local civil date
+    under the configured calendar timezone. An unparseable cell is rejected as
+    `INVALID_TIME`.
   - `share`: `x / aggregate(group)`, grouped by `groupBy` (omitted = whole
     batch); `denominatorAggregate` is `sum | mean | max | min`, missing
     numerators skip, and `aggregateMissing` is P0-only `skip`. `scope` is
@@ -205,7 +207,8 @@ implementation and are verified through the Android / iOS end-to-end harness.
 
 **Later slices**
 
-- Week-start / fiscal-year-start calendar configuration and the cumsum reset
-  periods that depend on it; bidirectional nearest matching.
+- Bidirectional (future-row) nearest matching; platform-side IANA timezone
+  provider injection (Android JNI / iOS NSTimeZone) with a shared rule set;
+  DST ambiguity / nonexistent-time detection beyond the fixed `reject` default.
 
 The full design contract lives in `dev/tabular-design.md`.

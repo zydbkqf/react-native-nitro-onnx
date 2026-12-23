@@ -105,6 +105,75 @@ void fillDerived(CalendarDate& out) {
   out.isoWeek = static_cast<int>(1 + (thursday - jan4) / 7);
 }
 
+// Parse HH:mm:ss (trailing fractional seconds stripped) from `timePart`.
+bool parseTimeOfDay(const std::string& timePart, int& hh, int& mm, int& ss) {
+  if (timePart.size() < 5) return false;
+  if (timePart[2] != ':' || timePart[5] != ':') return false;
+  if (!allDigits(timePart, 0, 2) || !allDigits(timePart, 3, 5) ||
+      !allDigits(timePart, 6, 8)) {
+    return false;
+  }
+  hh = std::atoi(timePart.substr(0, 2).c_str());
+  mm = std::atoi(timePart.substr(3, 2).c_str());
+  ss = std::atoi(timePart.substr(6, 8).c_str());
+  return hh <= 23 && mm <= 59 && ss <= 59;
+}
+
+// Parse a trailing Z or ±HH:mm offset; fills offset seconds and returns true
+// when an offset is present.
+bool parseOffset(const std::string& timePart, long long& offsetSec) {
+  if (timePart.empty()) return false;
+  if (timePart.back() == 'Z') {
+    offsetSec = 0;
+    return true;
+  }
+  const auto signPos = timePart.find_first_of("+-");
+  if (signPos == std::string::npos) return false;
+  const char sign = timePart[signPos];
+  const std::string off = timePart.substr(signPos + 1);
+  if (off.size() != 5 || off[2] != ':') return false;
+  if (!allDigits(off, 0, 2) || !allDigits(off, 3, 5)) return false;
+  const int oh = std::atoi(off.substr(0, 2).c_str());
+  const int om = std::atoi(off.substr(3, 2).c_str());
+  if (oh > 23 || om > 59) return false;
+  offsetSec = (oh * 3600LL + om * 60LL) * (sign == '-' ? -1 : 1);
+  return true;
+}
+
+// Parse an ISO datetime YYYY-MM-DDTHH:mm:ss[.fff][Z|±HH:mm]. An absolute
+// instant (offset present) is converted through the timezone provider; an
+// offset-less wall-clock keeps its local civil date.
+bool parseIsoDateTime(const std::string& text, const ITimezoneProvider& tz,
+                      CalendarDate& out) {
+  const auto t = text.find('T');
+  if (t == std::string::npos) return false;
+  if (!parseIsoDate(text.substr(0, t), out)) return false;
+
+  std::string timePart = text.substr(t + 1);
+  if (timePart.empty()) return true;
+
+  long long offsetSec = 0;
+  const bool hasOffset = parseOffset(timePart, offsetSec);
+  if (hasOffset) {
+    // Strip the offset to leave the time-of-day component.
+    const auto signPos = timePart.find_first_of("+-Z");
+    if (signPos != std::string::npos) timePart = timePart.substr(0, signPos);
+  }
+
+  int hh = 0, mm = 0, ss = 0;
+  if (!parseTimeOfDay(timePart, hh, mm, ss)) return false;
+
+  if (hasOffset) {
+    const long long midnight = daysFromCivil(out.year, out.month, out.day) * 86400LL;
+    const long long epoch = midnight + hh * 3600LL + mm * 60LL + ss - offsetSec;
+    const LocalCivil local = tz.toLocalCivil(epoch);
+    out.year = local.year;
+    out.month = local.month;
+    out.day = local.day;
+  }
+  return true;
+}
+
 }  // namespace
 
 long long civilOrdinal(int year, int month, int day) {
@@ -121,13 +190,28 @@ int daysInMonth(int year, int month) {
   return kDays[month - 1];
 }
 
-bool parseCalendarCell(const CellValue& cell, bool timestampMilliseconds, CalendarDate& out) {
+LocalCivil UtcTimezoneProvider::toLocalCivil(long long epochSec) const {
+  long long day = epochSec / 86400LL;
+  if (epochSec < 0 && epochSec % 86400LL != 0) --day;
+  int y, m, d;
+  civilFromDays(day, y, m, d);
+  return LocalCivil{y, m, d};
+}
+
+bool parseCalendarCell(const CellValue& cell, const schema::CalendarSpec* cal,
+                       const ITimezoneProvider& tz, CalendarDate& out) {
   if (std::holds_alternative<std::monostate>(cell)) return false;
 
   if (const auto* text = std::get_if<std::string>(&cell)) {
-    if (text->empty() || trim(*text).empty()) return false;
-    if (!parseIsoDate(*text, out)) {
-      rejectTime("date cell is not a valid ISO YYYY-MM-DD value");
+    const std::string trimmed = trim(*text);
+    if (trimmed.empty()) return false;
+    if (trimmed.size() == 10) {
+      // Plain civil date: no timezone conversion (§5.6).
+      if (!parseIsoDate(trimmed, out)) {
+        rejectTime("date cell is not a valid ISO YYYY-MM-DD value");
+      }
+    } else if (!parseIsoDateTime(trimmed, tz, out)) {
+      rejectTime("date cell is not a valid ISO date or datetime value");
     }
     fillDerived(out);
     return true;
@@ -135,18 +219,50 @@ bool parseCalendarCell(const CellValue& cell, bool timestampMilliseconds, Calend
 
   if (const auto* number = std::get_if<double>(&cell)) {
     if (!std::isfinite(*number)) rejectTime("date timestamp is not finite");
-    const double seconds = timestampMilliseconds ? *number / 1000.0 : *number;
-    const long long epochDay = static_cast<long long>(std::floor(seconds / 86400.0));
-    int y, m, d;
-    civilFromDays(epochDay, y, m, d);
-    out.year = y;
-    out.month = m;
-    out.day = d;
+    const bool milliseconds =
+        cal == nullptr || cal->timestampUnit == schema::TimestampUnit::Millisecond;
+    const double seconds = milliseconds ? *number / 1000.0 : *number;
+    long long epochSec = static_cast<long long>(std::floor(seconds));
+    const LocalCivil local = tz.toLocalCivil(epochSec);
+    out.year = local.year;
+    out.month = local.month;
+    out.day = local.day;
     fillDerived(out);
     return true;
   }
 
   rejectTime("date cell has a non-calendar type");
+}
+
+void calendarWeek(const CalendarDate& date, schema::WeekStart weekStart,
+                  int& weekYear, int& weekNumber) {
+  const long long z = daysFromCivil(date.year, date.month, date.day);
+  int dow0 = static_cast<int>((z + 3) % 7);
+  if (dow0 < 0) dow0 += 7;  // Mon=0 .. Sun=6
+
+  // Days from today back to this week's first day.
+  const int firstOffset = weekStart == schema::WeekStart::Monday
+                              ? dow0
+                              : (dow0 == 6 ? 0 : dow0 + 1);
+  // Week midpoint: Thursday for Monday-start, Wednesday for Sunday-start.
+  const long long anchor = z - firstOffset + 3;
+
+  int ay, am, ad;
+  civilFromDays(anchor, ay, am, ad);
+  const long long jan4 = daysFromCivil(ay, 1, 4);
+  int j4Dow0 = static_cast<int>((jan4 + 3) % 7);
+  if (j4Dow0 < 0) j4Dow0 += 7;
+  const int j4Offset = weekStart == schema::WeekStart::Monday
+                           ? j4Dow0
+                           : (j4Dow0 == 6 ? 0 : j4Dow0 + 1);
+  const long long jan4Anchor = jan4 - j4Offset + 3;
+
+  weekYear = ay;
+  weekNumber = static_cast<int>(1 + (anchor - jan4Anchor) / 7);
+}
+
+int fiscalYearKey(const CalendarDate& date, int startMonth) {
+  return date.month >= startMonth ? date.year : date.year - 1;
 }
 
 }  // namespace nitro::onnx::tabular::engine

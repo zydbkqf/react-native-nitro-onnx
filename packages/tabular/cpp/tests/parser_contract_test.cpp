@@ -22,6 +22,7 @@
 #include "TabularErrors.hpp"
 #include "assets/json.hpp"
 #include "engine/cell.hpp"
+#include "engine/calendar.hpp"
 #include "engine/contract.hpp"
 #include "engine/feature_engine.hpp"
 #include "engine/value_cast.hpp"
@@ -92,6 +93,15 @@ static void expectManifestCode(std::string_view json, TabularErrorCode expected,
   } catch (const std::exception& e) {
     recordFailure(std::string(label), std::string("unexpected std::exception: ") + e.what());
   }
+}
+
+static void expectCalendarCode(std::string_view calendar, const std::string& label) {
+  std::string json =
+      "{\"task\":\"classification\",\"calendar\":" + std::string(calendar) +
+      ",\"features\":{\"continuous\":[]},\"inputs\":[],"
+      "\"output\":{\"task\":\"classification\",\"name\":\"p\",\"dtype\":\"float32\","
+      "\"kind\":\"probabilities\",\"activation\":\"identity\",\"labels\":[\"否\",\"是\"]}}";
+  expectSchemaCode(json, TabularErrorCode::ConfigInvalid, label);
 }
 
 static const char* kValidClassificationSchema =
@@ -892,6 +902,25 @@ static schema::TabularSchema parseContinuousSchema(const std::string& continuous
   return schema::parseSchema(json, "schema.json");
 }
 
+static std::string calendarJson(const std::string& weekStartsOn, int fiscalMonth) {
+  return "{\"timezone\":\"America/Los_Angeles\",\"dateFormat\":\"ISO\","
+         "\"timestampUnit\":\"millisecond\",\"weekStartsOn\":\"" + weekStartsOn + "\","
+         "\"fiscalYearStartMonth\":" + std::to_string(fiscalMonth) + ","
+         "\"leapDayPolicy\":\"previous_day\",\"ambiguousTimePolicy\":\"reject\","
+         "\"nonexistentTimePolicy\":\"reject\"}";
+}
+
+static schema::TabularSchema parseCalendarSchema(const std::string& continuous,
+                                                 const std::string& calendar) {
+  std::string json =
+      "{\"task\":\"classification\",\"timeColumn\":\"t\",\"calendar\":" + calendar +
+      ",\"features\":{\"continuous\":" + continuous +
+      "},\"inputs\":[{\"name\":\"input\",\"dtype\":\"float32\",\"shape\":[\"N\",1],\"columns\":[\"cs\"]}],"
+      "\"output\":{\"task\":\"classification\",\"name\":\"p\",\"dtype\":\"float32\",\"kind\":"
+      "\"probabilities\",\"activation\":\"identity\",\"labels\":[\"否\",\"是\"]}}";
+  return schema::parseSchema(json, "schema.json");
+}
+
 static engine::RawRow makeRow(std::initializer_list<std::pair<std::string, engine::CellValue>> cells) {
   engine::RawRow row;
   for (const auto& [k, v] : cells) row.emplace(k, v);
@@ -1575,6 +1604,71 @@ static void windowChecks() {
     expectNear(requireFeature(rows[3], "cs"), 70.0, "month reset april two");
   }
 
+  // cumsum week reset, Monday start (ISO): 2024-01-01 Mon and 2024-01-07 Sun sit
+  // in W1; 2024-01-08 Mon starts W2 and clears the running sum.
+  {
+    const std::string spec =
+        R"([{"name":"cs","op":"cumsum","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"reset":{"period":"week"},"includeCurrent":true,"missingBehavior":"skip_continue","missing":{"kind":"fixed","value":0.0}}])";
+    const auto schema = parseCalendarSchema(spec, calendarJson("monday", 1));
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute({
+      makeRow({{"t", engine::CellValue(std::string("2024-01-01"))}, {"x", engine::CellValue(10.0)}}),
+      makeRow({{"t", engine::CellValue(std::string("2024-01-07"))}, {"x", engine::CellValue(20.0)}}),
+      makeRow({{"t", engine::CellValue(std::string("2024-01-08"))}, {"x", engine::CellValue(30.0)}}),
+    });
+    expectNear(requireFeature(rows[0], "cs"), 10.0, "monday week first");
+    expectNear(requireFeature(rows[1], "cs"), 30.0, "monday week same week");
+    expectNear(requireFeature(rows[2], "cs"), 30.0, "monday week next week reset");
+  }
+
+  // cumsum week reset, Sunday start: the week runs Sunday..Saturday. 2024-01-01
+  // Mon and 2024-01-06 Sat share the week opened by 2023-12-31 Sun; 2024-01-07
+  // Sun opens a new week and resets.
+  {
+    const std::string spec =
+        R"([{"name":"cs","op":"cumsum","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"reset":{"period":"week"},"includeCurrent":true,"missingBehavior":"skip_continue","missing":{"kind":"fixed","value":0.0}}])";
+    const auto schema = parseCalendarSchema(spec, calendarJson("sunday", 1));
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute({
+      makeRow({{"t", engine::CellValue(std::string("2024-01-01"))}, {"x", engine::CellValue(10.0)}}),
+      makeRow({{"t", engine::CellValue(std::string("2024-01-06"))}, {"x", engine::CellValue(20.0)}}),
+      makeRow({{"t", engine::CellValue(std::string("2024-01-07"))}, {"x", engine::CellValue(30.0)}}),
+    });
+    expectNear(requireFeature(rows[0], "cs"), 10.0, "sunday week first");
+    expectNear(requireFeature(rows[1], "cs"), 30.0, "sunday week same week");
+    expectNear(requireFeature(rows[2], "cs"), 30.0, "sunday week next week reset");
+  }
+
+  // cumsum fiscal_year reset, start month April. Mar 2026 belongs to FY2025;
+  // Apr 2026 opens FY2026; Mar 2027 still FY2026; Apr 2027 opens FY2027.
+  {
+    const std::string spec =
+        R"([{"name":"cs","op":"cumsum","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"reset":{"period":"fiscal_year"},"includeCurrent":true,"missingBehavior":"skip_continue","missing":{"kind":"fixed","value":0.0}}])";
+    const auto schema = parseCalendarSchema(spec, calendarJson("monday", 4));
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute({
+      makeRow({{"t", engine::CellValue(std::string("2026-03-31"))}, {"x", engine::CellValue(10.0)}}),
+      makeRow({{"t", engine::CellValue(std::string("2026-04-01"))}, {"x", engine::CellValue(20.0)}}),
+      makeRow({{"t", engine::CellValue(std::string("2027-03-31"))}, {"x", engine::CellValue(30.0)}}),
+      makeRow({{"t", engine::CellValue(std::string("2027-04-01"))}, {"x", engine::CellValue(40.0)}}),
+    });
+    expectNear(requireFeature(rows[0], "cs"), 10.0, "fiscal prior year tail");
+    expectNear(requireFeature(rows[1], "cs"), 20.0, "fiscal new year reset");
+    expectNear(requireFeature(rows[2], "cs"), 50.0, "fiscal same year tail");
+    expectNear(requireFeature(rows[3], "cs"), 40.0, "fiscal next year reset");
+  }
+
+  // Cross-year week identity: 2025-12-29 (Monday) belongs to the ISO week that
+  // lands in 2026 W1, not a forced reset on Jan 1.
+  {
+    engine::CalendarDate d{2025, 12, 29, 0, 1, 0, 0};
+    int weekYear = 0, weekNumber = 0;
+    engine::calendarWeek(d, schema::WeekStart::Monday, weekYear, weekNumber);
+    ++checks;
+    if (weekYear != 2026 || weekNumber != 1) {
+      recordFailure("iso week cross-year",
+                    "expected 2026 W1 but got " + std::to_string(weekYear) + " W" +
+                        std::to_string(weekNumber));
+    }
+  }
+
   // trend_slope on the index axis: y = 2x + b over 1,3,5,7 slopes to 2.
   {
     const auto schema = parseContinuousSchema(
@@ -1687,10 +1781,42 @@ static void windowChecks() {
       TabularErrorCode::MissingTimeColumn, "cumsum period reset requires timeColumn");
   expectSchemaCode(
       R"({"task":"classification","timeColumn":"t","features":{"continuous":[{"name":"cs","op":"cumsum","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"reset":{"period":"week"},"includeCurrent":true,"missingBehavior":"skip_continue","missing":{"kind":"fixed","value":0.0}}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["cs"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
-      TabularErrorCode::TransformInvalid, "cumsum week reset deferred");
+      TabularErrorCode::ConfigInvalid, "cumsum week reset requires calendar");
+  expectSchemaCode(
+      R"({"task":"classification","timeColumn":"t","features":{"continuous":[{"name":"cs","op":"cumsum","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"reset":{"period":"fiscal_year"},"includeCurrent":true,"missingBehavior":"skip_continue","missing":{"kind":"fixed","value":0.0}}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["cs"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "cumsum fiscal_year reset requires calendar");
   expectSchemaCode(
       R"({"task":"classification","features":{"continuous":[{"name":"cs","op":"cumsum","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"reset":{"period":"none"},"includeCurrent":true,"missingBehavior":"skip_continue"}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["cs"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
       TabularErrorCode::ConfigInvalid, "cumsum missing spec");
+
+  // Calendar policy load-time validation.
+  expectCalendarCode(
+      R"({"timezone":"PST","dateFormat":"ISO","timestampUnit":"millisecond","weekStartsOn":"monday","fiscalYearStartMonth":1,"leapDayPolicy":"previous_day","ambiguousTimePolicy":"reject","nonexistentTimePolicy":"reject"})",
+      "calendar timezone abbreviation rejected");
+  expectCalendarCode(
+      R"({"timezone":"UTC-8","dateFormat":"ISO","timestampUnit":"millisecond","weekStartsOn":"monday","fiscalYearStartMonth":1,"leapDayPolicy":"previous_day","ambiguousTimePolicy":"reject","nonexistentTimePolicy":"reject"})",
+      "calendar fixed-offset rejected");
+  expectCalendarCode(
+      R"({"timezone":"America/Los_Angeles","dateFormat":"ISO","timestampUnit":"millisecond","weekStartsOn":"monday","fiscalYearStartMonth":13,"leapDayPolicy":"previous_day","ambiguousTimePolicy":"reject","nonexistentTimePolicy":"reject"})",
+      "calendar fiscal month above 12");
+  expectCalendarCode(
+      R"({"timezone":"America/Los_Angeles","dateFormat":"ISO","timestampUnit":"millisecond","weekStartsOn":"monday","fiscalYearStartMonth":0,"leapDayPolicy":"previous_day","ambiguousTimePolicy":"reject","nonexistentTimePolicy":"reject"})",
+      "calendar fiscal month below 1");
+  expectCalendarCode(
+      R"({"timezone":"America/Los_Angeles","dateFormat":"ISO","timestampUnit":"hour","weekStartsOn":"monday","fiscalYearStartMonth":1,"leapDayPolicy":"previous_day","ambiguousTimePolicy":"reject","nonexistentTimePolicy":"reject"})",
+      "calendar timestamp unit invalid");
+  expectCalendarCode(
+      R"({"timezone":"America/Los_Angeles","dateFormat":"ISO","timestampUnit":"millisecond","weekStartsOn":"tuesday","fiscalYearStartMonth":1,"leapDayPolicy":"previous_day","ambiguousTimePolicy":"reject","nonexistentTimePolicy":"reject"})",
+      "calendar week start invalid");
+  expectCalendarCode(
+      R"({"timezone":"America/Los_Angeles","dateFormat":"ISO","timestampUnit":"millisecond","weekStartsOn":"monday","fiscalYearStartMonth":1,"leapDayPolicy":"first","ambiguousTimePolicy":"reject","nonexistentTimePolicy":"reject"})",
+      "calendar leap policy invalid");
+  expectCalendarCode(
+      R"({"timezone":"America/Los_Angeles","dateFormat":"ISO","timestampUnit":"millisecond","weekStartsOn":"monday","fiscalYearStartMonth":1,"leapDayPolicy":"previous_day","ambiguousTimePolicy":"earlier","nonexistentTimePolicy":"reject"})",
+      "calendar ambiguous policy must reject");
+  expectCalendarCode(
+      R"({"timezone":"America/Los_Angeles","dateFormat":"ISO","timestampUnit":"millisecond","fiscalYearStartMonth":1,"leapDayPolicy":"previous_day","ambiguousTimePolicy":"reject","nonexistentTimePolicy":"reject"})",
+      "calendar week start required");
 
   // insufficient=reject: a window below minPeriods throws WindowSpecInvalid.
   {
@@ -1937,6 +2063,84 @@ static void historyChecks() {
   }
 }
 
+// Fixed-offset provider proving the engine routes absolute instants (epoch
+// numbers, offset ISO datetimes) through the configured zone. This is not a
+// DST-aware adapter; the real rule-backed implementation belongs to the
+// platform-side provider injected at load (§5.6).
+class FixedOffsetProvider : public engine::ITimezoneProvider {
+ public:
+  explicit FixedOffsetProvider(long long offsetSec) : offset_(offsetSec) {}
+  engine::LocalCivil toLocalCivil(long long epochSec) const override {
+    return utc_.toLocalCivil(epochSec + offset_);
+  }
+
+ private:
+  long long offset_;
+  engine::UtcTimezoneProvider utc_{};
+};
+
+static void expectDate(const engine::CellValue& cell, const schema::CalendarSpec* cal,
+                       const engine::ITimezoneProvider& tz, int y, int m, int d,
+                       const std::string& label) {
+  engine::CalendarDate date;
+  ++checks;
+  if (!engine::parseCalendarCell(cell, cal, tz, date)) {
+    recordFailure(label, "resolved as missing");
+    return;
+  }
+  if (date.year != y || date.month != m || date.day != d) {
+    recordFailure(label, std::to_string(date.year) + "-" + std::to_string(date.month) + "-" +
+                             std::to_string(date.day));
+  }
+}
+
+static void timezoneChecks() {
+  engine::UtcTimezoneProvider utc;
+  FixedOffsetProvider plusEight(28800);  // fixed +08:00 offset.
+
+  // A plain YYYY-MM-DD string is a civil date: it skips timezone conversion.
+  expectDate(engine::CellValue(std::string("2026-12-23")), nullptr, plusEight, 2026, 12, 23,
+             "plain civil date keeps local date");
+
+  // An offset-less ISO datetime is wall-clock in the zone; no instant conversion.
+  expectDate(engine::CellValue(std::string("2026-12-23T23:30:00")), nullptr, plusEight,
+             2026, 12, 23, "naive datetime keeps wall-clock date");
+
+  // An epoch number is an absolute instant. With the second unit configured,
+  // 1970-01-01 23:00 UTC stays 1970-01-01 under UTC but rolls to 1970-01-02
+  // under +08:00.
+  schema::CalendarSpec secondUnit;
+  secondUnit.timestampUnit = schema::TimestampUnit::Second;
+  expectDate(engine::CellValue(82800.0), &secondUnit, utc, 1970, 1, 1, "epoch UTC same day");
+  expectDate(engine::CellValue(82800.0), &secondUnit, plusEight, 1970, 1, 2,
+             "epoch +08 rolls forward");
+
+  // Epoch 0 under +08:00 is 08:00 local, still on 1970-01-01.
+  expectDate(engine::CellValue(0.0), nullptr, plusEight, 1970, 1, 1, "epoch zero +08 same day");
+
+  // timestampUnit: 86400 seconds is 1970-01-02; the default millisecond unit
+  // treats 86400 as 86.4 ms, still on 1970-01-01.
+  expectDate(engine::CellValue(86400.0), &secondUnit, utc, 1970, 1, 2, "epoch second unit");
+  expectDate(engine::CellValue(86400.0), nullptr, utc, 1970, 1, 1, "epoch ms default same day");
+
+  // An offset-bearing ISO datetime converts as an absolute instant:
+  // 1970-01-02 01:30 +08:00 = 1970-01-01 17:30 UTC, so the UTC date drops back.
+  expectDate(engine::CellValue(std::string("1970-01-02T01:30:00+08:00")), nullptr, utc,
+             1970, 1, 1, "offset datetime folds to UTC date");
+
+  // Provider injected through the FeatureEngine constructor reaches the
+  // time_component resolution: 1970-01-01 23:00 UTC under +08:00 rolls to the
+  // 2nd. Second unit is configured on the schema calendar.
+  {
+    const auto schema = parseCalendarSchema(
+        R"([{"name":"cs","op":"time_component","source":["d"],"component":"day_of_month"}])",
+        R"({"timezone":"America/Los_Angeles","dateFormat":"ISO","timestampUnit":"second","weekStartsOn":"monday","fiscalYearStartMonth":1,"leapDayPolicy":"previous_day","ambiguousTimePolicy":"reject","nonexistentTimePolicy":"reject"})");
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs, &plusEight).compute(
+        {makeRow({{"d", engine::CellValue(82800.0)}})});
+    expectNear(requireFeature(rows[0], "cs"), 2.0, "engine-injected provider rolls date");
+  }
+}
+
 int main() {
   validSamplesParse();
   schemaRejections();
@@ -1951,6 +2155,7 @@ int main() {
   windowChecks();
   periodChecks();
   historyChecks();
+  timezoneChecks();
   containmentPathChecks();
   materializedDirChecks();
   stateMachineChecks();

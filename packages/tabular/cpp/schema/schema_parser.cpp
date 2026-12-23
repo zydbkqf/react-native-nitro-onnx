@@ -1,6 +1,7 @@
 #include "schema/schema_parser.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cerrno>
 #include <cmath>
 #include <cstdlib>
@@ -137,6 +138,75 @@ std::optional<int> optInt(const JsonValue& object, std::string_view key) {
   const auto* value = findField(object, key);
   if (value == nullptr || value->isNull()) return std::nullopt;
   return parseInt(*value, std::string(key));
+}
+
+CalendarSpec parseCalendar(const JsonValue& object) {
+  rejectUnknownKeys(object,
+                    {"timezone", "dateFormat", "timestampUnit", "weekStartsOn",
+                     "fiscalYearStartMonth", "leapDayPolicy", "ambiguousTimePolicy",
+                     "nonexistentTimePolicy"},
+                    "calendar");
+  CalendarSpec cal;
+
+  const std::string tz = requireIdentifier(object, "timezone");
+  // IANA shape: Area/City (or Etc/...). Reject bare abbreviations and fixed
+  // offsets; rule resolution itself belongs to the timezone adapter (§5.6).
+  bool tzOk = tz.find('/') != std::string::npos;
+  for (const char c : tz) {
+    if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '/' || c == '_' ||
+          c == '-')) {
+      tzOk = false;
+    }
+  }
+  if (!tzOk) {
+    invalid("calendar.timezone must be an IANA id (e.g. America/Los_Angeles)");
+  }
+  cal.timezone = tz;
+
+  cal.dateFormat = requireIdentifier(object, "dateFormat");
+
+  const std::string tu = requireString(object, "timestampUnit");
+  if (tu == "second") {
+    cal.timestampUnit = TimestampUnit::Second;
+  } else if (tu == "millisecond") {
+    cal.timestampUnit = TimestampUnit::Millisecond;
+  } else {
+    invalid("calendar.timestampUnit must be second|millisecond");
+  }
+
+  const std::string ws = requireString(object, "weekStartsOn");
+  if (ws == "monday") {
+    cal.weekStart = WeekStart::Monday;
+  } else if (ws == "sunday") {
+    cal.weekStart = WeekStart::Sunday;
+  } else {
+    invalid("calendar.weekStartsOn must be monday|sunday");
+  }
+
+  const auto* fym = findField(object, "fiscalYearStartMonth");
+  if (fym == nullptr) invalid("calendar.fiscalYearStartMonth is required");
+  const int fiscalMonth = parseInt(*fym, "calendar.fiscalYearStartMonth");
+  if (fiscalMonth < 1 || fiscalMonth > 12) {
+    invalid("calendar.fiscalYearStartMonth must be 1..12");
+  }
+  cal.fiscalYearStartMonth = fiscalMonth;
+
+  const std::string lp = requireString(object, "leapDayPolicy");
+  if (lp == "previous_day") {
+    cal.leapDay = LeapDayPolicy::PreviousDay;
+  } else if (lp == "omit") {
+    cal.leapDay = LeapDayPolicy::Omit;
+  } else {
+    invalid("calendar.leapDayPolicy must be previous_day|omit");
+  }
+
+  if (requireString(object, "ambiguousTimePolicy") != "reject") {
+    invalid("calendar.ambiguousTimePolicy must be reject in this slice");
+  }
+  if (requireString(object, "nonexistentTimePolicy") != "reject") {
+    invalid("calendar.nonexistentTimePolicy must be reject in this slice");
+  }
+  return cal;
 }
 
 Task parseTask(std::string_view value) {
@@ -710,9 +780,10 @@ ContinuousFeature parseContinuous(const JsonValue& value) {
       feature.resetPeriod = ResetPeriod::Quarter;
     } else if (period == "year") {
       feature.resetPeriod = ResetPeriod::Year;
-    } else if (period == "week" || period == "fiscal_year") {
-      unsupported("feature \"" + feature.name + "\": cumsum reset period \"" + period +
-                  "\" waits on the week-start / fiscal-year-start configuration");
+    } else if (period == "week") {
+      feature.resetPeriod = ResetPeriod::Week;
+    } else if (period == "fiscal_year") {
+      feature.resetPeriod = ResetPeriod::FiscalYear;
     } else {
       invalid("feature \"" + feature.name + "\": reset.period must be none|day|week|month|quarter|year|fiscal_year");
     }
@@ -800,7 +871,7 @@ TabularSchema parseSchema(std::string_view json, std::string_view what) {
   if (!root.isObject()) invalid("document must be an object");
 
   rejectUnknownKeys(root, {"task", "features", "inputs", "output", "timeColumn", "sortBy",
-                           "rowKey"},
+                           "rowKey", "calendar"},
                     "schema root");
 
   TabularSchema schema;
@@ -825,6 +896,10 @@ TabularSchema parseSchema(std::string_view json, std::string_view what) {
     }
     schema.rowKey = rk->string();
   }
+  if (const auto* cal = findField(root, "calendar")) {
+    if (!cal->isObject()) invalid("calendar must be an object");
+    schema.calendar = parseCalendar(*cal);
+  }
 
   const auto& features = requireField(root, "features");
   if (!features.isObject()) invalid("\"features\" must be an object");
@@ -838,6 +913,12 @@ TabularSchema parseSchema(std::string_view json, std::string_view what) {
   if (categorical != nullptr) {
     if (!categorical->isArray()) invalid("features.categorical must be an array");
     for (const auto& item : categorical->items()) schema.categorical.push_back(parseCategorical(item));
+  }
+  for (const auto& f : schema.continuous) {
+    if ((f.resetPeriod == ResetPeriod::Week || f.resetPeriod == ResetPeriod::FiscalYear) &&
+        !schema.calendar) {
+      invalid("feature \"" + f.name + "\": reset period week|fiscal_year requires a schema calendar");
+    }
   }
   const auto& inputs = requireField(root, "inputs");
   if (!inputs.isArray()) invalid("\"inputs\" must be an array");
