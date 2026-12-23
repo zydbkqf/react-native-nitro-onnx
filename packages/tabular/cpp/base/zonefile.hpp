@@ -23,8 +23,10 @@ struct ZoneRule {
   bool initialDst = false;
 
   // Future-rule subset decoded from the POSIX TZ footer (RFC 8536 §3.3).
-  // Active only when the footer uses the Mm.w.d form this layer parses; other
-  // forms (Jn / day-of-year) leave `active` false.
+  // `active` is true only for an Mm.w.d DST rule; a footer with no DST keeps a
+  // fixed standard offset. Forms this layer cannot model (Jn / day-of-year,
+  // second-level offsets, unknown tokens) reject the blob at parse time rather
+  // than leaving `active` false and retaining the last recorded offset.
   struct FooterRule {
     bool active = false;
     int32_t stdOffsetSeconds = 0;  // east of UTC, standard time
@@ -50,5 +52,13 @@ int32_t offsetAt(const ZoneRule& rule, int64_t epoch);
 
 // Seconds east of UTC at `epoch` under a decoded footer's recurring annual rule.
 int32_t footerOffsetAt(const ZoneRule::FooterRule& footer, int64_t epoch);
+
+// Materialize the footer's recurring annual rule into concrete transition
+// boundaries around `approxYear` (covering approxYear-1 .. approxYear+1), so the
+// reverse lookup can check each interval instead of applying one guessed offset
+// to the whole future. Intervals begin at `floorEpoch`; ascending {epoch, offset}
+// entries are appended to `out`.
+void materializeFooterIntervals(const ZoneRule::FooterRule& footer, int approxYear,
+                                int64_t floorEpoch, std::vector<ZoneTransition>& out);
 
 }  // namespace nitro::onnx::tabular::base

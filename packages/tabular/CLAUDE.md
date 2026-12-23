@@ -62,7 +62,9 @@ podspec sources.
   `dateFormat` template dialect sit on an embedded fixed-version IANA tzdb subset
   (snapshot `2026f`) shared by both ends, with host `zoneinfo` calibration and
   two-end simulator/device consistency. A zone outside the subset raises
-  `TIMEZONE_UNSUPPORTED` at load instead of falling back to UTC. See design §5.6.
+  `TIMEZONE_UNSUPPORTED` at load instead of falling back to UTC. The TZif
+  reader is a restricted footer subset (Mm.w.d rules; no Jn/day-of-year), and
+  an unrecognized footer fails closed at parse. See design §5.6.
 
 ## Non-CPU provider
 

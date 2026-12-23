@@ -309,30 +309,33 @@ LocalTimeCandidates TzdbTimezoneProvider::resolveLocalTime(const CivilDateTime& 
   const auto& transitions = rule_.transitions;
   const size_t n = transitions.size();
 
+  // Explicit transitions stay authoritative; past the last one the footer's
+  // recurring rule is materialized into concrete annual intervals around the
+  // target year, so each interval is checked separately instead of guessing a
+  // single offset for the whole future.
+  std::vector<base::ZoneTransition> intervals;
+  if (n == 0) {
+    intervals.push_back({INT64_MIN, rule_.initialOffsetSeconds, false});
+  } else {
+    intervals.reserve(n + 7);
+    intervals.push_back({INT64_MIN, rule_.initialOffsetSeconds, false});
+    for (size_t i = 0; i < n; ++i) intervals.push_back(transitions[i]);
+    if (rule_.footer.active) {
+      base::materializeFooterIntervals(rule_.footer, local.year, transitions.back().epoch,
+                                       intervals);
+    }
+  }
+
   std::vector<int64_t> candidates;
   auto consider = [&](int32_t offset, int64_t lo, int64_t hi) {
     const int64_t epoch = naive - offset;
     if (epoch >= lo && epoch < hi) candidates.push_back(epoch);
   };
 
-  if (n == 0) {
-    consider(rule_.initialOffsetSeconds, INT64_MIN, INT64_MAX);
-  } else {
-    consider(rule_.initialOffsetSeconds, INT64_MIN, transitions.front().epoch);
-    for (size_t i = 0; i < n; ++i) {
-      const int64_t lo = transitions[i].epoch;
-      const int64_t hi = i + 1 < n ? transitions[i + 1].epoch : INT64_MAX;
-      if (hi == INT64_MAX && rule_.footer.active) {
-        // Past the last explicit transition the recurring footer rule decides
-        // the offset; estimate the epoch against the last recorded offset and
-        // ask the footer for the offset active there.
-        const int32_t estimated =
-            base::footerOffsetAt(rule_.footer, naive - transitions.back().offsetSeconds);
-        consider(estimated, lo, hi);
-      } else {
-        consider(transitions[i].offsetSeconds, lo, hi);
-      }
-    }
+  for (size_t i = 0; i < intervals.size(); ++i) {
+    const int64_t lo = intervals[i].epoch;
+    const int64_t hi = i + 1 < intervals.size() ? intervals[i + 1].epoch : INT64_MAX;
+    consider(intervals[i].offsetSeconds, lo, hi);
   }
 
   std::sort(candidates.begin(), candidates.end());

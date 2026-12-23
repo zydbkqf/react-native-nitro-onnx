@@ -217,8 +217,14 @@ implementation and are verified through the Android / iOS end-to-end harness.
   both ends, with host tests against `zoneinfo` calibration and two-end
   simulator/device consistency. A zone outside the subset fails at package load
   as `TIMEZONE_UNSUPPORTED` (separate from ambiguous/nonexistent
-  `INVALID_TIME`); it never silently falls back to UTC. What remains: a wider
-  zone subset, `Jn`/day-of-year footer rules, and southern-hemisphere rule
-  handling.
+  `INVALID_TIME`); it never silently falls back to UTC.
+
+  The TZif reader is a restricted subset, not a generic parser: the POSIX
+  footer supports alphabetic std/dst abbreviations, `h[:mm]` offsets, an
+  optional daylight offset defaulting to std +1h, and `Mm.w.d` transition
+  rules (both hemispheres). `Jn`/day-of-year rules, second-level offsets, and any
+  unrecognized footer token fail closed at parse time rather than retaining
+  the last recorded offset. What remains: a wider zone subset and the unsupported
+  footer rule forms above.
 
 The full design contract lives in `dev/tabular-design.md`.

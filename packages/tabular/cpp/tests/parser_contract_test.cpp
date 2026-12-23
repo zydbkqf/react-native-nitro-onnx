@@ -2498,6 +2498,33 @@ static void zonefileHistoryAndFooterChecks() {
   }
 }
 
+// A present footer this subset cannot model (Jn / day-of-year) or a corrupted
+// token must reject the blob instead of silently retaining the last recorded
+// offset for future dates.
+static void footerFailClosedChecks() {
+  const base::EmbeddedZone& ny = base::kEmbeddedZones[0];
+  std::string blob(reinterpret_cast<const char*>(ny.data), ny.len);
+  const size_t lastNl = blob.rfind('\n');
+  const size_t prevNl = blob.rfind('\n', lastNl == std::string::npos ? 0 : lastNl - 1);
+  const size_t start = prevNl == std::string::npos ? 0 : prevNl + 1;
+
+  // Jn day-of-year form is outside the supported subset.
+  std::string jn = blob;
+  jn.replace(start, lastNl - start, "EST5EDT,J365/24,M11.1.0");
+  ++checks;
+  if (base::parseZoneFile(std::string_view(jn))) {
+    recordFailure("footer unsupported Jn form", "accepted silently");
+  }
+
+  // Corrupted transition token after the daylight abbreviation.
+  std::string corrupted = blob;
+  corrupted.replace(start, lastNl - start, "EST5EDT,XX");
+  ++checks;
+  if (base::parseZoneFile(std::string_view(corrupted))) {
+    recordFailure("footer corrupted token", "accepted silently");
+  }
+}
+
 static void providerConsistencyChecks() {
   // Unique reported without a candidate: reject instead of reading slot 0.
   {
@@ -2650,6 +2677,57 @@ static void tzdbRealRuleChecks() {
   expectResolution(*london, 2026, 10, 25, 2, 30, 0, engine::LocalTimeResolution::Unique, 1, 1792895400, 0,
                    "London 2026 fall 02:30 unique");
 
+  // 2038 (past the last explicit transition): the footer rule is materialized
+  // into annual intervals, so spring nonexistent and fall ambiguous must still
+  // be detected on the reverse lookup, not reduced to a single guessed offset.
+  // Values matched against zoneinfo 2026f.
+  expectResolution(*ny, 2038, 1, 1, 12, 0, 0, engine::LocalTimeResolution::Unique, 1,
+                   2145978000, 0, "NY 2038-01-01 noon unique (year boundary)");
+  expectResolution(*ny, 2038, 3, 14, 1, 30, 0, engine::LocalTimeResolution::Unique, 1,
+                   2152161000, 0, "NY 2038 spring 01:30 unique");
+  expectResolution(*ny, 2038, 3, 14, 2, 30, 0, engine::LocalTimeResolution::Nonexistent, 0,
+                   0, 0, "NY 2038 spring 02:30 nonexistent");
+  expectResolution(*ny, 2038, 3, 14, 3, 30, 0, engine::LocalTimeResolution::Unique, 1,
+                   2152164600, 0, "NY 2038 spring 03:30 unique");
+  expectResolution(*ny, 2038, 11, 7, 0, 30, 0, engine::LocalTimeResolution::Unique, 1,
+                   2172717000, 0, "NY 2038 fall 00:30 unique");
+  expectResolution(*ny, 2038, 11, 7, 1, 30, 0, engine::LocalTimeResolution::Ambiguous, 2,
+                   2172720600, 2172724200, "NY 2038 fall 01:30 ambiguous");
+  expectResolution(*ny, 2038, 11, 7, 2, 30, 0, engine::LocalTimeResolution::Unique, 1,
+                   2172727800, 0, "NY 2038 fall 02:30 unique");
+  expectResolution(*london, 2038, 3, 28, 0, 30, 0, engine::LocalTimeResolution::Unique, 1,
+                   2153349000, 0, "London 2038 spring 00:30 unique");
+  expectResolution(*london, 2038, 3, 28, 1, 30, 0, engine::LocalTimeResolution::Nonexistent, 0,
+                   0, 0, "London 2038 spring 01:30 nonexistent");
+  expectResolution(*london, 2038, 3, 28, 2, 30, 0, engine::LocalTimeResolution::Unique, 1,
+                   2153352600, 0, "London 2038 spring 02:30 unique");
+  expectResolution(*london, 2038, 10, 31, 0, 30, 0, engine::LocalTimeResolution::Unique, 1,
+                   2172094200, 0, "London 2038 fall 00:30 unique");
+  expectResolution(*london, 2038, 10, 31, 1, 30, 0, engine::LocalTimeResolution::Ambiguous, 2,
+                   2172097800, 2172101400, "London 2038 fall 01:30 ambiguous");
+  expectResolution(*london, 2038, 10, 31, 2, 30, 0, engine::LocalTimeResolution::Unique, 1,
+                   2172105000, 0, "London 2038 fall 02:30 unique");
+
+  // 2100 is a Gregorian century year that is NOT a leap year; the footer's
+  // last-Sunday (M3.5.0 / M10.5.0) and second-Sunday rules must still land on
+  // the zoneinfo-calibrated dates.
+  expectResolution(*ny, 2100, 3, 14, 2, 30, 0, engine::LocalTimeResolution::Nonexistent, 0,
+                   0, 0, "NY 2100 spring 02:30 nonexistent");
+  expectResolution(*ny, 2100, 11, 7, 0, 30, 0, engine::LocalTimeResolution::Unique, 1,
+                   4129245000, 0, "NY 2100 fall 00:30 unique");
+  expectResolution(*ny, 2100, 11, 7, 1, 30, 0, engine::LocalTimeResolution::Ambiguous, 2,
+                   4129248600, 4129252200, "NY 2100 fall 01:30 ambiguous");
+  expectResolution(*london, 2100, 3, 28, 0, 30, 0, engine::LocalTimeResolution::Unique, 1,
+                   4109877000, 0, "London 2100 spring 00:30 unique");
+  expectResolution(*london, 2100, 3, 28, 1, 30, 0, engine::LocalTimeResolution::Nonexistent, 0,
+                   0, 0, "London 2100 spring 01:30 nonexistent");
+  expectResolution(*london, 2100, 3, 28, 2, 30, 0, engine::LocalTimeResolution::Unique, 1,
+                   4109880600, 0, "London 2100 spring 02:30 unique");
+  expectResolution(*london, 2100, 10, 31, 0, 30, 0, engine::LocalTimeResolution::Unique, 1,
+                   4128622200, 0, "London 2100 fall 00:30 unique");
+  expectResolution(*london, 2100, 10, 31, 1, 30, 0, engine::LocalTimeResolution::Ambiguous, 2,
+                   4128625800, 4128629400, "London 2100 fall 01:30 ambiguous");
+
   // Real reject path: ambiguous / nonexistent offset-less local times are InvalidTime.
   {
     engine::CalendarDate date;
@@ -2712,6 +2790,7 @@ int main() {
   templateDateOnlyChecks();
   providerConsistencyChecks();
   zonefileHistoryAndFooterChecks();
+  footerFailClosedChecks();
   tzdbRealRuleChecks();
   containmentPathChecks();
   materializedDirChecks();

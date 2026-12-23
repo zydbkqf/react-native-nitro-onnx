@@ -1,5 +1,6 @@
 #include "base/zonefile.hpp"
 
+#include <algorithm>
 #include <cctype>
 #include <cstring>
 
@@ -8,7 +9,7 @@ namespace nitro::onnx::tabular::base {
 namespace {
 
 bool isLeapYear(int y) {
-  return (y % 4 == 0 && y % 100 != 0) || (y % 4 == 0);
+  return y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
 }
 
 int daysInMonth(int y, int m) {
@@ -148,7 +149,10 @@ bool parseRule(std::string_view& text, int16_t& month, int16_t& week,
 }
 
 // Decode the POSIX TZ footer (RFC 8536 §3.3) into the future-rule subset.
-// Returns false for forms this layer does not model (Jn / day-of-year).
+// Returns false for forms this layer does not model (Jn / day-of-year, second
+// offsets, trailing garbage, or a rule sequence missing its daylight
+// abbreviation). A footer with no DST resolves to a fixed standard offset
+// (active = false).
 bool parseFooter(std::string_view footer, ZoneRule::FooterRule& f) {
   std::string_view t = footer;
   if (!readAbbrev(t)) return false;  // standard abbreviation
@@ -163,22 +167,35 @@ bool parseFooter(std::string_view footer, ZoneRule::FooterRule& f) {
     } else {
       f.dstOffsetSeconds = f.stdOffsetSeconds + 3600;
     }
+    if (t.empty() || t[0] != ',') return false;
+    t.remove_prefix(1);
+    if (!parseRule(t, f.startMonth, f.startWeek, f.startWeekday, f.startAtSeconds)) {
+      return false;
+    }
+    if (t.empty() || t[0] != ',') return false;
+    t.remove_prefix(1);
+    if (!parseRule(t, f.endMonth, f.endWeek, f.endWeekday, f.endAtSeconds)) {
+      return false;
+    }
+    f.active = true;
   } else {
-    return false;  // no DST in this footer
+    // Fixed standard time with no DST: nothing may follow the std offset.
+    if (!t.empty()) return false;
+    f.active = false;
+    f.dstOffsetSeconds = f.stdOffsetSeconds;
   }
-
-  if (t.empty() || t[0] != ',') return false;
-  t.remove_prefix(1);
-  if (!parseRule(t, f.startMonth, f.startWeek, f.startWeekday, f.startAtSeconds)) {
-    return false;
-  }
-  if (t.empty() || t[0] != ',') return false;
-  t.remove_prefix(1);
-  if (!parseRule(t, f.endMonth, f.endWeek, f.endWeekday, f.endAtSeconds)) {
-    return false;
-  }
-  f.active = true;
   return true;
+}
+
+// Concrete epoch boundaries of a single year's two footer transitions.
+void footerTransitionEpochs(const ZoneRule::FooterRule& f, int y, int64_t& startEpoch,
+                            int64_t& endEpoch) {
+  const int startDay = nthWeekdayDate(y, f.startMonth, f.startWeek, f.startWeekday);
+  const int endDay = nthWeekdayDate(y, f.endMonth, f.endWeek, f.endWeekday);
+  startEpoch =
+      civilToDays(y, f.startMonth, startDay) * 86400 + f.startAtSeconds - f.stdOffsetSeconds;
+  endEpoch =
+      civilToDays(y, f.endMonth, endDay) * 86400 + f.endAtSeconds - f.dstOffsetSeconds;
 }
 
 // Seconds east of UTC for an epoch past the last explicit transition, using
@@ -187,12 +204,8 @@ int32_t footerOffsetAtImpl(const ZoneRule::FooterRule& f, int64_t epoch) {
   int y, mo, d, hh, mm, ss;
   epochToCivil(epoch, y, mo, d, hh, mm, ss);
 
-  const int startDay = nthWeekdayDate(y, f.startMonth, f.startWeek, f.startWeekday);
-  const int endDay = nthWeekdayDate(y, f.endMonth, f.endWeek, f.endWeekday);
-  const int64_t startEpoch =
-      civilToDays(y, f.startMonth, startDay) * 86400 + f.startAtSeconds - f.stdOffsetSeconds;
-  const int64_t endEpoch =
-      civilToDays(y, f.endMonth, endDay) * 86400 + f.endAtSeconds - f.dstOffsetSeconds;
+  int64_t startEpoch, endEpoch;
+  footerTransitionEpochs(f, y, startEpoch, endEpoch);
 
   const bool northern = f.startMonth < f.endMonth;
   const bool inDst = northern ? (epoch >= startEpoch && epoch < endEpoch)
@@ -310,6 +323,28 @@ int32_t footerOffsetAt(const ZoneRule::FooterRule& footer, int64_t epoch) {
   return footerOffsetAtImpl(footer, epoch);
 }
 
+void materializeFooterIntervals(const ZoneRule::FooterRule& footer, int approxYear,
+                                int64_t floorEpoch, std::vector<ZoneTransition>& out) {
+  std::vector<int64_t> bounds;
+  bounds.reserve(6);
+  for (int y = approxYear - 1; y <= approxYear + 1; ++y) {
+    int64_t startEpoch, endEpoch;
+    footerTransitionEpochs(footer, y, startEpoch, endEpoch);
+    bounds.push_back(startEpoch);
+    bounds.push_back(endEpoch);
+  }
+  std::sort(bounds.begin(), bounds.end());
+  bounds.erase(std::unique(bounds.begin(), bounds.end()), bounds.end());
+
+  int64_t prev = floorEpoch;
+  for (int64_t b : bounds) {
+    if (b <= floorEpoch) continue;
+    out.push_back({prev, footerOffsetAtImpl(footer, prev), false});
+    prev = b;
+  }
+  out.push_back({prev, footerOffsetAtImpl(footer, prev), false});
+}
+
 std::optional<ZoneRule> parseZoneFile(std::string_view bytes) {
   if (bytes.size() < 20) return std::nullopt;
   if (std::memcmp(bytes.data(), "TZif", 4) != 0) return std::nullopt;
@@ -337,7 +372,12 @@ std::optional<ZoneRule> parseZoneFile(std::string_view bytes) {
                                footer.back() == '\r')) {
       footer.remove_suffix(1);
     }
-    if (!footer.empty()) parseFooter(footer, wideRule.footer);
+    // Fail closed: a present footer that this subset cannot model (or a
+    // corrupted one) rejects the blob instead of silently retaining the last
+    // recorded offset for future dates.
+    if (!footer.empty() && !parseFooter(footer, wideRule.footer)) {
+      return std::nullopt;
+    }
     return wideRule;
   }
   return rule;
