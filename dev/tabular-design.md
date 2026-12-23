@@ -1259,7 +1259,7 @@ P0 保留 `Record` 行 API；测量从 JS 参数进入 C++ 到推理完成的总
 
 - 行数闸 `kMaxBatchRows`（占位，超限 `BATCH_TOO_LARGE`）只看行数，**不反映特征宽度或字节量**：同一行数下 4 列与 100 列的输入规模完全不同，现有行数闸不区分。它是 fail-closed 占位安全阀，不是经实测校准的内存安全上限。
 - 单 binding 元素闸 `kMaxInputElements = 1<<28`（float 元素，`buildInputs` 内按 `rows × featureCount` 校验并防溢出）。
-- **尚未建模的总量限制**：多个 binding 的元素/字节总量未做累计闸；按输入数据、FeatureEngine 中间数据、ORT Tensor 与预测结果四部分（§16 预算模型）估算，结合最低机型**稳态水位与峰值增量**的真正阈值，待宽特征/多 binding 覆盖后定值（§15.1.1 / §16）。
+- **输入数据总量闸（预算模型 part ①，已落地为占位）**：`inputWithinLimit` 按各 binding `rows × columns × sizeof(float)` 累计估算输入张量字节，跨 binding 元素总量 `kMaxInputElementsTotal` 与字节总量 `kMaxInputBytesTotal` 双重占位闸，准入层在特征计算之前拦截；逐 binding 乘积与累计均做溢出检查。这是预算四部分中的**输入数据**部分；FeatureEngine 中间数据、ORT Tensor 临时分配与预测结果缓冲**尚未纳入估算**，仍挂账。占位上限不是经实测校准的内存安全上限，生产阈值待宽特征/多 binding 覆盖后按最低机型稳态水位与峰值增量定值（§15.1.1 / §16）。
 - 词表内存与加载耗时在 M2 实测评估。
 
 ## 12. 校验与错误处理
@@ -1442,8 +1442,8 @@ Host 测试落盘在 `packages/tabular/cpp/tests/`，不进 npm 包（`files` �
 | TreeEnsemble 端侧裁剪 | M0 两端 runtime 已确认 ML 域算子可用 | 后续新模型族回归验证 |
 | 窗口样本不足口径 | schema 级 `insufficient: missing` 或 `reject`，默认 `missing` | 已定（§6.4.1） |
 | 历史传入一致性 | 依赖调用方正确传 history | README/错误提示标注；缺 history 特征偏差风险 |
-| 批量上限阈值 | 安全阀骨架已落地（占位 `kMaxBatchRows = 1,000,000`，`BATCH_TOO_LARGE`），阈值未定；最低机型已测到 500k（峰值 Total PSS 928MB / Native HeapAlloc 661MB，勉强可行，§15.1.1）。行数闸不反映特征宽度/字节量；单 binding 元素闸 `1<<28` 在位，多 binding 元素/字节总量闸尚未建模 | 补宽特征（多列）与多 binding 叠加的内存覆盖后，按最低机型稳态水位、峰值内存余量与特征宽度定值；总量限制需纳入特征中间数据、输出缓冲与多 binding 叠加 |
-| 内存预算模型 | 准入预算分四部分：① 输入数据（各 binding `rows × features × sizeof(float)` 累计）；② FeatureEngine 中间数据（特征结果、窗口计算缓存、排序索引、临时缓冲）；③ ORT Tensor（输入/输出 Tensor 与运行时临时分配）；④ 预测结果（Native 结果对象与回传 JS 对象构造）。当前仅有单 binding 元素闸与占位行数闸，四部分未分别建模；FeatureEngine 可能存在与输入规模不同的中间存储，ORT 也有自有临时分配，不能都按输入 Tensor 字节数估算 | 先做保守的 `estimatedInputBytes`（输入字节）作为第一层限制；FeatureEngine 中间数据、ORT 临时与输出缓冲再逐步纳入估算；无法可靠估算的部分不标记为已覆盖 |
+| 批量上限阈值 | 安全阀骨架已落地（占位 `kMaxBatchRows = 1,000,000`，`BATCH_TOO_LARGE`），阈值未定；最低机型已测到 500k（峰值 Total PSS 928MB / Native HeapAlloc 661MB，勉强可行，§15.1.1）。行数闸不反映特征宽度/字节量；单 binding 元素闸 `1<<28` 在位；跨 binding 输入元素/字节总量占位闸已落地（预算 part ①，见下「内存预算模型」），FeatureEngine 中间/ORT 临时/输出缓冲未纳入 | 补宽特征（多列）与多 binding 叠加的内存覆盖后，按最低机型稳态水位、峰值内存余量与特征宽度定值；总量限制需纳入特征中间数据、ORT 临时与输出缓冲 |
+| 内存预算模型 | 准入预算分四部分：① 输入数据（各 binding `rows × features × sizeof(float)` 累计）；② FeatureEngine 中间数据（特征结果、窗口计算缓存、排序索引、临时缓冲）；③ ORT Tensor（输入/输出 Tensor 与运行时临时分配）；④ 预测结果（Native 结果对象与回传 JS 对象构造）。**part ① 已落地**：`inputWithinLimit` 保守估算输入字节并按跨 binding 元素/字节占位总量闸拦截，含乘积与累计溢出检查；②③④ 尚未分别建模。FeatureEngine 可能存在与输入规模不同的中间存储，ORT 也有自有临时分配，不能都按输入 Tensor 字节数估算 | ② FeatureEngine 中间数据、③ ORT 临时、④ 输出缓冲再逐步纳入估算；无法可靠估算的部分不标记为已覆盖；生产阈值待宽特征/多 binding 覆盖后定值 |
 | 日期/公式单元格 | §5.5 已定 P0 解析规则：不做 locale 推断、xlsx 日期序列值在适配层转换 | formula 缓存值缺失的适配层约定 M1 明确 |
 | calendar 周期口径 | week 编号/quarter 口径/days_since 已定值：ISO 8601 周、日历季度、civil 日期差（§5.6）；`same_calendar_position` 月末对齐到周期最后一天、闰日 `previous_day` 已定 | 无 |
 | calendar 字段 | `timezone` / `weekStartsOn` / `fiscalYearStartMonth` 加载期必填校验；闰日 `previous_day`；DST 歧义与不存在时间固定 `reject`；反向候选接口与 `parseDateInput` 统一入口已落地；内置 `2026f` tzdb 子集两端同源，POSIX footer 未来规则展开为年度区间、初始默认 type 已落地，footer 无法识别时 fail closed，无 footer（v1）沿用最后 offset 作固定延伸、不承诺未来 DST，naive civil 年份限 1900..2200、raw epoch 不受限，标定脚本 `scripts/gen_tz_calibration.py`，真机/模拟器一致性验收通过；子集外 IANA id 加载期抛 `TIMEZONE_UNSUPPORTED`，不兜底 UTC | 更宽时区子集；footer 的 `Jn`/年日形式与秒级 offset；非 ISO 模板暂不支持带 offset 输入 |

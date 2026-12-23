@@ -74,12 +74,14 @@ await session.unload();
 - **Model package**: `model.onnx`, `schema.json`, `manifest.json` (revision,
   hashes, `usesFutureRows`), optional `vocab/`.
 - **Errors**: coded `TabularError`; an empty batch rejects as `BATCH_EMPTY`,
-  a batch above the placeholder row ceiling rejects as `BATCH_TOO_LARGE`. The
-  row ceiling is a fail-closed placeholder pending real-device scale baselines,
-  not a capacity or memory commitment; it counts rows only and does not reflect
-  feature width or byte volume, and no total element/byte ceiling across multiple
-  bindings is enforced yet. Feature/contract failures return a
-  `BATCH_VALIDATION_FAILED` envelope with a `cause` reused from the top-level
+  and a batch above the placeholder row ceiling or the placeholder cross-binding
+  input element/byte total rejects as `BATCH_TOO_LARGE`. The ceilings are
+  fail-closed placeholders pending real-device scale baselines, not a capacity
+  or memory commitment. The row ceiling counts rows only and does not reflect
+  feature width; the input total estimates dense input tensor bytes across
+  bindings (memory-budget part ① only) and does not cover FeatureEngine
+  intermediates, ORT scratch or result buffers. Feature/contract failures return
+  a `BATCH_VALIDATION_FAILED` envelope with a `cause` reused from the top-level
   code set.
 - **Table IO boundary**: this package does not open, read, or write spreadsheet
   files. `predict` consumes `TabularRow[]` (`Record<string, CellValue>`, where
