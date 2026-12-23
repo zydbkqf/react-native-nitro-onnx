@@ -44,10 +44,20 @@ struct ZoneRule {
 };
 
 // Parse a TZif v1/v2/v3/v4 byte blob (RFC 8536). The 64-bit segment is used
-// when present. Returns nullopt on a malformed or truncated blob.
+// when present. Returns nullopt on a malformed/truncated blob, or on a v2+
+// blob whose POSIX footer this subset cannot model.
+//
+// Future-rule coverage differs by blob kind: a footer-backed rule (the bundled
+// zones) computes offsets past the last explicit transition from the recurring
+// annual rule. A v1 file, or a v2 blob without a usable footer, has no future
+// rule: past the last explicit transition the parser retains the last recorded
+// offset. That is a fixed-offset extension, NOT a guaranteed future DST rule;
+// callers must not assume every TZif blob has reliable long-horizon rules.
 std::optional<ZoneRule> parseZoneFile(std::string_view bytes);
 
-// Seconds east of UTC active at `epoch` under the rule set.
+// Seconds east of UTC active at `epoch` under the rule set. Past the last
+// explicit transition, a footer-backed rule follows its annual rule; otherwise
+// the last recorded offset is retained (see parseZoneFile note).
 int32_t offsetAt(const ZoneRule& rule, int64_t epoch);
 
 // Seconds east of UTC at `epoch` under a decoded footer's recurring annual rule.

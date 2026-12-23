@@ -64,7 +64,11 @@ podspec sources.
   two-end simulator/device consistency. A zone outside the subset raises
   `TIMEZONE_UNSUPPORTED` at load instead of falling back to UTC. The TZif
   reader is a restricted footer subset (Mm.w.d rules; no Jn/day-of-year), and
-  an unrecognized footer fails closed at parse. See design §5.6.
+  an unrecognized footer fails closed at parse. A footer-less v1 blob keeps the
+  last offset as a fixed extension past its explicit transitions (no future DST
+  guarantee); naive civil dates are accepted for 1900..2200, raw epochs
+  outside that range are allowed. Calibration epochs: `scripts/gen_tz_calibration.py`.
+  See design §5.6.
 
 ## Non-CPU provider
 

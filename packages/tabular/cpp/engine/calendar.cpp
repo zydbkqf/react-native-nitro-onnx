@@ -25,6 +25,12 @@ bool isLeap(int year) {
   return year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
 }
 
+// Civil year range accepted by the unified date parser. Outside it the
+// civil→epoch math can approach int64 bounds; raw epoch timestamps reduce
+// through `toLocalCivil` and are not subject to this range.
+constexpr int kMinCivilYear = 1900;
+constexpr int kMaxCivilYear = 2200;
+
 int daysInMonth(int year, int month) {
   static constexpr int kDays[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
   if (month == 2 && isLeap(year)) return 29;
@@ -79,6 +85,7 @@ bool parseIsoDate(const std::string& text, CalendarDate& out) {
   const int year = std::atoi(date.substr(0, 4).c_str());
   const int month = std::atoi(date.substr(5, 2).c_str());
   const int day = std::atoi(date.substr(8, 2).c_str());
+  if (year < kMinCivilYear || year > kMaxCivilYear) return false;
   if (month < 1 || month > 12) return false;
   if (day < 1 || day > daysInMonth(year, month)) return false;
 
@@ -242,6 +249,7 @@ bool parseTemplateInput(const std::string& text, const schema::CalendarSpec* cal
                              local.hour, local.minute, local.second, millis)) {
     return false;
   }
+  if (local.year < kMinCivilYear || local.year > kMaxCivilYear) return false;
   if (local.month < 1 || local.month > 12) return false;
   if (local.day < 1 || local.day > daysInMonth(local.year, local.month)) return false;
   if (local.hour > 23 || local.minute > 59 || local.second > 59) return false;

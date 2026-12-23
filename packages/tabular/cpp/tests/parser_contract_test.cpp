@@ -2406,6 +2406,19 @@ static void isoDateTimeEdgeChecks() {
                    "ISO frac 4 digits");
   expectRejectTime(engine::CellValue(std::string("2026-12-23T13:05:08.")), nullptr, utc,
                    "ISO frac empty");
+
+  // Civil year outside the supported range is rejected (1900..2200); the range
+  // edges themselves are accepted.
+  expectDate(engine::CellValue(std::string("1900-01-01")), nullptr, utc, 1900, 1, 1,
+             "ISO year lower edge");
+  expectDate(engine::CellValue(std::string("2200-12-31")), nullptr, utc, 2200, 12, 31,
+             "ISO year upper edge");
+  expectRejectTime(engine::CellValue(std::string("1899-12-31")), nullptr, utc,
+                   "ISO year below range");
+  expectRejectTime(engine::CellValue(std::string("2201-01-01")), nullptr, utc,
+                   "ISO year above range");
+  expectRejectTime(engine::CellValue(std::string("1800-01-01T10:00:00")), nullptr, utc,
+                   "ISO datetime year below range");
 }
 
 static void isoStrictChecks() {
@@ -2442,7 +2455,9 @@ static void templateDateOnlyChecks() {
 
 // Before the first listed transition the initial type (ttinfo[0], RFC 8536)
 // applies; past the last explicit transition the POSIX footer's recurring rule
-// decides the offset. 2038 instants are matched against zoneinfo 2026f.
+// decides the offset. Reverse-lookup epochs are calibrated against system
+// zoneinfo (2026f snapshot); regenerate reference values with
+// scripts/gen_tz_calibration.py.
 static void zonefileHistoryAndFooterChecks() {
   struct FutureOffset {
     int64_t epoch;

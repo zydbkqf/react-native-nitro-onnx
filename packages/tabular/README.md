@@ -227,4 +227,12 @@ implementation and are verified through the Android / iOS end-to-end harness.
   the last recorded offset. What remains: a wider zone subset and the unsupported
   footer rule forms above.
 
+  A TZif blob without a footer (TZif v1) has no recurring future rule: past the
+  last explicit transition the last recorded offset is retained as a fixed
+  offset extension, which must not be read as a future DST guarantee. The
+  embedded zones are v2/v3 with footers, so this path is not exercised by the
+  built-in dataset. Naive civil dates are accepted only for years 1900..2200;
+  raw epoch timestamps are not bound by that range. Reference epochs are
+  regenerated against system `zoneinfo` by `scripts/gen_tz_calibration.py`.
+
 The full design contract lives in `dev/tabular-design.md`.

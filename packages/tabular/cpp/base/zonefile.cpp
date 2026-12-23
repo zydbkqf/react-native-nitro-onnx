@@ -12,6 +12,13 @@ bool isLeapYear(int y) {
   return y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
 }
 
+// Year span the footer calendar math supports; years outside are clamped so the
+// civil→days conversion cannot hit integer-division / int64 overflow. The
+// unified parser rejects out-of-range civil years upstream; this is a defensive
+// bound for the base layer.
+constexpr int kFooterMinYear = 1900;
+constexpr int kFooterMaxYear = 2200;
+
 int daysInMonth(int y, int m) {
   static const int dim[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
   if (m == 2 && isLeapYear(y)) return 29;
@@ -190,6 +197,8 @@ bool parseFooter(std::string_view footer, ZoneRule::FooterRule& f) {
 // Concrete epoch boundaries of a single year's two footer transitions.
 void footerTransitionEpochs(const ZoneRule::FooterRule& f, int y, int64_t& startEpoch,
                             int64_t& endEpoch) {
+  if (y < kFooterMinYear) y = kFooterMinYear;
+  if (y > kFooterMaxYear) y = kFooterMaxYear;
   const int startDay = nthWeekdayDate(y, f.startMonth, f.startWeek, f.startWeekday);
   const int endDay = nthWeekdayDate(y, f.endMonth, f.endWeek, f.endWeekday);
   startEpoch =
@@ -395,8 +404,9 @@ int32_t offsetAt(const ZoneRule& rule, int64_t epoch) {
   }
   if (lo == 0) return rule.initialOffsetSeconds;
   const int32_t last = rule.transitions[lo - 1].offsetSeconds;
-  // Epochs beyond the last explicit transition follow the footer's recurring
-  // rule instead of silently retaining the last recorded offset.
+  // Footer-backed zones compute past the last explicit transition from the
+  // recurring annual rule. A v1 / no-footer blob has no future rule, so the
+  // last recorded offset is retained as a fixed-offset extension (see hpp).
   if (rule.footer.active && epoch > rule.transitions.back().epoch) {
     return footerOffsetAt(rule.footer, epoch);
   }

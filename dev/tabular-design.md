@@ -297,6 +297,7 @@ LocalTimeCandidates resolveLocalTime(const CivilDateTime& local) const;
 - DST 策略只作用于无 offset 本地 datetime；带 offset datetime 直接算 epoch 再转目标 zone，epoch timestamp 本身不存在歧义。
 - Apple/Android leaf 都转调中立层 `makeTzdbProvider(ianaId)`，不再走系统日历/JNI `TimeZone`；两端共用同一嵌入规则集。子集外的 IANA id 在包加载期装配 provider 时抛 `TIMEZONE_UNSUPPORTED`，不静默兜底 UTC；该错误与 ambiguous/nonexistent 的 `INVALID_TIME` 分开（见 §9.4、§16）。
 - **TZif 解析器为受限子集，不是通用 parser**：POSIX footer 支持字母 std/dst 缩写、`h[:mm]` offset、缺省夏令=标准+1h、`Mm.w.d` 转换规则（南北半球均适用）。`Jn`/年日规则、秒级 offset、任何无法识别的 footer token 在解析期 fail closed（返回空规则集），绝不沿用最后一条显式 offset 推算未来日期。反向解析把 footer 规则展开为目标年份前后各一年的具体 transition 区间逐段校验，不把单一估算 offset 套到整个未来区间。
+- **无 footer（TZif v1）的未来语义**：不含周期性 footer 的 blob 没有未来 DST 规则，最后一条显式 transition 之后沿用其 offset 作为固定 offset 延伸，不得读作未来 DST 保证；内置 zone 均为 v2/v3 带 footer，此路径不由内置数据集触达。naive civil 日期仅接受 1900..2200 年份（统一解析入口校验，覆盖 footer 年份展开与 epoch 运算的溢出防御）；raw epoch 时间戳路径不受该年份范围约束。标定参考 epoch 由 `scripts/gen_tz_calibration.py` 对拍系统 `zoneinfo` 生成，测试录入值以此为准。
 
 **非 ISO `dateFormat` 模板方言（#113，中立层已落地；host 单测覆盖）**
 
@@ -1389,7 +1390,7 @@ Host 测试落盘在 `packages/tabular/cpp/tests/`，不进 npm 包（`files` �
 | 批量上限阈值 | 未定 | M0/M1 按真机内存/延迟定值 |
 | 日期/公式单元格 | §5.5 已定 P0 解析规则：不做 locale 推断、xlsx 日期序列值在适配层转换 | formula 缓存值缺失的适配层约定 M1 明确 |
 | calendar 周期口径 | week 编号/quarter 口径/days_since 已定值：ISO 8601 周、日历季度、civil 日期差（§5.6）；`same_calendar_position` 月末对齐到周期最后一天、闰日 `previous_day` 已定 | 无 |
-| calendar 字段 | `timezone` / `weekStartsOn` / `fiscalYearStartMonth` 加载期必填校验；闰日 `previous_day`；DST 歧义与不存在时间固定 `reject`；反向候选接口与 `parseDateInput` 统一入口已落地；内置 `2026f` tzdb 子集两端同源，POSIX footer 未来规则展开为年度区间、初始默认 type 已落地，footer 无法识别时 fail closed，真机/模拟器一致性验收通过；子集外 IANA id 加载期抛 `TIMEZONE_UNSUPPORTED`，不兜底 UTC | 更宽时区子集；footer 的 `Jn`/年日形式与秒级 offset；非 ISO 模板暂不支持带 offset 输入 |
+| calendar 字段 | `timezone` / `weekStartsOn` / `fiscalYearStartMonth` 加载期必填校验；闰日 `previous_day`；DST 歧义与不存在时间固定 `reject`；反向候选接口与 `parseDateInput` 统一入口已落地；内置 `2026f` tzdb 子集两端同源，POSIX footer 未来规则展开为年度区间、初始默认 type 已落地，footer 无法识别时 fail closed，无 footer（v1）沿用最后 offset 作固定延伸、不承诺未来 DST，naive civil 年份限 1900..2200、raw epoch 不受限，标定脚本 `scripts/gen_tz_calibration.py`，真机/模拟器一致性验收通过；子集外 IANA id 加载期抛 `TIMEZONE_UNSUPPORTED`，不兜底 UTC | 更宽时区子集；footer 的 `Jn`/年日形式与秒级 offset；非 ISO 模板暂不支持带 offset 输入 |
 | 非 CPU provider | core 支持 CoreML/NNAPI/XNNPACK/QNN | P0 默认 CPU；非 CPU provider 真机验收后开放 |
 | 量化 | 未承诺 INT8/FP16 | M3 后真机验证再开放 |
 | 词表规模与体积 | 未评估 | M2 测端侧词表内存与加载耗时 |
