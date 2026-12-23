@@ -2113,29 +2113,49 @@ static void expectDate(const engine::CellValue& cell, const schema::CalendarSpec
 }
 
 static void futureRowsChecks() {
-  auto expectFlag = [](const schema::TabularSchema& s, bool expected, const std::string& label) {
+  auto expectUses = [](const schema::TabularSchema& s, bool expected, const std::string& label) {
     ++checks;
-    if (schema::schemaUsesFutureRows(s) != expected) recordFailure(label, "future-row flag mismatch");
+    if (schema::schemaUsesFutureRows(s) != expected) recordFailure(label, "uses-future flag mismatch");
+  };
+  auto expectAllows = [](const schema::TabularSchema& s, bool expected, const std::string& label) {
+    ++checks;
+    if (schema::schemaAllowsFutureRows(s) != expected) recordFailure(label, "allows-future flag mismatch");
   };
 
   const auto batch = parseContinuousSchema(
       R"([{"name":"sh","op":"share","source":["amt"],"grouping":{"missingGroupPolicy":"missing"},"denominatorAggregate":"sum","scope":"batch","aggregateMissing":"skip"}])",
       R"(["sh"])");
-  expectFlag(batch, true, "batch share uses future rows");
+  expectUses(batch, true, "batch share uses future rows");
+  expectAllows(batch, true, "batch share accounts for future-row flag");
 
   const auto prefix = parseContinuousSchema(
       R"([{"name":"sh","op":"share","source":["amt"],"grouping":{"missingGroupPolicy":"missing"},"denominatorAggregate":"sum","scope":"prefix","aggregateMissing":"skip"}])",
       R"(["sh"])");
-  expectFlag(prefix, false, "prefix share is past-only");
+  expectUses(prefix, false, "prefix share is past-only");
+  expectAllows(prefix, false, "prefix share cannot account for future-row flag");
 
   const auto history = parseContinuousSchema(
       R"([{"name":"sh","op":"share","source":["amt"],"grouping":{"missingGroupPolicy":"missing"},"denominatorAggregate":"sum","scope":"history_and_self","aggregateMissing":"skip"}])",
       R"(["sh"])");
-  expectFlag(history, false, "history_and_self is past-only");
+  expectUses(history, false, "history_and_self is past-only");
+  expectAllows(history, false, "history_and_self cannot account for future-row flag");
 
   const auto raw = parseContinuousSchema(
       R"([{"name":"x","op":"raw","source":["x"]}])", R"(["x"])");
-  expectFlag(raw, false, "raw only is past-only");
+  expectUses(raw, false, "raw only is past-only");
+  expectAllows(raw, false, "raw only cannot account for future-row flag");
+
+  const auto nearest = parseCalendarSchema(
+      R"([{"name":"cs","op":"mom","source":["amt"],"period":"month","alignment":{"alignment":"nearest","nearestWithin":{"value":7,"unit":"day"}},"match":{"grouping":{"missingGroupPolicy":"missing"},"aggregate":"sum","onMultiple":"aggregate"},"missingPeriod":"missing"}])",
+      calendarJson("monday", 1));
+  expectUses(nearest, false, "nearest alignment is not a static future signal");
+  expectAllows(nearest, true, "nearest alignment accounts for two-sided future-row flag");
+
+  const auto period = parseCalendarSchema(
+      R"([{"name":"cs","op":"mom","source":["amt"],"period":"month","alignment":{"alignment":"calendar_period"},"match":{"grouping":{"missingGroupPolicy":"missing"},"aggregate":"sum","onMultiple":"aggregate"},"missingPeriod":"missing"}])",
+      calendarJson("monday", 1));
+  expectUses(period, false, "calendar_period alignment is past-only");
+  expectAllows(period, false, "calendar_period cannot account for future-row flag");
 }
 
 static void timezoneChecks() {

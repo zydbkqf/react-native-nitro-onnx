@@ -1200,7 +1200,7 @@ P0 保留 `Record` 行 API；测量从 JS 参数进入 C++ 到推理完成的总
 
 - 静态可判定的未来行形态（`share.scope = batch` 等批量算子，读取同批兄弟行）→ manifest 必须声明 `usesFutureRows: true`，否则加载期 `CONFIG_INVALID`。
 - `nearest` 的方向不由 schema 决定：默认仅取目标时间之前（含同时间戳，按稳定次序）的候选；manifest `usesFutureRows: true` 时纳入双向候选。因此 `nearest` 本身不构成静态未来行信号，不进上述静态判定。
-- 反向纠误（schema 无未来行依赖但 manifest 误标 `true`）当前保守保留，未在加载期强制。
+- 反向纠误：manifest 标 `usesFutureRows: true`，但 schema 既无 `batch` share 也无 `nearest` 对齐（没有任何可解释未来行的形态）→ 加载期 `CONFIG_INVALID`；存在 `nearest` 对齐时，`true` 视为放开双向匹配的合法占用，不判误标。
 - 无法静态判断的未来依赖，保守标记 `true`。
 - 不一致 → `CONFIG_INVALID`。该字段是模型包契约的一部分，不是导出工具随意填写的 README 提示。
 

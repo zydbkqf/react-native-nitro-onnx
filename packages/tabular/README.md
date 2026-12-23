@@ -198,6 +198,9 @@ implementation and are verified through the Android / iOS end-to-end harness.
 - `nearest` two-sided (future-row) matching stays closed unless the manifest
   declares `usesFutureRows: true`; the default past-only match excludes later
   candidates.
+- The manifest `usesFutureRows: true` fails at load when the schema has neither
+  a `batch` share nor a `nearest` alignment (no future-row mechanism); a
+  `nearest` alignment legitimately accounts for the two-sided flag.
 - A `raw` feature binds to exactly one dependency; there is no alias layer, so
   the feature `name` must equal its column name (legacy `source`, or a
   `kind: "column"` `inputs` entry). A multi-source raw feature or a renamed

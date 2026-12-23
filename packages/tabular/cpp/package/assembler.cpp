@@ -90,11 +90,17 @@ AssemblyResult assemble(PackageReader reader,
   schema::TabularSchema schema = schema::parseSchema(schemaBytes, "schema.json");
 
   // §12.2: a schema that statically reads sibling future rows must declare it in
-  // the manifest; the reverse mismatch (unused flag) is left conservative here.
+  // the manifest; the reverse mismatch (an unused flag) is rejected when no
+  // batch share or `nearest` alignment can account for it.
   if (schema::schemaUsesFutureRows(schema) && !manifest.usesFutureRows) {
     throw TabularException(TabularErrorCode::ConfigInvalid,
                            "schema uses future rows (batch-scope share) but "
                            "manifest.usesFutureRows is false");
+  }
+  if (!schema::schemaAllowsFutureRows(schema) && manifest.usesFutureRows) {
+    throw TabularException(TabularErrorCode::ConfigInvalid,
+                           "manifest.usesFutureRows is true but the schema has "
+                           "no batch share or nearest alignment to account for it");
   }
 
   // 4b. Parse the verified category vocabularies listed by the schema features.

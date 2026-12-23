@@ -21,4 +21,10 @@ TabularSchema parseSchema(std::string_view json, std::string_view what = "schema
 // by the manifest `usesFutureRows` flag, so it is not a static schema signal.
 bool schemaUsesFutureRows(const TabularSchema& schema);
 
+// Whether a manifest `usesFutureRows: true` has an explainable schema basis
+// (§12.2): a batch-scope share, or a `nearest` alignment that the flag may
+// open to two-directional matching. Used to reject an unused future-row flag
+// that neither form can account for.
+bool schemaAllowsFutureRows(const TabularSchema& schema);
+
 }  // namespace nitro::onnx::tabular::schema

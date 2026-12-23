@@ -999,4 +999,15 @@ bool schemaUsesFutureRows(const TabularSchema& schema) {
   return false;
 }
 
+bool schemaAllowsFutureRows(const TabularSchema& schema) {
+  if (schemaUsesFutureRows(schema)) return true;
+  for (const auto& feature : schema.continuous) {
+    if (feature.alignment &&
+        feature.alignment->kind == AlignmentKind::Nearest) {
+      return true;
+    }
+  }
+  return false;
+}
+
 }  // namespace nitro::onnx::tabular::schema
