@@ -33,7 +33,12 @@ function wrapHybrid(object) {
             value: (...args) => {
                 const result = method.apply(object, args);
                 if (result instanceof Promise) {
-                    return toTabularError(result);
+                    // Map the rejection reason only; the resolved value passes through raw.
+                    // `toTabularError` returns a mapped Error, which must be rethrown so the
+                    // rejection keeps rejecting instead of resolving to the Error object.
+                    return result.catch((error) => {
+                        throw toTabularError(error);
+                    });
                 }
                 if (result !== null && typeof result === "object" && !Array.isArray(result)) {
                     return wrapHybrid(result);

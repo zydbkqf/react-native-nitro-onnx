@@ -1,7 +1,9 @@
 #pragma once
 
+#include <memory>
 #include <string>
 
+#include "base/zonefile.hpp"
 #include "engine/cell.hpp"
 #include "schema/tabular_schema.hpp"
 
@@ -70,6 +72,23 @@ class UtcTimezoneProvider : public ITimezoneProvider {
   LocalCivil toLocalCivil(long long epochSec) const override;
   LocalTimeCandidates resolveLocalTime(const CivilDateTime& local) const override;
 };
+
+// Provider over a fixed-version embedded IANA rule set (§5.6 #112). Reports the
+// real Unique / Ambiguous / Nonexistent classification from the parsed tzfile.
+class TzdbTimezoneProvider : public ITimezoneProvider {
+ public:
+  explicit TzdbTimezoneProvider(base::ZoneRule rule);
+  LocalCivil toLocalCivil(long long epochSec) const override;
+  LocalTimeCandidates resolveLocalTime(const CivilDateTime& local) const override;
+
+ private:
+  base::ZoneRule rule_;
+};
+
+// Look up the embedded fixed-version tzdb subset by IANA id. Returns null when
+// the zone is absent from the subset or the blob fails to parse; the caller
+// separates this unavailable-rule case from an ambiguous/nonexistent local time.
+std::shared_ptr<ITimezoneProvider> makeTzdbProvider(const std::string& ianaId);
 
 // Whether `year` is a proleptic Gregorian leap year.
 bool isLeapYear(int year);

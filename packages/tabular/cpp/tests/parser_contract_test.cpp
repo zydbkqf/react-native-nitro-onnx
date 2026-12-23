@@ -2362,6 +2362,111 @@ static void dateFormatTemplateChecks() {
       "dateFormat missing year/day rejected at load");
 }
 
+static void expectResolution(const engine::ITimezoneProvider& tz, int y, int mo, int d,
+                             int h, int mi, int s, engine::LocalTimeResolution res,
+                             int count, int64_t c0, int64_t c1, const std::string& label) {
+  engine::CivilDateTime local{y, mo, d, h, mi, s};
+  const auto cand = tz.resolveLocalTime(local);
+  ++checks;
+  if (cand.resolution != res || cand.count != static_cast<uint8_t>(count)) {
+    recordFailure(label, "resolution/count mismatch");
+    return;
+  }
+  if (count >= 1 && cand.epochSeconds[0] != c0) recordFailure(label, "first candidate mismatch");
+  if (count >= 2 && cand.epochSeconds[1] != c1) recordFailure(label, "second candidate mismatch");
+}
+
+static void expectLocalCivil(const engine::ITimezoneProvider& tz, long long epoch, int y, int mo,
+                             int d, const std::string& label) {
+  const auto civil = tz.toLocalCivil(epoch);
+  ++checks;
+  if (civil.year != y || civil.month != mo || civil.day != d) {
+    recordFailure(label, "civil date mismatch");
+  }
+}
+
+static void tzdbRealRuleChecks() {
+  auto ny = engine::makeTzdbProvider("America/New_York");
+  auto london = engine::makeTzdbProvider("Europe/London");
+  ++checks;
+  if (!ny || !london) recordFailure("embedded tzdb lookup", "missing a bundled zone");
+  if (!ny || !london) return;
+
+  // New York 2024 DST transitions (fixed 2026f snapshot).
+  // Spring forward 2024-03-10 02:00 -> 03:00: 02:30 does not exist.
+  expectResolution(*ny, 2024, 3, 10, 2, 30, 0, engine::LocalTimeResolution::Nonexistent, 0,
+                   0, 0, "NY spring 02:30 nonexistent");
+  expectResolution(*ny, 2024, 3, 10, 1, 30, 0, engine::LocalTimeResolution::Unique, 1,
+                   1710052200, 0, "NY spring 01:30 unique before jump");
+  expectResolution(*ny, 2024, 3, 10, 3, 30, 0, engine::LocalTimeResolution::Unique, 1,
+                   1710055800, 0, "NY spring 03:30 unique after jump");
+  // Fall back 2024-11-03 02:00 -> 01:00: 01:30 repeats across two offsets.
+  expectResolution(*ny, 2024, 11, 3, 1, 30, 0, engine::LocalTimeResolution::Ambiguous, 2,
+                   1730611800, 1730615400, "NY fall 01:30 ambiguous");
+  expectResolution(*ny, 2024, 11, 3, 0, 30, 0, engine::LocalTimeResolution::Unique, 1,
+                   1730608200, 0, "NY fall 00:30 unique");
+  expectResolution(*ny, 2024, 11, 3, 2, 30, 0, engine::LocalTimeResolution::Unique, 1,
+                   1730619000, 0, "NY fall 02:30 unique");
+
+  // epoch -> local civil date.
+  expectLocalCivil(*ny, 1710000000, 2024, 3, 9, "NY epoch 1710000000 local date");
+  expectLocalCivil(*ny, 1730000000, 2024, 10, 26, "NY epoch 1730000000 local date");
+
+  // London 2024: spring 2024-03-31 01:00 -> 02:00; fall 2024-10-27 02:00 -> 01:00.
+  expectResolution(*london, 2024, 3, 31, 1, 30, 0, engine::LocalTimeResolution::Nonexistent, 0,
+                   0, 0, "London spring 01:30 nonexistent");
+  expectResolution(*london, 2024, 3, 31, 0, 30, 0, engine::LocalTimeResolution::Unique, 1,
+                   1711845000, 0, "London spring 00:30 unique");
+  expectResolution(*london, 2024, 3, 31, 2, 30, 0, engine::LocalTimeResolution::Unique, 1,
+                   1711848600, 0, "London spring 02:30 unique");
+  expectResolution(*london, 2024, 10, 27, 1, 30, 0, engine::LocalTimeResolution::Ambiguous, 2,
+                   1729989000, 1729992600, "London fall 01:30 ambiguous");
+  expectResolution(*london, 2024, 10, 27, 0, 30, 0, engine::LocalTimeResolution::Unique, 1,
+                   1729985400, 0, "London fall 00:30 unique");
+  expectResolution(*london, 2024, 10, 27, 2, 30, 0, engine::LocalTimeResolution::Unique, 1,
+                   1729996200, 0, "London fall 02:30 unique");
+  expectLocalCivil(*london, 1710000000, 2024, 3, 9, "London epoch 1710000000 local date");
+  expectLocalCivil(*london, 1730000000, 2024, 10, 27, "London epoch 1730000000 local date");
+
+  // Real reject path: ambiguous / nonexistent offset-less local times are InvalidTime.
+  {
+    engine::CalendarDate date;
+    ++checks;
+    try {
+      engine::parseCalendarCell(engine::CellValue(std::string("2024-03-10T02:30:00")), nullptr, *ny, date);
+      recordFailure("NY nonexistent reject", "did not reject");
+    } catch (const TabularException& e) {
+      checkCode(e, TabularErrorCode::InvalidTime, "NY nonexistent reject");
+    }
+  }
+  {
+    engine::CalendarDate date;
+    ++checks;
+    try {
+      engine::parseCalendarCell(engine::CellValue(std::string("2024-11-03T01:30:00")), nullptr, *ny, date);
+      recordFailure("NY ambiguous reject", "did not reject");
+    } catch (const TabularException& e) {
+      checkCode(e, TabularErrorCode::InvalidTime, "NY ambiguous reject");
+    }
+  }
+  {
+    engine::CalendarDate date;
+    ++checks;
+    if (!engine::parseCalendarCell(engine::CellValue(std::string("2024-03-10T01:30:00")),
+                                  nullptr, *ny, date)) {
+      recordFailure("NY unique resolve", "missing");
+    } else if (date.year != 2024 || date.month != 3 || date.day != 10) {
+      recordFailure("NY unique resolve", "unexpected civil date");
+    }
+  }
+
+  // A zone absent from the fixed subset resolves to null (unavailable rule set).
+  ++checks;
+  if (engine::makeTzdbProvider("Asia/Shanghai") != nullptr) {
+    recordFailure("unknown tzdb zone", "resolved outside the subset");
+  }
+}
+
 int main() {
   validSamplesParse();
   schemaRejections();
@@ -2380,6 +2485,7 @@ int main() {
   timezoneChecks();
   dstResolutionChecks();
   dateFormatTemplateChecks();
+  tzdbRealRuleChecks();
   containmentPathChecks();
   materializedDirChecks();
   stateMachineChecks();

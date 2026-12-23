@@ -18,6 +18,7 @@ add_library(
   # Pure logic layer
   ${NITRO_ONNX_TABULAR_ROOT}/cpp/assets/json.cpp
   ${NITRO_ONNX_TABULAR_ROOT}/cpp/base/sha256.cpp
+  ${NITRO_ONNX_TABULAR_ROOT}/cpp/base/zonefile.cpp
   ${NITRO_ONNX_TABULAR_ROOT}/cpp/package/manifest.cpp
   ${NITRO_ONNX_TABULAR_ROOT}/cpp/package/assembler.cpp
   ${NITRO_ONNX_TABULAR_ROOT}/cpp/schema/tabular_schema.cpp

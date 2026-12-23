@@ -27,63 +27,11 @@
 
 namespace nitro::onnx::tabular::platform {
 
-namespace {
-
-// Adapter over the device's Gregorian calendar for the configured IANA zone.
-// The zone is resolved from the package id only; the device default timezone is
-// never read. A date outside the configured zone's available range still maps
-// through the same calendar rule set.
-class AppleTimezoneProvider : public engine::ITimezoneProvider {
-  NSTimeZone* __strong tz_;
-
- public:
-  explicit AppleTimezoneProvider(NSTimeZone* tz) : tz_(tz) {}
-  engine::LocalCivil toLocalCivil(long long epochSec) const override {
-    NSDate* date = [NSDate dateWithTimeIntervalSince1970:static_cast<NSTimeInterval>(epochSec)];
-    NSCalendar* cal = [NSCalendar calendarWithIdentifier:NSCalendarIdentifierGregorian];
-    cal.timeZone = tz_;
-    const NSCalendarUnit units = NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay;
-    NSDateComponents* components = [cal components:units fromDate:date];
-    return engine::LocalCivil{static_cast<int>(components.year),
-                              static_cast<int>(components.month),
-                              static_cast<int>(components.day)};
-  }
-
-  // Conservative reverse lookup: the system calendar maps the components to one
-  // instant. DST ambiguity / nonexistent-time detection is a later slice
-  // (§5.6 #112); here a non-representable component set reports Nonexistent.
-  engine::LocalTimeCandidates resolveLocalTime(const engine::CivilDateTime& local) const override {
-    NSCalendar* cal = [NSCalendar calendarWithIdentifier:NSCalendarIdentifierGregorian];
-    cal.timeZone = tz_;
-    NSDateComponents* comps = [[NSDateComponents alloc] init];
-    comps.year = local.year;
-    comps.month = local.month;
-    comps.day = local.day;
-    comps.hour = local.hour;
-    comps.minute = local.minute;
-    comps.second = local.second;
-    NSDate* date = [cal dateFromComponents:comps];
-    engine::LocalTimeCandidates candidates{};
-    if (date == nil) {
-      candidates.resolution = engine::LocalTimeResolution::Nonexistent;
-      candidates.count = 0;
-      return candidates;
-    }
-    candidates.resolution = engine::LocalTimeResolution::Unique;
-    candidates.epochSeconds[0] = static_cast<int64_t>([date timeIntervalSince1970]);
-    candidates.count = 1;
-    return candidates;
-  }
-};
-
-}  // namespace
-
+// The provider is built over the fixed-version embedded tzdb subset (§5.6); the
+// device system calendar is not used for zone rules, so both ends share the same
+// rule set. A zone absent from the subset resolves to null for the UTC fallback.
 std::shared_ptr<engine::ITimezoneProvider> makeTimezoneProvider(const std::string& ianaId) {
-  NSString* name = [NSString stringWithUTF8String:ianaId.c_str()];
-  if (name == nil) return nullptr;
-  NSTimeZone* tz = [NSTimeZone timeZoneWithName:name];
-  if (tz == nil) return nullptr;
-  return std::make_shared<AppleTimezoneProvider>(tz);
+  return engine::makeTzdbProvider(ianaId);
 }
 
 std::string writableCacheRoot() {

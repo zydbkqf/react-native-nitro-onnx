@@ -2,12 +2,16 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <cmath>
+#include <vector>
 
 #include "TabularErrors.hpp"
 #include "base/date_format.hpp"
+#include "base/zonefile.hpp"
+#include "base/tzdb_zones.hpp"
 
 namespace nitro::onnx::tabular::engine {
 
@@ -246,6 +250,72 @@ LocalTimeCandidates UtcTimezoneProvider::resolveLocalTime(const CivilDateTime& l
   candidates.epochSeconds[0] = epoch;
   candidates.count = 1;
   return candidates;
+}
+
+TzdbTimezoneProvider::TzdbTimezoneProvider(base::ZoneRule rule) : rule_(std::move(rule)) {}
+
+LocalCivil TzdbTimezoneProvider::toLocalCivil(long long epochSec) const {
+  const int32_t offset = base::offsetAt(rule_, epochSec);
+  const long long local = epochSec + offset;
+  long long day = local / 86400LL;
+  if (local < 0 && local % 86400LL != 0) --day;
+  int y, m, d;
+  civilFromDays(day, y, m, d);
+  return LocalCivil{y, m, d};
+}
+
+LocalTimeCandidates TzdbTimezoneProvider::resolveLocalTime(const CivilDateTime& local) const {
+  const long long naive = daysFromCivil(local.year, local.month, local.day) * 86400LL +
+                          local.hour * 3600LL + local.minute * 60LL + local.second;
+  const auto& transitions = rule_.transitions;
+  const size_t n = transitions.size();
+
+  std::vector<int64_t> candidates;
+  auto consider = [&](int32_t offset, int64_t lo, int64_t hi) {
+    const int64_t epoch = naive - offset;
+    if (epoch >= lo && epoch < hi) candidates.push_back(epoch);
+  };
+
+  if (n == 0) {
+    consider(rule_.initialOffsetSeconds, INT64_MIN, INT64_MAX);
+  } else {
+    consider(rule_.initialOffsetSeconds, INT64_MIN, transitions.front().epoch);
+    for (size_t i = 0; i < n; ++i) {
+      const int64_t lo = transitions[i].epoch;
+      const int64_t hi = i + 1 < n ? transitions[i + 1].epoch : INT64_MAX;
+      consider(transitions[i].offsetSeconds, lo, hi);
+    }
+  }
+
+  std::sort(candidates.begin(), candidates.end());
+  candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
+
+  LocalTimeCandidates out{};
+  if (candidates.empty()) {
+    out.resolution = LocalTimeResolution::Nonexistent;
+    out.count = 0;
+  } else if (candidates.size() == 1) {
+    out.resolution = LocalTimeResolution::Unique;
+    out.epochSeconds[0] = candidates[0];
+    out.count = 1;
+  } else {
+    out.resolution = LocalTimeResolution::Ambiguous;
+    out.epochSeconds[0] = candidates[0];
+    out.epochSeconds[1] = candidates[1];
+    out.count = 2;
+  }
+  return out;
+}
+
+std::shared_ptr<ITimezoneProvider> makeTzdbProvider(const std::string& ianaId) {
+  for (const base::EmbeddedZone& zone : base::kEmbeddedZones) {
+    if (ianaId != zone.iana) continue;
+    const auto rule = base::parseZoneFile(
+        std::string_view(reinterpret_cast<const char*>(zone.data), zone.len));
+    if (!rule) return nullptr;
+    return std::make_shared<TzdbTimezoneProvider>(std::move(*rule));
+  }
+  return nullptr;
 }
 
 bool parseDateInput(const CellValue& cell, const schema::CalendarSpec* cal,

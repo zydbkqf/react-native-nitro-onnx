@@ -19,10 +19,10 @@
 
 namespace nitro::onnx::tabular::platform {
 
-std::shared_ptr<engine::ITimezoneProvider> makeTimezoneProvider(const std::string& /*ianaId*/) {
-  // Host / headless build carries no device rule set; the engine falls back to
-  // the UTC provider. Device-backed adapters live in the Android / Apple leaves.
-  return nullptr;
+std::shared_ptr<engine::ITimezoneProvider> makeTimezoneProvider(const std::string& ianaId) {
+  // Host / headless build uses the embedded fixed-version tzdb subset (§5.6); a
+  // zone outside the subset returns null and the engine falls back to UTC.
+  return engine::makeTzdbProvider(ianaId);
 }
 
 std::string writableCacheRoot() {

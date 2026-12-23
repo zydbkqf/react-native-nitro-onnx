@@ -9,7 +9,6 @@
 //     has one asset root, so the three spellings resolve to the same reader.
 
 #include <android/asset_manager.h>
-#include <jni.h>
 
 #include <filesystem>
 #include <memory>
@@ -29,129 +28,12 @@
 
 namespace nitro::onnx::tabular::platform {
 
-namespace {
-
-// Adapter over java.util.Calendar / TimeZone for the configured IANA zone. The
-// zone is resolved from the package id only; the device default timezone is
-// never read. The TimeZone and Calendar class refs are cached per session; the
-// Calendar instance itself is rebuilt per conversion call.
-class AndroidTimezoneProvider : public engine::ITimezoneProvider {
-  JavaVM* vm_;
-  jobject tzGlobal_ = nullptr;
-  jclass calClass_ = nullptr;
-  jmethodID getInstance_ = nullptr;
-  jmethodID setTimeInMillis_ = nullptr;
-  jmethodID calendarGet_ = nullptr;
-  jmethodID calendarSet_ = nullptr;
-  jmethodID getTimeMillis_ = nullptr;
-
-  JNIEnv* attachEnv() const {
-    JNIEnv* env = nullptr;
-    if (vm_->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
-      if (vm_->AttachCurrentThreadAsDaemon(const_cast<JNIEnv**>(&env), nullptr) != JNI_OK) {
-        return nullptr;
-      }
-    }
-    return env;
-  }
-
- public:
-  AndroidTimezoneProvider(JavaVM* vm, JNIEnv* env, jobject tz) : vm_(vm) {
-    tzGlobal_ = env->NewGlobalRef(tz);
-    jclass localCal = env->FindClass("java/util/Calendar");
-    calClass_ = static_cast<jclass>(env->NewGlobalRef(localCal));
-    env->DeleteLocalRef(localCal);
-    getInstance_ = env->GetStaticMethodID(calClass_, "getInstance",
-        "(Ljava/util/TimeZone;)Ljava/util/Calendar;");
-    setTimeInMillis_ = env->GetMethodID(calClass_, "setTimeInMillis", "(J)V");
-    calendarGet_ = env->GetMethodID(calClass_, "get", "(I)I");
-    calendarSet_ = env->GetMethodID(calClass_, "set", "(IIIIII)V");
-    getTimeMillis_ = env->GetMethodID(calClass_, "getTimeInMillis", "()J");
-  }
-
-  ~AndroidTimezoneProvider() override {
-    JNIEnv* env = attachEnv();
-    if (env) {
-      if (tzGlobal_) env->DeleteGlobalRef(tzGlobal_);
-      if (calClass_) env->DeleteGlobalRef(calClass_);
-    }
-  }
-
-  engine::LocalCivil toLocalCivil(long long epochSec) const override {
-    JNIEnv* env = attachEnv();
-    if (env == nullptr) return engine::LocalCivil{0, 0, 0};
-    jobject cal = env->CallStaticObjectMethod(calClass_, getInstance_, tzGlobal_);
-    if (env->ExceptionCheck() || cal == nullptr) {
-      env->ExceptionClear();
-      return engine::LocalCivil{0, 0, 0};
-    }
-    env->CallVoidMethod(cal, setTimeInMillis_, static_cast<jlong>(epochSec) * 1000LL);
-    // Calendar.YEAR=1, MONTH=2 (0-based), DAY_OF_MONTH=5.
-    const int year = env->CallIntMethod(cal, calendarGet_, 1);
-    const int month = env->CallIntMethod(cal, calendarGet_, 2) + 1;
-    const int day = env->CallIntMethod(cal, calendarGet_, 5);
-    env->DeleteLocalRef(cal);
-    return engine::LocalCivil{year, month, day};
-  }
-
-  // Conservative reverse lookup: the Calendar maps the components to one
-  // instant. DST ambiguity / nonexistent-time detection is a later slice
-  // (§5.6 #112).
-  engine::LocalTimeCandidates resolveLocalTime(const engine::CivilDateTime& local) const override {
-    engine::LocalTimeCandidates candidates{};
-    JNIEnv* env = attachEnv();
-    if (env == nullptr) {
-      candidates.resolution = engine::LocalTimeResolution::Unique;
-      candidates.count = 1;
-      return candidates;
-    }
-    jobject cal = env->CallStaticObjectMethod(calClass_, getInstance_, tzGlobal_);
-    if (env->ExceptionCheck() || cal == nullptr) {
-      env->ExceptionClear();
-      candidates.resolution = engine::LocalTimeResolution::Unique;
-      candidates.count = 1;
-      return candidates;
-    }
-    // Calendar.set(year, month 0-based, day, hour, minute, second).
-    env->CallVoidMethod(cal, calendarSet_, local.year, local.month - 1, local.day,
-                        local.hour, local.minute, local.second);
-    const jlong millis = env->CallLongMethod(cal, getTimeMillis_);
-    env->DeleteLocalRef(cal);
-    candidates.resolution = engine::LocalTimeResolution::Unique;
-    candidates.epochSeconds[0] = static_cast<int64_t>(millis / 1000LL);
-    candidates.count = 1;
-    return candidates;
-  }
-};
-
-}  // namespace
 
 std::shared_ptr<engine::ITimezoneProvider> makeTimezoneProvider(const std::string& ianaId) {
-  auto* vm = static_cast<JavaVM*>(androidJavaVm());
-  if (vm == nullptr) return nullptr;
-
-  JNIEnv* env = nullptr;
-  if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
-    if (vm->AttachCurrentThreadAsDaemon(reinterpret_cast<JNIEnv**>(&env), nullptr) != JNI_OK) {
-      return nullptr;
-    }
-  }
-
-  jclass tzClass = env->FindClass("java/util/TimeZone");
-  if (tzClass == nullptr) return nullptr;
-  jmethodID getTimeZone = env->GetStaticMethodID(tzClass, "getTimeZone",
-      "(Ljava/lang/String;)Ljava/util/TimeZone;");
-  jstring id = env->NewStringUTF(ianaId.c_str());
-  jobject tz = env->CallStaticObjectMethod(tzClass, getTimeZone, id);
-  env->DeleteLocalRef(id);
-  env->DeleteLocalRef(tzClass);
-  if (env->ExceptionCheck() || tz == nullptr) {
-    env->ExceptionClear();
-    return nullptr;
-  }
-  auto provider = std::make_shared<AndroidTimezoneProvider>(vm, env, tz);
-  env->DeleteLocalRef(tz);
-  return provider;
+  // Provider over the fixed-version embedded tzdb subset (§5.6); the Android
+  // system TimeZone/Calendar is not used for zone rules, so both ends share the
+  // same rule set. A zone absent from the subset resolves to null.
+  return engine::makeTzdbProvider(ianaId);
 }
 
 std::string writableCacheRoot() {

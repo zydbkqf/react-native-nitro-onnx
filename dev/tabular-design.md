@@ -274,9 +274,9 @@ P0 对歧义/不存在时间一律拒绝，不做自动推断；除 `leapDayPoli
 
 所有日历运算（排序、窗口、周期对齐、cumsum 重置、`time_component`）一律使用 local civil date。epoch 时间戳本身不存在 DST 歧义；DST 歧义/不存在判定只作用于无 offset 的本地 datetime，本切片固定 `reject`。端侧两端必须使用一致版本的 IANA 规则集，不直连系统 API 的默认行为。
 
-**本地时间反向解析契约（#112，中立层已落地；真实 DST 规则待端侧）**
+**本地时间反向解析契约（#112，中立层 + 内置 tzdb 已落地，两端同源）**
 
-provider 同时提供 `epoch → localCivil` 单向换算与本地时间候选解析接口，用于判定无 offset 本地 datetime 是否歧义/不存在。接口形态已在中立层冻结并接入，UTC/固定偏移 host 实现与 fake 矩阵覆盖唯一/双候选/零候选；真实 tzdb 反向判定留端侧 leaf：
+provider 同时提供 `epoch → localCivil` 单向换算与本地时间候选解析接口，用于判定无 offset 本地 datetime 是否歧义/不存在。接口形态在中立层冻结并接入；规则集由内置 TZif 解析器读取编译期嵌入的固定版本 IANA tzdb 子集（快照 `2026f`，当前含 `America/New_York`、`Europe/London`），host 与两端 leaf 同一份字节、不读系统目录：
 
 ```cpp
 enum class LocalTimeResolution { Unique, Ambiguous, Nonexistent };
@@ -295,7 +295,7 @@ LocalTimeCandidates resolveLocalTime(const CivilDateTime& local) const;
 - provider 只负责准确报告候选与分类，**不执行** `reject`/`earlier`/`later` 策略；策略属于上层 CalendarSpec。不能只返回单一 offset，否则会丢掉回拨时的歧义信息。
 - **错误分类必须分开**：timezone id 无效 / 未解析 / tzdb 不可用，与 ambiguous/nonexistent 是不同错误，不能伪装成普通日期解析失败。
 - DST 策略只作用于无 offset 本地 datetime；带 offset datetime 直接算 epoch 再转目标 zone，epoch timestamp 本身不存在歧义。
-- 当前端侧 leaf（Apple/Android）以系统日历把 components 映射为单一候选，歧义/不存在的真实规则判定待 P2 接入一致规则集；host 不链接系统 tzdata。
+- Apple/Android leaf 都转调中立层 `makeTzdbProvider(ianaId)`，不再走系统日历/JNI `TimeZone`；两端共用同一嵌入规则集。子集外的 IANA id 当前解析为 null，由引擎兜底 UTC（子集外 id 显式归 `MODEL_RUN_FAILED` 的错误分类尚未落地，见 §16）。
 
 **非 ISO `dateFormat` 模板方言（#113，中立层已落地；host 单测覆盖）**
 
@@ -341,14 +341,14 @@ ParsedDateTime
 
 - **P0**：冻结 provider 结果契约与错误分类；冻结模板 token 与严格匹配语义。**已完成**。
 - **P1**：实现统一 `parseDateInput`；注入 fake provider，覆盖唯一 / 双候选 / 零候选三种结果，host 单测验证 `reject` 与错误码，不依赖系统 tzdata；模板编译/严格匹配/非法日期 host 闭环。**已完成**。
-- **P2**：接入固定版本 IANA tzdb，跑真实 DST 集成（春季 nonexistent、秋季 ambiguous、带 offset 不触发本地歧义、epoch 转当地日期、跨 DST 日历周期）；iOS/Android 一致性验收为最终门槛。不通过扩大 host 系统依赖绕过。
+- **P2**：接入固定版本 IANA tzdb 子集（内置 TZif 解析器 + 编译期嵌入快照 `2026f`），跑真实 DST 集成（春季 nonexistent、秋季 ambiguous、epoch 转当地日期；host 对拍 Python `zoneinfo`）；iOS 模拟器 + Android 真机一致性验收已通过。不通过扩大 host 系统依赖绕过。
 
 **配置边界**：
 
 - 上表字段是 schema calendar 的**可配置项**，随模型包下发；默认值由 schema/包固定，**缺省不读设备**。
 - **可配置 ≠ 跟设备**：不静默回退设备本地时区或 locale。设备本地时区最多作为调用方显式传入的运行时入参覆盖，且 manifest 标注该包时区敏感；`weekStartsOn`/日历季度/财年口径始终固定，不随设备地区变化。
 - **日期系统归适配层**：xlsx 1900/1904 序列值起点、1900 闰年兼容在 xlsx 包 / 明确适配层处理（§5.5），tabular 只消费已转好的日期或行，不在 calendar policy 重复配置。
-- **落地节奏**：时间输入按四类分流（见下「时间输入语义」）；`timestampUnit` 贯通解析（默认毫秒）。时区转换经独立的 `ITimezoneProvider` adapter 注入：host/headless 与未解析 id 兜底 UTC；端侧按 schema 配置的 IANA id 构造 provider（Android JNI `TimeZone`/`Calendar`、iOS `NSTimeZone`/`NSCalendar`），不读设备默认时区。歧义/不存在时间本切片固定 `reject`，不做自动推断。
+- **落地节奏**：时间输入按四类分流（见下「时间输入语义」）；`timestampUnit` 贯通解析（默认毫秒）。时区转换经独立的 `ITimezoneProvider` adapter 注入：host/headless 与未解析 id 兜底 UTC；端侧按 schema 配置的 IANA id 由中立层 `makeTzdbProvider` 从嵌入 tzdb 子集构造 provider，不读设备默认时区、不走系统日历/JNI。歧义/不存在时间本切片固定 `reject`，不做自动推断。
 
 > **已定口径（time_component 落地）**：`week` 采用 **ISO 8601 周**（周一始，含本年第一个周四的周为 W1，1–53，跨年周归 ISO 所属年）；`quarter` 为**日历季度**（1–3 月 Q1 … 10–12 Q4），财年季度只留给显式财年算子；`days_since` 为 **civil 公历日期序数差**（非时间戳/86400，规避 DST 23/25 小时），以 `baseDate` 为基准。
 >
@@ -1387,7 +1387,7 @@ Host 测试落盘在 `packages/tabular/cpp/tests/`，不进 npm 包（`files` �
 | 批量上限阈值 | 未定 | M0/M1 按真机内存/延迟定值 |
 | 日期/公式单元格 | §5.5 已定 P0 解析规则：不做 locale 推断、xlsx 日期序列值在适配层转换 | formula 缓存值缺失的适配层约定 M1 明确 |
 | calendar 周期口径 | week 编号/quarter 口径/days_since 已定值：ISO 8601 周、日历季度、civil 日期差（§5.6）；`same_calendar_position` 月末对齐到周期最后一天、闰日 `previous_day` 已定 | 无 |
-| calendar 字段 | `timezone` / `weekStartsOn` / `fiscalYearStartMonth` 加载期必填校验；闰日 `previous_day`；DST 歧义与不存在时间固定 `reject`；反向候选接口与 `parseDateInput` 统一入口已落地 | 已定（§5.6）；P2 待固定版本 tzdb 真实 DST 集成与两端一致性 |
+| calendar 字段 | `timezone` / `weekStartsOn` / `fiscalYearStartMonth` 加载期必填校验；闰日 `previous_day`；DST 歧义与不存在时间固定 `reject`；反向候选接口与 `parseDateInput` 统一入口已落地；内置 `2026f` tzdb 子集两端同源，真机/模拟器一致性验收通过 | 子集外 IANA id 暂兜底 UTC，显式归 `MODEL_RUN_FAILED` 的错误分类待落地 |
 | 非 CPU provider | core 支持 CoreML/NNAPI/XNNPACK/QNN | P0 默认 CPU；非 CPU provider 真机验收后开放 |
 | 量化 | 未承诺 INT8/FP16 | M3 后真机验证再开放 |
 | 词表规模与体积 | 未评估 | M2 测端侧词表内存与加载耗时 |

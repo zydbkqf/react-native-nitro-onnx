@@ -212,9 +212,12 @@ implementation and are verified through the Android / iOS end-to-end harness.
 
 - Real-rule DST ambiguity / nonexistent-time detection. The reverse-lookup
   provider interface, unified `parseDateInput`, and the frozen `dateFormat`
-  template dialect are landed; host tests cover the unique / two-candidate /
-  zero-candidate matrix and strict template matching. What remains is P2: a
-  pinned IANA tzdb on each end, real DST-transition integration, and two-end
-  consistency.
+  template dialect are landed; an embedded fixed-version IANA tzdb subset
+  (snapshot `2026f`) is compiled into the shared neutral layer and consumed by
+  both ends, with host tests against `zoneinfo` calibration and two-end
+  simulator/device consistency. What remains: zones outside the embedded subset
+  currently fall back to UTC; surfacing an out-of-subset / unavailable-zone id
+  as `MODEL_RUN_FAILED` (separate from ambiguous/nonexistent `INVALID_TIME`) is
+  not yet implemented.
 
 The full design contract lives in `dev/tabular-design.md`.

@@ -13,9 +13,9 @@ namespace nitro::onnx::tabular::platform {
 using LoadedPackage = package::AssemblyResult;
 
 // Builds the platform timezone adapter for the configured IANA id (§5.6).
-// Each platform leaf supplies its own implementation over the device rule set;
-// returns null when the id cannot be resolved on this build, so the engine
-// falls back to UTC. The adapter never reads the device default timezone.
+// Both ends resolve through the neutral embedded tzdb provider over the same
+// compiled-in rule set; a zone absent from the subset resolves to null so the
+// engine falls back to UTC. The adapter never reads the device default timezone.
 std::shared_ptr<engine::ITimezoneProvider> makeTimezoneProvider(const std::string& ianaId);
 
 // Resolves the schema's configured calendar timezone into the package's provider
