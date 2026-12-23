@@ -1,6 +1,7 @@
 #include "engine/output_reader.hpp"
 
 #include <cmath>
+#include <cstdint>
 #include <limits>
 
 #include "TabularErrors.hpp"
@@ -60,6 +61,13 @@ std::vector<Prediction> readOutputsBinding(const schema::OutputBinding& output,
   // before converting.
   if (shape[0] < 0 || shape[1] < 0) {
     reject(TabularErrorCode::ModelContractMismatch, "output shape has a negative dimension");
+  }
+  // On a 32-bit target a positive int64_t may truncate when cast to size_t, so
+  // check the size_t range before converting (no-op on 64-bit targets).
+  const auto sizeMax = std::numeric_limits<std::size_t>::max();
+  if (static_cast<uint64_t>(shape[0]) > sizeMax ||
+      static_cast<uint64_t>(shape[1]) > sizeMax) {
+    reject(TabularErrorCode::ModelContractMismatch, "output shape dimension exceeds index range");
   }
   const std::size_t rowsCount = static_cast<std::size_t>(shape[0]);
   const std::size_t classes = static_cast<std::size_t>(shape[1]);
