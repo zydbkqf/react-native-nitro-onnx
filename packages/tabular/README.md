@@ -195,9 +195,9 @@ implementation and are verified through the Android / iOS end-to-end harness.
 
 **Deferred (load-time rejection)**
 
-- cumsum `reset.period` `week` and `fiscal_year` wait on the week-start /
-  fiscal-year-start configuration; nearest two-sided (future-row) matching is
-  not opened without an explicit `usesFutureRows` declaration.
+- `nearest` two-sided (future-row) matching stays closed unless the manifest
+  declares `usesFutureRows: true`; the default past-only match excludes later
+  candidates.
 - A `raw` feature binds to exactly one dependency; there is no alias layer, so
   the feature `name` must equal its column name (legacy `source`, or a
   `kind: "column"` `inputs` entry). A multi-source raw feature or a renamed
@@ -207,8 +207,8 @@ implementation and are verified through the Android / iOS end-to-end harness.
 
 **Later slices**
 
-- Bidirectional (future-row) nearest matching; platform-side IANA timezone
-  provider injection (Android JNI / iOS NSTimeZone) with a shared rule set;
-  DST ambiguity / nonexistent-time detection beyond the fixed `reject` default.
+- Platform-side IANA timezone provider injection (Android JNI / iOS NSTimeZone)
+  with a shared rule set; DST ambiguity / nonexistent-time detection beyond the
+  fixed `reject` default.
 
 The full design contract lives in `dev/tabular-design.md`.

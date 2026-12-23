@@ -1900,6 +1900,24 @@ static void periodChecks() {
     expectNear(requireFeature(rows[3], "g"), 0.5, "nearest reference growth");
   }
 
+  // nearest with future-row access: the 03-18 candidate (3d ahead, 90) is closer
+  // than the 03-10 past candidate (5d, 80). The default past-only engine still
+  // excludes the future row; enabling usesFutureRows lets nearest pick it.
+  {
+    const auto schema = schema::parseSchema(
+        R"({"task":"classification","timeColumn":"t","features":{"continuous":[{"name":"g","op":"mom","source":["amt"],"period":"month","alignment":{"alignment":"nearest","nearestWithin":{"value":7,"unit":"day"}},"match":{"grouping":{"missingGroupPolicy":"missing"},"aggregate":"sum","onMultiple":"aggregate"},"missingPeriod":"missing"}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["g"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+        "schema.json");
+    const std::vector<engine::RawRow> rows = {
+      makeRow({{"t", engine::CellValue(std::string("2024-03-05"))}, {"amt", engine::CellValue(60.0)}}),
+      makeRow({{"t", engine::CellValue(std::string("2024-03-10"))}, {"amt", engine::CellValue(80.0)}}),
+      makeRow({{"t", engine::CellValue(std::string("2024-03-18"))}, {"amt", engine::CellValue(90.0)}}),
+      makeRow({{"t", engine::CellValue(std::string("2024-03-15"))}, {"amt", engine::CellValue(120.0)}})};
+    const auto pastOnly = engine::FeatureEngine(schema, emptyVocabs).compute(rows);
+    expectNear(requireFeature(pastOnly[3], "g"), 0.5, "nearest past-only excludes future");
+    const auto both = engine::FeatureEngine(schema, emptyVocabs, nullptr, true).compute(rows);
+    expectNear(requireFeature(both[3], "g"), (120.0 - 90.0) / 90.0, "nearest both picks future closest");
+  }
+
   // Reject: nearest alignment without nearestWithin.
   expectSchemaCode(
       R"({"task":"classification","timeColumn":"t","features":{"continuous":[{"name":"g","op":"mom","source":["amt"],"period":"month","alignment":{"alignment":"nearest"},"match":{"grouping":{"missingGroupPolicy":"missing"},"aggregate":"sum","onMultiple":"aggregate"},"missingPeriod":"missing"}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["g"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
@@ -2094,6 +2112,32 @@ static void expectDate(const engine::CellValue& cell, const schema::CalendarSpec
   }
 }
 
+static void futureRowsChecks() {
+  auto expectFlag = [](const schema::TabularSchema& s, bool expected, const std::string& label) {
+    ++checks;
+    if (schema::schemaUsesFutureRows(s) != expected) recordFailure(label, "future-row flag mismatch");
+  };
+
+  const auto batch = parseContinuousSchema(
+      R"([{"name":"sh","op":"share","source":["amt"],"grouping":{"missingGroupPolicy":"missing"},"denominatorAggregate":"sum","scope":"batch","aggregateMissing":"skip"}])",
+      R"(["sh"])");
+  expectFlag(batch, true, "batch share uses future rows");
+
+  const auto prefix = parseContinuousSchema(
+      R"([{"name":"sh","op":"share","source":["amt"],"grouping":{"missingGroupPolicy":"missing"},"denominatorAggregate":"sum","scope":"prefix","aggregateMissing":"skip"}])",
+      R"(["sh"])");
+  expectFlag(prefix, false, "prefix share is past-only");
+
+  const auto history = parseContinuousSchema(
+      R"([{"name":"sh","op":"share","source":["amt"],"grouping":{"missingGroupPolicy":"missing"},"denominatorAggregate":"sum","scope":"history_and_self","aggregateMissing":"skip"}])",
+      R"(["sh"])");
+  expectFlag(history, false, "history_and_self is past-only");
+
+  const auto raw = parseContinuousSchema(
+      R"([{"name":"x","op":"raw","source":["x"]}])", R"(["x"])");
+  expectFlag(raw, false, "raw only is past-only");
+}
+
 static void timezoneChecks() {
   engine::UtcTimezoneProvider utc;
   FixedOffsetProvider plusEight(28800);  // fixed +08:00 offset.
@@ -2155,6 +2199,7 @@ int main() {
   windowChecks();
   periodChecks();
   historyChecks();
+  futureRowsChecks();
   timezoneChecks();
   containmentPathChecks();
   materializedDirChecks();

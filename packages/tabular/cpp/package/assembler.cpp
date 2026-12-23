@@ -89,6 +89,14 @@ AssemblyResult assemble(PackageReader reader,
   //    structural defect surfaces before ORT work is spent.
   schema::TabularSchema schema = schema::parseSchema(schemaBytes, "schema.json");
 
+  // §12.2: a schema that statically reads sibling future rows must declare it in
+  // the manifest; the reverse mismatch (unused flag) is left conservative here.
+  if (schema::schemaUsesFutureRows(schema) && !manifest.usesFutureRows) {
+    throw TabularException(TabularErrorCode::ConfigInvalid,
+                           "schema uses future rows (batch-scope share) but "
+                           "manifest.usesFutureRows is false");
+  }
+
   // 4b. Parse the verified category vocabularies listed by the schema features.
   //     A vocab that is not registered in the manifest assets cannot be trusted.
   std::unordered_map<std::string, engine::VocabLookup> vocabs;

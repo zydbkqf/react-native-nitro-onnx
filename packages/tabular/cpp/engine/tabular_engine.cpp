@@ -38,7 +38,7 @@ std::vector<Prediction> TabularEngine::predict(const std::vector<RawRow>& rows,
     throw TabularException(TabularErrorCode::BatchEmpty, "predict received an empty batch");
   }
 
-  const FeatureEngine features(schema_, vocabs_);
+  const FeatureEngine features(schema_, vocabs_, nullptr, manifest_.usesFutureRows);
   const std::vector<FeatureRow> featureRows = features.compute(rows, history);
 
   std::vector<std::vector<float>> scratch;

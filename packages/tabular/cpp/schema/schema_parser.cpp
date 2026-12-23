@@ -992,4 +992,11 @@ TabularSchema parseSchema(std::string_view json, std::string_view what) {
   return schema;
 }
 
+bool schemaUsesFutureRows(const TabularSchema& schema) {
+  for (const auto& feature : schema.continuous) {
+    if (feature.scope == ShareScope::Batch) return true;
+  }
+  return false;
+}
+
 }  // namespace nitro::onnx::tabular::schema

@@ -14,4 +14,11 @@ namespace nitro::onnx::tabular::schema {
 // feature.
 TabularSchema parseSchema(std::string_view json, std::string_view what = "schema.json");
 
+// Whether the schema statically depends on rows later than the target row
+// (§12.2). A `batch`-scope share reads sibling rows from the same batch and may
+// draw on future rows; trailing windows / prefix / history-and-self and
+// one-directional period matching do not. Two-directional `nearest` is enabled
+// by the manifest `usesFutureRows` flag, so it is not a static schema signal.
+bool schemaUsesFutureRows(const TabularSchema& schema);
+
 }  // namespace nitro::onnx::tabular::schema

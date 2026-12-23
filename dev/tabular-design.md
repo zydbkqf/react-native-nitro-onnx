@@ -1198,8 +1198,9 @@ P0 保留 `Record` 行 API；测量从 JS 参数进入 C++ 到推理完成的总
 
 加载期核对 schema 与 manifest 标注是否一致：
 
-- schema 存在 `share.scope = batch`、周期 `nearest` 双向最近匹配（或其他可使用同批/历史未来行的形态）时，manifest 必须声明 `usesFutureRows: true`。
-- schema 不存在未来行依赖时，manifest 不应误标 `true`。
+- 静态可判定的未来行形态（`share.scope = batch` 等批量算子，读取同批兄弟行）→ manifest 必须声明 `usesFutureRows: true`，否则加载期 `CONFIG_INVALID`。
+- `nearest` 的方向不由 schema 决定：默认仅取目标时间之前（含同时间戳，按稳定次序）的候选；manifest `usesFutureRows: true` 时纳入双向候选。因此 `nearest` 本身不构成静态未来行信号，不进上述静态判定。
+- 反向纠误（schema 无未来行依赖但 manifest 误标 `true`）当前保守保留，未在加载期强制。
 - 无法静态判断的未来依赖，保守标记 `true`。
 - 不一致 → `CONFIG_INVALID`。该字段是模型包契约的一部分，不是导出工具随意填写的 README 提示。
 
@@ -1268,7 +1269,7 @@ M0 保留以下原始数据，供后续 C++ golden fixtures 生成，不只依�
 | **M2-A 单行特征** | 单行派生、类别编码、变换管线 | 已落地：`difference` / `ratio` / `unit_price` / `time_component` 单行算子、分母 zero/negative 策略、特征级 `MissingSpec`（fixed/mean）回填、Cell 解析（null/空白/数值串/bool 拒绝）、词表编码/缺失 id、有序 `transform` 管线；host 逻辑回归 + 两端 fixture |
 | **M2-B rows 窗口** | rows 窗口、分组、history、cumsum | 已落地：`rows` 窗口（`includeCurrent`/`minPeriods`/`insufficient`）、groupBy 分组、显式 history 拼接与 rowKey 重复校验、`cumsum`；增量和 + 单调队列、两栈 Welford 滑动方差、稳定 OLS 斜率。host 契约/数值单测覆盖；早期派生算子两端 fixture 贯通 |
 | **M2-C duration 与周期** | duration 窗口、yoy/mom 对齐、稳定统计 | 已落地：`duration` 日历区间窗口（`closed` right/left/both）、`yoy`/`mom` 周期对齐（calendar_period / same_calendar_position / nearest 容差）、重复与同距离候选处理。host 单测覆盖；新对齐变体待补真实模型 fixture |
-| **M2-D 时间序依赖** | 特征级排序、share scope、time 轴、周期重置 | 已落地：timeColumn→sortBy→稳定序号排序底座、history 按目标行时间过滤、share `prefix`/`history_and_self`、`trend_slope` time 轴、`cumsum` day/month/quarter/year 重置；DAG 依赖形态加载期校验（batch 输出不可被引用、跨类型拒绝）。host 单测覆盖；端侧 fixture 待补。`week`/`fiscal_year` 重置、双向 nearest 仍 deferred |
+| **M2-D 时间序依赖** | 特征级排序、share scope、time 轴、周期重置 | 已落地：timeColumn→sortBy→稳定序号排序底座、history 按目标行时间过滤、share `prefix`/`history_and_self`、`trend_slope` time 轴、`cumsum` day/month/quarter/year/week/fiscal_year 重置；`nearest` 默认仅过去候选，`usesFutureRows: true` 放开双向；DAG 依赖形态加载期校验（batch 输出不可被引用、跨类型拒绝）。host 单测覆盖；端侧 fixture 待补 |
 | **M3 闭环** | xlsx 端到端 | 读表 → 派生 → 推理 → 回写；缺失/边界/并发/顺序/输出校验用例；真机延迟与稳定性 |
 | **P1** | 深度模型评估 | TabTransformer/FT-Transformer/TabNet 体积、算子、真机 p99；静态 batch=1 逐行兼容评估；schema 可信覆盖授权 |
 | **P2** | 时序预测 / 有状态流式 | 滑窗切片、多步 horizon；跨调用窗口状态生命周期与恢复语义 |

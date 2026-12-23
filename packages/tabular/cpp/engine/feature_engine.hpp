@@ -19,7 +19,8 @@ class FeatureEngine {
  public:
   FeatureEngine(const schema::TabularSchema& schema,
                 const std::unordered_map<std::string, engine::VocabLookup>& vocabs,
-                const engine::ITimezoneProvider* tz = nullptr);
+                const engine::ITimezoneProvider* tz = nullptr,
+                bool usesFutureRows = false);
 
   // Resolves features for `rows`. Optional `history` rows are prepended to the
   // batch for window / period / share candidate matching (§6.7, §6.4.2);
@@ -31,6 +32,9 @@ class FeatureEngine {
   const schema::TabularSchema& schema_;
   const std::unordered_map<std::string, engine::VocabLookup>& vocabs_;
   const engine::ITimezoneProvider& tz_;
+  // §12.2: when true, `nearest` period matching may draw on later sibling rows;
+  // otherwise candidates are restricted to the target row's past.
+  bool usesFutureRows_ = false;
 };
 
 }  // namespace nitro::onnx::tabular::engine

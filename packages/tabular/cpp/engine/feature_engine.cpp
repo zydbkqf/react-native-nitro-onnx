@@ -930,7 +930,8 @@ std::optional<double> periodAggregate(schema::PeriodAggregate aggregate, const s
 // reference (§6.9). History rows are eligible candidates, but per §6.4.3 a
 // target row only uses records no later than its own date.
 void applyPeriodFeatures(const schema::TabularSchema& schema, const std::vector<RawRow>& rows,
-                         std::vector<FeatureRow>& featureRows, const ITimezoneProvider& tz) {
+                         std::vector<FeatureRow>& featureRows, const ITimezoneProvider& tz,
+                         bool usesFutureRows) {
   for (const auto& feature : schema.continuous) {
     if (feature.op != "yoy" && feature.op != "mom") continue;
 
@@ -976,14 +977,20 @@ void applyPeriodFeatures(const schema::TabularSchema& schema, const std::vector<
         for (size_t j = 0; j < rows.size(); ++j) {
           if (j == i || rowMissing[j] || !key[j] || !date[j] || !source[j]) continue;
           if (*key[j] != *key[i]) continue;
-          // §6.4.3: skip candidates later than the target row; same timestamp
-          // stays eligible (tie-break by stable input order, not dropped).
+          // §6.4.3: without future-row access, skip candidates later than the
+          // target row; same timestamp stays eligible (tie-break by stable
+          // input order, not dropped). With usesFutureRows, nearest may draw on
+          // later siblings within the tolerance.
           const long long targetOrd = civilOrdinal(date[i]->year, date[i]->month, date[i]->day);
           const long long candOrd = civilOrdinal(date[j]->year, date[j]->month, date[j]->day);
-          if (candOrd > targetOrd) continue;
+          const bool pastOnly = !usesFutureRows;
+          if (pastOnly && candOrd > targetOrd) continue;
           if (nearest) {
             const double d = periodDistance(*date[i], *date[j], align.nearestUnit);
-            if (d >= 0.0 && d <= align.nearestValue) near.push_back({d, *source[j]});
+            const double absD = std::fabs(d);
+            if (absD <= align.nearestValue && (!pastOnly || d >= 0.0)) {
+              near.push_back({absD, *source[j]});
+            }
           } else if (align.kind == schema::AlignmentKind::SameCalendarPosition) {
             if (priorPeriod(*date[i], *date[j], *feature.period) &&
                 samePositionMatch(*date[i], *date[j], *feature.period)) {
@@ -1073,10 +1080,11 @@ std::optional<double> computeOperator(const schema::ContinuousFeature& feature,
 FeatureEngine::FeatureEngine(
     const schema::TabularSchema& schema,
     const std::unordered_map<std::string, engine::VocabLookup>& vocabs,
-    const engine::ITimezoneProvider* tz)
+    const engine::ITimezoneProvider* tz, bool usesFutureRows)
     : schema_(schema),
       vocabs_(vocabs),
-      tz_(tz != nullptr ? *tz : defaultUtcProvider()) {}
+      tz_(tz != nullptr ? *tz : defaultUtcProvider()),
+      usesFutureRows_(usesFutureRows) {}
 
 std::vector<FeatureRow> FeatureEngine::compute(const std::vector<RawRow>& rows,
                                                const std::vector<RawRow>* history) const {
@@ -1184,7 +1192,7 @@ std::vector<FeatureRow> FeatureEngine::compute(const std::vector<RawRow>& rows,
   // read an earlier computed node in the DAG.
   applyWindowFeatures(schema_, combined, out, tz_);
   // yoy / mom period matching runs after the window pass.
-  applyPeriodFeatures(schema_, combined, out, tz_);
+  applyPeriodFeatures(schema_, combined, out, tz_, usesFutureRows_);
 
   // Feature rows for the trailing `rows` segment only (§6.7); history rows are
   // context and are not returned.
