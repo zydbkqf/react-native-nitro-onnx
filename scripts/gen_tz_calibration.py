@@ -19,6 +19,15 @@ Usage:
 
 The embedded snapshot is ``2026f``; run this on a host whose zoneinfo matches
 that snapshot before trusting the reference epochs.
+
+Scope / limitation: the candidate search below is a brute-force epoch scan on a
+30s grid around the naive local time. This is sufficient only for the current
+New York / London probe set, whose offsets land on whole-minute boundaries. It
+is NOT a generic TZif candidate generator: for zones with historical
+second-level offsets, a 30s grid can miss a candidate. If the embedded subset
+is ever widened, build candidates from ``fold=0``/``fold=1`` (the two pre/post
+fold wall-clock interpretations) and verify each by a round-trip back to the
+naive local time instead of relying on this scan.
 """
 
 import argparse
@@ -62,15 +71,20 @@ PROBES = {
 }
 
 # Brute-force window around the naive epoch covers both offsets (west/east up to
-# ~14h); 30s stepping is far finer than any offset boundary.
+# ~14h). The 30s stepping relies on the offsets being whole-minute boundaries;
+# valid for the current NY/London probes only (see module "Scope / limitation").
 SCAN_SECONDS = 14 * 3600
+SCAN_STEP = 30
 
 
 def candidates(zi, naive_dt):
-    """Return sorted candidate epochs whose zone-local wall clock equals naive_dt."""
+    """Return sorted candidate epochs whose zone-local wall clock equals naive_dt.
+
+    30s-grid scan; not a generic fallback for second-level-offset zones.
+    """
     naive = int(naive_dt.replace(tzinfo=timezone.utc).timestamp())
     found = set()
-    for epoch in range(naive - SCAN_SECONDS, naive + SCAN_SECONDS + 1, 30):
+    for epoch in range(naive - SCAN_SECONDS, naive + SCAN_SECONDS + 1, SCAN_STEP):
         if datetime.fromtimestamp(epoch, zi).replace(tzinfo=None) == naive_dt:
             found.add(epoch)
     return sorted(found)
