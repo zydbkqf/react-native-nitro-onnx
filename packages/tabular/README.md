@@ -89,10 +89,12 @@ implementation and are verified through the Android / iOS end-to-end harness.
 
 **Verification status**
 
-- **Host regression** (`test:parser`): parser/manifest/contract rejections and the
+- **Host regression** (`test:parser`): parser/manifest/contract rejections, the
   feature-engine numeric logic (single-row, share, rolling, cumsum, trend, period
-  operators) are covered by C++ checks; this layer does not link ORT, so a green
-  host run is not a real-model end-to-end pass.
+  operators), and the output-reader pure logic (rank/batch/dtype/finite/`[0,1]`/
+  probability-sum/label mapping, both positive and rejection paths) are covered by
+  C++ checks; this layer does not link ORT, so a green host run is not a
+  real-model end-to-end pass.
 - **End-to-end harness** (iOS simulator + Android device): tensor construction,
   activation, probability/range validation and batch consistency. Derived-operator
   Identity fixtures cover single-row arithmetic, transform pipelines, share
@@ -101,7 +103,10 @@ implementation and are verified through the Android / iOS end-to-end harness.
   reset, grouped), mom/yoy/nearest/same-position alignment (including grouped
   yoy/mom and grouped nearest), the time- and index-axis trend, grouped rolling
   means and explicit history rows; each on-device value is compared against the
-  host reference on both ends.
+  host reference on both ends. Real-model fixtures run the clf/reg/reg_mlp ONNX
+  models over an 8-row batch; classification label index / probability vector and
+  regression value are matched row-for-row against the spike reference, with batch
+  order aligned to the input rows.
 - **Contract reserved**: fields enumerated in the schema but rejected at load
   are listed under Boundary → Deferred / Later slices.
 
@@ -116,7 +121,8 @@ implementation and are verified through the Android / iOS end-to-end harness.
   extent is rejected at load because there is no per-row/static-batch scheduler.
   The output batch axis matches the resolved input batch contract.
 - Input binding to dense FP32 tensors; output activation (softmax / sigmoid /
-  identity) and probability range / sum validation; label mapping.
+  identity) and probability range / sum validation (multiclass probability sum
+  within `1e-2` of 1; no silent renormalization); label mapping.
 - Basic single-row features (`FeatureEngine`):
   - `difference` `[left, right]`, `ratio` `[numerator, denominator]`,
     `unit_price` `[amount, quantity]`.

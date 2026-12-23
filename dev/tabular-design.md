@@ -882,7 +882,8 @@ output:
 - 输出 batch 维与输入 batch 一致；分类类别维与 `labels` 数量一致（单列二分类为例外）；其他维度符合 schema。
 - 拒绝意外 rank 变化或额外维度；运行时检查输出 Tensor 实际元素数量，不只信 metadata。
 - **未绑定输出可以存在**：TreeEnsemble 导出件可能同时输出 label 与 probabilities；schema 只声明使用哪个输出，不要求模型仅有一个输出。
-- 输出运行时校验：概率有限且 `[0,1]`；多分类概率和在容差内接近 1（不为 1 不静默归一化）；回归值有限。越界 → `OUT_OF_RANGE_OUTPUT`；rank/元素不符 → `MODEL_CONTRACT_MISMATCH`。
+- 输出运行时校验：概率有限且 `[0,1]`；多分类概率和在容差内接近 1（允许偏差 `1e-2`，即 1%；不为 1 不静默归一化）；回归值有限。越界 → `OUT_OF_RANGE_OUTPUT`；rank/元素不符 → `MODEL_CONTRACT_MISMATCH`。
+- **实现位置**：解析内核在纯逻辑 TU `cpp/engine/output_reader`（不依赖 core `Tensor`/ORT，host 测试可链）；`binder` 仅校验 dtype 后取数据/shape 转调内核。
 
 ### 8.3 与 metadata 交叉核对
 
@@ -1342,7 +1343,7 @@ M0 保留以下原始数据，供后续 C++ golden fixtures 生成，不只依�
 | **M2-B rows 窗口** | rows 窗口、分组、history、cumsum | 已落地：`rows` 窗口（`includeCurrent`/`minPeriods`/`insufficient`）、groupBy 分组、显式 history 拼接与 rowKey 重复校验、`cumsum`；增量和 + 单调队列、两栈 Welford 滑动方差、稳定 OLS 斜率。host 契约/数值单测覆盖；mean/min/max/variance/std（population + sample 模式）、分组 rolling mean 与 cumsum(none) 已端侧 Identity fixture 两端贯通 |
 | **M2-C duration 与周期** | duration 窗口、yoy/mom 对齐、稳定统计 | 已落地：`duration` 日历区间窗口（`closed` right/left/both）、`yoy`/`mom` 周期对齐（calendar_period / same_calendar_position / nearest 容差）、重复与同距离候选处理。host 单测覆盖；duration 窗口与 mom/yoy/nearest/same_position（含分组 yoy/mom 与分组 nearest 容差对齐）已端侧 Identity fixture 两端贯通 |
 | **M2-D 时间序依赖** | 特征级排序、share scope、time 轴、周期重置 | 已落地：timeColumn→sortBy→稳定序号排序底座、history 按目标行时间过滤、share `prefix`/`history_and_self`、`trend_slope` time 轴、`cumsum` day/month/quarter/year/week/fiscal_year 重置；`nearest` 默认仅过去候选，`usesFutureRows: true` 放开双向；DAG 依赖形态加载期校验（batch 输出不可被引用、跨类型拒绝）。host 单测覆盖；share `prefix`/`history_and_self`、time/index 轴 trend、cumsum month/week/fiscal_year 重置（含分组累计）已端侧 Identity fixture 两端贯通 |
-| **M3 闭环** | xlsx 端到端 | 读表 → 派生 → 推理 → 回写；缺失/边界/并发/顺序/输出校验用例；真机延迟与稳定性 |
+| **M3 闭环** | xlsx 端到端 | 本轮已落地：输出解析抽离为纯逻辑 TU `output_reader`（rank/batch 对齐、dtype、有限、`[0,1]`、概率和、argmax+label 映射，host 单测覆盖正向与拒绝路径）；概率和容差定值 `1e-2`；harness 接入真实模型 clf/reg/reg_mlp 的 8 行批量，label 索引/概率向量/回归值逐行对拍、batch 顺序对齐，iOS 模拟器 + Android 真机两端实跑通过。后置：xlsx 读表→回写衔接（另一仓）、§15.1 分项计时与 100k 行基线、批量上限阈值定值、真机延迟与稳定性基线 |
 | **P1** | 深度模型评估 | TabTransformer/FT-Transformer/TabNet 体积、算子、真机 p99；静态 batch=1 逐行兼容评估；schema 可信覆盖授权 |
 | **P2** | 时序预测 / 有状态流式 | 滑窗切片、多步 horizon；跨调用窗口状态生命周期与恢复语义 |
 
@@ -1375,8 +1376,8 @@ M0 不再只记录端到端总耗时，验收拆成四条独立证据链：
 | 层 | 命令 | 覆盖范围 | 依赖 |
 |---|---|---|---|
 | 错误码映射 | `npm run test:errors` | TS/JS 错误码 wire 名与枚举一致性 | node:test |
-| Host C++ 回归 | `npm run test:parser` | schema/manifest/contract 解析拒绝、路径 containment、排他物化目录、会话状态机竞态；纯逻辑 TU，不链接 ONNX Runtime | 核心头文件 |
-| 端到端 harness | Android 真机 + iOS 模拟器 | Tensor 构造、激活、概率/范围校验、batch 一致性等依赖 ORT 实现的正向路径 | 两端 runtime |
+| Host C++ 回归 | `npm run test:parser` | schema/manifest/contract 解析拒绝、路径 containment、排他物化目录、会话状态机竞态、输出解析纯逻辑（`output_reader`：rank/batch/dtype/有限/`[0,1]`/概率和/label 映射的正向与拒绝路径）；纯逻辑 TU，不链接 ONNX Runtime | 核心头文件 |
+| 端到端 harness | Android 真机 + iOS 模拟器 | Tensor 构造、激活、概率/范围校验、batch 一致性等依赖 ORT 实现的正向路径；真实模型 clf/reg/reg_mlp 8 行批量 label/概率/回归值对拍，行序对齐 | 两端 runtime |
 
 Host 测试落盘在 `packages/tabular/cpp/tests/`，不进 npm 包（`files` 白名单与 podspec `exclude_files` 均排除）。
 
@@ -1395,6 +1396,6 @@ Host 测试落盘在 `packages/tabular/cpp/tests/`，不进 npm 包（`files` �
 | 量化 | 未承诺 INT8/FP16 | M3 后真机验证再开放 |
 | 词表规模与体积 | 未评估 | M2 测端侧词表内存与加载耗时 |
 | 列式输入 API | 备选 | 仅 Record API 成瓶颈时再评估（M0 分项计时判定） |
-| 概率和容差 | 未定值 | M3 定多分类概率和允许偏差 |
+| 概率和容差 | 已定：多分类概率和允许偏差 `1e-2`（1%），硬编码常量，P0 不开放 schema 配置 | — |
 | 只读历史上下文对象 | 备选 | M0/M2 重复传输数据显示需要时再评估 |
 | aggregateMissing propagate | P0 类型收窄为 `skip`，未实现 | 按业务需要在 M2 后评估，启用前补齐所有聚合入口传播规则 |

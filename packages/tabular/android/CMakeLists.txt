@@ -29,6 +29,7 @@ add_library(
   ${NITRO_ONNX_TABULAR_ROOT}/cpp/engine/calendar.cpp
   ${NITRO_ONNX_TABULAR_ROOT}/cpp/engine/vocab_lookup.cpp
   ${NITRO_ONNX_TABULAR_ROOT}/cpp/engine/feature_engine.cpp
+  ${NITRO_ONNX_TABULAR_ROOT}/cpp/engine/output_reader.cpp
   ${NITRO_ONNX_TABULAR_ROOT}/cpp/engine/contract.cpp
   ${NITRO_ONNX_TABULAR_ROOT}/cpp/engine/tabular_engine.cpp
   # Platform assembly leaf

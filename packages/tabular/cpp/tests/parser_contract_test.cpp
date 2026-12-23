@@ -27,6 +27,7 @@
 #include "engine/calendar.hpp"
 #include "engine/contract.hpp"
 #include "engine/feature_engine.hpp"
+#include "engine/output_reader.hpp"
 #include "engine/value_cast.hpp"
 #include "engine/vocab_lookup.hpp"
 #include "package/manifest.hpp"
@@ -2556,6 +2557,136 @@ static void footerFailClosedChecks() {
   }
 }
 
+static schema::OutputBinding makeOutput(schema::Task task, schema::OutputKind kind,
+                                        schema::Activation activation,
+                                        std::optional<int> positive,
+                                        std::vector<std::string> labels) {
+  schema::OutputBinding out;
+  out.task = task;
+  out.name = "p";
+  out.dtype = "float32";
+  out.kind = kind;
+  out.activation = activation;
+  out.labels = std::move(labels);
+  out.positiveClassIndex = positive;
+  return out;
+}
+
+static void expectReaderCode(const schema::OutputBinding& output, const std::vector<float>& data,
+                             const std::vector<int64_t>& shape, std::size_t expectedRows,
+                             TabularErrorCode expected, std::string_view label) {
+  try {
+    engine::readOutputsBinding(output, data.data(), shape, expectedRows);
+    recordFailure(std::string(label), "did not throw");
+  } catch (const TabularException& e) {
+    checkCode(e, expected, std::string(label));
+  } catch (const std::exception& e) {
+    recordFailure(std::string(label), std::string("unexpected std::exception: ") + e.what());
+  }
+}
+
+// Pure-logic output binding reader (no ORT): shape/batch alignment, activation
+// dispatch, finite / [0,1] / probability-sum checks and label mapping.
+static void outputReaderChecks() {
+  const auto nan = std::numeric_limits<float>::quiet_NaN();
+  const auto inf = std::numeric_limits<float>::infinity();
+
+  // Regression: a finite scalar passes; non-finite and a multi-column output
+  // are rejected.
+  {
+    const auto out = makeOutput(schema::Task::Regression, schema::OutputKind::Regression,
+                                schema::Activation::Identity, std::nullopt, {});
+    const auto preds = engine::readOutputsBinding(out, std::vector<float>{3.25f}.data(),
+                                                  {1, 1}, 1);
+    ++checks;
+    if (preds.size() != 1 || preds[0].classification || preds[0].value != 3.25) {
+      recordFailure("regression finite value", "prediction mismatch");
+    }
+    expectReaderCode(out, {nan}, {1, 1}, 1, TabularErrorCode::OutOfRangeOutput, "regression NaN");
+    expectReaderCode(out, {inf}, {1, 1}, 1, TabularErrorCode::OutOfRangeOutput, "regression Inf");
+    expectReaderCode(out, {1.0f, 2.0f}, {1, 2}, 1, TabularErrorCode::ModelContractMismatch,
+                     "regression multi-column");
+  }
+
+  // Single-column binary, sigmoid over logits. logit 0 -> p 0.5 on both sides.
+  {
+    const auto out = makeOutput(schema::Task::Classification, schema::OutputKind::Logits,
+                                schema::Activation::Sigmoid, 1, {"否", "是"});
+    const auto preds = engine::readOutputsBinding(out, std::vector<float>{0.0f}.data(), {1, 1}, 1);
+    ++checks;
+    if (preds.size() != 1 || preds[0].probabilities.size() != 2 ||
+        std::abs(preds[0].probabilities[0] - 0.5) > 1e-6 ||
+        std::abs(preds[0].probabilities[1] - 0.5) > 1e-6) {
+      recordFailure("binary sigmoid logit 0", "probability mismatch");
+    }
+    expectReaderCode(out, {nan}, {1, 1}, 1, TabularErrorCode::OutOfRangeOutput,
+                    "binary sigmoid NaN logit");
+  }
+
+  // Single-column binary, already probabilities (identity). 0.8 on the positive
+  // class fills the complement on the other class.
+  {
+    const auto out = makeOutput(schema::Task::Classification, schema::OutputKind::Probabilities,
+                                schema::Activation::Identity, 1, {"否", "是"});
+    const auto preds = engine::readOutputsBinding(out, std::vector<float>{0.8f}.data(), {1, 1}, 1);
+    ++checks;
+    if (preds[0].classIndex != 1 || preds[0].label != "是" ||
+        std::abs(preds[0].probabilities[1] - 0.8) > 1e-6 ||
+        std::abs(preds[0].probabilities[0] - 0.2) > 1e-6) {
+      recordFailure("binary identity 0.8", "label/probability mismatch");
+    }
+    expectReaderCode(out, {1.2f}, {1, 1}, 1, TabularErrorCode::OutOfRangeOutput,
+                     "binary probability > 1");
+    expectReaderCode(out, {-0.1f}, {1, 1}, 1, TabularErrorCode::OutOfRangeOutput,
+                     "binary probability < 0");
+  }
+
+  // Multi-class softmax over logits: equal logits give a uniform vector, argmax
+  // ties break to the first index.
+  {
+    const auto out = makeOutput(schema::Task::Classification, schema::OutputKind::Logits,
+                                schema::Activation::Softmax, std::nullopt, {"a", "b", "c"});
+    const auto preds = engine::readOutputsBinding(
+        out, std::vector<float>{1.0f, 1.0f, 1.0f}.data(), {1, 3}, 1);
+    ++checks;
+    double sum = 0.0;
+    for (const double p : preds[0].probabilities) sum += p;
+    if (preds[0].classIndex != 0 || preds[0].label != "a" || std::abs(sum - 1.0) > 1e-9) {
+      recordFailure("multiclass softmax uniform", "prediction mismatch");
+    }
+    expectReaderCode(out, {nan, 1.0f, 1.0f}, {1, 3}, 1, TabularErrorCode::OutOfRangeOutput,
+                     "multiclass softmax NaN logit");
+  }
+
+  // Multi-class identity probabilities: argmax picks the largest declared
+  // column and maps it through the labels table.
+  {
+    const auto out = makeOutput(schema::Task::Classification, schema::OutputKind::Probabilities,
+                                schema::Activation::Identity, std::nullopt, {"a", "b", "c"});
+    const auto preds = engine::readOutputsBinding(
+        out, std::vector<float>{0.2f, 0.3f, 0.5f}.data(), {1, 3}, 1);
+    ++checks;
+    if (preds[0].classIndex != 2 || preds[0].label != "c") {
+      recordFailure("multiclass identity argmax", "label mismatch");
+    }
+    expectReaderCode(out, {0.2f, 0.9f, -0.1f}, {1, 3}, 1, TabularErrorCode::OutOfRangeOutput,
+                     "multiclass probability < 0");
+    expectReaderCode(out, {0.2f, 0.2f, 0.2f}, {1, 3}, 1, TabularErrorCode::OutOfRangeOutput,
+                     "multiclass probability sum off");
+    expectReaderCode(out, {0.2f, nan, 0.8f}, {1, 3}, 1, TabularErrorCode::OutOfRangeOutput,
+                     "multiclass probability NaN");
+  }
+
+  // Shape / batch alignment violations are contract mismatches, not range errors.
+  {
+    const auto out = makeOutput(schema::Task::Regression, schema::OutputKind::Regression,
+                                schema::Activation::Identity, std::nullopt, {});
+    expectReaderCode(out, {1.0f}, {1}, 1, TabularErrorCode::ModelContractMismatch, "output rank 1");
+    expectReaderCode(out, {1.0f, 2.0f}, {2, 1}, 1, TabularErrorCode::ModelContractMismatch,
+                     "output batch mismatch");
+  }
+}
+
 static void providerConsistencyChecks() {
   // Unique reported without a candidate: reject instead of reading slot 0.
   {
@@ -2820,6 +2951,7 @@ int main() {
   isoStrictChecks();
   templateDateOnlyChecks();
   providerConsistencyChecks();
+  outputReaderChecks();
   zonefileHistoryAndFooterChecks();
   footerFailClosedChecks();
   tzdbRealRuleChecks();
