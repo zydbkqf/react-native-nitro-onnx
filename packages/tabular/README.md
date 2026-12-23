@@ -211,6 +211,8 @@ implementation and are verified through the Android / iOS end-to-end harness.
 **Later slices**
 
 - DST ambiguity / nonexistent-time detection beyond the fixed `reject` default;
-  non-ISO `dateFormat` string parsing.
+  non-ISO `dateFormat` string parsing. The provider result contract, error split,
+  and template dialect are frozen in the design doc §5.6; implementation waits
+  on a reverse timezone interface and a pinned IANA tzdb.
 
 The full design contract lives in `dev/tabular-design.md`.

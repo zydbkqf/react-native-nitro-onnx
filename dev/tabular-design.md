@@ -274,6 +274,74 @@ P0 对歧义/不存在时间一律拒绝，不做自动推断；除 `leapDayPoli
 
 所有日历运算（排序、窗口、周期对齐、cumsum 重置、`time_component`）一律使用 local civil date。epoch 时间戳本身不存在 DST 歧义；DST 歧义/不存在判定只作用于无 offset 的本地 datetime，本切片固定 `reject`。端侧两端必须使用一致版本的 IANA 规则集，不直连系统 API 的默认行为。
 
+**本地时间反向解析契约（#112，实现阻塞，本轮只冻结契约）**
+
+现有 provider 只提供 `epoch → localCivil` 单向换算；判定无 offset 本地 datetime 是否歧义/不存在，需要一个本地时间候选解析接口。接口形态先冻结，实现待可控 tzdb 接入：
+
+```cpp
+enum class LocalTimeResolution { Unique, Ambiguous, Nonexistent };
+
+struct LocalTimeCandidates {
+  LocalTimeResolution resolution;
+  int64_t epochSeconds[2];
+  uint8_t count;  // Unique=1, Ambiguous=2, Nonexistent=0
+};
+
+LocalTimeCandidates resolveLocalTime(const CivilDateTime& local,
+                                    std::string_view timeZone);
+```
+
+- **Unique**：`count=1`，唯一候选，接受。**Ambiguous**：`count=2`（DST 回拨，同一墙钟对应两个 epoch），上层按 `ambiguousTimePolicy` 处理。**Nonexistent**：`count=0`（DST 跳时，墙钟落在被跳过区间），上层按 `nonexistentTimePolicy` 处理。
+- provider 只负责准确报告候选与分类，**不执行** `reject`/`earlier`/`later` 策略；策略属于上层 CalendarSpec。不能只返回单一 offset，否则会丢掉回拨时的歧义信息。
+- **错误分类必须分开**：timezone id 无效 / 未解析 / tzdb 不可用，与 ambiguous/nonexistent 是不同错误，不能伪装成普通日期解析失败。
+- DST 策略只作用于无 offset 本地 datetime；带 offset datetime 直接算 epoch 再转目标 zone，epoch timestamp 本身不存在歧义。
+
+**非 ISO `dateFormat` 模板方言（#113，实现阻塞，本轮只冻结语法）**
+
+第一版定义自有最小模板方言，**不做 strftime 兼容层**：两端 strftime 的扩展与行为不一致，不能作为跨 iOS/Android 的模型包契约。
+
+| Token | 含义 | 示例 |
+|---|---|---|
+| `YYYY` | 四位年份 | `2026` |
+| `MM` | 两位月份 | `04` |
+| `DD` | 两位日期 | `09` |
+| `HH` | 两位小时，24 小时制 | `13` |
+| `mm` | 两位分钟 | `05` |
+| `ss` | 两位秒 | `08` |
+| `SSS` | 三位毫秒 | `123` |
+
+1. **严格匹配**：不自动补零、不容忍宽松分隔符、不忽略尾部字符。
+2. **字段唯一**：同一模板不得重复出现 `YYYY`/`MM`/`DD` 等 token。
+3. **日期完整性**：日期模板必须含 `YYYY`、`MM`、`DD`；datetime 模板可再含时间字段。
+4. **时间字段整组出现**：`HH`/`mm`/`ss` 按完整组合出现；`SSS` 只能跟随完整时间字段。
+5. **不含 offset / timezone**：模板不定义 offset 或时区；时区仍由 `CalendarSpec.timezone` 决定。
+6. **非法日期拒绝**：如 `31/02/2026` 不归一化到下月。
+7. **ISO 优先**：ISO 输入走 ISO parser，非 ISO 串才用 `dateFormat`；模板不改变 ISO datetime 的 offset 语义。
+8. `dateFormat` 是**输入字符串格式**，不是输出格式，也不影响 epoch timestamp 的解析。
+9. 第一版只支持日期与本地 datetime；带 offset 的输入统一要求 ISO 8601，自定义模板不接受 offset。
+
+**统一解析入口（P1，待上述两项契约落地后实现）**
+
+```
+ParsedDateTime parseDateInput(input, spec, provider)
+  ├─ YYYY-MM-DD / ISO datetime → ISO parser
+  ├─ 非 ISO 字符串             → dateFormat parser
+  └─ 数值 timestamp            → timestampUnit → epoch
+
+ParsedDateTime
+  ├─ CivilDate      纯日期
+  ├─ EpochInstant   绝对时间点
+  └─ LocalDateTime   provider 反向解析
+```
+
+`time_component`、排序、duration、period alignment、cumsum reset 都消费同一解析结果，不各自处理字符串。
+
+**#112/#113 推进节奏**
+
+- **P0**：冻结 provider 结果契约与错误分类（本节）；冻结模板 token 与严格匹配语义（本节）。
+- **P1**：实现统一 `parseDateInput`；注入 fake provider，覆盖唯一 / 双候选 / 零候选三种结果，host 单测验证 `reject` 与错误码，不依赖系统 tzdata。
+- **P2**：接入固定版本 IANA tzdb，跑真实 DST 集成（春季 nonexistent、秋季 ambiguous、带 offset 不触发本地歧义、epoch 转当地日期、跨 DST 日历周期）；iOS/Android 一致性验收为最终门槛。不通过扩大 host 系统依赖绕过。
+
 **配置边界**：
 
 - 上表字段是 schema calendar 的**可配置项**，随模型包下发；默认值由 schema/包固定，**缺省不读设备**。
@@ -1066,7 +1134,7 @@ export interface OnnxTabular extends HybridObject<{ ios: "c++"; android: "c++" }
 | `SCHEMA_COLUMN_MISSING` | 缺来源列 / `grouping.groupBy` 列 / sortBy 列 |
 | `SCHEMA_TYPE_MISMATCH` | 列类型与语义类型不符 |
 | `MISSING_TIME_COLUMN` | 时间算子需要时间列但缺失/未声明 |
-| `INVALID_TIME` | 时间值不可按 calendar 解析（含 DST 歧义/不存在时间） |
+| `INVALID_TIME` | 时间值不可按 calendar 解析：非法日期/时间格式、DST 歧义（ambiguous）/不存在时间（nonexistent），均按固定 `reject`；timezone id 无效 / tzdb 不可用属 provider 运行期失败（`MODEL_RUN_FAILED`），不混入日期解析失败（§5.6 #112 错误分类） |
 | `DUPLICATE_ROW_KEY` | history 内部或 history↔rows 重复 rowKey |
 | `WINDOW_SPEC_INVALID` | 窗口形态/参数非法（rows size ≤ 0、duration unit 未知等） |
 | `TRANSFORM_INVALID` | std=0、max=min、clip min>max 等加载期非法变换 |
