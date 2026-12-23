@@ -243,7 +243,7 @@ model-package/
 - **不做设备 locale 推断**：数值字符串按 schema 声明的固定解析格式处理；不符合格式 → `SCHEMA_TYPE_MISMATCH`，不猜测千分位/小数点习惯。`"1,234.56"`（千分位点小数）与 `"1.234,56"`（欧式）是否允许，由显式解析格式声明，未声明即拒绝。
 - `null` → missing；**空字符串与纯空白字符串** → 等同 missing（不按 0 处理）。
 - `boolean` **不参与数值运算**：连续特征收到 boolean → `SCHEMA_TYPE_MISMATCH`；布尔标记需经显式编码映射到 0/1 或类别 id。
-- **xlsx 日期序列值**（Excel serial date）→ calendar 时间的转换在 xlsx 包 / 明确适配层完成；tabular 不猜测 1900 / 1904 日期系统来源与口径。
+- **xlsx 日期序列值**（Excel serial date）→ calendar 时间的转换在 xlsx 包 / 明确适配层完成；日期系统（1900 / 1904）起点与 1900 闰年兼容由适配层判定，tabular 不猜测来源与口径（§5.6 配置边界）。
 - formula cell 取 raw value 时缓存值缺失：由适配层约定按 missing 或拒绝处理，tabular 不回退计算公式。
 
 ### 5.6 Calendar policy（统一时间规范）
@@ -257,15 +257,22 @@ model-package/
 | `timestampUnit` | `second` / `millisecond` |
 | `weekStartsOn` | `monday` / `sunday` |
 | `fiscalYearStartMonth` | 财年起始月（1–12）；**只影响显式依赖财年的算子**（如财年 cumsum），不改普通 `yoy` 日历年口径 |
-| `leapDayPolicy` | `previous_day`（2/29→2/28）或 `omit`（视为缺同期） |
+| `leapDayPolicy` | `previous_day`（2/29→2/28，已定默认）或 `omit`（视为缺同期） |
 | `ambiguousTimePolicy` | DST 回拨时间重复：`reject`（P0 默认） |
 | `nonexistentTimePolicy` | DST 前瞻时间不存在：`reject`（P0 默认） |
 
-P0 对歧义/不存在时间一律拒绝，不做自动推断；默认值 spike 后定值。
+P0 对歧义/不存在时间一律拒绝，不做自动推断；除 `leapDayPolicy` 已定 `previous_day` 外，其余默认值在对应算子切片落地前定值。
+
+**配置边界**：
+
+- 上表字段是 schema calendar 的**可配置项**，随模型包下发；默认值由 schema/包固定，**缺省不读设备**。
+- **可配置 ≠ 跟设备**：不静默回退设备本地时区或 locale。设备本地时区最多作为调用方显式传入的运行时入参覆盖，且 manifest 标注该包时区敏感；`weekStartsOn`/日历季度/财年口径始终固定，不随设备地区变化。
+- **日期系统归适配层**：xlsx 1900/1904 序列值起点、1900 闰年兼容在 xlsx 包 / 明确适配层处理（§5.5），tabular 只消费已转好的日期或行，不在 calendar policy 重复配置。
+- **落地节奏**：当前切片只接受 ISO `YYYY-MM-DD` 串或 epoch 毫秒（UTC 取日期）；尚未用到的字段先留枚举/加载期拒绝，对应时间算子切片落地时再放开成可配，不提前暴露半套配置。
 
 > **已定口径（time_component 落地）**：`week` 采用 **ISO 8601 周**（周一始，含本年第一个周四的周为 W1，1–53，跨年周归 ISO 所属年）；`quarter` 为**日历季度**（1–3 月 Q1 … 10–12 Q4），财年季度只留给显式财年算子；`days_since` 为 **civil 公历日期序数差**（非时间戳/86400，规避 DST 23/25 小时），以 `baseDate` 为基准。
 >
-> **M2-C 前仍待定**：`same_calendar_position` 的月末对齐规则（对齐月末最后一天还是视为缺同期）；`weekStartsOn`/`fiscalYearStartMonth`/闰日与歧义时间策略在对应算子切片落地时补齐。本切片时间输入接受 ISO `YYYY-MM-DD` 串或 epoch 时间戳（默认毫秒，UTC 取日期），不做设备时区换算。
+> **已定口径（M2-C 拍板）**：`same_calendar_position` 同位日在目标周期不存在时，**对齐到该周期最后一天**（不视为缺同期）；闰日 `2/29` 匹配按 `leapDayPolicy = previous_day`（顺延到 `2/28`）。仍待定：`weekStartsOn`/`fiscalYearStartMonth`/DST 歧义与不存在时间策略在对应算子切片落地时补齐。本切片时间输入接受 ISO `YYYY-MM-DD` 串或 epoch 时间戳（默认毫秒，UTC 取日期），不做设备时区换算。
 
 ### 5.7 `timeColumn` 条件必选规则
 
@@ -471,7 +478,7 @@ type WindowSpec =
       value: number;
       unit: "day" | "week" | "month" | "year";
       direction: "trailing";       // P0 仅 trailing
-      closed: "right" | "left" | "both";
+      closed: "right" | "left" | "both";  // 默认 both，可按特征配置
       includeCurrent: boolean;
       minPeriods: number;
       insufficient: InsufficientPolicy;
@@ -479,7 +486,7 @@ type WindowSpec =
 ```
 
 - `size`：窗口最多记录数；`minPeriods`：最少有效数值样本数。null/missing **占据记录位置但不计入有效样本数**。
-- `closed` 只负责**时间区间边界**开闭；`includeCurrent` 只负责**是否排除当前记录本身**。即使当前记录时间戳与其他记录相同，也只排除当前记录，不排除其他同时间戳记录。两者独立：`closed: left` 下当前时间点本不在区间内时，`includeCurrent: true` 仍可把当前记录单独加入参与者，不改变其他记录的时间边界。
+- `closed` 只负责**时间区间边界**开闭；`includeCurrent` 只负责**是否排除当前记录本身**。即使当前记录时间戳与其他记录相同，也只排除当前记录，不排除其他同时间戳记录。两者独立：`closed: left` 下当前时间点本不在区间内时，`includeCurrent: true` 仍可把当前记录单独加入参与者，不改变其他记录的时间边界。`closed` 默认 `both`（闭区间，两端都含），允许按特征显式配 `right` / `left` / `both`。
 - `duration` 锚点：以当前记录的 calendar 时间为准，按 calendar 做月/年运算（日历月/年），**不按固定秒数换算**。
 
 **加载期参数合法性（v0.6 补充，违反 → `WINDOW_SPEC_INVALID`）**：
@@ -640,12 +647,12 @@ growth = (current − reference) / reference
 | `alignment` | 候选区间 |
 |---|---|
 | `calendar_period` | 上一个完整同类型周期：`yoy` 取上一日历年、`mom` 取上一日历月内的全部同组记录 |
-| `same_calendar_position` | 周期内同位匹配：按月内日序 / 年内日序（对齐规则见 §5.6 月末待定项），无容差 |
+| `same_calendar_position` | 周期内同位匹配：按月内日序 / 年内日序；同位日在目标周期不存在时对齐到该周期最后一天（§5.6），无容差 |
 | `nearest` | 在 `nearestWithin` 容差内按 calendar 时间差取最近记录；**P0 仅允许目标时间之前（含同时间戳，按稳定次序）的候选**；候选晚于当前行不纳入。双向最近匹配需显式 `usesFutureRows`（§12.2） |
 
 - **重复候选**：同一分组同一周期多条候选时，按 `match.aggregate` 聚合；`onMultiple: reject` 时多候选拒绝。`nearest` 下出现两个距离相同的候选，同样按 `onMultiple` 处理（拒绝或聚合），不只依赖排序取首条。
 - `match.grouping.groupBy` 省略/空数组表示全表范围匹配（§6.1）。
-- 缺同期按 `missingPeriod`；闰日/月末对齐按 `leapDayPolicy` 与 §5.6 待定清单。
+- 缺同期按 `missingPeriod`；闰日 `2/29` 按 `previous_day` 顺延到 `2/28`，月末对齐到周期最后一天（§5.6）。
 
 ### 6.10 算子落地顺序
 
@@ -1297,8 +1304,8 @@ Host 测试落盘在 `packages/tabular/cpp/tests/`，不进 npm 包（`files` �
 | 历史传入一致性 | 依赖调用方正确传 history | README/错误提示标注；缺 history 特征偏差风险 |
 | 批量上限阈值 | 未定 | M0/M1 按真机内存/延迟定值 |
 | 日期/公式单元格 | §5.5 已定 P0 解析规则：不做 locale 推断、xlsx 日期序列值在适配层转换 | formula 缓存值缺失的适配层约定 M1 明确 |
-| calendar 周期口径 | week 编号/quarter 口径/days_since 已定值：ISO 8601 周、日历季度、civil 日期差（§5.6） | 仅余 `same_calendar_position` 月末对齐规则，M2-C 定值 |
-| calendar 默认值 | 时区/周起始/闰日/DST 默认值未定 | M0 spike 后定值 |
+| calendar 周期口径 | week 编号/quarter 口径/days_since 已定值：ISO 8601 周、日历季度、civil 日期差（§5.6）；`same_calendar_position` 月末对齐到周期最后一天、闰日 `previous_day` 已定 | 无 |
+| calendar 默认值 | 闰日策略已定 `previous_day`；时区/周起始/财年起始月/DST 歧义与不存在时间默认值未定 | 对应算子切片落地前定值 |
 | 非 CPU provider | core 支持 CoreML/NNAPI/XNNPACK/QNN | P0 默认 CPU；非 CPU provider 真机验收后开放 |
 | 量化 | 未承诺 INT8/FP16 | M3 后真机验证再开放 |
 | 词表规模与体积 | 未评估 | M2 测端侧词表内存与加载耗时 |
