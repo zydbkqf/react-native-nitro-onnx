@@ -70,7 +70,10 @@ await session.unload();
   the native reader accepts the subset listed under [boundary](#boundary).
 - **Model package**: `model.onnx`, `schema.json`, `manifest.json` (revision,
   hashes, `usesFutureRows`), optional `vocab/`.
-- **Errors**: coded `TabularError`; batch validation returns a
+- **Errors**: coded `TabularError`; an empty batch rejects as `BATCH_EMPTY`,
+  a batch above the placeholder row ceiling rejects as `BATCH_TOO_LARGE` (the
+  ceiling is a placeholder pending real-device scale baselines, not a capacity
+  commitment), and feature/contract failures return a
   `BATCH_VALIDATION_FAILED` envelope with a `cause` reused from the top-level
   code set.
 - **Table IO boundary**: this package does not open, read, or write spreadsheet
@@ -253,5 +256,11 @@ implementation and are verified through the Android / iOS end-to-end harness.
   built-in dataset. Naive civil dates are accepted only for years 1900..2200;
   raw epoch timestamps are not bound by that range. Reference epochs are
   regenerated against system `zoneinfo` by `scripts/gen_tz_calibration.py`.
+
+- Quantized / half-precision inputs (INT8 / FP16) are not opened: the binding
+  layer accepts dense FP32 only. The core dtype mapping is dtype-neutral, but
+  the schema-contract whitelist, binder input encoding, output decoding, and
+  on-device kernel / numeric-tolerance gaps remain (design §16.1); no INT8/FP16
+  commitment is made in this release.
 
 The full design contract lives in `dev/tabular-design.md`.

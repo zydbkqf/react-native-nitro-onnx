@@ -1372,6 +1372,26 @@ M0 不再只记录端到端总耗时，验收拆成四条独立证据链：
 
 > 当前输入是 `Array<Record<string, CellValue>>`，最大未知数未必是 ORT 推理，而可能是大量 JS 对象进入 Native 的成本；分项数据用于判断是否需要改列式 API（见 §16 备选）。
 
+#### 15.1.1 规模基线实测（M3 补测，harness `run bench`）
+
+测量口径：回归 identity fixture（4 个连续 raw 列 `f0..f3`，单输入 `[N,4]` float32）；确定性合成行（无随机）；`Date.now()` 毫秒精度，**单次测量未取中位数**，仅作规模量级参考。计时在 harness JS 侧完成，未改 tabular/core 原生层。
+
+| 档位 | iOS 模拟器¹ build / predict | Android 真机² build / predict | 返回行数 |
+|---|---|---|---|
+| 1,000 | 0.0 ms / 16.0 ms | 2.0 ms / 34.0 ms | 全部一致，OK |
+| 10,000 | 2.0 ms / 144.0 ms | 22.0 ms / 740.0 ms | 全部一致，OK |
+| 100,000 | 29.0 ms / 1478.0 ms | 220.0 ms / 2527.0 ms | 全部一致，OK |
+
+¹ iPhone 18 Pro simulator，iOS 27.2（模拟器跑在宿主 CPU，非真机，数值不代表量产机型延迟）。
+² k62v1 真机，arm64-v8a。
+
+**可观测段与缺口（与 §15.1 六段分解对照）：**
+
+- 本轮 JS 侧可观测：① JS 构造输入对象耗时（表中 build）；② `predict` 端到端耗时（表中 predict，含 Nitro 传参 → Native 解析特征 → Tensor 构造 → ORT Run → 输出回传）。
+- **缺口（本轮未埋点）**：Nitro 参数传递、Native 解析与特征计算、Tensor 构造、ORT Run 四段在端内无计时出口，predict 端到端无法进一步拆分；峰值内存无标准 JS API 可采。上述分段需后续在 tabular/core 原生层加计时埋点或走 profiler 才能分解。
+- 100k 档在 iOS 模拟器与 Android 真机均未 OOM/未超时；表中 `build` 随规模近似线性，Android 构造成本高于 iOS（Hermes 对象构造/GC 差异，待后续分段埋点确认）。
+- 批量上限安全阀 `kMaxBatchRows = 1,000,000` 为占位阈值（见 §16 / 错误码 `BATCH_TOO_LARGE`），生产阈值待真机延迟与稳定性基线（多轮取中位数、内存占用）后定值；本轮基线不构成容量或延迟承诺。
+
 ### 15.2 M1 测试分层
 
 | 层 | 命令 | 覆盖范围 | 依赖 |
@@ -1394,9 +1414,20 @@ Host 测试落盘在 `packages/tabular/cpp/tests/`，不进 npm 包（`files` �
 | calendar 周期口径 | week 编号/quarter 口径/days_since 已定值：ISO 8601 周、日历季度、civil 日期差（§5.6）；`same_calendar_position` 月末对齐到周期最后一天、闰日 `previous_day` 已定 | 无 |
 | calendar 字段 | `timezone` / `weekStartsOn` / `fiscalYearStartMonth` 加载期必填校验；闰日 `previous_day`；DST 歧义与不存在时间固定 `reject`；反向候选接口与 `parseDateInput` 统一入口已落地；内置 `2026f` tzdb 子集两端同源，POSIX footer 未来规则展开为年度区间、初始默认 type 已落地，footer 无法识别时 fail closed，无 footer（v1）沿用最后 offset 作固定延伸、不承诺未来 DST，naive civil 年份限 1900..2200、raw epoch 不受限，标定脚本 `scripts/gen_tz_calibration.py`，真机/模拟器一致性验收通过；子集外 IANA id 加载期抛 `TIMEZONE_UNSUPPORTED`，不兜底 UTC | 更宽时区子集；footer 的 `Jn`/年日形式与秒级 offset；非 ISO 模板暂不支持带 offset 输入 |
 | 非 CPU provider | core 支持 CoreML/NNAPI/XNNPACK/QNN | P0 默认 CPU；非 CPU provider 真机验收后开放 |
-| 量化 | 未承诺 INT8/FP16 | M3 后真机验证再开放 |
+| 量化 | core 层 dtype 中立（`DType` 枚举 / `elementSize` / ORT dtype 双向映射覆盖 Float16/Int8/UInt8 等），不阻塞；tabular 绑定层整条钉死 FP32（见下「量化/半精度接入缺口」） | M3 后真机验证再开放；本轮只出可行性结论，不承诺 INT8/FP16 |
 | 词表规模与体积 | 未评估 | M2 测端侧词表内存与加载耗时 |
 | 列式输入 API | 备选 | 仅 Record API 成瓶颈时再评估（M0 分项计时判定） |
 | 概率和容差 | 已定：多分类概率和允许偏差 `1e-2`（1%），硬编码常量，P0 不开放 schema 配置 | — |
 | 只读历史上下文对象 | 备选 | M0/M2 重复传输数据显示需要时再评估 |
 | aggregateMissing propagate | P0 类型收窄为 `skip`，未实现 | 按业务需要在 M2 后评估，启用前补齐所有聚合入口传播规则 |
+
+### 16.1 量化 / 半精度接入缺口（可行性评估，未开放）
+
+core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 校验字节数、经 `dtypeToOrt` 建 ORT 张量；输出经 `dtypeFromOrt` 回映射、`copyTo` 按原始字节 memcpy。`DType` 枚举与 `elementSize` 已覆盖 Float16 / Int8 / UInt8 等，core 不构成非 FP32 阻塞。当前把链路钉死在 FP32 的是 tabular 绑定层，开放 INT8/FP16 需逐层补齐：
+
+1. **导出侧**：现有 spike 导出 `X` 全部 `np.float32`，`verify_contract.py` 强制输入/输出 `tensor(float)`。FP16 需半精度转换（或训练期半精度导出）；INT8 需 `onnxruntime.quantization` 动态/静态量化。TreeEnsemble（XGB/LGB）在 ORT ML 域的 INT8 量化支持需单独实测，不假设可量化。
+2. **schema / contract 校验**：`parseDtype` 目前只认 `float32`，其余 dtype 加载期 `DtypeCastRejected`；开放时扩白名单映射并与模型 metadata dtype 比对（比对链路已就位）。
+3. **binder 输入构造**：`scratch` 为 `vector<vector<float>>`，`TensorView` 标 `Float32`，值经 `tryConvertFloat32`。喂非 FP32 模型需按目标 dtype 编码：FP16 写 half 位模式；INT8 按 scale / zero-point 量化（量化参数来自模型或 schema）。最轻量路径是模型保留 FP32 输入、仅权重/激活量化，此时输入绑定层无需改 dtype。
+4. **binder 输出解码**：`asFloat32` 遇非 FP32 直接拒绝，`readOutputsBinding` 在 float buffer 上做有限 / `[0,1]` / 概率和校验；非 FP32 输出需先解码到 float（FP16→float；INT8 反量化），再复用同一套校验。
+5. **端侧运行时与数值**：需确认编入的 ORT 包带 FP16/INT8 kernel 与对应 EP（CPU / XNNPACK）；量化模型的分类概率在 `1e-2` 容差内是否稳定，需真机核对，不在 host 纯逻辑层断言。
+
