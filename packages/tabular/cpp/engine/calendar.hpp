@@ -30,6 +30,27 @@ struct LocalCivil {
   int day;
 };
 
+// Wall-clock civil date-time parsed from an offset-less local input.
+struct CivilDateTime {
+  int year = 0;
+  int month = 0;
+  int day = 0;
+  int hour = 0;
+  int minute = 0;
+  int second = 0;
+};
+
+// How a local wall-clock time resolves against the zone's rules (§5.6 #112).
+enum class LocalTimeResolution { Unique, Ambiguous, Nonexistent };
+
+// Candidate absolute instants for a local time. The provider reports the
+// candidates only; the reject/earlier/later policy belongs to the CalendarSpec.
+struct LocalTimeCandidates {
+  LocalTimeResolution resolution = LocalTimeResolution::Unique;
+  int64_t epochSeconds[2] = {0, 0};
+  uint8_t count = 0;  // Unique=1, Ambiguous=2, Nonexistent=0
+};
+
 // Timezone conversion boundary (§5.6). The engine owns calendar math; the
 // platform supplies an implementation backed by a consistent IANA rule set so
 // both ends resolve the same historical instant to the same local date. The
@@ -39,12 +60,15 @@ class ITimezoneProvider {
   virtual ~ITimezoneProvider() = default;
   // Absolute epoch seconds → civil date in the configured zone.
   virtual LocalCivil toLocalCivil(long long epochSec) const = 0;
+  // Local wall-clock time → candidate epoch instants in the configured zone.
+  virtual LocalTimeCandidates resolveLocalTime(const CivilDateTime& local) const = 0;
 };
 
 // UTC provider: epoch day is the proleptic Gregorian date at 1970-01-01 epoch.
 class UtcTimezoneProvider : public ITimezoneProvider {
  public:
   LocalCivil toLocalCivil(long long epochSec) const override;
+  LocalTimeCandidates resolveLocalTime(const CivilDateTime& local) const override;
 };
 
 // Whether `year` is a proleptic Gregorian leap year.
@@ -52,6 +76,20 @@ bool isLeapYear(int year);
 
 // Number of days in the given month (1-12) of `year`.
 int daysInMonth(int year, int month);
+
+// Outcome of the unified date-input resolution (§5.6 parseDateInput).
+enum class ParsedKind { CivilDate, EpochInstant, LocalDateTime };
+
+struct ParsedDateTime {
+  ParsedKind kind = ParsedKind::CivilDate;
+  CalendarDate date;
+};
+
+// Unified date-input resolution (§5.6): ISO date/datetime, non-ISO dateFormat
+// template, or numeric epoch timestamp. Returns false when the cell is missing;
+// throws InvalidTime when it cannot be resolved to a calendar date.
+bool parseDateInput(const CellValue& cell, const schema::CalendarSpec* cal,
+                    const ITimezoneProvider& tz, ParsedDateTime& out);
 
 // Parses a date cell under the configured calendar context (§5.6). A plain
 // `YYYY-MM-DD` string is a civil date and skips timezone conversion; an epoch

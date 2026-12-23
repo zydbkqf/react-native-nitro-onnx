@@ -56,10 +56,11 @@ podspec sources.
   `history` rows with rowKey validation, time-ordered sorting and
   prior-timestamp filtering, nearest two-sided gating via `usesFutureRows`, and
   the injected IANA timezone provider (UTC fallback, no device tz/locale).
-- Deferred (contract frozen, implementation blocked): DST ambiguity /
-  nonexistent-time detection beyond the fixed `reject`; non-ISO `dateFormat`
-  template parsing. Both await a reverse timezone interface and a pinned IANA
-  tzdb; see design §5.6.
+- Deferred (P2): real-rule DST ambiguity / nonexistent-time detection. The
+  reverse-lookup provider interface, unified `parseDateInput`, and frozen
+  `dateFormat` template dialect are landed with host matrix/parser tests; what
+  remains is a pinned IANA tzdb on each end, real DST-transition integration,
+  and two-end consistency. See design §5.6.
 
 ## Non-CPU provider
 

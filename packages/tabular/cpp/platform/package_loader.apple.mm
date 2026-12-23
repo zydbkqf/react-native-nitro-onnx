@@ -48,6 +48,32 @@ class AppleTimezoneProvider : public engine::ITimezoneProvider {
                               static_cast<int>(components.month),
                               static_cast<int>(components.day)};
   }
+
+  // Conservative reverse lookup: the system calendar maps the components to one
+  // instant. DST ambiguity / nonexistent-time detection is a later slice
+  // (§5.6 #112); here a non-representable component set reports Nonexistent.
+  engine::LocalTimeCandidates resolveLocalTime(const engine::CivilDateTime& local) const override {
+    NSCalendar* cal = [NSCalendar calendarWithIdentifier:NSCalendarIdentifierGregorian];
+    cal.timeZone = tz_;
+    NSDateComponents* comps = [[NSDateComponents alloc] init];
+    comps.year = local.year;
+    comps.month = local.month;
+    comps.day = local.day;
+    comps.hour = local.hour;
+    comps.minute = local.minute;
+    comps.second = local.second;
+    NSDate* date = [cal dateFromComponents:comps];
+    engine::LocalTimeCandidates candidates{};
+    if (date == nil) {
+      candidates.resolution = engine::LocalTimeResolution::Nonexistent;
+      candidates.count = 0;
+      return candidates;
+    }
+    candidates.resolution = engine::LocalTimeResolution::Unique;
+    candidates.epochSeconds[0] = static_cast<int64_t>([date timeIntervalSince1970]);
+    candidates.count = 1;
+    return candidates;
+  }
 };
 
 }  // namespace

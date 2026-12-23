@@ -274,9 +274,9 @@ P0 对歧义/不存在时间一律拒绝，不做自动推断；除 `leapDayPoli
 
 所有日历运算（排序、窗口、周期对齐、cumsum 重置、`time_component`）一律使用 local civil date。epoch 时间戳本身不存在 DST 歧义；DST 歧义/不存在判定只作用于无 offset 的本地 datetime，本切片固定 `reject`。端侧两端必须使用一致版本的 IANA 规则集，不直连系统 API 的默认行为。
 
-**本地时间反向解析契约（#112，实现阻塞，本轮只冻结契约）**
+**本地时间反向解析契约（#112，中立层已落地；真实 DST 规则待端侧）**
 
-现有 provider 只提供 `epoch → localCivil` 单向换算；判定无 offset 本地 datetime 是否歧义/不存在，需要一个本地时间候选解析接口。接口形态先冻结，实现待可控 tzdb 接入：
+provider 同时提供 `epoch → localCivil` 单向换算与本地时间候选解析接口，用于判定无 offset 本地 datetime 是否歧义/不存在。接口形态已在中立层冻结并接入，UTC/固定偏移 host 实现与 fake 矩阵覆盖唯一/双候选/零候选；真实 tzdb 反向判定留端侧 leaf：
 
 ```cpp
 enum class LocalTimeResolution { Unique, Ambiguous, Nonexistent };
@@ -287,16 +287,17 @@ struct LocalTimeCandidates {
   uint8_t count;  // Unique=1, Ambiguous=2, Nonexistent=0
 };
 
-LocalTimeCandidates resolveLocalTime(const CivilDateTime& local,
-                                    std::string_view timeZone);
+// 实例方法：provider 已按配置 IANA id 绑定 zone，方法不再带 timeZone 参数。
+LocalTimeCandidates resolveLocalTime(const CivilDateTime& local) const;
 ```
 
 - **Unique**：`count=1`，唯一候选，接受。**Ambiguous**：`count=2`（DST 回拨，同一墙钟对应两个 epoch），上层按 `ambiguousTimePolicy` 处理。**Nonexistent**：`count=0`（DST 跳时，墙钟落在被跳过区间），上层按 `nonexistentTimePolicy` 处理。
 - provider 只负责准确报告候选与分类，**不执行** `reject`/`earlier`/`later` 策略；策略属于上层 CalendarSpec。不能只返回单一 offset，否则会丢掉回拨时的歧义信息。
 - **错误分类必须分开**：timezone id 无效 / 未解析 / tzdb 不可用，与 ambiguous/nonexistent 是不同错误，不能伪装成普通日期解析失败。
 - DST 策略只作用于无 offset 本地 datetime；带 offset datetime 直接算 epoch 再转目标 zone，epoch timestamp 本身不存在歧义。
+- 当前端侧 leaf（Apple/Android）以系统日历把 components 映射为单一候选，歧义/不存在的真实规则判定待 P2 接入一致规则集；host 不链接系统 tzdata。
 
-**非 ISO `dateFormat` 模板方言（#113，实现阻塞，本轮只冻结语法）**
+**非 ISO `dateFormat` 模板方言（#113，中立层已落地；host 单测覆盖）**
 
 第一版定义自有最小模板方言，**不做 strftime 兼容层**：两端 strftime 的扩展与行为不一致，不能作为跨 iOS/Android 的模型包契约。
 
@@ -320,7 +321,7 @@ LocalTimeCandidates resolveLocalTime(const CivilDateTime& local,
 8. `dateFormat` 是**输入字符串格式**，不是输出格式，也不影响 epoch timestamp 的解析。
 9. 第一版只支持日期与本地 datetime；带 offset 的输入统一要求 ISO 8601，自定义模板不接受 offset。
 
-**统一解析入口（P1，待上述两项契约落地后实现）**
+**统一解析入口（已落地）**
 
 ```
 ParsedDateTime parseDateInput(input, spec, provider)
@@ -334,12 +335,12 @@ ParsedDateTime
   └─ LocalDateTime   provider 反向解析
 ```
 
-`time_component`、排序、duration、period alignment、cumsum reset 都消费同一解析结果，不各自处理字符串。
+`time_component`、排序、duration、period alignment、cumsum reset 都消费同一解析结果，不各自处理字符串。模板合法性在 schema 加载期校验；`dateFormat: "ISO"` 走内置 ISO parser，其他值按方言编译。
 
 **#112/#113 推进节奏**
 
-- **P0**：冻结 provider 结果契约与错误分类（本节）；冻结模板 token 与严格匹配语义（本节）。
-- **P1**：实现统一 `parseDateInput`；注入 fake provider，覆盖唯一 / 双候选 / 零候选三种结果，host 单测验证 `reject` 与错误码，不依赖系统 tzdata。
+- **P0**：冻结 provider 结果契约与错误分类；冻结模板 token 与严格匹配语义。**已完成**。
+- **P1**：实现统一 `parseDateInput`；注入 fake provider，覆盖唯一 / 双候选 / 零候选三种结果，host 单测验证 `reject` 与错误码，不依赖系统 tzdata；模板编译/严格匹配/非法日期 host 闭环。**已完成**。
 - **P2**：接入固定版本 IANA tzdb，跑真实 DST 集成（春季 nonexistent、秋季 ambiguous、带 offset 不触发本地歧义、epoch 转当地日期、跨 DST 日历周期）；iOS/Android 一致性验收为最终门槛。不通过扩大 host 系统依赖绕过。
 
 **配置边界**：
@@ -1386,7 +1387,7 @@ Host 测试落盘在 `packages/tabular/cpp/tests/`，不进 npm 包（`files` �
 | 批量上限阈值 | 未定 | M0/M1 按真机内存/延迟定值 |
 | 日期/公式单元格 | §5.5 已定 P0 解析规则：不做 locale 推断、xlsx 日期序列值在适配层转换 | formula 缓存值缺失的适配层约定 M1 明确 |
 | calendar 周期口径 | week 编号/quarter 口径/days_since 已定值：ISO 8601 周、日历季度、civil 日期差（§5.6）；`same_calendar_position` 月末对齐到周期最后一天、闰日 `previous_day` 已定 | 无 |
-| calendar 字段 | `timezone` / `weekStartsOn` / `fiscalYearStartMonth` 加载期必填校验；闰日 `previous_day`；DST 歧义与不存在时间固定 `reject` | 已定（§5.6）；非 ISO `dateFormat` 解析与反向 tz 接口仍阻塞 |
+| calendar 字段 | `timezone` / `weekStartsOn` / `fiscalYearStartMonth` 加载期必填校验；闰日 `previous_day`；DST 歧义与不存在时间固定 `reject`；反向候选接口与 `parseDateInput` 统一入口已落地 | 已定（§5.6）；P2 待固定版本 tzdb 真实 DST 集成与两端一致性 |
 | 非 CPU provider | core 支持 CoreML/NNAPI/XNNPACK/QNN | P0 默认 CPU；非 CPU provider 真机验收后开放 |
 | 量化 | 未承诺 INT8/FP16 | M3 后真机验证再开放 |
 | 词表规模与体积 | 未评估 | M2 测端侧词表内存与加载耗时 |

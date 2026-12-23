@@ -295,6 +295,8 @@ export type OutputBindingSpec =
 
 export interface CalendarSpec {
   timezone: string;
+  // "ISO" uses the built-in ISO 8601 parser; any other value follows the §5.6
+  // template dialect (YYYY/MM/DD/HH/mm/ss/SSS).
   dateFormat: string;
   timestampUnit: "second" | "millisecond";
   weekStartsOn: "monday" | "sunday";

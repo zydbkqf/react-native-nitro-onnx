@@ -210,9 +210,11 @@ implementation and are verified through the Android / iOS end-to-end harness.
 
 **Later slices**
 
-- DST ambiguity / nonexistent-time detection beyond the fixed `reject` default;
-  non-ISO `dateFormat` string parsing. The provider result contract, error split,
-  and template dialect are frozen in the design doc §5.6; implementation waits
-  on a reverse timezone interface and a pinned IANA tzdb.
+- Real-rule DST ambiguity / nonexistent-time detection. The reverse-lookup
+  provider interface, unified `parseDateInput`, and the frozen `dateFormat`
+  template dialect are landed; host tests cover the unique / two-candidate /
+  zero-candidate matrix and strict template matching. What remains is P2: a
+  pinned IANA tzdb on each end, real DST-transition integration, and two-end
+  consistency.
 
 The full design contract lives in `dev/tabular-design.md`.

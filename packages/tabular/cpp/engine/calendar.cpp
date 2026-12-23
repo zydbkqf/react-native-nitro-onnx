@@ -7,6 +7,7 @@
 #include <cmath>
 
 #include "TabularErrors.hpp"
+#include "base/date_format.hpp"
 
 namespace nitro::onnx::tabular::engine {
 
@@ -140,37 +141,76 @@ bool parseOffset(const std::string& timePart, long long& offsetSec) {
   return true;
 }
 
-// Parse an ISO datetime YYYY-MM-DDTHH:mm:ss[.fff][Z|±HH:mm]. An absolute
-// instant (offset present) is converted through the timezone provider; an
-// offset-less wall-clock keeps its local civil date.
-bool parseIsoDateTime(const std::string& text, const ITimezoneProvider& tz,
-                      CalendarDate& out) {
+// Extract the civil date-time and offset from an ISO datetime
+// YYYY-MM-DDTHH:mm:ss[.fff][Z|±HH:mm]; does not reduce through a provider.
+bool extractIsoDateTime(const std::string& text, CivilDateTime& local,
+                        bool& hasOffset, long long& offsetSec) {
   const auto t = text.find('T');
   if (t == std::string::npos) return false;
-  if (!parseIsoDate(text.substr(0, t), out)) return false;
+  CalendarDate date;
+  if (!parseIsoDate(text.substr(0, t), date)) return false;
+  local.year = date.year;
+  local.month = date.month;
+  local.day = date.day;
 
   std::string timePart = text.substr(t + 1);
-  if (timePart.empty()) return true;
+  local.hour = local.minute = local.second = 0;
+  if (timePart.empty()) {
+    hasOffset = false;
+    return true;
+  }
 
-  long long offsetSec = 0;
-  const bool hasOffset = parseOffset(timePart, offsetSec);
+  offsetSec = 0;
+  hasOffset = parseOffset(timePart, offsetSec);
   if (hasOffset) {
-    // Strip the offset to leave the time-of-day component.
     const auto signPos = timePart.find_first_of("+-Z");
     if (signPos != std::string::npos) timePart = timePart.substr(0, signPos);
   }
 
   int hh = 0, mm = 0, ss = 0;
   if (!parseTimeOfDay(timePart, hh, mm, ss)) return false;
+  local.hour = hh;
+  local.minute = mm;
+  local.second = ss;
+  return true;
+}
 
-  if (hasOffset) {
-    const long long midnight = daysFromCivil(out.year, out.month, out.day) * 86400LL;
-    const long long epoch = midnight + hh * 3600LL + mm * 60LL + ss - offsetSec;
-    const LocalCivil local = tz.toLocalCivil(epoch);
-    out.year = local.year;
-    out.month = local.month;
-    out.day = local.day;
+// Resolve an offset-less wall-clock time through the provider's candidate
+// lookup. Ambiguous / nonexistent times are rejected under the fixed reject
+// policy; a unique candidate reduces to its local civil date.
+void resolveLocalCivil(const CivilDateTime& local, const ITimezoneProvider& tz,
+                       CalendarDate& out) {
+  const LocalTimeCandidates candidates = tz.resolveLocalTime(local);
+  if (candidates.resolution == LocalTimeResolution::Ambiguous) {
+    rejectTime("local time is ambiguous across a DST transition (reject policy)");
   }
+  if (candidates.resolution == LocalTimeResolution::Nonexistent) {
+    rejectTime("local time does not exist across a DST transition (reject policy)");
+  }
+  const LocalCivil civil = tz.toLocalCivil(candidates.epochSeconds[0]);
+  out.year = civil.year;
+  out.month = civil.month;
+  out.day = civil.day;
+}
+
+// Parse a non-ISO string against the configured dateFormat template (§5.6).
+bool parseTemplateInput(const std::string& text, const schema::CalendarSpec* cal,
+                        const ITimezoneProvider& tz, CalendarDate& out) {
+  if (cal == nullptr) return false;
+  const auto compiled = base::compileDateFormat(cal->dateFormat);
+  if (!compiled) return false;
+
+  CivilDateTime local;
+  int millis = 0;
+  if (!base::matchDateFormat(*compiled, text, local.year, local.month, local.day,
+                             local.hour, local.minute, local.second, millis)) {
+    return false;
+  }
+  if (local.month < 1 || local.month > 12) return false;
+  if (local.day < 1 || local.day > daysInMonth(local.year, local.month)) return false;
+  if (local.hour > 23 || local.minute > 59 || local.second > 59) return false;
+
+  resolveLocalCivil(local, tz, out);
   return true;
 }
 
@@ -198,23 +238,63 @@ LocalCivil UtcTimezoneProvider::toLocalCivil(long long epochSec) const {
   return LocalCivil{y, m, d};
 }
 
-bool parseCalendarCell(const CellValue& cell, const schema::CalendarSpec* cal,
-                       const ITimezoneProvider& tz, CalendarDate& out) {
+LocalTimeCandidates UtcTimezoneProvider::resolveLocalTime(const CivilDateTime& local) const {
+  LocalTimeCandidates candidates;
+  const long long epoch = daysFromCivil(local.year, local.month, local.day) * 86400LL +
+                          local.hour * 3600LL + local.minute * 60LL + local.second;
+  candidates.resolution = LocalTimeResolution::Unique;
+  candidates.epochSeconds[0] = epoch;
+  candidates.count = 1;
+  return candidates;
+}
+
+bool parseDateInput(const CellValue& cell, const schema::CalendarSpec* cal,
+                    const ITimezoneProvider& tz, ParsedDateTime& out) {
   if (std::holds_alternative<std::monostate>(cell)) return false;
 
   if (const auto* text = std::get_if<std::string>(&cell)) {
     const std::string trimmed = trim(*text);
     if (trimmed.empty()) return false;
+
     if (trimmed.size() == 10) {
       // Plain civil date: no timezone conversion (§5.6).
-      if (!parseIsoDate(trimmed, out)) {
+      if (!parseIsoDate(trimmed, out.date)) {
         rejectTime("date cell is not a valid ISO YYYY-MM-DD value");
       }
-    } else if (!parseIsoDateTime(trimmed, tz, out)) {
-      rejectTime("date cell is not a valid ISO date or datetime value");
+      out.kind = ParsedKind::CivilDate;
+      fillDerived(out.date);
+      return true;
     }
-    fillDerived(out);
-    return true;
+
+    CivilDateTime local;
+    bool hasOffset = false;
+    long long offsetSec = 0;
+    if (extractIsoDateTime(trimmed, local, hasOffset, offsetSec)) {
+      if (hasOffset) {
+        const long long midnight =
+            daysFromCivil(local.year, local.month, local.day) * 86400LL;
+        const long long epoch =
+            midnight + local.hour * 3600LL + local.minute * 60LL + local.second - offsetSec;
+        const LocalCivil civil = tz.toLocalCivil(epoch);
+        out.date.year = civil.year;
+        out.date.month = civil.month;
+        out.date.day = civil.day;
+        out.kind = ParsedKind::EpochInstant;
+      } else {
+        resolveLocalCivil(local, tz, out.date);
+        out.kind = ParsedKind::LocalDateTime;
+      }
+      fillDerived(out.date);
+      return true;
+    }
+
+    if (parseTemplateInput(trimmed, cal, tz, out.date)) {
+      out.kind = ParsedKind::LocalDateTime;
+      fillDerived(out.date);
+      return true;
+    }
+
+    rejectTime("date cell is not a valid ISO date/datetime or dateFormat value");
   }
 
   if (const auto* number = std::get_if<double>(&cell)) {
@@ -224,14 +304,23 @@ bool parseCalendarCell(const CellValue& cell, const schema::CalendarSpec* cal,
     const double seconds = milliseconds ? *number / 1000.0 : *number;
     long long epochSec = static_cast<long long>(std::floor(seconds));
     const LocalCivil local = tz.toLocalCivil(epochSec);
-    out.year = local.year;
-    out.month = local.month;
-    out.day = local.day;
-    fillDerived(out);
+    out.date.year = local.year;
+    out.date.month = local.month;
+    out.date.day = local.day;
+    out.kind = ParsedKind::EpochInstant;
+    fillDerived(out.date);
     return true;
   }
 
   rejectTime("date cell has a non-calendar type");
+}
+
+bool parseCalendarCell(const CellValue& cell, const schema::CalendarSpec* cal,
+                       const ITimezoneProvider& tz, CalendarDate& out) {
+  ParsedDateTime parsed;
+  if (!parseDateInput(cell, cal, tz, parsed)) return false;
+  out = parsed.date;
+  return true;
 }
 
 void calendarWeek(const CalendarDate& date, schema::WeekStart weekStart,

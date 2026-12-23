@@ -21,6 +21,7 @@
 
 #include "TabularErrors.hpp"
 #include "assets/json.hpp"
+#include "base/date_format.hpp"
 #include "engine/cell.hpp"
 #include "engine/calendar.hpp"
 #include "engine/contract.hpp"
@@ -36,6 +37,7 @@
 namespace schema = nitro::onnx::tabular::schema;
 namespace package = nitro::onnx::tabular::package;
 namespace engine = nitro::onnx::tabular::engine;
+namespace base = nitro::onnx::tabular::base;
 namespace assets = nitro::onnx::tabular::assets;
 namespace platform = nitro::onnx::tabular::platform;
 namespace core = nitro_onnx::core;
@@ -2091,9 +2093,39 @@ class FixedOffsetProvider : public engine::ITimezoneProvider {
   engine::LocalCivil toLocalCivil(long long epochSec) const override {
     return utc_.toLocalCivil(epochSec + offset_);
   }
+  engine::LocalTimeCandidates resolveLocalTime(const engine::CivilDateTime& local) const override {
+    auto candidates = utc_.resolveLocalTime(local);
+    // Wall-clock local = UTC + offset, so the instant is local - offset.
+    candidates.epochSeconds[0] -= offset_;
+    return candidates;
+  }
 
  private:
   long long offset_;
+  engine::UtcTimezoneProvider utc_{};
+};
+
+// Configurable reverse-lookup fake for the DST resolution matrix (§5.6 #112).
+class FakeResolutionProvider : public engine::ITimezoneProvider {
+ public:
+  engine::LocalCivil toLocalCivil(long long epochSec) const override {
+    return utc_.toLocalCivil(epochSec);
+  }
+  engine::LocalTimeCandidates resolveLocalTime(const engine::CivilDateTime&) const override {
+    engine::LocalTimeCandidates c;
+    c.resolution = resolution;
+    c.count = count;
+    c.epochSeconds[0] = first;
+    c.epochSeconds[1] = second;
+    return c;
+  }
+
+  engine::LocalTimeResolution resolution = engine::LocalTimeResolution::Unique;
+  uint8_t count = 1;
+  int64_t first = 0;
+  int64_t second = 0;
+
+ private:
   engine::UtcTimezoneProvider utc_{};
 };
 
@@ -2205,6 +2237,131 @@ static void timezoneChecks() {
   }
 }
 
+static void dstResolutionChecks() {
+  // Unique candidate: accepted, reduces to the candidate's local civil date.
+  {
+    FakeResolutionProvider fake;
+    fake.resolution = engine::LocalTimeResolution::Unique;
+    fake.count = 1;
+    fake.first = 0;  // epoch 0 → 1970-01-01 UTC
+    engine::CalendarDate date;
+    ++checks;
+    if (!engine::parseCalendarCell(engine::CellValue(std::string("1970-01-01T00:00:00")),
+                                  nullptr, fake, date)) {
+      recordFailure("unique local time", "resolved as missing");
+    } else if (date.year != 1970 || date.month != 1 || date.day != 1) {
+      recordFailure("unique local time", "unexpected civil date");
+    }
+  }
+
+  // Ambiguous (two candidates): rejected under the fixed reject policy.
+  {
+    FakeResolutionProvider fake;
+    fake.resolution = engine::LocalTimeResolution::Ambiguous;
+    fake.count = 2;
+    fake.first = 1;
+    fake.second = 2;
+    engine::CalendarDate date;
+    ++checks;
+    try {
+      engine::parseCalendarCell(engine::CellValue(std::string("2026-11-01T01:30:00")),
+                                nullptr, fake, date);
+      recordFailure("ambiguous local time", "did not reject");
+    } catch (const TabularException& e) {
+      checkCode(e, TabularErrorCode::InvalidTime, "ambiguous local time");
+    }
+  }
+
+  // Nonexistent (no candidate): rejected under the fixed reject policy.
+  {
+    FakeResolutionProvider fake;
+    fake.resolution = engine::LocalTimeResolution::Nonexistent;
+    fake.count = 0;
+    engine::CalendarDate date;
+    ++checks;
+    try {
+      engine::parseCalendarCell(engine::CellValue(std::string("2026-03-08T02:30:00")),
+                                nullptr, fake, date);
+      recordFailure("nonexistent local time", "did not reject");
+    } catch (const TabularException& e) {
+      checkCode(e, TabularErrorCode::InvalidTime, "nonexistent local time");
+    }
+  }
+}
+
+static void dateFormatTemplateChecks() {
+  // DD/MM/YYYY compiles and matches a strict date string.
+  {
+    const auto tpl = base::compileDateFormat("DD/MM/YYYY");
+    ++checks;
+    if (!tpl) {
+      recordFailure("compile DD/MM/YYYY", "rejected");
+    } else {
+      int y, mo, d, h, mi, s, ms;
+      if (!base::matchDateFormat(*tpl, "23/12/2026", y, mo, d, h, mi, s, ms)) {
+        recordFailure("match DD/MM/YYYY", "no match");
+      } else if (y != 2026 || mo != 12 || d != 23) {
+        recordFailure("match DD/MM/YYYY", "wrong fields");
+      }
+    }
+  }
+
+  // Datetime template carries a full time group.
+  {
+    const auto tpl = base::compileDateFormat("YYYY-MM-DD HH:mm:ss");
+    ++checks;
+    if (!tpl) {
+      recordFailure("compile datetime template", "rejected");
+    } else {
+      int y, mo, d, h, mi, s, ms;
+      if (!base::matchDateFormat(*tpl, "2026-12-23 13:05:08", y, mo, d, h, mi, s, ms)) {
+        recordFailure("match datetime template", "no match");
+      } else if (y != 2026 || mo != 12 || d != 23 || h != 13 || mi != 5 || s != 8) {
+        recordFailure("match datetime template", "wrong fields");
+      }
+    }
+  }
+
+  // Strict match: a trailing character must not be ignored.
+  {
+    const auto tpl = base::compileDateFormat("DD/MM/YYYY");
+    int y, mo, d, h, mi, s, ms;
+    ++checks;
+    if (base::matchDateFormat(*tpl, "23/12/2026X", y, mo, d, h, mi, s, ms)) {
+      recordFailure("strict trailing character", "matched trailing char");
+    }
+  }
+
+  // Invalid calendar day (31 Feb) rejects through the calendar layer.
+  {
+    schema::CalendarSpec spec;
+    spec.dateFormat = "DD/MM/YYYY";
+    engine::CalendarDate date;
+    ++checks;
+    try {
+      engine::parseCalendarCell(engine::CellValue(std::string("31/02/2026")), &spec,
+                                engine::UtcTimezoneProvider{}, date);
+      recordFailure("invalid calendar day", "did not reject");
+    } catch (const TabularException& e) {
+      checkCode(e, TabularErrorCode::InvalidTime, "invalid calendar day");
+    }
+  }
+
+  // Compile rejects: repeated field, incomplete time group, unknown token.
+  const char* badTemplates[] = {"YYYY/YYYY/MM/DD", "YYYY-MM-DD HH:mm", "YYYY/MM/DD/xx"};
+  for (const char* tpl : badTemplates) {
+    ++checks;
+    if (base::compileDateFormat(tpl)) {
+      recordFailure("reject bad template", std::string(tpl));
+    }
+  }
+
+  // Load-time: a template missing the year/day fields fails schema validation.
+  expectCalendarCode(
+      R"({"timezone":"America/Los_Angeles","dateFormat":"DD/MM","timestampUnit":"millisecond","weekStartsOn":"monday","fiscalYearStartMonth":1,"leapDayPolicy":"previous_day","ambiguousTimePolicy":"reject","nonexistentTimePolicy":"reject"})",
+      "dateFormat missing year/day rejected at load");
+}
+
 int main() {
   validSamplesParse();
   schemaRejections();
@@ -2221,6 +2378,8 @@ int main() {
   historyChecks();
   futureRowsChecks();
   timezoneChecks();
+  dstResolutionChecks();
+  dateFormatTemplateChecks();
   containmentPathChecks();
   materializedDirChecks();
   stateMachineChecks();

@@ -42,6 +42,8 @@ class AndroidTimezoneProvider : public engine::ITimezoneProvider {
   jmethodID getInstance_ = nullptr;
   jmethodID setTimeInMillis_ = nullptr;
   jmethodID calendarGet_ = nullptr;
+  jmethodID calendarSet_ = nullptr;
+  jmethodID getTimeMillis_ = nullptr;
 
   JNIEnv* attachEnv() const {
     JNIEnv* env = nullptr;
@@ -63,6 +65,8 @@ class AndroidTimezoneProvider : public engine::ITimezoneProvider {
         "(Ljava/util/TimeZone;)Ljava/util/Calendar;");
     setTimeInMillis_ = env->GetMethodID(calClass_, "setTimeInMillis", "(J)V");
     calendarGet_ = env->GetMethodID(calClass_, "get", "(I)I");
+    calendarSet_ = env->GetMethodID(calClass_, "set", "(IIIIII)V");
+    getTimeMillis_ = env->GetMethodID(calClass_, "getTimeInMillis", "()J");
   }
 
   ~AndroidTimezoneProvider() override {
@@ -88,6 +92,35 @@ class AndroidTimezoneProvider : public engine::ITimezoneProvider {
     const int day = env->CallIntMethod(cal, calendarGet_, 5);
     env->DeleteLocalRef(cal);
     return engine::LocalCivil{year, month, day};
+  }
+
+  // Conservative reverse lookup: the Calendar maps the components to one
+  // instant. DST ambiguity / nonexistent-time detection is a later slice
+  // (§5.6 #112).
+  engine::LocalTimeCandidates resolveLocalTime(const engine::CivilDateTime& local) const override {
+    engine::LocalTimeCandidates candidates{};
+    JNIEnv* env = attachEnv();
+    if (env == nullptr) {
+      candidates.resolution = engine::LocalTimeResolution::Unique;
+      candidates.count = 1;
+      return candidates;
+    }
+    jobject cal = env->CallStaticObjectMethod(calClass_, getInstance_, tzGlobal_);
+    if (env->ExceptionCheck() || cal == nullptr) {
+      env->ExceptionClear();
+      candidates.resolution = engine::LocalTimeResolution::Unique;
+      candidates.count = 1;
+      return candidates;
+    }
+    // Calendar.set(year, month 0-based, day, hour, minute, second).
+    env->CallVoidMethod(cal, calendarSet_, local.year, local.month - 1, local.day,
+                        local.hour, local.minute, local.second);
+    const jlong millis = env->CallLongMethod(cal, getTimeMillis_);
+    env->DeleteLocalRef(cal);
+    candidates.resolution = engine::LocalTimeResolution::Unique;
+    candidates.epochSeconds[0] = static_cast<int64_t>(millis / 1000LL);
+    candidates.count = 1;
+    return candidates;
   }
 };
 

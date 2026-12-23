@@ -14,6 +14,7 @@
 
 #include "TabularErrors.hpp"
 #include "assets/json.hpp"
+#include "base/date_format.hpp"
 #include "schema/dependency_graph.hpp"
 
 namespace nitro::onnx::tabular::schema {
@@ -164,6 +165,11 @@ CalendarSpec parseCalendar(const JsonValue& object) {
   cal.timezone = tz;
 
   cal.dateFormat = requireIdentifier(object, "dateFormat");
+  // "ISO" keeps the built-in ISO parser; any other value must compile as a
+  // valid dateFormat template (§5.6 dialect).
+  if (cal.dateFormat != "ISO" && !base::compileDateFormat(cal.dateFormat)) {
+    invalid("calendar.dateFormat is not a valid dateFormat template");
+  }
 
   const std::string tu = requireString(object, "timestampUnit");
   if (tu == "second") {
