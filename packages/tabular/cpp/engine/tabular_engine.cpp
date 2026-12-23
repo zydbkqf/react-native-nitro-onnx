@@ -46,6 +46,11 @@ std::vector<Prediction> TabularEngine::predict(const std::vector<RawRow>& rows,
                                " rows exceeds the limit of " +
                                std::to_string(kMaxBatchRows));
   }
+  std::size_t estimatedInputBytes = 0;
+  if (!inputWithinLimit(rows.size(), schema_.inputs, &estimatedInputBytes)) {
+    throw TabularException(TabularErrorCode::BatchTooLarge,
+                           "input batch exceeds the placeholder total input-size limit");
+  }
 
   const FeatureEngine features(schema_, vocabs_,
                                tzProvider_ ? tzProvider_.get() : nullptr,

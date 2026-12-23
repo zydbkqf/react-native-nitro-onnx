@@ -2614,6 +2614,99 @@ static void batchLimitChecks() {
   }
 }
 
+static schema::InputBinding makeTestBinding(std::vector<std::string> columns) {
+  schema::InputBinding binding;
+  binding.name = "x";
+  binding.dtype = "float32";
+  binding.columns = std::move(columns);
+  return binding;
+}
+
+// Input-size admission (§16 budget part ①): estimated dense input bytes summed
+// across bindings, with the placeholder total-cap check. The per-binding element
+// product overflow branch is not exercised on the 64-bit host: a vector large
+// enough to wrap size_t cannot be allocated without OOM.
+static void inputLimitChecks() {
+  const auto total = engine::kMaxInputElementsTotal;
+
+  // No bindings: admitted, zero estimated bytes.
+  {
+    std::size_t bytes = 999;
+    ++checks;
+    if (!engine::inputWithinLimit(1000, {}, &bytes) || bytes != 0) {
+      recordFailure("input limit empty bindings", "expected admitted with zero bytes");
+    }
+  }
+
+  // Single binding normal scale: bytes = rows * cols * sizeof(float).
+  {
+    const std::vector<schema::InputBinding> bindings{makeTestBinding({"a", "b", "c", "d"})};
+    std::size_t bytes = 0;
+    ++checks;
+    if (!engine::inputWithinLimit(1000, bindings, &bytes) ||
+        bytes != 1000 * 4 * sizeof(float)) {
+      recordFailure("input limit single binding bytes", "estimated bytes mismatch");
+    }
+  }
+
+  // Two bindings: bytes summed across bindings.
+  {
+    const std::vector<schema::InputBinding> bindings{
+        makeTestBinding({"a", "b", "c", "d"}), makeTestBinding({"e", "f", "g", "h"})};
+    std::size_t bytes = 0;
+    ++checks;
+    if (!engine::inputWithinLimit(1000, bindings, &bytes) ||
+        bytes != 2 * 1000 * 4 * sizeof(float)) {
+      recordFailure("input limit multi binding bytes", "estimated bytes mismatch");
+    }
+  }
+
+  // Empty-column binding contributes nothing; the other binding is estimated.
+  {
+    const std::vector<schema::InputBinding> bindings{makeTestBinding({}),
+                                                    makeTestBinding({"a", "b", "c", "d"})};
+    std::size_t bytes = 0;
+    ++checks;
+    if (!engine::inputWithinLimit(1000, bindings, &bytes) ||
+        bytes != 1000 * 4 * sizeof(float)) {
+      recordFailure("input limit empty column binding", "empty binding should be skipped");
+    }
+  }
+
+  // Inclusive boundary: total elements exactly at the cap is admitted.
+  {
+    const std::vector<schema::InputBinding> bindings{makeTestBinding({"a"})};
+    std::size_t bytes = 0;
+    ++checks;
+    if (!engine::inputWithinLimit(total, bindings, &bytes)) {
+      recordFailure("input limit boundary admitted", "cap elements should be admitted");
+    }
+  }
+
+  // One over the per-binding element cap is rejected.
+  {
+    const std::vector<schema::InputBinding> bindings{makeTestBinding({"a"})};
+    std::size_t bytes = 0;
+    ++checks;
+    if (engine::inputWithinLimit(total + 1, bindings, &bytes)) {
+      recordFailure("input limit one over rejected", "cap+1 elements should be rejected");
+    }
+  }
+
+  // Two bindings whose summed elements exceed the cap are rejected.
+  {
+    const std::vector<schema::InputBinding> bindings{makeTestBinding({"a"}),
+                                                     makeTestBinding({"b"})};
+    const std::size_t rows = total / 2 + 1;
+    std::size_t bytes = 0;
+    ++checks;
+    if (engine::inputWithinLimit(rows, bindings, &bytes)) {
+      recordFailure("input limit summed over rejected",
+                    "summed elements over cap should be rejected");
+    }
+  }
+}
+
 // Pure-logic output binding reader (no ORT): shape/batch alignment, activation
 // dispatch, finite / [0,1] / probability-sum checks and label mapping.
 static void outputReaderChecks() {
@@ -3005,6 +3098,7 @@ int main() {
   providerConsistencyChecks();
   outputReaderChecks();
   batchLimitChecks();
+  inputLimitChecks();
   zonefileHistoryAndFooterChecks();
   footerFailClosedChecks();
   tzdbRealRuleChecks();

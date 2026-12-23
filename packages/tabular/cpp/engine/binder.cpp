@@ -14,7 +14,9 @@ namespace {
 namespace core = ::nitro_onnx::core;
 
 // Upper bound on input elements per binding, so a malformed batch cannot drive
-// an oversized allocation before the run reaches the model.
+// an oversized allocation before the run reaches the model. The cross-binding
+// element / byte total cap is enforced at the engine admission layer
+// (batch_limit.hpp); this per-binding check stays as a self-contained guard.
 constexpr std::size_t kMaxInputElements = std::size_t(1) << 28;
 
 [[noreturn]] void reject(TabularErrorCode code, const std::string& message) {
