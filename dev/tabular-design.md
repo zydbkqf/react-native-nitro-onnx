@@ -1344,7 +1344,7 @@ M0 保留以下原始数据，供后续 C++ golden fixtures 生成，不只依�
 | **M2-B rows 窗口** | rows 窗口、分组、history、cumsum | 已落地：`rows` 窗口（`includeCurrent`/`minPeriods`/`insufficient`）、groupBy 分组、显式 history 拼接与 rowKey 重复校验、`cumsum`；增量和 + 单调队列、两栈 Welford 滑动方差、稳定 OLS 斜率。host 契约/数值单测覆盖；mean/min/max/variance/std（population + sample 模式）、分组 rolling mean 与 cumsum(none) 已端侧 Identity fixture 两端贯通 |
 | **M2-C duration 与周期** | duration 窗口、yoy/mom 对齐、稳定统计 | 已落地：`duration` 日历区间窗口（`closed` right/left/both）、`yoy`/`mom` 周期对齐（calendar_period / same_calendar_position / nearest 容差）、重复与同距离候选处理。host 单测覆盖；duration 窗口与 mom/yoy/nearest/same_position（含分组 yoy/mom 与分组 nearest 容差对齐）已端侧 Identity fixture 两端贯通 |
 | **M2-D 时间序依赖** | 特征级排序、share scope、time 轴、周期重置 | 已落地：timeColumn→sortBy→稳定序号排序底座、history 按目标行时间过滤、share `prefix`/`history_and_self`、`trend_slope` time 轴、`cumsum` day/month/quarter/year/week/fiscal_year 重置；`nearest` 默认仅过去候选，`usesFutureRows: true` 放开双向；DAG 依赖形态加载期校验（batch 输出不可被引用、跨类型拒绝）。host 单测覆盖；share `prefix`/`history_and_self`、time/index 轴 trend、cumsum month/week/fiscal_year 重置（含分组累计）已端侧 Identity fixture 两端贯通 |
-| **M3 闭环** | xlsx 端到端 | 本轮已落地：输出解析抽离为纯逻辑 TU `output_reader`（rank/batch 对齐、dtype、有限、`[0,1]`、概率和、argmax+label 映射，host 单测覆盖正向与拒绝路径）；概率和容差定值 `1e-2`；harness 接入真实模型 clf/reg/reg_mlp 的 8 行批量，label 索引/概率向量/回归值逐行对拍、batch 顺序对齐，iOS 模拟器 + Android 真机两端实跑通过。后置：xlsx 读表→回写衔接（另一仓）、§15.1 分项计时与 100k 行基线、批量上限阈值定值、真机延迟与稳定性基线 |
+| **M3 闭环** | xlsx 端到端 | 已落地：输出解析抽离为纯逻辑 TU `output_reader`（rank/batch 对齐、dtype、有限、`[0,1]`、概率和、argmax+label 映射，host 单测覆盖正向与拒绝路径）；概率和容差定值 `1e-2`；harness 接入真实模型 clf/reg/reg_mlp 的 8 行批量逐行对拍、batch 顺序对齐，iOS 模拟器 + Android 真机两端实跑通过；xlsx 读表→推理→回写编排两端贯通；批量上限安全阀骨架（占位阈值，见 §16）；两端 1k/10k/100k 规模基线（§15.1.1，JS 构造 + predict 端到端）；量化可行性评估（§16.1）。**仍差**：批量上限生产阈值定值、真机延迟与稳定性基线（多轮中位数 / p99 / 内存占用）、端内分段计时埋点（Nitro 传参 / Native 解析 / Tensor 构造 / ORT Run / 峰值内存）；流式小批路径见 §16.2 |
 | **P1** | 深度模型评估 | TabTransformer/FT-Transformer/TabNet 体积、算子、真机 p99；静态 batch=1 逐行兼容评估；schema 可信覆盖授权 |
 | **P2** | 时序预测 / 有状态流式 | 滑窗切片、多步 horizon；跨调用窗口状态生命周期与恢复语义 |
 
@@ -1409,7 +1409,7 @@ Host 测试落盘在 `packages/tabular/cpp/tests/`，不进 npm 包（`files` �
 | TreeEnsemble 端侧裁剪 | M0 两端 runtime 已确认 ML 域算子可用 | 后续新模型族回归验证 |
 | 窗口样本不足口径 | schema 级 `insufficient: missing` 或 `reject`，默认 `missing` | 已定（§6.4.1） |
 | 历史传入一致性 | 依赖调用方正确传 history | README/错误提示标注；缺 history 特征偏差风险 |
-| 批量上限阈值 | 未定 | M0/M1 按真机内存/延迟定值 |
+| 批量上限阈值 | 安全阀骨架已落地（占位 `kMaxBatchRows = 1,000,000`，`BATCH_TOO_LARGE`），阈值未定 | 按真机内存/延迟基线（多轮中位数 + 占用）后定值 |
 | 日期/公式单元格 | §5.5 已定 P0 解析规则：不做 locale 推断、xlsx 日期序列值在适配层转换 | formula 缓存值缺失的适配层约定 M1 明确 |
 | calendar 周期口径 | week 编号/quarter 口径/days_since 已定值：ISO 8601 周、日历季度、civil 日期差（§5.6）；`same_calendar_position` 月末对齐到周期最后一天、闰日 `previous_day` 已定 | 无 |
 | calendar 字段 | `timezone` / `weekStartsOn` / `fiscalYearStartMonth` 加载期必填校验；闰日 `previous_day`；DST 歧义与不存在时间固定 `reject`；反向候选接口与 `parseDateInput` 统一入口已落地；内置 `2026f` tzdb 子集两端同源，POSIX footer 未来规则展开为年度区间、初始默认 type 已落地，footer 无法识别时 fail closed，无 footer（v1）沿用最后 offset 作固定延伸、不承诺未来 DST，naive civil 年份限 1900..2200、raw epoch 不受限，标定脚本 `scripts/gen_tz_calibration.py`，真机/模拟器一致性验收通过；子集外 IANA id 加载期抛 `TIMEZONE_UNSUPPORTED`，不兜底 UTC | 更宽时区子集；footer 的 `Jn`/年日形式与秒级 offset；非 ISO 模板暂不支持带 offset 输入 |
@@ -1430,4 +1430,26 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 3. **binder 输入构造**：`scratch` 为 `vector<vector<float>>`，`TensorView` 标 `Float32`，值经 `tryConvertFloat32`。喂非 FP32 模型需按目标 dtype 编码：FP16 写 half 位模式；INT8 按 scale / zero-point 量化（量化参数来自模型或 schema）。最轻量路径是模型保留 FP32 输入、仅权重/激活量化，此时输入绑定层无需改 dtype。
 4. **binder 输出解码**：`asFloat32` 遇非 FP32 直接拒绝，`readOutputsBinding` 在 float buffer 上做有限 / `[0,1]` / 概率和校验；非 FP32 输出需先解码到 float（FP16→float；INT8 反量化），再复用同一套校验。
 5. **端侧运行时与数值**：需确认编入的 ORT 包带 FP16/INT8 kernel 与对应 EP（CPU / XNNPACK）；量化模型的分类概率在 `1e-2` 容差内是否稳定，需真机核对，不在 host 纯逻辑层断言。
+
+### 16.2 流式读取 / 小批推理（备选路径，未开放）
+
+**现状耦合**：`predict(rows)` 是一条一次性管线——JS `Array<Record>` 整体序列化进 C++ `vector<RawRow>` → `FeatureEngine.compute` 整批算特征 → 整批 `scratch`/tensor → 单次 `session->run` → 整批输出校验。当前契约不暴露游标或增量入口。
+
+**IO 侧已具备条件**：xlsx 适配层已有 `getRowCount()` / `getColumnCount()` / `getCellValue(row, col)` 逐格读，可做行游标（表头读一次，逐行拼 `TabularRow`），不必先 `toJSON()` 全量落 JS 数组。
+
+**算子对流式的约束分类**：
+
+| 类别 | 算子 | 流式可行性 |
+|---|---|---|
+| 行内、无跨行依赖 | `raw`、`difference`/`ratio`/`unit_price`、`transform[]`（`standard`/`minmax` 用 schema 训练期常量，非批内统计）、`time_component`、词表 lookup、`share` 的 `history_and_self` | 可逐行 / 小批，无状态 |
+| 有界状态、可增量 | `rolling_*`（窗口 w）、`cumsum`/周期重置、`share` 的 `prefix` | 可流式，但需跨 chunk 保留滑动 / 累计 / 前缀状态 |
+| 需全体或组闭合 | `share` 的 `batch`、`groupBy` 分组聚合、批内 `nearest`/`yoy`/`mom`/`same_pos`/`duration`、排序底座行序、`rowKey` 批校验 | 纯逐行不适用；需 schema 白名单排除，或引入组闭合信号 / 两遍回放协议 |
+
+**建议落地顺序**：
+
+1. **先 chunked（小批流式），不做逐行**：读取侧行游标攒到 chunk（如 64/256 行）→ 复用现有整批 `predict(chunk)` → 释放。ORT 动态 batch 轴 `-1` 已现成；主要压 JS 对象数组与 Native 行数组内存，tensor 按 chunk 释放。逐行 N 次 `Run` 有 session 调度 overhead，故取 chunk 而非逐行。
+2. **流式白名单**：schema 含 `batch` share / 组内聚合 / 批内对齐算子时退回整批或直接拒绝；只放行行内算子走 chunk 管线。
+3. **增量状态机后置**：窗口 / cumsum / prefix 跨 chunk 的状态保存与边界回放作为后续重构；需全体聚合的算子不进纯流式。
+
+**约束**：现有契约是一次性 `TabularRow[]`；流式需新 API（chunk 迭代器或回调）并把 `FeatureEngine` 拆成增量状态机，属结构性重构，不是加参数。`history` 是外部一次性传入集合，不随游标增长。
 
