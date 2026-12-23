@@ -54,6 +54,10 @@ class TabularEngine {
 
   const schema::TabularSchema& schema() const { return schema_; }
 
+  // IO-endpoint attribution of the loaded session (core NativeSession::activeProviders);
+  // empty when unloaded or ORT exposes no device. Evidence, not a node-level report.
+  std::vector<std::string> activeProviders() const;
+
   // Stage timings recorded by the most recent predict; empty before the first
   // run. Read under the session-layer mutex by the session getter.
   const StageNanos& lastStageTiming() const noexcept { return lastStage_; }

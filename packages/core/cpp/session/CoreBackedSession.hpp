@@ -35,6 +35,14 @@ class CoreBackedSession final : public NativeSession {
   const std::vector<TensorInfo>& inputs() const override { return inputs_; }
   const std::vector<TensorInfo>& outputs() const override { return outputs_; }
 
+  std::vector<std::string> activeProviders() const override {
+    try {
+      return session_->activeProviders();
+    } catch (...) {
+      return {};
+    }
+  }
+
   NativeResult<std::vector<Tensor>> run(const std::vector<std::string>& names,
                                         const std::vector<TensorView>& views,
                                         const std::vector<std::string>& outputNames) const override {

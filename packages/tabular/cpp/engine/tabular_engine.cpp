@@ -33,6 +33,13 @@ void TabularEngine::unload() {
   model_.metadata = {};
 }
 
+std::vector<std::string> TabularEngine::activeProviders() const {
+  if (!model_.session) {
+    return {};
+  }
+  return model_.session->activeProviders();
+}
+
 std::vector<Prediction> TabularEngine::predict(const std::vector<RawRow>& rows,
                                                const std::vector<RawRow>* history) const {
   if (!model_.session) {

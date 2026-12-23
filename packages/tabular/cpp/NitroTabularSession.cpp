@@ -191,6 +191,14 @@ std::variant<nitro::NullType, RunTiming> NitroTabularSession::lastRunTiming() {
   return *lastTiming_;
 }
 
+std::vector<std::string> NitroTabularSession::activeProviders() {
+  std::unique_lock lock(mutex_);
+  if (!engine_.isLoaded()) {
+    return {};
+  }
+  return engine_.activeProviders();
+}
+
 std::shared_ptr<Promise<void>> NitroTabularSession::unload() {
   if (!state::beginUnload(mutex_, state_, inFlight_)) {
     return Promise<void>::async([]() {});

@@ -15,6 +15,8 @@ class SerializedSession final : public NativeSession {
 
   const std::vector<core::TensorInfo>& outputs() const override { return inner_->outputs(); }
 
+  std::vector<std::string> activeProviders() const override { return inner_->activeProviders(); }
+
   core::NativeResult<std::vector<core::Tensor>> run(
       const std::vector<std::string>& names, const std::vector<core::TensorView>& views,
       const std::vector<std::string>& outputNames) const override {

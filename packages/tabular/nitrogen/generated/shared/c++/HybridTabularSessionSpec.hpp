@@ -72,6 +72,7 @@ namespace margelo::nitro::onnx::tabular {
       virtual std::shared_ptr<Promise<std::vector<std::variant<ClassificationPrediction, RegressionPrediction>>>> predict(const std::vector<std::unordered_map<std::string, std::variant<nitro::NullType, bool, std::string, double>>>& rows, const std::optional<PredictOptions>& options) = 0;
       virtual std::shared_ptr<Promise<void>> unload() = 0;
       virtual std::variant<nitro::NullType, RunTiming> lastRunTiming() = 0;
+      virtual std::vector<std::string> activeProviders() = 0;
 
     protected:
       // Hybrid Setup

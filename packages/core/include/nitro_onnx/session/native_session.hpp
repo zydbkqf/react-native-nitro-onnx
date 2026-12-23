@@ -38,6 +38,13 @@ class NativeSession {
   virtual const std::vector<core::TensorInfo>& inputs() const = 0;
   virtual const std::vector<core::TensorInfo>& outputs() const = 0;
 
+  // Execution providers the loaded session attributes to its model inputs and
+  // outputs (SessionGetEpDeviceForInputs/Outputs). Evidence, not a node-level
+  // partition report: an EP on an endpoint does not prove the internal nodes
+  // ran on it, and an intermediate partition is not attributed. Empty when
+  // ONNX Runtime exposes no device for the session.
+  virtual std::vector<std::string> activeProviders() const = 0;
+
   // Synchronous, on the calling thread, no internal dispatch. `views` are
   // borrowed: their bytes must stay alive and untouched until this returns.
   // An empty `outputNames` means every model output, in metadata order.

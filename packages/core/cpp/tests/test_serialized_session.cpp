@@ -15,6 +15,10 @@ class ProbeSession final : public nitro_onnx::session::NativeSession {
   const std::vector<nitro_onnx::core::TensorInfo>& inputs() const override { return inputs_; }
   const std::vector<nitro_onnx::core::TensorInfo>& outputs() const override { return outputs_; }
 
+  std::vector<std::string> activeProviders() const override {
+    return {"CPUExecutionProvider", "CoreMLExecutionProvider"};
+  }
+
   nitro_onnx::core::NativeResult<std::vector<nitro_onnx::core::Tensor>> run(
       const std::vector<std::string>&, const std::vector<nitro_onnx::core::TensorView>&,
       const std::vector<std::string>&) const override {
@@ -53,5 +57,13 @@ int main() {
     return 1;
   }
   std::printf("OK: serialized session peak in-flight 1\n");
+
+  const auto active = session->activeProviders();
+  if (active.size() != 2 || active[0] != "CPUExecutionProvider" ||
+      active[1] != "CoreMLExecutionProvider") {
+    std::printf("FAIL: activeProviders not forwarded through serialized wrapper\n");
+    return 1;
+  }
+  std::printf("OK: serialized wrapper forwards activeProviders\n");
   return 0;
 }

@@ -319,6 +319,17 @@ export interface TabularSession extends HybridObject<TabularPlatforms> {
     unload(): Promise<void>;
     /** Stage timings of the most recent `predict`; null before the first run. */
     lastRunTiming(): RunTiming | null;
+    /**
+     * Execution providers the loaded session attributes to its model inputs and
+     * outputs (core `SessionGetEpDeviceForInputs/Outputs`). Empty before `load()`
+     * or when ONNX Runtime exposes no device.
+     *
+     * Evidence, not a node-level partition report: an EP appearing on an endpoint
+     * does not prove the internal nodes ran on it, and an intermediate partition
+     * is not attributed. Compare with the factory `listProviders()`, which probes
+     * device capability and carries no per-model attribution.
+     */
+    activeProviders(): string[];
 }
 /**
  * Execution providers the current runtime + device report as available right
