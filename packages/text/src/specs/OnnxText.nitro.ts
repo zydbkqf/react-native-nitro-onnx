@@ -864,9 +864,9 @@ export interface PunctuatorConfig {
   outputs: PunctuatorOutputs;
 
   /**
-   * WordPiece variant only: raw checkpoint class -> frozen contract label id,
-   * five entries in 0..4. Raw order for `ldenoue/distilbert-punctuator` is
-   * `[3, 4, 1, 0, 2]` (QUESTIONMARK / EXLAMATIONMARK / COMMA / O / PERIOD).
+   * Required for the WordPiece variant: raw checkpoint class -> frozen contract
+   * label id, five entries in 0..4. Raw order for `ldenoue/distilbert-punctuator`
+   * is `[3, 4, 1, 0, 2]` (QUESTIONMARK / EXLAMATIONMARK / COMMA / O / PERIOD).
    */
   labelMap?: number[];
   /** WordPiece variant only: subword aggregation; defaults to `first`. */

@@ -2305,6 +2305,16 @@ class PunctuatorHandle implements TextPunctuator {
     if (config.aggregation != null && !["simple", "first", "max"].includes(config.aggregation)) {
       throw new TextError("CONFIG_INVALID", `unknown aggregation: ${String(config.aggregation)}`);
     }
+    if (config.tokenizer == null) {
+      if (config.labelMap != null) {
+        throw new TextError("CONFIG_INVALID", "labelMap is only valid for the WordPiece variant");
+      }
+      if (config.aggregation != null) {
+        throw new TextError("CONFIG_INVALID", "aggregation is only valid for the WordPiece variant");
+      }
+    } else if (config.labelMap == null) {
+      throw new TextError("CONFIG_INVALID", "labelMap is required for the WordPiece variant");
+    }
     // Optional: the native layer falls back to the packaged dict-jieba unit and
     // rejects the load itself when this build ships no bundle. Only a partially
     // specified dictionary is a caller error, and it is caught here.

@@ -8,12 +8,15 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <functional>
+#include <limits>
 #include <optional>
 #include <vector>
 
 #include "model/ModelContract.hpp"
 #include "model/PunctuationDecode.hpp"
 #include "model/TokenDecoding.hpp"
+#include "model/WordId.hpp"
 #include "TextErrors.hpp"
 
 using namespace nitro::onnx::text;
@@ -27,6 +30,15 @@ void check(bool ok, const char* what) {
     std::fprintf(stderr, "FAIL %s\n", what);
     ++g_failures;
   }
+}
+
+bool throwsInferenceFailed(const std::function<void()>& body) {
+  try {
+    body();
+  } catch (const TextException& e) {
+    return e.code() == TextErrorCode::InferenceFailed;
+  }
+  return false;
 }
 
 const std::vector<std::string> kContractLabels = {"none", "comma", "period", "question", "exclamation"};
@@ -125,15 +137,86 @@ void testPurePunctuationSkipped() {
 }
 
 void testNonFiniteRejected() {
-  RowInput in = twoSubwords({0.0f, 0.0f, std::nanf(""), 0.0f, 0.1f},
-                            {0.0f, 0.0f, 0.1f, 0.0f, 0.9f});
-  bool rejected = false;
-  try {
-    decode(in, "cat", NerAggregation::First);
-  } catch (const TextException& e) {
-    rejected = e.code() == TextErrorCode::InferenceFailed;
-  }
-  check(rejected, "a non-finite score is rejected, not passed to the output");
+  // NaN in the opening subword: First copies it straight into the aggregate.
+  RowInput nanFirst = twoSubwords({0.0f, 0.0f, std::nanf(""), 0.0f, 0.1f},
+                                  {0.0f, 0.0f, 0.1f, 0.0f, 0.9f});
+  check(throwsInferenceFailed([&] { decode(nanFirst, "cat", NerAggregation::First); }),
+        "a NaN opening subword is rejected under First");
+
+  // NaN propagates through a Simple sum and a Max per-dimension take.
+  RowInput nanSimple = twoSubwords({0.0f, 0.0f, std::nanf(""), 0.0f, 0.1f},
+                                   {0.0f, 0.0f, 0.2f, 0.0f, 0.9f});
+  check(throwsInferenceFailed([&] { decode(nanSimple, "cat", NerAggregation::Simple); }),
+        "a NaN subword is rejected under Simple");
+  check(throwsInferenceFailed([&] { decode(nanSimple, "cat", NerAggregation::Max); }),
+        "a NaN subword is rejected under Max");
+
+  // +Inf and -Inf raw logits must not reach the argmax or the public score.
+  const float inf = std::numeric_limits<float>::infinity();
+  RowInput plusInf = twoSubwords({0.0f, inf, 0.0f, 0.0f, 0.1f}, {0.0f, 0.2f, 0.0f, 0.0f, 0.9f});
+  check(throwsInferenceFailed([&] { decode(plusInf, "cat", NerAggregation::Max); }),
+        "a +Inf subword is rejected");
+  RowInput minusInf = twoSubwords({0.0f, -inf, 0.0f, 0.0f, 0.1f}, {0.0f, 0.2f, 0.0f, 0.0f, 0.9f});
+  check(throwsInferenceFailed([&] { decode(minusInf, "cat", NerAggregation::Simple); }),
+        "a -Inf subword is rejected under Simple");
+
+  // Simple accumulation of two large finite subwords overflows to Inf; the
+  // aggregate guard catches it instead of emitting an infinite score.
+  const float big = 2.0e38f;
+  RowInput overflow = twoSubwords({0.0f, big, 0.0f, 0.0f, 0.1f}, {0.0f, big, 0.0f, 0.0f, 0.1f});
+  check(throwsInferenceFailed([&] { decode(overflow, "cat", NerAggregation::Simple); }),
+        "a Simple sum that overflows to Inf is rejected");
+}
+
+void testDigitTokenPredicts() {
+  RowInput in;
+  in.wordIds = {0};
+  in.offsets = {Utf16Span{0, 2}};
+  in.specialMask = {0};
+  for (const float v : std::array<float, 5>{0.0f, 0.0f, 0.0f, 0.0f, 0.9f}) in.logits.push_back(v);
+  const auto words = decode(in, "12", NerAggregation::First);
+  check(words.size() == 1 && words[0].labelId == 2, "a digit token counts as a word");
+}
+
+void testQuotesAndParensSkipped() {
+  RowInput in;
+  // `(a)`: an opening paren, the letter, a closing paren; the paren tokens must
+  // not predict even if their raw logits favour COMMA.
+  in.wordIds = {1, 0, 1};
+  in.offsets = {Utf16Span{0, 1}, Utf16Span{1, 2}, Utf16Span{2, 3}};
+  in.specialMask = {0, 0, 0};
+  for (const float v : std::array<float, 5>{0.0f, 0.9f, 0.0f, 0.0f, 0.1f}) in.logits.push_back(v);
+  for (const float v : std::array<float, 5>{0.0f, 0.0f, 0.0f, 0.0f, 0.9f}) in.logits.push_back(v);
+  for (const float v : std::array<float, 5>{0.0f, 0.9f, 0.0f, 0.0f, 0.1f}) in.logits.push_back(v);
+
+  const auto words = decode(in, "(a)", NerAggregation::First);
+  check(words.size() == 1 && words[0].text == "a" && words[0].labelId == 2,
+        "parenthesis tokens are skipped and only the letter word predicts");
+}
+
+void testMultipleSpacesKeepBothWords() {
+  RowInput in;
+  // "cat  dog": cat subwords [0,2)/[2,3), two spaces, dog subwords [5,6)/[6,7)/[7,8).
+  in.wordIds = {0, 0, kNoWordId, kNoWordId, 1, 1, 1};
+  in.offsets = {Utf16Span{0, 2}, Utf16Span{2, 3}, Utf16Span{3, 4}, Utf16Span{4, 5},
+                Utf16Span{5, 6}, Utf16Span{6, 7}, Utf16Span{7, 8}};
+  in.specialMask = {0, 0, 0, 0, 0, 0, 0};
+  const std::array<float, 5> period{0.0f, 0.0f, 0.0f, 0.0f, 0.9f};
+  const std::array<float, 5> none{0.0f, 0.0f, 0.0f, 0.9f, 0.1f};
+  for (const float v : period) in.logits.push_back(v);
+  for (const float v : period) in.logits.push_back(v);
+  for (const float v : none) in.logits.push_back(v);
+  for (const float v : none) in.logits.push_back(v);
+  for (const float v : none) in.logits.push_back(v);
+  for (const float v : none) in.logits.push_back(v);
+  for (const float v : none) in.logits.push_back(v);
+
+  const auto words = decode(in, "cat  dog", NerAggregation::First);
+  check(words.size() == 2, "both words survive the intervening spaces");
+  check(words[0].text == "cat" && words[0].start == 0 && words[0].end == 3,
+        "the first word keeps its original span");
+  check(words[1].text == "dog" && words[1].start == 5 && words[1].end == 8,
+        "the second word keeps its original span after the spaces");
 }
 
 void testLabelMapMismatch() {
@@ -157,6 +240,9 @@ int main() {
   testLabelMapRemap();
   testAggregationDeterminism();
   testPurePunctuationSkipped();
+  testDigitTokenPredicts();
+  testQuotesAndParensSkipped();
+  testMultipleSpacesKeepBothWords();
   testNonFiniteRejected();
   testLabelMapMismatch();
 

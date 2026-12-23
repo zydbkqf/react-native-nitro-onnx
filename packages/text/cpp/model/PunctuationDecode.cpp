@@ -45,12 +45,11 @@ std::vector<WordPrediction> aggregatePunctRow(
   auto flushRun = [&]() {
     if (run.count == 0) return;
     finishSimpleAggregate(aggregate, aggregation, run.count);
+    // Catch a NaN that survived the run or a Simple sum that overflowed before
+    // activation, argmax and the public score ever see it.
+    requireFinite(aggregate.data(), classes, "punctuation aggregate");
     const std::vector<float> scores = activate(aggregate.data(), classes, activation);
-    for (const float value : scores) {
-      if (!std::isfinite(value)) {
-        throw TextException(TextErrorCode::InferenceFailed, "punctuation logits produced a non-finite score");
-      }
-    }
+    requireFinite(scores.data(), classes, "punctuation scores");
     const std::optional<size_t> best = argmaxClass(scores.data(), classes);
     if (!best.has_value()) {
       throw TextException(TextErrorCode::InferenceFailed, "punctuation logits have no winner");
@@ -96,7 +95,7 @@ std::vector<WordPrediction> aggregatePunctRow(
       run.first = position;
       run.last = position;
     }
-    accumulateSubword(aggregate, tokenLogits, aggregation, run.count);
+    accumulateSubword(aggregate, std::span<const float>(tokenLogits, classes), aggregation, run.count);
     run.last = position;
     ++run.count;
   }

@@ -183,6 +183,14 @@ std::shared_ptr<Promise<void>> NitroTextPunctuator::load(const PunctuatorConfig&
         if (!config.vocab.has_value()) {
           throw TextException(TextErrorCode::ConfigInvalid, "vocab is required for the char-level variant");
         }
+        // labelMap and aggregation belong to the WordPiece variant; a char-level
+        // checkpoint has neither raw classes nor subwords to aggregate.
+        if (config.labelMap.has_value()) {
+          throw TextException(TextErrorCode::ConfigInvalid, "labelMap is only valid for the WordPiece variant");
+        }
+        if (config.aggregation.has_value()) {
+          throw TextException(TextErrorCode::ConfigInvalid, "aggregation is only valid for the WordPiece variant");
+        }
 
         // Read on the worker: a missing file has to surface as MODEL_LOAD_FAILED
         // on the promise, not as a bare exception crossing the JSI boundary.

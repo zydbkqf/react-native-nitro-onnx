@@ -117,6 +117,7 @@ PunctuationOutput PunctuationWordEngine::restore(std::string_view utf8) {
 
   const size_t length = static_cast<size_t>(batch.lengths[0]);
   const float* data = static_cast<const float*>(logits.data());
+  requireFinite(data, rows * sequenceLength * classes, "punctuation logits");
   const std::vector<WordPrediction> words = aggregatePunctRow(
       data, length, classes, sequence.wordIds, sequence.offsets, &sequence.specialMask,
       /*incompleteIds=*/{}, input, contract_.activation, aggregation_, contract_.id2label,
