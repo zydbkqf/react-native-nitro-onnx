@@ -86,3 +86,36 @@ test("existing TabularError instances and non-errors pass through", () => {
   assert.equal(toTabularError("string"), "string");
   assert.equal(toTabularError(undefined), undefined);
 });
+
+test("envelope parses cause, rowIndex, feature and source", () => {
+  const parsed = toTabularError(
+    new Error("BATCH_VALIDATION_FAILED: cause=FEATURE_INVALID rowIndex=3 feature=revenue source=rows; feature \"revenue\" row 3"),
+  );
+  assert.ok(parsed instanceof TabularError);
+  assert.equal(parsed.code, "BATCH_VALIDATION_FAILED");
+  assert.equal(parsed.cause, "FEATURE_INVALID");
+  assert.equal(parsed.rowIndex, 3);
+  assert.equal(parsed.feature, "revenue");
+  assert.equal(parsed.source, "rows");
+  assert.equal(parsed.message, 'feature "revenue" row 3');
+});
+
+test("envelope with only a cause keeps the rest undefined", () => {
+  const parsed = toTabularError(new Error("BATCH_VALIDATION_FAILED: cause=INVALID_TIME; bad date"));
+  assert.ok(parsed instanceof TabularError);
+  assert.equal(parsed.code, "BATCH_VALIDATION_FAILED");
+  assert.equal(parsed.cause, "INVALID_TIME");
+  assert.equal(parsed.rowIndex, undefined);
+  assert.equal(parsed.feature, undefined);
+  assert.equal(parsed.source, undefined);
+  assert.equal(parsed.message, "bad date");
+});
+
+test("an envelope prefix carrying a non-cause code falls back to the plain code", () => {
+  const parsed = toTabularError(
+    new Error("BATCH_VALIDATION_FAILED: cause=MODEL_RUN_FAILED; node MatMul"),
+  );
+  assert.ok(parsed instanceof TabularError);
+  assert.equal(parsed.code, "BATCH_VALIDATION_FAILED");
+  assert.equal(parsed.cause, undefined);
+});

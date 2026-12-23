@@ -1480,6 +1480,7 @@ Host 测试落盘在 `packages/tabular/cpp/tests/`，不进 npm 包（`files` �
 | 概率和容差 | 已定：多分类概率和允许偏差 `1e-2`（1%），硬编码常量，P0 不开放 schema 配置 | — |
 | 只读历史上下文对象 | 备选。history 随单次 `predict` 一次性编组：session 层 `rowsFromSpec` 深拷贝为 `vector<RawRow>` 后 move 进协程，engine 收只读指针；无会话常驻缓存，历史不跨批保留 | 判据保留：同一历史在多批间重复传输、编组拷贝成为可观成本时，再评估只读引用 / 会话级缓存；当前契约 history 随请求进、随请求出 |
 | aggregateMissing propagate | P0 收窄为 `skip`，未实现 propagate。现状：share 聚合收集成员时跳过 `nullopt`，`mean` 分母仅计非缺失成员（`aggregateShare`）；propagate 语义可静态界定为组内任一成员缺失则该组聚合 `nullopt`，覆盖 `sum/mean/max/min` × `batch/prefix/history_and_self` 三 scope。注意与 `cumsum` 的 `skip_continue`/`propagate_missing` 互不重叠：后者已在累计和路径落地，share 聚合缺失传播是独立缺口 | 属业务决策项；启用前补齐四个聚合入口的传播规则与对应 host 拒绝/正向测试，不在本轮实现 |
+| 批次校验 envelope | predict 会话边界按 cause 白名单（`FEATURE_INVALID` / `SCHEMA_TYPE_MISMATCH` / `SCHEMA_COLUMN_MISSING` / `NON_FINITE_VALUE` / `MISSING_TIME_COLUMN` / `INVALID_TIME` / `DUPLICATE_ROW_KEY` / `MATCH_MULTIPLE_CANDIDATES`）把输入解析与特征计算阶段拒绝重包成 `BATCH_VALIDATION_FAILED` envelope；加载期、运行期、输出校验码原样透传。`cause` 与原 detail 已携带；`rowIndex` / `feature` / `source` 目前从 detail 文本恢复，未在抛点链路逐点结构化透传 | 契约允许字段可选；若端侧调用方需要稳定的结构化 rowIndex/feature/source，再在抛点与异常对象上补结构化上下文，当前不预改造 |
 
 ### 16.1 量化 / 半精度接入缺口（可行性评估，未开放）
 

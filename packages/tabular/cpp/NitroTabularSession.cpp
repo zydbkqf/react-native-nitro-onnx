@@ -148,7 +148,16 @@ NitroTabularSession::predict(
         {
           std::unique_lock lock(self->mutex_);
           self->assertLoadedUnderLock();
-          outcome = self->engine_.predict(features, history.has_value() ? &*history : nullptr);
+          try {
+            outcome = self->engine_.predict(features, history.has_value() ? &*history : nullptr);
+          } catch (const ::nitro::onnx::tabular::TabularException& e) {
+            if (::nitro::onnx::tabular::isBatchValidationCause(e.code())) {
+              throw ::nitro::onnx::tabular::TabularException(
+                  ::nitro::onnx::tabular::TabularErrorCode::BatchValidationFailed,
+                  ::nitro::onnx::tabular::batchValidationEnvelope(e.code(), e.detail()));
+            }
+            throw;
+          }
           stage = self->engine_.lastStageTiming();
         }
 

@@ -3188,6 +3188,65 @@ static void tzdbRealRuleChecks() {
   }
 }
 
+using nitro::onnx::tabular::isBatchValidationCause;
+using nitro::onnx::tabular::batchValidationEnvelope;
+
+static void envelopeContractChecks() {
+  // Codes that ride the BATCH_VALIDATION_FAILED envelope (design §9.4, scheme B).
+  const std::vector<TabularErrorCode> causes = {
+      TabularErrorCode::FeatureInvalid,
+      TabularErrorCode::SchemaTypeMismatch,
+      TabularErrorCode::SchemaColumnMissing,
+      TabularErrorCode::NonFiniteValue,
+      TabularErrorCode::MissingTimeColumn,
+      TabularErrorCode::InvalidTime,
+      TabularErrorCode::DuplicateRowKey,
+      TabularErrorCode::MatchMultipleCandidates,
+  };
+  for (const auto code : causes) {
+    ++checks;
+    if (!isBatchValidationCause(code)) {
+      recordFailure("envelope cause whitelist", tabularErrorCodeName(code));
+    }
+  }
+  // Load-time, run-time and output-validation codes stay outside the envelope.
+  const std::vector<TabularErrorCode> nonCauses = {
+      TabularErrorCode::ModelRunFailed,
+      TabularErrorCode::OutOfRangeOutput,
+      TabularErrorCode::ConfigInvalid,
+      TabularErrorCode::ModelContractMismatch,
+      TabularErrorCode::ModelLoadFailed,
+      TabularErrorCode::BatchTooLarge,
+      TabularErrorCode::BatchEmpty,
+  };
+  for (const auto code : nonCauses) {
+    ++checks;
+    if (isBatchValidationCause(code)) {
+      recordFailure("envelope cause whitelist", tabularErrorCodeName(code));
+    }
+  }
+
+  // The wrapped exception carries the envelope detail under the top-level prefix.
+  ++checks;
+  const TabularException wrapped(
+      TabularErrorCode::BatchValidationFailed,
+      batchValidationEnvelope(TabularErrorCode::FeatureInvalid, "feature \"revenue\" row 3"));
+  const std::string expected = "BATCH_VALIDATION_FAILED: cause=FEATURE_INVALID; feature \"revenue\" row 3";
+  if (wrapped.what() != expected) {
+    recordFailure("envelope message form", wrapped.what());
+  }
+  ++checks;
+  if (wrapped.detail() != "cause=FEATURE_INVALID; feature \"revenue\" row 3") {
+    recordFailure("envelope detail accessor", wrapped.detail());
+  }
+  // A plain exception keeps its raw detail.
+  ++checks;
+  const TabularException plain(TabularErrorCode::FeatureInvalid, "zero divisor");
+  if (plain.detail() != "zero divisor") {
+    recordFailure("plain detail accessor", plain.detail());
+  }
+}
+
 int main() {
   validSamplesParse();
   schemaRejections();
@@ -3221,6 +3280,7 @@ int main() {
   containmentPathChecks();
   materializedDirChecks();
   stateMachineChecks();
+  envelopeContractChecks();
 
   std::printf("parser/contract tests: %d checks, %d failures\n", checks, failures);
   return failures == 0 ? 0 : 1;
