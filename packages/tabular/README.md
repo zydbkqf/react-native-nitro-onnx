@@ -94,9 +94,14 @@ implementation and are verified through the Android / iOS end-to-end harness.
   operators) are covered by C++ checks; this layer does not link ORT, so a green
   host run is not a real-model end-to-end pass.
 - **End-to-end harness** (iOS simulator + Android device): tensor construction,
-  activation, probability/range validation and batch consistency. The early
-  derived-operator fixtures are verified on both ends; the newer M2-D alignment
-  and period/window variants still lack a real-model package and reference.
+  activation, probability/range validation and batch consistency. Derived-operator
+  Identity fixtures cover single-row arithmetic, transform pipelines, share
+  batch/prefix/history-and-self, rolling mean/min/max/variance/std, duration
+  windows, cumsum (none and month reset), mom/yoy/nearest/same-position
+  alignment, the time-axis trend and explicit history rows; each on-device value
+  is compared against the host reference on both ends. Sample-mode rolling
+  statistics, the index-axis trend, week/fiscal-year cumsum resets and grouped
+  period/window variants remain host-only.
 - **Contract reserved**: fields enumerated in the schema but rejected at load
   are listed under Boundary → Deferred / Later slices.
 
