@@ -36,7 +36,7 @@ const float* asFloat32(const core::Tensor& tensor) {
 std::vector<core::TensorView> buildInputs(const schema::TabularSchema& schema,
                                           const FeatureMatrix& rows,
                                           std::vector<std::vector<float>>& scratch) {
-  const std::size_t rowsCount = rows.size();
+  const std::size_t rowsCount = rows.rowCount();
   std::vector<core::TensorView> inputs;
   inputs.reserve(schema.inputs.size());
   scratch.clear();
