@@ -22,7 +22,6 @@ export const TABULAR_ERROR_CODES = [
   "MODEL_LOAD_FAILED",
   "MODEL_CONTRACT_MISMATCH",
   "SCHEMA_REVISION_MISMATCH",
-  "SCHEMA_COLUMN_MISSING",
   "SCHEMA_TYPE_MISMATCH",
   "MISSING_TIME_COLUMN",
   "INVALID_TIME",
@@ -59,7 +58,6 @@ export type TabularErrorCode = (typeof TABULAR_ERROR_CODES)[number];
 export type BatchValidationCause =
   | "FEATURE_INVALID"
   | "SCHEMA_TYPE_MISMATCH"
-  | "SCHEMA_COLUMN_MISSING"
   | "NON_FINITE_VALUE"
   | "MISSING_TIME_COLUMN"
   | "INVALID_TIME"
@@ -70,7 +68,6 @@ const CODES: ReadonlySet<string> = new Set(TABULAR_ERROR_CODES);
 const CAUSES: ReadonlySet<string> = new Set<BatchValidationCause>([
   "FEATURE_INVALID",
   "SCHEMA_TYPE_MISMATCH",
-  "SCHEMA_COLUMN_MISSING",
   "NON_FINITE_VALUE",
   "MISSING_TIME_COLUMN",
   "INVALID_TIME",

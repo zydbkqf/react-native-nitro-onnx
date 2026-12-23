@@ -3196,7 +3196,6 @@ static void envelopeContractChecks() {
   const std::vector<TabularErrorCode> causes = {
       TabularErrorCode::FeatureInvalid,
       TabularErrorCode::SchemaTypeMismatch,
-      TabularErrorCode::SchemaColumnMissing,
       TabularErrorCode::NonFiniteValue,
       TabularErrorCode::MissingTimeColumn,
       TabularErrorCode::InvalidTime,

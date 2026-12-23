@@ -442,7 +442,7 @@ InputBinding（最终仍 missing → 绑定前拒绝）
 | 检查项 | 规则 | 错误 |
 |---|---|---|
 | Feature name | 全局唯一（continuous / categorical 跨类型也不得重名） | `CONFIG_INVALID` |
-| Column reference | `name` 非空；原始列全集由各 `column`/`source` 引用汇集。此层不做"JS 行必然提供该列"的强校验，运行期缺失走 MissingSpec | — |
+| Column reference | `name` 非空；原始列全集由各 `column`/`source` 引用汇集。此层不做"JS 行必然提供该列"的强校验，运行期缺失走 MissingSpec；列引用是开放世界输入键，加载期不做跨列存在性核对，不单独成错误码（分组/排序键缺失按对应算子 policy 处理） | — |
 | Feature reference | 必须指向一个已声明的 feature | `CONFIG_INVALID`（悬空引用） |
 | Self reference | 特征引用自身，拒绝 | `FEATURE_DEPENDENCY_CYCLE` |
 | Duplicate input | 同一依赖节点重复出现，默认拒绝 | `CONFIG_INVALID` |
@@ -1136,7 +1136,6 @@ export interface OnnxTabular extends HybridObject<{ ios: "c++"; android: "c++" }
 | `MODEL_RUN_FAILED` | 会话已加载后，推理（run）期 core 失败：推理异常、provider 运行期不可用/初始化失败、内部错误、超时、取消、内存不足 |
 | `MODEL_CONTRACT_MISMATCH` | metadata 与 schema 输入/输出名、dtype、维度、rank、元素数量不符 |
 | `SCHEMA_REVISION_MISMATCH` | schemaSource 与 manifest revision/schema hash 不匹配 |
-| `SCHEMA_COLUMN_MISSING` | 缺来源列 / `grouping.groupBy` 列 / sortBy 列 |
 | `SCHEMA_TYPE_MISMATCH` | 列类型与语义类型不符 |
 | `MISSING_TIME_COLUMN` | 时间算子需要时间列但缺失/未声明 |
 | `INVALID_TIME` | 时间值不可按 calendar 解析：非法日期/时间格式、DST 歧义（ambiguous）/不存在时间（nonexistent），均按固定 `reject`（§5.6 #112 错误分类） |
@@ -1177,7 +1176,6 @@ C++ `.def` 生成 enum 与 wire 名表；JS `internal/errors.ts` 与测试对齐
   cause:
     | "FEATURE_INVALID"
     | "SCHEMA_TYPE_MISMATCH"
-    | "SCHEMA_COLUMN_MISSING"
     | "NON_FINITE_VALUE"
     | "MISSING_TIME_COLUMN"
     | "INVALID_TIME"
@@ -1480,7 +1478,7 @@ Host 测试落盘在 `packages/tabular/cpp/tests/`，不进 npm 包（`files` �
 | 概率和容差 | 已定：多分类概率和允许偏差 `1e-2`（1%），硬编码常量，P0 不开放 schema 配置 | — |
 | 只读历史上下文对象 | 备选。history 随单次 `predict` 一次性编组：session 层 `rowsFromSpec` 深拷贝为 `vector<RawRow>` 后 move 进协程，engine 收只读指针；无会话常驻缓存，历史不跨批保留 | 判据保留：同一历史在多批间重复传输、编组拷贝成为可观成本时，再评估只读引用 / 会话级缓存；当前契约 history 随请求进、随请求出 |
 | aggregateMissing propagate | P0 收窄为 `skip`，未实现 propagate。现状：share 聚合收集成员时跳过 `nullopt`，`mean` 分母仅计非缺失成员（`aggregateShare`）；propagate 语义可静态界定为组内任一成员缺失则该组聚合 `nullopt`，覆盖 `sum/mean/max/min` × `batch/prefix/history_and_self` 三 scope。注意与 `cumsum` 的 `skip_continue`/`propagate_missing` 互不重叠：后者已在累计和路径落地，share 聚合缺失传播是独立缺口 | 属业务决策项；启用前补齐四个聚合入口的传播规则与对应 host 拒绝/正向测试，不在本轮实现 |
-| 批次校验 envelope | predict 会话边界按 cause 白名单（`FEATURE_INVALID` / `SCHEMA_TYPE_MISMATCH` / `SCHEMA_COLUMN_MISSING` / `NON_FINITE_VALUE` / `MISSING_TIME_COLUMN` / `INVALID_TIME` / `DUPLICATE_ROW_KEY` / `MATCH_MULTIPLE_CANDIDATES`）把输入解析与特征计算阶段拒绝重包成 `BATCH_VALIDATION_FAILED` envelope；加载期、运行期、输出校验码原样透传。`cause` 与原 detail 已携带；`rowIndex` / `feature` / `source` 目前从 detail 文本恢复，未在抛点链路逐点结构化透传 | 契约允许字段可选；若端侧调用方需要稳定的结构化 rowIndex/feature/source，再在抛点与异常对象上补结构化上下文，当前不预改造 |
+| 批次校验 envelope | predict 会话边界按 cause 白名单（`FEATURE_INVALID` / `SCHEMA_TYPE_MISMATCH` / `NON_FINITE_VALUE` / `MISSING_TIME_COLUMN` / `INVALID_TIME` / `DUPLICATE_ROW_KEY` / `MATCH_MULTIPLE_CANDIDATES`）把输入解析与特征计算阶段拒绝重包成 `BATCH_VALIDATION_FAILED` envelope；加载期、运行期、输出校验码原样透传。`cause` 与原 detail 已携带；`rowIndex` / `feature` / `source` 目前从 detail 文本恢复，未在抛点链路逐点结构化透传 | 契约允许字段可选；若端侧调用方需要稳定的结构化 rowIndex/feature/source，再在抛点与异常对象上补结构化上下文，当前不预改造 |
 
 ### 16.1 量化 / 半精度接入缺口（可行性评估，未开放）
 

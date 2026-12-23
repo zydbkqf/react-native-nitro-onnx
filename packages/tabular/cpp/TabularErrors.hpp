@@ -40,7 +40,6 @@ inline bool isBatchValidationCause(TabularErrorCode code) {
   switch (code) {
     case TabularErrorCode::FeatureInvalid:
     case TabularErrorCode::SchemaTypeMismatch:
-    case TabularErrorCode::SchemaColumnMissing:
     case TabularErrorCode::NonFiniteValue:
     case TabularErrorCode::MissingTimeColumn:
     case TabularErrorCode::InvalidTime:
