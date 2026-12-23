@@ -27,6 +27,39 @@
 
 namespace nitro::onnx::tabular::platform {
 
+namespace {
+
+// Adapter over the device's Gregorian calendar for the configured IANA zone.
+// The zone is resolved from the package id only; the device default timezone is
+// never read. A date outside the configured zone's available range still maps
+// through the same calendar rule set.
+class AppleTimezoneProvider : public engine::ITimezoneProvider {
+  NSTimeZone* __strong tz_;
+
+ public:
+  explicit AppleTimezoneProvider(NSTimeZone* tz) : tz_(tz) {}
+  engine::LocalCivil toLocalCivil(long long epochSec) const override {
+    NSDate* date = [NSDate dateWithTimeIntervalSince1970:static_cast<NSTimeInterval>(epochSec)];
+    NSCalendar* cal = [NSCalendar calendarWithIdentifier:NSCalendarIdentifierGregorian];
+    cal.timeZone = tz_;
+    const NSCalendarUnit units = NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay;
+    NSDateComponents* components = [cal components:units fromDate:date];
+    return engine::LocalCivil{static_cast<int>(components.year),
+                              static_cast<int>(components.month),
+                              static_cast<int>(components.day)};
+  }
+};
+
+}  // namespace
+
+std::shared_ptr<engine::ITimezoneProvider> makeTimezoneProvider(const std::string& ianaId) {
+  NSString* name = [NSString stringWithUTF8String:ianaId.c_str()];
+  if (name == nil) return nullptr;
+  NSTimeZone* tz = [NSTimeZone timeZoneWithName:name];
+  if (tz == nil) return nullptr;
+  return std::make_shared<AppleTimezoneProvider>(tz);
+}
+
 std::string writableCacheRoot() {
   NSString* tmp = NSTemporaryDirectory();
   if (tmp == nil || tmp.UTF8String == nullptr || tmp.UTF8String[0] == '\0') {
@@ -112,6 +145,7 @@ LoadedPackage loadPackage(const std::string& modelPath, const std::string& model
   };
 
   auto result = package::assemble(reader, externalSchema, provider);
+  attachTimezoneProvider(result);
   result.model.materializedDir = dir;
   return result;
 }

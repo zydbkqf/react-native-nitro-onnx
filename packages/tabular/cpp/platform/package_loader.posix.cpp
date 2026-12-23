@@ -19,6 +19,12 @@
 
 namespace nitro::onnx::tabular::platform {
 
+std::shared_ptr<engine::ITimezoneProvider> makeTimezoneProvider(const std::string& /*ianaId*/) {
+  // Host / headless build carries no device rule set; the engine falls back to
+  // the UTC provider. Device-backed adapters live in the Android / Apple leaves.
+  return nullptr;
+}
+
 std::string writableCacheRoot() {
   std::error_code ec;
   const std::string root = std::filesystem::temp_directory_path(ec).string();
@@ -72,6 +78,7 @@ LoadedPackage loadPackage(const std::string& modelPath, const std::string& model
   };
 
   auto result = package::assemble(reader, externalSchema, provider);
+  attachTimezoneProvider(result);
   result.model.materializedDir = dir;
   return result;
 }

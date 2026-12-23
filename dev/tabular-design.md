@@ -279,7 +279,7 @@ P0 对歧义/不存在时间一律拒绝，不做自动推断；除 `leapDayPoli
 - 上表字段是 schema calendar 的**可配置项**，随模型包下发；默认值由 schema/包固定，**缺省不读设备**。
 - **可配置 ≠ 跟设备**：不静默回退设备本地时区或 locale。设备本地时区最多作为调用方显式传入的运行时入参覆盖，且 manifest 标注该包时区敏感；`weekStartsOn`/日历季度/财年口径始终固定，不随设备地区变化。
 - **日期系统归适配层**：xlsx 1900/1904 序列值起点、1900 闰年兼容在 xlsx 包 / 明确适配层处理（§5.5），tabular 只消费已转好的日期或行，不在 calendar policy 重复配置。
-- **落地节奏**：时间输入按四类分流（见下「时间输入语义」）；`timestampUnit` 贯通解析（默认毫秒）。时区转换经独立的 `ITimezoneProvider` adapter 注入，host/headless 默认 UTC；端侧 IANA 规则 provider（Android JNI / iOS NSTimeZone）接线为后续切片。歧义/不存在时间本切片固定 `reject`，不做自动推断。
+- **落地节奏**：时间输入按四类分流（见下「时间输入语义」）；`timestampUnit` 贯通解析（默认毫秒）。时区转换经独立的 `ITimezoneProvider` adapter 注入：host/headless 与未解析 id 兜底 UTC；端侧按 schema 配置的 IANA id 构造 provider（Android JNI `TimeZone`/`Calendar`、iOS `NSTimeZone`/`NSCalendar`），不读设备默认时区。歧义/不存在时间本切片固定 `reject`，不做自动推断。
 
 > **已定口径（time_component 落地）**：`week` 采用 **ISO 8601 周**（周一始，含本年第一个周四的周为 W1，1–53，跨年周归 ISO 所属年）；`quarter` 为**日历季度**（1–3 月 Q1 … 10–12 Q4），财年季度只留给显式财年算子；`days_since` 为 **civil 公历日期序数差**（非时间戳/86400，规避 DST 23/25 小时），以 `baseDate` 为基准。
 >

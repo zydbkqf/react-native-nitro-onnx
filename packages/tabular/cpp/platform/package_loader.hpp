@@ -1,5 +1,6 @@
 #pragma once
 
+#include <memory>
 #include <optional>
 #include <string>
 
@@ -10,6 +11,21 @@ namespace nitro::onnx::tabular::platform {
 // The assembled package handed to the engine. Same shape as the assembler
 // result; the platform layer only adds root resolution and the backing reader.
 using LoadedPackage = package::AssemblyResult;
+
+// Builds the platform timezone adapter for the configured IANA id (§5.6).
+// Each platform leaf supplies its own implementation over the device rule set;
+// returns null when the id cannot be resolved on this build, so the engine
+// falls back to UTC. The adapter never reads the device default timezone.
+std::shared_ptr<engine::ITimezoneProvider> makeTimezoneProvider(const std::string& ianaId);
+
+// Resolves the schema's configured calendar timezone into the package's provider
+// slot; a package without a calendar, or an unresolved id, leaves the slot
+// null for the UTC fallback.
+inline void attachTimezoneProvider(LoadedPackage& pkg) {
+  if (pkg.schema.calendar && !pkg.schema.calendar->timezone.empty()) {
+    pkg.tzProvider = makeTimezoneProvider(pkg.schema.calendar->timezone);
+  }
+}
 
 // Resolves the model package named by the load config and runs the shared
 // assembler against it (§5.3, §5.4, §14.1). `modelBase` is the resolved

@@ -207,8 +207,7 @@ implementation and are verified through the Android / iOS end-to-end harness.
 
 **Later slices**
 
-- Platform-side IANA timezone provider injection (Android JNI / iOS NSTimeZone)
-  with a shared rule set; DST ambiguity / nonexistent-time detection beyond the
-  fixed `reject` default.
+- DST ambiguity / nonexistent-time detection beyond the fixed `reject` default;
+  non-ISO `dateFormat` string parsing.
 
 The full design contract lives in `dev/tabular-design.md`.

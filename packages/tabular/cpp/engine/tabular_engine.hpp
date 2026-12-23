@@ -6,6 +6,7 @@
 
 #include "engine/binder.hpp"
 #include "engine/contract.hpp"
+#include "engine/calendar.hpp"
 #include "engine/loaded_model.hpp"
 #include "engine/vocab_lookup.hpp"
 #include "schema/tabular_schema.hpp"
@@ -27,7 +28,8 @@ class TabularEngine {
   // contract check that already ran. Called by the load assembly path.
   void attach(LoadedModelSession model, schema::TabularSchema schema, schema::Manifest manifest,
               ResolvedContract contract,
-              std::unordered_map<std::string, engine::VocabLookup> vocabs);
+              std::unordered_map<std::string, engine::VocabLookup> vocabs,
+              std::shared_ptr<engine::ITimezoneProvider> tzProvider);
 
   // Releases the core session and cached schema/manifest. Idempotent.
   void unload();
@@ -47,6 +49,7 @@ class TabularEngine {
   schema::Manifest manifest_;
   ResolvedContract contract_;
   std::unordered_map<std::string, engine::VocabLookup> vocabs_;
+  std::shared_ptr<engine::ITimezoneProvider> tzProvider_;
 };
 
 }  // namespace nitro::onnx::tabular::engine

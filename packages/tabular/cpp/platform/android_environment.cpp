@@ -83,6 +83,10 @@ AAssetManager* androidAssetManager() {
   return gAssets;
 }
 
+void* androidJavaVm() {
+  return gJavaVm;
+}
+
 std::string androidCacheDirectory() {
   if (!resolveEnvironment()) return {};
   return gCacheDir;

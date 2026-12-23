@@ -6,6 +6,7 @@
 #include <unordered_map>
 
 #include "engine/contract.hpp"
+#include "engine/calendar.hpp"
 #include "engine/loaded_model.hpp"
 #include "engine/vocab_lookup.hpp"
 #include "schema/tabular_schema.hpp"
@@ -35,6 +36,10 @@ struct AssemblyResult {
   // Category vocabularies indexed by categorical feature name, parsed from the
   // verified package assets during assembly.
   std::unordered_map<std::string, engine::VocabLookup> vocabs;
+  // Platform timezone adapter resolved from the schema calendar IANA id by the
+  // platform leaf; null means the engine falls back to UTC for host/headless
+  // builds. Held here so the engine's raw reference stays valid per session.
+  std::shared_ptr<engine::ITimezoneProvider> tzProvider;
 };
 
 // Assembles one loaded package from bytes returned by `reader`: manifest parse,

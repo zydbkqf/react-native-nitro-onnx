@@ -98,7 +98,7 @@ std::shared_ptr<Promise<void>> NitroTabularSession::load(const TabularConfig& co
           std::unique_lock lock(self->mutex_);
           self->engine_.attach(std::move(loaded.model), std::move(loaded.schema),
                                std::move(loaded.manifest), std::move(loaded.contract),
-                               std::move(loaded.vocabs));
+                               std::move(loaded.vocabs), std::move(loaded.tzProvider));
           self->state_ = state::TabularLoadState::Loaded;
         } catch (...) {
           // No resource was attached on this path; the failed load can return to

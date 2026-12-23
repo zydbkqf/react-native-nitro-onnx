@@ -19,6 +19,10 @@ void initializeAndroid(void* javaVm);
 // asset.
 AAssetManager* androidAssetManager();
 
+// Returns the process JavaVM handed to initializeAndroid, or nullptr if the JNI
+// entry point never ran. Used to attach a worker thread for JNI calls.
+void* androidJavaVm();
+
 // Returns Application#getCacheDir() absolute path, or empty if the JNI
 // environment never resolved. The session-private materialization root is built
 // under this directory (§5.3).
