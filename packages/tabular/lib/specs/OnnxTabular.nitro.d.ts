@@ -101,7 +101,7 @@ export type MissingSpec = {
  * the transform itself produced (no iterative fill) -> InputBinding.
  */
 interface ContinuousBase {
-    /** Feature name; the FeatureRow key and the name an input binding consumes. */
+    /** Feature name; the matrix slot and the name an input binding consumes. */
     name: string;
     transform?: TransformSpec[];
     missing?: MissingSpec;
@@ -197,7 +197,7 @@ export type ContinuousFeature = ContinuousBase & FeatureDeps & {
     missing: MissingSpec;
 };
 export interface CategoricalFeature {
-    /** Feature name; the FeatureRow key and the name an input binding consumes. */
+    /** Feature name; the matrix slot and the name an input binding consumes. */
     name: string;
     /** Raw source column read from the input row; it is not written back as a feature key. */
     source: string;

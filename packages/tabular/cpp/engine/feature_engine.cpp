@@ -111,15 +111,15 @@ std::vector<schema::FeatureRef> featureRefs(const schema::ContinuousFeature& fea
 }
 
 // Resolves one dependency for the current row. A `column` ref reads the raw row;
-// a `feature` ref reads an already-computed value in the FeatureRow. Returns
+// a `feature` ref reads an already-computed value in the matrix. Returns
 // nullopt when the dependency is absent (missing); throws on a type mismatch.
 std::optional<double> resolveDependency(const schema::FeatureRef& ref, const RawRow& row,
-                                        const FeatureRow& featureRow,
+                                        const FeatureMatrix& matrix, size_t rowIdx,
                                         const std::string& featureName) {
   if (ref.kind == schema::RefKind::Feature) {
-    const auto it = featureRow.find(ref.name);
-    if (it == featureRow.end()) return std::nullopt;
-    return it->second;
+    const double value = matrix.at(rowIdx, ref.name);
+    if (std::isnan(value)) return std::nullopt;
+    return value;
   }
   double out = 0.0;
   if (!resolveSource(row, featureName, ref.name, out)) return std::nullopt;
@@ -244,9 +244,9 @@ std::optional<double> aggregateShare(schema::ShareAggregate aggregate,
 }
 
 std::optional<double> shareNumerator(const schema::ContinuousFeature& feature, const RawRow& row,
-                                     const FeatureRow& featureRow) {
+                                     const FeatureMatrix& matrix, size_t rowIdx) {
   const auto refs = featureRefs(feature);
-  return resolveDependency(refs[0], row, featureRow, feature.name);
+  return resolveDependency(refs[0], row, matrix, rowIdx, feature.name);
 }
 
 // Share pass: group by `groupBy`, aggregate the scope participants' numerator
@@ -256,8 +256,14 @@ std::optional<double> shareNumerator(const schema::ContinuousFeature& feature, c
 // history plus the current row (no other rows from `rows`). Missing group keys
 // and empty groups route through the feature MissingSpec.
 void applyShareFeatures(const schema::TabularSchema& schema, const std::vector<RawRow>& rows,
-                        std::vector<FeatureRow>& featureRows, size_t historySize,
+                        FeatureMatrix& featureRows, size_t historySize,
                         const ITimezoneProvider& tz) {
+  // Reused across share features; each pass resets the N-sized slots below.
+  std::vector<size_t> rank;
+  std::unordered_map<std::string, std::vector<size_t>> groups;
+  std::vector<std::optional<std::string>> rowKey;
+  std::vector<bool> rowMissing;
+
   for (const auto& feature : schema.continuous) {
     if (feature.op != "share") continue;
     const auto& grouping = *feature.grouping;
@@ -267,12 +273,12 @@ void applyShareFeatures(const schema::TabularSchema& schema, const std::vector<R
 
     const bool ordered = featureTimeOrdered(feature);
     const auto order = featureOrder(schema, rows, ordered, tz);
-    std::vector<size_t> rank(rows.size());
+    rank.resize(rows.size());
     for (size_t p = 0; p < order.size(); ++p) rank[order[p]] = p;
 
-    std::unordered_map<std::string, std::vector<size_t>> groups;
-    std::vector<std::optional<std::string>> rowKey(rows.size());
-    std::vector<bool> rowMissing(rows.size(), false);
+    groups.clear();
+    rowKey.assign(rows.size(), std::nullopt);
+    rowMissing.assign(rows.size(), false);
 
     for (size_t i = 0; i < rows.size(); ++i) {
       const auto key = groupKey(grouping, rows[i]);
@@ -293,7 +299,7 @@ void applyShareFeatures(const schema::TabularSchema& schema, const std::vector<R
       for (const auto& [key, members] : groups) {
         std::vector<double> values;
         for (size_t j : members) {
-          if (const auto n = shareNumerator(feature, rows[j], featureRows[j])) values.push_back(*n);
+          if (const auto n = shareNumerator(feature, rows[j], featureRows, j)) values.push_back(*n);
         }
         if (const auto agg = aggregateShare(*feature.denominatorAggregate, values)) {
           batchDenom[key] = *agg;
@@ -304,7 +310,7 @@ void applyShareFeatures(const schema::TabularSchema& schema, const std::vector<R
     for (size_t i = 0; i < rows.size(); ++i) {
       std::optional<double> value;
       if (!rowMissing[i]) {
-        const auto numerator = shareNumerator(feature, rows[i], featureRows[i]);
+        const auto numerator = shareNumerator(feature, rows[i], featureRows, i);
         std::optional<double> denom;
         if (scope == schema::ShareScope::Batch) {
           const auto it = rowKey[i] ? batchDenom.find(*rowKey[i]) : batchDenom.end();
@@ -331,7 +337,7 @@ void applyShareFeatures(const schema::TabularSchema& schema, const std::vector<R
                 }
               }
               if (include) {
-                if (const auto n = shareNumerator(feature, rows[j], featureRows[j])) {
+                if (const auto n = shareNumerator(feature, rows[j], featureRows, j)) {
                   participants.push_back(*n);
                 }
               }
@@ -361,7 +367,7 @@ void applyShareFeatures(const schema::TabularSchema& schema, const std::vector<R
         reject(TabularErrorCode::NonFiniteValue,
                "share feature \"" + feature.name + "\" produced a non-finite value");
       }
-      featureRows[i][feature.name] = *value;
+      featureRows.set(i, feature.name, *value);
     }
   }
 }
@@ -557,7 +563,13 @@ std::optional<double> indexSlope(const std::vector<std::pair<double, double>>& p
 // input order for pure-rows windows (§6.4.2); period alignment and history
 // context arrive with the period slice.
 void applyWindowFeatures(const schema::TabularSchema& schema, const std::vector<RawRow>& rows,
-                         std::vector<FeatureRow>& featureRows, const ITimezoneProvider& tz) {
+                         FeatureMatrix& featureRows, const ITimezoneProvider& tz) {
+  // Reused across window / cumsum / trend features; each pass resets the slots.
+  std::vector<size_t> rank;
+  std::vector<std::optional<double>> source;
+  std::vector<bool> rowMissing;
+  std::unordered_map<std::string, std::vector<size_t>> groups;
+
   for (const auto& feature : schema.continuous) {
     const bool rolling = feature.op.rfind("rolling_", 0) == 0;
     const bool cumsum = feature.op == "cumsum";
@@ -569,12 +581,12 @@ void applyWindowFeatures(const schema::TabularSchema& schema, const std::vector<
 
     const bool timeOrdered = featureTimeOrdered(feature);
     const auto order = featureOrder(schema, rows, timeOrdered, tz);
-    std::vector<size_t> rank(rows.size());
+    rank.resize(rows.size());
     for (size_t p = 0; p < order.size(); ++p) rank[order[p]] = p;
 
-    std::vector<std::optional<double>> source(rows.size());
-    std::vector<bool> rowMissing(rows.size(), false);
-    std::unordered_map<std::string, std::vector<size_t>> groups;
+    source.assign(rows.size(), std::nullopt);
+    rowMissing.assign(rows.size(), false);
+    groups.clear();
 
     for (size_t i = 0; i < rows.size(); ++i) {
       const auto key = groupKey(grouping, rows[i]);
@@ -587,7 +599,7 @@ void applyWindowFeatures(const schema::TabularSchema& schema, const std::vector<
         continue;
       }
       const auto dep = featureRefs(feature)[0];
-      source[i] = resolveDependency(dep, rows[i], featureRows[i], feature.name);
+      source[i] = resolveDependency(dep, rows[i], featureRows, i, feature.name);
       if (source[i] && !std::isfinite(*source[i])) source[i] = std::nullopt;
       groups[*key].push_back(i);
     }
@@ -638,7 +650,7 @@ void applyWindowFeatures(const schema::TabularSchema& schema, const std::vector<
             reject(TabularErrorCode::NonFiniteValue,
                    "cumsum feature \"" + feature.name + "\" produced a non-finite value");
           }
-          featureRows[i][feature.name] = *value;
+          featureRows.set(i, feature.name, *value);
         }
         continue;
       }
@@ -720,7 +732,7 @@ void applyWindowFeatures(const schema::TabularSchema& schema, const std::vector<
           reject(TabularErrorCode::NonFiniteValue,
                  "window feature \"" + feature.name + "\" produced a non-finite value");
         }
-        featureRows[i][feature.name] = *value;
+        featureRows.set(i, feature.name, *value);
       }
     }
   }
@@ -934,8 +946,14 @@ std::optional<double> periodAggregate(schema::PeriodAggregate aggregate, const s
 // reference (§6.9). History rows are eligible candidates, but per §6.4.3 a
 // target row only uses records no later than its own date.
 void applyPeriodFeatures(const schema::TabularSchema& schema, const std::vector<RawRow>& rows,
-                         std::vector<FeatureRow>& featureRows, const ITimezoneProvider& tz,
+                         FeatureMatrix& featureRows, const ITimezoneProvider& tz,
                          bool usesFutureRows) {
+  // Reused across yoy / mom features; each pass resets the slots.
+  std::vector<std::optional<std::string>> key;
+  std::vector<std::optional<CalendarDate>> date;
+  std::vector<std::optional<double>> source;
+  std::vector<bool> rowMissing;
+
   for (const auto& feature : schema.continuous) {
     if (feature.op != "yoy" && feature.op != "mom") continue;
 
@@ -944,10 +962,10 @@ void applyPeriodFeatures(const schema::TabularSchema& schema, const std::vector<
     const bool rejectMissingKey = grouping.missingGroupPolicy == "reject";
     const auto& policy = feature.denominator.value_or(schema::DenominatorPolicy{});
 
-    std::vector<std::optional<std::string>> key(rows.size());
-    std::vector<std::optional<CalendarDate>> date(rows.size());
-    std::vector<std::optional<double>> source(rows.size());
-    std::vector<bool> rowMissing(rows.size(), false);
+    key.assign(rows.size(), std::nullopt);
+    date.assign(rows.size(), std::nullopt);
+    source.assign(rows.size(), std::nullopt);
+    rowMissing.assign(rows.size(), false);
 
     for (size_t i = 0; i < rows.size(); ++i) {
       const auto group = groupKey(grouping, rows[i]);
@@ -966,7 +984,7 @@ void applyPeriodFeatures(const schema::TabularSchema& schema, const std::vector<
         continue;
       }
       const auto dep = featureRefs(feature)[0];
-      source[i] = resolveDependency(dep, rows[i], featureRows[i], feature.name);
+      source[i] = resolveDependency(dep, rows[i], featureRows, i, feature.name);
       if (source[i] && !std::isfinite(*source[i])) source[i] = std::nullopt;
     }
 
@@ -1042,7 +1060,7 @@ void applyPeriodFeatures(const schema::TabularSchema& schema, const std::vector<
         reject(TabularErrorCode::NonFiniteValue,
                "period feature \"" + feature.name + "\" produced a non-finite value");
       }
-      featureRows[i][feature.name] = *value;
+      featureRows.set(i, feature.name, *value);
     }
   }
 }
@@ -1088,10 +1106,20 @@ FeatureEngine::FeatureEngine(
     : schema_(schema),
       vocabs_(vocabs),
       tz_(tz != nullptr ? *tz : defaultUtcProvider()),
-      usesFutureRows_(usesFutureRows) {}
+      usesFutureRows_(usesFutureRows) {
+  names_.reserve(schema.continuous.size() + schema.categorical.size());
+  for (const auto& feature : schema.continuous) {
+    index_.emplace(feature.name, names_.size());
+    names_.push_back(feature.name);
+  }
+  for (const auto& feature : schema.categorical) {
+    index_.emplace(feature.name, names_.size());
+    names_.push_back(feature.name);
+  }
+}
 
-std::vector<FeatureRow> FeatureEngine::compute(const std::vector<RawRow>& rows,
-                                               const std::vector<RawRow>* history) const {
+FeatureMatrix FeatureEngine::compute(const std::vector<RawRow>& rows,
+                                     const std::vector<RawRow>* history) const {
   std::unordered_map<std::string, const schema::ContinuousFeature*> byName;
   for (const auto& feature : schema_.continuous) byName.emplace(feature.name, &feature);
 
@@ -1100,20 +1128,24 @@ std::vector<FeatureRow> FeatureEngine::compute(const std::vector<RawRow>& rows,
   if (schema_.rowKey) validateRowKeys(hist, rows, *schema_.rowKey);
 
   // §6.4.2: history rows precede rows in the combined candidate sequence; the
-  // returned FeatureRow map covers rows only.
+  // returned matrix covers rows only.
   std::vector<RawRow> combined;
   combined.reserve(hist.size() + rows.size());
   combined.insert(combined.end(), hist.begin(), hist.end());
   combined.insert(combined.end(), rows.begin(), rows.end());
 
-  std::vector<FeatureRow> out;
-  out.reserve(combined.size());
-  for (const auto& row : combined) {
-    FeatureRow featureRow;
+  const std::size_t width = names_.size();
+  FeatureMatrix matrix;
+  matrix.names = names_;
+  matrix.index = index_;
+  matrix.data.assign(combined.size() * width, std::numeric_limits<double>::quiet_NaN());
+
+  for (std::size_t rowIdx = 0; rowIdx < combined.size(); ++rowIdx) {
+    const auto& row = combined[rowIdx];
 
     // Walk the topological order (§5.10); fall back to declaration order if the
-    // order is absent. A `feature` dependency reads a value already placed in
-    // `featureRow` by an earlier node.
+    // order is absent. A `feature` dependency reads a value already placed in the
+    // matrix by an earlier node.
     const std::vector<std::string>& order = schema_.executionOrder;
     for (const auto& name : order) {
       const auto found = byName.find(name);
@@ -1142,7 +1174,7 @@ std::vector<FeatureRow> FeatureEngine::compute(const std::vector<RawRow>& rows,
         std::vector<double> inputs;
         bool missing = false;
         for (const auto& ref : featureRefs(feature)) {
-          const auto dependency = resolveDependency(ref, row, featureRow, feature.name);
+          const auto dependency = resolveDependency(ref, row, matrix, rowIdx, feature.name);
           if (!dependency) {
             missing = true;
             break;
@@ -1170,7 +1202,7 @@ std::vector<FeatureRow> FeatureEngine::compute(const std::vector<RawRow>& rows,
         reject(TabularErrorCode::NonFiniteValue,
                "feature \"" + feature.name + "\" produced a non-finite value");
       }
-      featureRow[feature.name] = *value;
+      matrix.set(rowIdx, feature.name, *value);
     }
 
     for (const auto& feature : schema_.categorical) {
@@ -1182,28 +1214,31 @@ std::vector<FeatureRow> FeatureEngine::compute(const std::vector<RawRow>& rows,
       CellValue cell = std::monostate{};
       if (const auto it = row.find(feature.source); it != row.end()) cell = it->second;
       const int id = vocab->second.lookup(cell, feature.unknownId, feature.missingId);
-      // The FeatureRow key is the feature name only; the raw source column is a
+      // The matrix slot key is the feature name only; the raw source column is a
       // read-only input cell and must not be written back as an output key.
-      featureRow[feature.name] = static_cast<double>(id);
+      matrix.set(rowIdx, feature.name, static_cast<double>(id));
     }
-    out.push_back(std::move(featureRow));
   }
 
   // Batch-scope share aggregates run over the resolved combined sequence after
   // every single-row feature and categorical encoding are in place.
-  applyShareFeatures(schema_, combined, out, hist.size(), tz_);
+  applyShareFeatures(schema_, combined, matrix, hist.size(), tz_);
   // Rolling / cumsum / trend_slope windows run after share so a numerator may
   // read an earlier computed node in the DAG.
-  applyWindowFeatures(schema_, combined, out, tz_);
+  applyWindowFeatures(schema_, combined, matrix, tz_);
   // yoy / mom period matching runs after the window pass.
-  applyPeriodFeatures(schema_, combined, out, tz_, usesFutureRows_);
+  applyPeriodFeatures(schema_, combined, matrix, tz_, usesFutureRows_);
 
   // Feature rows for the trailing `rows` segment only (§6.7); history rows are
   // context and are not returned.
-  std::vector<FeatureRow> result;
-  result.reserve(rows.size());
-  for (size_t i = hist.size(); i < combined.size(); ++i) {
-    result.push_back(std::move(out[i]));
+  FeatureMatrix result;
+  result.names = names_;
+  result.index = index_;
+  result.data.resize(rows.size() * width);
+  for (std::size_t i = 0; i < rows.size(); ++i) {
+    const std::size_t src = hist.size() + i;
+    std::copy(matrix.data.begin() + src * width, matrix.data.begin() + (src + 1) * width,
+              result.data.begin() + i * width);
   }
   return result;
 }

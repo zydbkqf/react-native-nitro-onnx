@@ -1,5 +1,6 @@
 #pragma once
 
+#include <limits>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -23,9 +24,43 @@ struct Prediction {
   double value = 0.0;
 };
 
-// Per-row resolved feature values: feature name -> scalar. The feature-calculation
-// layer (M2) fills this map; the binder only maps it onto model inputs.
-using FeatureRow = std::unordered_map<std::string, double>;
+// Flat per-batch resolved feature matrix: row-major [N, F] doubles. A slot left
+// unresolved (missing) holds NaN. The name -> index table is built once at load,
+// so the engine keeps no per-row map node and no per-cell string key.
+struct FeatureMatrix {
+  std::vector<std::string> names;
+  std::unordered_map<std::string, std::size_t> index;
+  std::vector<double> data;  // rows.size() * names.size(); NaN = missing
+
+  std::size_t width() const noexcept { return names.size(); }
+
+  std::size_t rowCount() const noexcept {
+    return names.empty() ? 0 : data.size() / names.size();
+  }
+
+  bool has(std::size_t row, const std::string& name) const {
+    return !std::isnan(at(row, name));
+  }
+
+  double at(std::size_t row, const std::string& name) const {
+    const auto it = index.find(name);
+    if (it == index.end()) return std::numeric_limits<double>::quiet_NaN();
+    return data[row * names.size() + it->second];
+  }
+
+  double at(std::size_t row, std::size_t col) const noexcept {
+    return data[row * names.size() + col];
+  }
+
+  void set(std::size_t row, const std::string& name, double value) {
+    const auto it = index.find(name);
+    if (it != index.end()) data[row * names.size() + it->second] = value;
+  }
+
+  void set(std::size_t row, std::size_t col, double value) noexcept {
+    data[row * names.size() + col] = value;
+  }
+};
 
 // One raw boundary row before feature resolution: source column -> cell.
 using RawRow = std::unordered_map<std::string, CellValue>;
@@ -38,7 +73,7 @@ using RawRow = std::unordered_map<std::string, CellValue>;
 // Throws FEATURE_INVALID when a declared column has no resolved value for a row,
 // and NON_FINITE_VALUE when a resolved value is not finite.
 std::vector<core::TensorView> buildInputs(const schema::TabularSchema& schema,
-                                          const std::vector<FeatureRow>& rows,
+                                          const FeatureMatrix& rows,
                                           std::vector<std::vector<float>>& scratch);
 
 // Reads the model output into predictions, applying the declared activation

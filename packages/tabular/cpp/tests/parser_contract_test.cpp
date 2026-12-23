@@ -932,10 +932,11 @@ static engine::RawRow makeRow(std::initializer_list<std::pair<std::string, engin
   return row;
 }
 
-static double requireFeature(const engine::FeatureRow& row, const std::string& name) {
-  const auto it = row.find(name);
-  if (it == row.end()) { recordFailure(name, "feature absent from row"); return 0.0; }
-  return it->second;
+static double requireFeature(const engine::FeatureMatrix& matrix, std::size_t row,
+                             const std::string& name) {
+  const double value = matrix.at(row, name);
+  if (std::isnan(value)) { recordFailure(name, "feature absent from row"); return 0.0; }
+  return value;
 }
 
 static void expectNear(double actual, double expected, const std::string& label) {
@@ -966,9 +967,9 @@ static void featureEngineChecks() {
     const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute(
         {makeRow({{"a", engine::CellValue(6.0)}, {"b", engine::CellValue(2.0)},
                   {"c", engine::CellValue(100.0)}, {"d", engine::CellValue(5.0)}})});
-    expectNear(requireFeature(rows[0], "diff"), 4.0, "difference 6-2");
-    expectNear(requireFeature(rows[0], "ratio"), 3.0, "ratio 6/2");
-    expectNear(requireFeature(rows[0], "unit"), 20.0, "unit_price 100/5");
+    expectNear(requireFeature(rows, 0, "diff"), 4.0, "difference 6-2");
+    expectNear(requireFeature(rows, 0, "ratio"), 3.0, "ratio 6/2");
+    expectNear(requireFeature(rows, 0, "unit"), 20.0, "unit_price 100/5");
   }
 
   // B: feature-level missing fill, fixed and mean, when a source is missing.
@@ -979,8 +980,8 @@ static void featureEngineChecks() {
         R"(["f","g"])");
     const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute(
         {makeRow({{"x", engine::CellValue(std::monostate{})}, {"y", engine::CellValue(3.0)}})});
-    expectNear(requireFeature(rows[0], "f"), -1.0, "fixed missing fill");
-    expectNear(requireFeature(rows[0], "g"), 7.0, "mean missing fill");
+    expectNear(requireFeature(rows, 0, "f"), -1.0, "fixed missing fill");
+    expectNear(requireFeature(rows, 0, "g"), 7.0, "mean missing fill");
   }
 
   // C: divisor zero -> missing policy fills; reject policy throws.
@@ -990,7 +991,7 @@ static void featureEngineChecks() {
         R"(["zm"])");
     const auto rows = engine::FeatureEngine(missing, emptyVocabs).compute(
         {makeRow({{"n", engine::CellValue(1.0)}, {"d", engine::CellValue(0.0)}})});
-    expectNear(requireFeature(rows[0], "zm"), -99.0, "zero divisor missing fill");
+    expectNear(requireFeature(rows, 0, "zm"), -99.0, "zero divisor missing fill");
 
     const auto reject = parseContinuousSchema(
         R"([{"name":"zr","op":"ratio","source":["n","d"],"denominator":{"zero":"reject"}}])",
@@ -1014,7 +1015,7 @@ static void featureEngineChecks() {
         R"(["na"])");
     const auto rows = engine::FeatureEngine(allow, emptyVocabs).compute(
         {makeRow({{"n", engine::CellValue(6.0)}, {"d", engine::CellValue(-2.0)}})});
-    expectNear(requireFeature(rows[0], "na"), -3.0, "negative divisor allowed");
+    expectNear(requireFeature(rows, 0, "na"), -3.0, "negative divisor allowed");
   }
 
   // E: typed cells: boolean / non-numeric string mismatch; numeric string parses;
@@ -1033,8 +1034,8 @@ static void featureEngineChecks() {
     const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute(
         {makeRow({{"n", engine::CellValue(std::string("3.5"))},
                   {"w", engine::CellValue(std::string("   "))}})});
-    expectNear(requireFeature(rows[0], "n"), 3.5, "numeric string parses");
-    expectNear(requireFeature(rows[0], "w"), 0.0, "blank string fills");
+    expectNear(requireFeature(rows, 0, "n"), 3.5, "numeric string parses");
+    expectNear(requireFeature(rows, 0, "w"), 0.0, "blank string fills");
   }
 
   // F: ordered transform pipeline: clip / standard / minmax / log1p and a chain.
@@ -1050,11 +1051,11 @@ static void featureEngineChecks() {
         {makeRow({{"c", engine::CellValue(5.0)}, {"s", engine::CellValue(14.0)},
                   {"m", engine::CellValue(7.0)}, {"l", engine::CellValue(2.0)},
                   {"x", engine::CellValue(14.0)}})});
-    expectNear(requireFeature(rows[0], "c"), 1.0, "clip upper bound");
-    expectNear(requireFeature(rows[0], "s"), 2.0, "standardize");
-    expectNear(requireFeature(rows[0], "m"), 0.7, "minmax scale");
-    expectNear(requireFeature(rows[0], "l"), std::log1p(2.0), "log1p");
-    expectNear(requireFeature(rows[0], "x"), 2.0, "standard then clip");
+    expectNear(requireFeature(rows, 0, "c"), 1.0, "clip upper bound");
+    expectNear(requireFeature(rows, 0, "s"), 2.0, "standardize");
+    expectNear(requireFeature(rows, 0, "m"), 0.7, "minmax scale");
+    expectNear(requireFeature(rows, 0, "l"), std::log1p(2.0), "log1p");
+    expectNear(requireFeature(rows, 0, "x"), 2.0, "standard then clip");
   }
 
   // G: log1p domain invalid: missing routes to the second MissingSpec fill; reject throws.
@@ -1064,7 +1065,7 @@ static void featureEngineChecks() {
         R"(["l"])");
     const auto rows = engine::FeatureEngine(missing, emptyVocabs).compute(
         {makeRow({{"l", engine::CellValue(-2.0)}})});
-    expectNear(requireFeature(rows[0], "l"), -1.0, "log1p missing fills");
+    expectNear(requireFeature(rows, 0, "l"), -1.0, "log1p missing fills");
 
     const auto reject = parseContinuousSchema(
         R"([{"name":"l","op":"raw","source":["l"],"transform":[{"kind":"log1p","onInvalid":"reject"}]}])",
@@ -1092,14 +1093,14 @@ static void featureEngineChecks() {
         makeRow({{"f0", engine::CellValue(4.0)}, {"region", engine::CellValue(std::monostate{})}}),
         makeRow({{"f0", engine::CellValue(5.0)}, {"region", engine::CellValue(std::string("   "))}}),
     });
-    expectNear(requireFeature(rows[0], "region_id"), 0.0, "known region_a");
-    expectNear(requireFeature(rows[1], "region_id"), 1.0, "known region_b");
-    expectNear(requireFeature(rows[2], "region_id"), 99.0, "unknown region");
-    expectNear(requireFeature(rows[3], "region_id"), -1.0, "null region missing");
-    expectNear(requireFeature(rows[4], "region_id"), -1.0, "blank region missing");
+    expectNear(requireFeature(rows, 0, "region_id"), 0.0, "known region_a");
+    expectNear(requireFeature(rows, 1, "region_id"), 1.0, "known region_b");
+    expectNear(requireFeature(rows, 2, "region_id"), 99.0, "unknown region");
+    expectNear(requireFeature(rows, 3, "region_id"), -1.0, "null region missing");
+    expectNear(requireFeature(rows, 4, "region_id"), -1.0, "blank region missing");
     ++checks;
-    if (rows[0].find("region") != rows[0].end()) {
-      recordFailure("categorical source", "raw source column written back as a FeatureRow key");
+    if (rows.has(0, "region")) {
+      recordFailure("categorical source", "raw source column written back as a matrix slot");
     }
 
     const engine::RawRow bad =
@@ -1146,8 +1147,8 @@ static void dagChecks() {
   // ratio = net_debt / cash. debt=100, cash=20 -> net_debt=80, ratio=4.
   const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute(
       {makeRow({{"debt", engine::CellValue(100.0)}, {"cash", engine::CellValue(20.0)}})});
-  expectNear(requireFeature(rows[0], "net_debt"), 80.0, "feature-reference difference");
-  expectNear(requireFeature(rows[0], "ratio"), 4.0, "feature-reference ratio");
+  expectNear(requireFeature(rows, 0, "net_debt"), 80.0, "feature-reference difference");
+  expectNear(requireFeature(rows, 0, "ratio"), 4.0, "feature-reference ratio");
 
   // B: legacy `source` syntax stays compatible and still yields an order.
   const auto legacy = parseContinuousSchema(
@@ -1240,14 +1241,14 @@ static void timeShareChecks() {
         R"(["year","month","quarter","dom","doy","wday","week","since"])");
     const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute(
         {makeRow({{"d", engine::CellValue(std::string("2024-03-05"))}})});
-    expectNear(requireFeature(rows[0], "year"), 2024.0, "year");
-    expectNear(requireFeature(rows[0], "month"), 3.0, "month");
-    expectNear(requireFeature(rows[0], "quarter"), 1.0, "quarter");
-    expectNear(requireFeature(rows[0], "dom"), 5.0, "day of month");
-    expectNear(requireFeature(rows[0], "doy"), 65.0, "day of year");
-    expectNear(requireFeature(rows[0], "wday"), 2.0, "weekday Tuesday");
-    expectNear(requireFeature(rows[0], "week"), 10.0, "ISO week");
-    expectNear(requireFeature(rows[0], "since"), 4.0, "days since base");
+    expectNear(requireFeature(rows, 0, "year"), 2024.0, "year");
+    expectNear(requireFeature(rows, 0, "month"), 3.0, "month");
+    expectNear(requireFeature(rows, 0, "quarter"), 1.0, "quarter");
+    expectNear(requireFeature(rows, 0, "dom"), 5.0, "day of month");
+    expectNear(requireFeature(rows, 0, "doy"), 65.0, "day of year");
+    expectNear(requireFeature(rows, 0, "wday"), 2.0, "weekday Tuesday");
+    expectNear(requireFeature(rows, 0, "week"), 10.0, "ISO week");
+    expectNear(requireFeature(rows, 0, "since"), 4.0, "days since base");
   }
 
   // Leap year: 2024-02-29 is day 60, Thursday.
@@ -1257,7 +1258,7 @@ static void timeShareChecks() {
         R"(["doy"])");
     const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute(
         {makeRow({{"d", engine::CellValue(std::string("2024-02-29"))}})});
-    expectNear(requireFeature(rows[0], "doy"), 60.0, "leap day of year");
+    expectNear(requireFeature(rows, 0, "doy"), 60.0, "leap day of year");
   }
 
   // Epoch timestamp 0 resolves to 1970-01-01 (Thursday) in UTC date terms.
@@ -1267,7 +1268,7 @@ static void timeShareChecks() {
         R"(["wday"])");
     const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute(
         {makeRow({{"d", engine::CellValue(0.0)}})});
-    expectNear(requireFeature(rows[0], "wday"), 4.0, "epoch Thursday");
+    expectNear(requireFeature(rows, 0, "wday"), 4.0, "epoch Thursday");
   }
 
   // Invalid / non-date cells are rejected as InvalidTime.
@@ -1296,9 +1297,9 @@ static void timeShareChecks() {
       makeRow({{"amt", engine::CellValue(30.0)}, {"region", engine::CellValue(std::string("A"))}}),
       makeRow({{"amt", engine::CellValue(20.0)}, {"region", engine::CellValue(std::string("B"))}}),
     });
-    expectNear(requireFeature(rows[0], "share"), 0.25, "share A first");
-    expectNear(requireFeature(rows[1], "share"), 0.75, "share A second");
-    expectNear(requireFeature(rows[2], "share"), 1.0, "share B singleton");
+    expectNear(requireFeature(rows, 0, "share"), 0.25, "share A first");
+    expectNear(requireFeature(rows, 1, "share"), 0.75, "share A second");
+    expectNear(requireFeature(rows, 2, "share"), 1.0, "share B singleton");
   }
 
   // share numerator reads a single-row derived feature: ratio = debt/income,
@@ -1319,8 +1320,8 @@ static void timeShareChecks() {
       makeRow({{"debt", engine::CellValue(300.0)}, {"income", engine::CellValue(100.0)},
                {"region", engine::CellValue(std::string("A"))}}),
     });
-    expectNear(requireFeature(rows[0], "share"), 0.25, "share over ratio first");
-    expectNear(requireFeature(rows[1], "share"), 0.75, "share over ratio second");
+    expectNear(requireFeature(rows, 0, "share"), 0.25, "share over ratio first");
+    expectNear(requireFeature(rows, 1, "share"), 0.75, "share over ratio second");
   }
 
   // share without groupBy: whole-batch share, 10 / 40 and 30 / 40.
@@ -1335,8 +1336,8 @@ static void timeShareChecks() {
       makeRow({{"amt", engine::CellValue(10.0)}}),
       makeRow({{"amt", engine::CellValue(30.0)}}),
     });
-    expectNear(requireFeature(rows[0], "share"), 0.25, "whole-batch share first");
-    expectNear(requireFeature(rows[1], "share"), 0.75, "whole-batch share second");
+    expectNear(requireFeature(rows, 0, "share"), 0.25, "whole-batch share first");
+    expectNear(requireFeature(rows, 1, "share"), 0.75, "whole-batch share second");
   }
 
   // A missing numerator skips aggregation; an empty/missing group leaves the
@@ -1353,9 +1354,9 @@ static void timeShareChecks() {
       makeRow({{"region", engine::CellValue(std::string("A"))}}),  // missing numerator
       makeRow({{"amt", engine::CellValue(5.0)}}),                 // missing group key
     });
-    expectNear(requireFeature(rows[0], "share"), 1.0, "only participant in group A");
+    expectNear(requireFeature(rows, 0, "share"), 1.0, "only participant in group A");
     ++checks;
-    if (rows[2].find("share") != rows[2].end()) {
+    if (rows.has(2, "share")) {
       recordFailure("share missing group", "missing-key row wrote a share value");
     }
   }
@@ -1375,9 +1376,9 @@ static void timeShareChecks() {
       makeRow({{"amt", engine::CellValue(30.0)}, {"region", engine::CellValue(std::string("A"))}}),
       makeRow({{"amt", engine::CellValue(20.0)}, {"region", engine::CellValue(std::string("A"))}}),
     });
-    expectNear(requireFeature(rows[0], "share"), 1.0, "prefix share first");
-    expectNear(requireFeature(rows[1], "share"), 0.75, "prefix share two");
-    expectNear(requireFeature(rows[2], "share"), 20.0 / 60.0, "prefix share three");
+    expectNear(requireFeature(rows, 0, "share"), 1.0, "prefix share first");
+    expectNear(requireFeature(rows, 1, "share"), 0.75, "prefix share two");
+    expectNear(requireFeature(rows, 2, "share"), 20.0 / 60.0, "prefix share three");
   }
 
   // share history_and_self: denominator is eligible history plus the current
@@ -1395,8 +1396,8 @@ static void timeShareChecks() {
          makeRow({{"t", engine::CellValue(std::string("2024-01-03"))}, {"amt", engine::CellValue(20.0)},
                   {"region", engine::CellValue(std::string("A"))}})},
         &history);
-    expectNear(requireFeature(rows[0], "share"), 30.0 / 130.0, "history_and_self share first");
-    expectNear(requireFeature(rows[1], "share"), 20.0 / 120.0, "history_and_self share second");
+    expectNear(requireFeature(rows, 0, "share"), 30.0 / 130.0, "history_and_self share first");
+    expectNear(requireFeature(rows, 1, "share"), 20.0 / 120.0, "history_and_self share second");
   }
 
   // aggregateMissing must be the P0-only "skip".
@@ -1436,10 +1437,10 @@ static void windowChecks() {
       makeRow({{"x", engine::CellValue(30.0)}}),
       makeRow({{"x", engine::CellValue(40.0)}}),
     });
-    expectNear(requireFeature(rows[0], "m"), 10.0, "rolling mean first");
-    expectNear(requireFeature(rows[1], "m"), 15.0, "rolling mean two");
-    expectNear(requireFeature(rows[2], "m"), 20.0, "rolling mean three");
-    expectNear(requireFeature(rows[3], "m"), 30.0, "rolling mean four");
+    expectNear(requireFeature(rows, 0, "m"), 10.0, "rolling mean first");
+    expectNear(requireFeature(rows, 1, "m"), 15.0, "rolling mean two");
+    expectNear(requireFeature(rows, 2, "m"), 20.0, "rolling mean three");
+    expectNear(requireFeature(rows, 3, "m"), 30.0, "rolling mean four");
   }
 
   // rolling_min / rolling_max over the same sequence.
@@ -1456,14 +1457,14 @@ static void windowChecks() {
       makeRow({{"x", engine::CellValue(30.0)}}),
       makeRow({{"x", engine::CellValue(40.0)}}),
     });
-    expectNear(requireFeature(rows[0], "lo"), 10.0, "rolling min first");
-    expectNear(requireFeature(rows[1], "lo"), 10.0, "rolling min two");
-    expectNear(requireFeature(rows[2], "lo"), 10.0, "rolling min three");
-    expectNear(requireFeature(rows[3], "lo"), 20.0, "rolling min four");
-    expectNear(requireFeature(rows[0], "hi"), 10.0, "rolling max first");
-    expectNear(requireFeature(rows[1], "hi"), 20.0, "rolling max two");
-    expectNear(requireFeature(rows[2], "hi"), 30.0, "rolling max three");
-    expectNear(requireFeature(rows[3], "hi"), 40.0, "rolling max four");
+    expectNear(requireFeature(rows, 0, "lo"), 10.0, "rolling min first");
+    expectNear(requireFeature(rows, 1, "lo"), 10.0, "rolling min two");
+    expectNear(requireFeature(rows, 2, "lo"), 10.0, "rolling min three");
+    expectNear(requireFeature(rows, 3, "lo"), 20.0, "rolling min four");
+    expectNear(requireFeature(rows, 0, "hi"), 10.0, "rolling max first");
+    expectNear(requireFeature(rows, 1, "hi"), 20.0, "rolling max two");
+    expectNear(requireFeature(rows, 2, "hi"), 30.0, "rolling max three");
+    expectNear(requireFeature(rows, 3, "hi"), 40.0, "rolling max four");
   }
 
   // rolling_variance: population divides by n; sample by n-1 (one sample is
@@ -1484,21 +1485,21 @@ static void windowChecks() {
       makeRow({{"x", engine::CellValue(30.0)}}),
       makeRow({{"x", engine::CellValue(40.0)}}),
     });
-    expectNear(requireFeature(rows[0], "vp"), 0.0, "population variance singleton");
-    expectNear(requireFeature(rows[1], "vp"), 25.0, "population variance two");
-    expectNear(requireFeature(rows[2], "vp"), 200.0 / 3.0, "population variance three");
-    expectNear(requireFeature(rows[3], "vp"), 200.0 / 3.0, "population variance four");
+    expectNear(requireFeature(rows, 0, "vp"), 0.0, "population variance singleton");
+    expectNear(requireFeature(rows, 1, "vp"), 25.0, "population variance two");
+    expectNear(requireFeature(rows, 2, "vp"), 200.0 / 3.0, "population variance three");
+    expectNear(requireFeature(rows, 3, "vp"), 200.0 / 3.0, "population variance four");
     ++checks;
-    if (rows[0].find("vs") != rows[0].end()) {
+    if (rows.has(0, "vs")) {
       recordFailure("sample variance singleton", "sample mode wrote a one-sample variance");
     }
-    expectNear(requireFeature(rows[1], "vs"), 50.0, "sample variance two");
-    expectNear(requireFeature(rows[2], "vs"), 100.0, "sample variance three");
-    expectNear(requireFeature(rows[3], "vs"), 100.0, "sample variance four");
-    expectNear(requireFeature(rows[1], "sp"), 5.0, "population std two");
-    expectNear(requireFeature(rows[2], "sp"), std::sqrt(200.0 / 3.0), "population std three");
-    expectNear(requireFeature(rows[1], "ss"), std::sqrt(50.0), "sample std two");
-    expectNear(requireFeature(rows[2], "ss"), 10.0, "sample std three");
+    expectNear(requireFeature(rows, 1, "vs"), 50.0, "sample variance two");
+    expectNear(requireFeature(rows, 2, "vs"), 100.0, "sample variance three");
+    expectNear(requireFeature(rows, 3, "vs"), 100.0, "sample variance four");
+    expectNear(requireFeature(rows, 1, "sp"), 5.0, "population std two");
+    expectNear(requireFeature(rows, 2, "sp"), std::sqrt(200.0 / 3.0), "population std three");
+    expectNear(requireFeature(rows, 1, "ss"), std::sqrt(50.0), "sample std two");
+    expectNear(requireFeature(rows, 2, "ss"), 10.0, "sample std three");
   }
 
   // Stable variance (§11.2): large, near-equal values must not lose precision
@@ -1516,8 +1517,8 @@ static void windowChecks() {
       makeRow({{"x", engine::CellValue(1000000002.0)}}),
       makeRow({{"x", engine::CellValue(1000000003.0)}}),
     });
-    expectNear(requireFeature(rows[2], "vp"), 2.0 / 3.0, "large-offset population variance");
-    expectNear(requireFeature(rows[2], "vs"), 1.0, "large-offset sample variance");
+    expectNear(requireFeature(rows, 2, "vp"), 2.0 / 3.0, "large-offset population variance");
+    expectNear(requireFeature(rows, 2, "vs"), 1.0, "large-offset sample variance");
   }
 
   // Sliding eviction: window size 3 over [5,1,8,2,9]; the oldest sample leaves
@@ -1537,12 +1538,12 @@ static void windowChecks() {
       makeRow({{"x", engine::CellValue(2.0)}}),
       makeRow({{"x", engine::CellValue(9.0)}}),
     });
-    expectNear(requireFeature(rows[3], "m"), 11.0 / 3.0, "sliding mean k3");
-    expectNear(requireFeature(rows[3], "lo"), 1.0, "sliding min k3");
-    expectNear(requireFeature(rows[3], "hi"), 8.0, "sliding max k3");
-    expectNear(requireFeature(rows[4], "m"), 19.0 / 3.0, "sliding mean k4");
-    expectNear(requireFeature(rows[4], "lo"), 2.0, "sliding min k4");
-    expectNear(requireFeature(rows[4], "hi"), 9.0, "sliding max k4");
+    expectNear(requireFeature(rows, 3, "m"), 11.0 / 3.0, "sliding mean k3");
+    expectNear(requireFeature(rows, 3, "lo"), 1.0, "sliding min k3");
+    expectNear(requireFeature(rows, 3, "hi"), 8.0, "sliding max k3");
+    expectNear(requireFeature(rows, 4, "m"), 19.0 / 3.0, "sliding mean k4");
+    expectNear(requireFeature(rows, 4, "lo"), 2.0, "sliding min k4");
+    expectNear(requireFeature(rows, 4, "hi"), 9.0, "sliding max k4");
   }
 
   // Grouped rolling_mean: group A rows 10, 30; group B row 20, window size 2.
@@ -1555,9 +1556,9 @@ static void windowChecks() {
       makeRow({{"x", engine::CellValue(30.0)}, {"region", engine::CellValue(std::string("A"))}}),
       makeRow({{"x", engine::CellValue(20.0)}, {"region", engine::CellValue(std::string("B"))}}),
     });
-    expectNear(requireFeature(rows[0], "m"), 10.0, "group A first");
-    expectNear(requireFeature(rows[1], "m"), 20.0, "group A second");
-    expectNear(requireFeature(rows[2], "m"), 20.0, "group B singleton");
+    expectNear(requireFeature(rows, 0, "m"), 10.0, "group A first");
+    expectNear(requireFeature(rows, 1, "m"), 20.0, "group A second");
+    expectNear(requireFeature(rows, 2, "m"), 20.0, "group B singleton");
   }
 
   // Duration window: trailing 7-day interval ending 03-10, leftOrd = 03-03.
@@ -1580,9 +1581,9 @@ static void windowChecks() {
       makeRow({{"t", engine::CellValue(std::string("2024-03-04"))}, {"amt", engine::CellValue(10.0)}}),
       makeRow({{"t", engine::CellValue(std::string("2024-03-10"))}, {"amt", engine::CellValue(40.0)}}),
     });
-    expectNear(requireFeature(rows[3], "b"), 55.0 / 3.0, "duration both boundary mean");
-    expectNear(requireFeature(rows[3], "r"), 25.0, "duration right excludes left boundary");
-    expectNear(requireFeature(rows[3], "l"), 7.5, "duration left includes left boundary, excludes target");
+    expectNear(requireFeature(rows, 3, "b"), 55.0 / 3.0, "duration both boundary mean");
+    expectNear(requireFeature(rows, 3, "r"), 25.0, "duration right excludes left boundary");
+    expectNear(requireFeature(rows, 3, "l"), 7.5, "duration left includes left boundary, excludes target");
   }
 
   // cumsum: includeCurrent=true accumulates the current row; false outputs the
@@ -1599,12 +1600,12 @@ static void windowChecks() {
       makeRow({{"x", engine::CellValue(20.0)}}),
       makeRow({{"x", engine::CellValue(30.0)}}),
     });
-    expectNear(requireFeature(rows[0], "cs"), 10.0, "cumsum first");
-    expectNear(requireFeature(rows[1], "cs"), 30.0, "cumsum two");
-    expectNear(requireFeature(rows[2], "cs"), 60.0, "cumsum three");
-    expectNear(requireFeature(rows[0], "pc"), 0.0, "prefix cumsum first");
-    expectNear(requireFeature(rows[1], "pc"), 10.0, "prefix cumsum two");
-    expectNear(requireFeature(rows[2], "pc"), 30.0, "prefix cumsum three");
+    expectNear(requireFeature(rows, 0, "cs"), 10.0, "cumsum first");
+    expectNear(requireFeature(rows, 1, "cs"), 30.0, "cumsum two");
+    expectNear(requireFeature(rows, 2, "cs"), 60.0, "cumsum three");
+    expectNear(requireFeature(rows, 0, "pc"), 0.0, "prefix cumsum first");
+    expectNear(requireFeature(rows, 1, "pc"), 10.0, "prefix cumsum two");
+    expectNear(requireFeature(rows, 2, "pc"), 30.0, "prefix cumsum three");
   }
 
   // cumsum month reset: the running sum clears at the month boundary. March:
@@ -1619,10 +1620,10 @@ static void windowChecks() {
       makeRow({{"t", engine::CellValue(std::string("2024-04-02"))}, {"x", engine::CellValue(30.0)}}),
       makeRow({{"t", engine::CellValue(std::string("2024-04-10"))}, {"x", engine::CellValue(40.0)}}),
     });
-    expectNear(requireFeature(rows[0], "cs"), 10.0, "month reset march first");
-    expectNear(requireFeature(rows[1], "cs"), 30.0, "month reset march two");
-    expectNear(requireFeature(rows[2], "cs"), 30.0, "month reset april first");
-    expectNear(requireFeature(rows[3], "cs"), 70.0, "month reset april two");
+    expectNear(requireFeature(rows, 0, "cs"), 10.0, "month reset march first");
+    expectNear(requireFeature(rows, 1, "cs"), 30.0, "month reset march two");
+    expectNear(requireFeature(rows, 2, "cs"), 30.0, "month reset april first");
+    expectNear(requireFeature(rows, 3, "cs"), 70.0, "month reset april two");
   }
 
   // cumsum week reset, Monday start (ISO): 2024-01-01 Mon and 2024-01-07 Sun sit
@@ -1636,9 +1637,9 @@ static void windowChecks() {
       makeRow({{"t", engine::CellValue(std::string("2024-01-07"))}, {"x", engine::CellValue(20.0)}}),
       makeRow({{"t", engine::CellValue(std::string("2024-01-08"))}, {"x", engine::CellValue(30.0)}}),
     });
-    expectNear(requireFeature(rows[0], "cs"), 10.0, "monday week first");
-    expectNear(requireFeature(rows[1], "cs"), 30.0, "monday week same week");
-    expectNear(requireFeature(rows[2], "cs"), 30.0, "monday week next week reset");
+    expectNear(requireFeature(rows, 0, "cs"), 10.0, "monday week first");
+    expectNear(requireFeature(rows, 1, "cs"), 30.0, "monday week same week");
+    expectNear(requireFeature(rows, 2, "cs"), 30.0, "monday week next week reset");
   }
 
   // cumsum week reset, Sunday start: the week runs Sunday..Saturday. 2024-01-01
@@ -1653,9 +1654,9 @@ static void windowChecks() {
       makeRow({{"t", engine::CellValue(std::string("2024-01-06"))}, {"x", engine::CellValue(20.0)}}),
       makeRow({{"t", engine::CellValue(std::string("2024-01-07"))}, {"x", engine::CellValue(30.0)}}),
     });
-    expectNear(requireFeature(rows[0], "cs"), 10.0, "sunday week first");
-    expectNear(requireFeature(rows[1], "cs"), 30.0, "sunday week same week");
-    expectNear(requireFeature(rows[2], "cs"), 30.0, "sunday week next week reset");
+    expectNear(requireFeature(rows, 0, "cs"), 10.0, "sunday week first");
+    expectNear(requireFeature(rows, 1, "cs"), 30.0, "sunday week same week");
+    expectNear(requireFeature(rows, 2, "cs"), 30.0, "sunday week next week reset");
   }
 
   // cumsum fiscal_year reset, start month April. Mar 2026 belongs to FY2025;
@@ -1670,10 +1671,10 @@ static void windowChecks() {
       makeRow({{"t", engine::CellValue(std::string("2027-03-31"))}, {"x", engine::CellValue(30.0)}}),
       makeRow({{"t", engine::CellValue(std::string("2027-04-01"))}, {"x", engine::CellValue(40.0)}}),
     });
-    expectNear(requireFeature(rows[0], "cs"), 10.0, "fiscal prior year tail");
-    expectNear(requireFeature(rows[1], "cs"), 20.0, "fiscal new year reset");
-    expectNear(requireFeature(rows[2], "cs"), 50.0, "fiscal same year tail");
-    expectNear(requireFeature(rows[3], "cs"), 40.0, "fiscal next year reset");
+    expectNear(requireFeature(rows, 0, "cs"), 10.0, "fiscal prior year tail");
+    expectNear(requireFeature(rows, 1, "cs"), 20.0, "fiscal new year reset");
+    expectNear(requireFeature(rows, 2, "cs"), 50.0, "fiscal same year tail");
+    expectNear(requireFeature(rows, 3, "cs"), 40.0, "fiscal next year reset");
   }
 
   // Cross-year week identity: 2025-12-29 (Monday) belongs to the ISO week that
@@ -1701,7 +1702,7 @@ static void windowChecks() {
       makeRow({{"x", engine::CellValue(5.0)}}),
       makeRow({{"x", engine::CellValue(7.0)}}),
     });
-    expectNear(requireFeature(rows[3], "sl"), 2.0, "trend slope index");
+    expectNear(requireFeature(rows, 3, "sl"), 2.0, "trend slope index");
   }
 
   // trend_slope on the day axis: dates 01-01/01-02/01-04 are unevenly spaced
@@ -1715,7 +1716,7 @@ static void windowChecks() {
       makeRow({{"t", engine::CellValue(std::string("2024-01-02"))}, {"x", engine::CellValue(20.0)}}),
       makeRow({{"t", engine::CellValue(std::string("2024-01-04"))}, {"x", engine::CellValue(40.0)}}),
     });
-    expectNear(requireFeature(rows[2], "sl"), 10.0, "trend slope day axis");
+    expectNear(requireFeature(rows, 2, "sl"), 10.0, "trend slope day axis");
   }
 
   // Alternating-sign samples through a sliding eviction: [-3, 3, -3, 3], window
@@ -1734,12 +1735,13 @@ static void windowChecks() {
       makeRow({{"x", engine::CellValue(-3.0)}}),
       makeRow({{"x", engine::CellValue(3.0)}}),
     });
-    expectNear(requireFeature(rows[1], "vp"), 9.0, "alternating pop variance k1");
-    expectNear(requireFeature(rows[1], "vs"), 18.0, "alternating sample variance k1");
-    expectNear(requireFeature(rows[3], "vp"), 8.0, "alternating pop variance k3");
-    expectNear(requireFeature(rows[3], "vs"), 12.0, "alternating sample variance k3");
-    for (const auto& row : rows) {
-      for (const auto& [name, v] : row) {
+    expectNear(requireFeature(rows, 1, "vp"), 9.0, "alternating pop variance k1");
+    expectNear(requireFeature(rows, 1, "vs"), 18.0, "alternating sample variance k1");
+    expectNear(requireFeature(rows, 3, "vp"), 8.0, "alternating pop variance k3");
+    expectNear(requireFeature(rows, 3, "vs"), 12.0, "alternating sample variance k3");
+    for (std::size_t r = 0; r < rows.rowCount(); ++r) {
+      for (const auto& name : rows.names) {
+        const double v = rows.at(r, name);
         if (name == "vp" || name == "vs") {
           ++checks;
           if (v < 0.0) recordFailure("non-negative variance", name + " < 0");
@@ -1762,8 +1764,8 @@ static void windowChecks() {
       makeRow({{"x", engine::CellValue(std::monostate{})}}),
       makeRow({{"x", engine::CellValue(30.0)}}),
     });
-    expectNear(requireFeature(rows[2], "m"), 15.0, "mixed-missing mean k2");
-    expectNear(requireFeature(rows[4], "m"), 25.0, "mixed-missing mean k4");
+    expectNear(requireFeature(rows, 2, "m"), 15.0, "mixed-missing mean k2");
+    expectNear(requireFeature(rows, 4, "m"), 25.0, "mixed-missing mean k4");
   }
 
   // cumsum overflow: a running sum reaching infinity must reject as
@@ -1869,10 +1871,10 @@ static void periodChecks() {
       makeRow({{"t", engine::CellValue(std::string("2024-03-15"))}, {"amt", engine::CellValue(120.0)}}),
     });
     ++checks;
-    if (rows[0].find("g") != rows[0].end()) {
+    if (rows.has(0, "g")) {
       recordFailure("mom missing reference", "prior-month-less row wrote a growth value");
     }
-    expectNear(requireFeature(rows[1], "g"), 0.2, "mom growth");
+    expectNear(requireFeature(rows, 1, "g"), 0.2, "mom growth");
   }
 
   // yoy: prior-calendar-year match. 2024-05-10 references 2023-05-10 (200).
@@ -1883,7 +1885,7 @@ static void periodChecks() {
       makeRow({{"t", engine::CellValue(std::string("2023-05-10"))}, {"amt", engine::CellValue(200.0)}}),
       makeRow({{"t", engine::CellValue(std::string("2024-05-10"))}, {"amt", engine::CellValue(240.0)}}),
     });
-    expectNear(requireFeature(rows[1], "g"), 0.2, "yoy growth");
+    expectNear(requireFeature(rows, 1, "g"), 0.2, "yoy growth");
   }
 
   // Grouped yoy: group A references 100, group B references 200; aggregate is mean.
@@ -1896,8 +1898,8 @@ static void periodChecks() {
       makeRow({{"t", engine::CellValue(std::string("2024-05-10"))}, {"amt", engine::CellValue(120.0)}, {"region", engine::CellValue(std::string("A"))}}),
       makeRow({{"t", engine::CellValue(std::string("2024-05-11"))}, {"amt", engine::CellValue(260.0)}, {"region", engine::CellValue(std::string("B"))}}),
     });
-    expectNear(requireFeature(rows[2], "g"), 0.2, "group A yoy");
-    expectNear(requireFeature(rows[3], "g"), 0.3, "group B yoy");
+    expectNear(requireFeature(rows, 2, "g"), 0.2, "group A yoy");
+    expectNear(requireFeature(rows, 3, "g"), 0.3, "group B yoy");
   }
 
   // Reject: period operator without a timeColumn throws MissingTimeColumn.
@@ -1918,7 +1920,7 @@ static void periodChecks() {
       makeRow({{"t", engine::CellValue(std::string("2024-02-20"))}, {"amt", engine::CellValue(100.0)}}),
       makeRow({{"t", engine::CellValue(std::string("2024-03-15"))}, {"amt", engine::CellValue(120.0)}}),
     });
-    expectNear(requireFeature(rows[3], "g"), 0.5, "nearest reference growth");
+    expectNear(requireFeature(rows, 3, "g"), 0.5, "nearest reference growth");
   }
 
   // nearest with future-row access: the 03-18 candidate (3d ahead, 90) is closer
@@ -1934,9 +1936,9 @@ static void periodChecks() {
       makeRow({{"t", engine::CellValue(std::string("2024-03-18"))}, {"amt", engine::CellValue(90.0)}}),
       makeRow({{"t", engine::CellValue(std::string("2024-03-15"))}, {"amt", engine::CellValue(120.0)}})};
     const auto pastOnly = engine::FeatureEngine(schema, emptyVocabs).compute(rows);
-    expectNear(requireFeature(pastOnly[3], "g"), 0.5, "nearest past-only excludes future");
+    expectNear(requireFeature(pastOnly, 3, "g"), 0.5, "nearest past-only excludes future");
     const auto both = engine::FeatureEngine(schema, emptyVocabs, nullptr, true).compute(rows);
-    expectNear(requireFeature(both[3], "g"), (120.0 - 90.0) / 90.0, "nearest both picks future closest");
+    expectNear(requireFeature(both, 3, "g"), (120.0 - 90.0) / 90.0, "nearest both picks future closest");
   }
 
   // Reject: nearest alignment without nearestWithin.
@@ -1956,7 +1958,7 @@ static void periodChecks() {
       makeRow({{"t", engine::CellValue(std::string("2024-02-29"))}, {"amt", engine::CellValue(80.0)}}),
       makeRow({{"t", engine::CellValue(std::string("2024-03-31"))}, {"amt", engine::CellValue(120.0)}}),
     });
-    expectNear(requireFeature(rows[2], "g"), 0.5, "same-position month clamp growth");
+    expectNear(requireFeature(rows, 2, "g"), 0.5, "same-position month clamp growth");
   }
 
   // same_calendar_position, yoy: leap day 2024-02-29 maps by previous_day to
@@ -1969,7 +1971,7 @@ static void periodChecks() {
       makeRow({{"t", engine::CellValue(std::string("2023-02-28"))}, {"amt", engine::CellValue(70.0)}}),
       makeRow({{"t", engine::CellValue(std::string("2024-02-29"))}, {"amt", engine::CellValue(140.0)}}),
     });
-    expectNear(requireFeature(rows[1], "g"), 1.0, "same-position leap day growth");
+    expectNear(requireFeature(rows, 1, "g"), 1.0, "same-position leap day growth");
   }
 
   // Reject: onMultiple=reject with two same-period candidates.
@@ -2027,8 +2029,8 @@ static void historyChecks() {
         {makeRow({{"id", engine::CellValue(std::string("r1"))}, {"x", engine::CellValue(20.0)}})},
         &history);
     ++checks;
-    if (rows.size() != 1) recordFailure("history result size", "expected one row");
-    expectNear(requireFeature(rows[0], "cs"), 30.0, "cumsum across history");
+    if (rows.rowCount() != 1) recordFailure("history result size", "expected one row");
+    expectNear(requireFeature(rows, 0, "cs"), 30.0, "cumsum across history");
   }
 
   // Control: the same row batch-only resets the running sum to 20.
@@ -2036,7 +2038,7 @@ static void historyChecks() {
     const auto schema = parseHistorySchema(cumsumSpec);
     const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute(
         {makeRow({{"id", engine::CellValue(std::string("r1"))}, {"x", engine::CellValue(20.0)}})});
-    expectNear(requireFeature(rows[0], "cs"), 20.0, "cumsum batch-only control");
+    expectNear(requireFeature(rows, 0, "cs"), 20.0, "cumsum batch-only control");
   }
 
   // mom reference comes from the history prior-month row.
@@ -2054,7 +2056,7 @@ static void historyChecks() {
                   {"t", engine::CellValue(std::string("2024-03-15"))},
                   {"amt", engine::CellValue(120.0)}})},
         &history);
-    expectNear(requireFeature(rows[0], "g"), 0.2, "mom reference from history");
+    expectNear(requireFeature(rows, 0, "g"), 0.2, "mom reference from history");
   }
 
   // Duplicate rowKey inside history -> reject DUPLICATE_ROW_KEY.
@@ -2098,7 +2100,7 @@ static void historyChecks() {
       makeRow({{"id", engine::CellValue(std::string("1"))}, {"x", engine::CellValue(20.0)}})};
     ++checks;
     const auto out = engine::FeatureEngine(schema, emptyVocabs).compute(rows);
-    if (out.size() != 2) recordFailure("rows repeat size", "expected two rows");
+    if (out.rowCount() != 2) recordFailure("rows repeat size", "expected two rows");
   }
 }
 
@@ -2264,7 +2266,7 @@ static void timezoneChecks() {
         R"({"timezone":"America/Los_Angeles","dateFormat":"ISO","timestampUnit":"second","weekStartsOn":"monday","fiscalYearStartMonth":1,"leapDayPolicy":"previous_day","ambiguousTimePolicy":"reject","nonexistentTimePolicy":"reject"})");
     const auto rows = engine::FeatureEngine(schema, emptyVocabs, &plusEight).compute(
         {makeRow({{"d", engine::CellValue(82800.0)}})});
-    expectNear(requireFeature(rows[0], "cs"), 2.0, "engine-injected provider rolls date");
+    expectNear(requireFeature(rows, 0, "cs"), 2.0, "engine-injected provider rolls date");
   }
 }
 
@@ -2764,6 +2766,61 @@ static void resultLimitChecks() {
   }
 }
 
+// Fixed-width part-② observation upper bound: only schema-derived slots are
+// counted; map nodes, strings, ORT scratch and JS marshaling stay excluded.
+static void fixedEstimateChecks() {
+  const std::size_t n = 1000;
+
+  // Single-row raw features only: no batch-level aux slots, no window samples.
+  {
+    schema::TabularSchema schema;
+    schema::ContinuousFeature a; a.name = "a"; a.op = "raw"; a.source = {"a"};
+    schema::ContinuousFeature b; b.name = "b"; b.op = "raw"; b.source = {"b"};
+    schema.continuous.push_back(a);
+    schema.continuous.push_back(b);
+
+    const auto est = engine::estimateFixedFeatureBytes(n, schema);
+    ++checks;
+    if (est.matrixBytes != n * 2 * sizeof(double) || est.auxBytes != 0 ||
+        est.windowBytes != 0 || est.totalBytes != est.matrixBytes) {
+      recordFailure("fixed estimate raw", "fixed-width bytes mismatch");
+    }
+  }
+
+  // One rolling window (size 3) + one categorical: F=2, W=1, 3 window samples.
+  {
+    schema::TabularSchema schema;
+    schema::ContinuousFeature rm;
+    rm.name = "rm";
+    rm.op = "rolling_mean";
+    rm.source = {"x"};
+    schema::WindowSpec win;
+    win.size = 3;
+    rm.window = win;
+    schema.continuous.push_back(rm);
+    schema::CategoricalFeature cat;
+    cat.name = "cat";
+    cat.source = "c";
+    schema.categorical.push_back(cat);
+
+    const auto est = engine::estimateFixedFeatureBytes(n, schema);
+    const std::size_t auxPerRow = sizeof(std::size_t) + sizeof(double) + sizeof(bool) +
+                                  sizeof(engine::CalendarDate);
+    ++checks;
+    if (est.matrixBytes != n * 2 * sizeof(double)) {
+      recordFailure("fixed estimate matrix", "feature matrix bytes mismatch");
+    }
+    ++checks;
+    if (est.auxBytes != n * 1 * auxPerRow) {
+      recordFailure("fixed estimate aux", "aux slot bytes mismatch");
+    }
+    ++checks;
+    if (est.windowBytes != 3 * (sizeof(std::size_t) + sizeof(double))) {
+      recordFailure("fixed estimate window", "window sample bytes mismatch");
+    }
+  }
+}
+
 // Pure-logic output binding reader (no ORT): shape/batch alignment, activation
 // dispatch, finite / [0,1] / probability-sum checks and label mapping.
 static void outputReaderChecks() {
@@ -3157,6 +3214,7 @@ int main() {
   batchLimitChecks();
   inputLimitChecks();
   resultLimitChecks();
+  fixedEstimateChecks();
   zonefileHistoryAndFooterChecks();
   footerFailClosedChecks();
   tzdbRealRuleChecks();

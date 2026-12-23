@@ -1,5 +1,6 @@
 #include "engine/binder.hpp"
 
+#include <cmath>
 #include <limits>
 
 #include "TabularErrors.hpp"
@@ -33,7 +34,7 @@ const float* asFloat32(const core::Tensor& tensor) {
 }  // namespace
 
 std::vector<core::TensorView> buildInputs(const schema::TabularSchema& schema,
-                                          const std::vector<FeatureRow>& rows,
+                                          const FeatureMatrix& rows,
                                           std::vector<std::vector<float>>& scratch) {
   const std::size_t rowsCount = rows.size();
   std::vector<core::TensorView> inputs;
@@ -55,12 +56,11 @@ std::vector<core::TensorView> buildInputs(const schema::TabularSchema& schema,
     for (std::size_t row = 0; row < rowsCount; ++row) {
       for (std::size_t col = 0; col < featureCount; ++col) {
         const auto& feature = binding.columns[col];
-        const auto found = rows[row].find(feature);
-        if (found == rows[row].end()) {
+        const double value = rows.at(row, feature);
+        if (std::isnan(value)) {
           reject(TabularErrorCode::FeatureInvalid,
                  "feature \"" + feature + "\" has no resolved value for row " + std::to_string(row));
         }
-        const double value = found->second;
         float converted = 0.0f;
         if (!tryConvertFloat32(value, converted)) {
           reject(TabularErrorCode::NonFiniteValue,

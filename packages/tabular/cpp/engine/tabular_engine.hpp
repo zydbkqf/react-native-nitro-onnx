@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "engine/binder.hpp"
+#include "engine/batch_limit.hpp"
 #include "engine/contract.hpp"
 #include "engine/calendar.hpp"
 #include "engine/loaded_model.hpp"
@@ -62,6 +63,10 @@ class TabularEngine {
   // run. Read under the session-layer mutex by the session getter.
   const StageNanos& lastStageTiming() const noexcept { return lastStage_; }
 
+  // Observation-only fixed-width feature slots estimated for the most recent
+  // batch; not an admission cap. See estimateFixedFeatureBytes for the scope.
+  const FeatureFixedEstimate& lastFixedEstimate() const noexcept { return lastFixed_; }
+
  private:
   LoadedModelSession model_;
   schema::TabularSchema schema_;
@@ -70,6 +75,7 @@ class TabularEngine {
   std::unordered_map<std::string, engine::VocabLookup> vocabs_;
   std::shared_ptr<engine::ITimezoneProvider> tzProvider_;
   mutable StageNanos lastStage_;
+  mutable FeatureFixedEstimate lastFixed_{};
 };
 
 }  // namespace nitro::onnx::tabular::engine

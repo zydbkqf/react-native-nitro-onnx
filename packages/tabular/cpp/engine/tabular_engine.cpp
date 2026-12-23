@@ -64,7 +64,7 @@ std::vector<Prediction> TabularEngine::predict(const std::vector<RawRow>& rows,
   const FeatureEngine features(schema_, vocabs_,
                                tzProvider_ ? tzProvider_.get() : nullptr,
                                manifest_.usesFutureRows);
-  const std::vector<FeatureRow> featureRows = features.compute(rows, history);
+  const FeatureMatrix featureRows = features.compute(rows, history);
   const auto tensorStart = std::chrono::steady_clock::now();
 
   std::vector<std::vector<float>> scratch;
@@ -85,6 +85,7 @@ std::vector<Prediction> TabularEngine::predict(const std::vector<RawRow>& rows,
   lastStage_.feature = std::chrono::duration_cast<std::chrono::nanoseconds>(tensorStart - featureStart).count();
   lastStage_.tensor = std::chrono::duration_cast<std::chrono::nanoseconds>(runStart - tensorStart).count();
   lastStage_.run = std::chrono::duration_cast<std::chrono::nanoseconds>(runEnd - runStart).count();
+  lastFixed_ = estimateFixedFeatureBytes(rows.size(), schema_);
 
   return readOutputs(schema_.output, tensors.front(), rows.size());
 }

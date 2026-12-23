@@ -2,8 +2,10 @@
 
 #include <cstddef>
 #include <limits>
+#include <string>
 #include <vector>
 
+#include "calendar.hpp"
 #include "schema/tabular_schema.hpp"
 
 namespace nitro::onnx::tabular::engine {
@@ -128,6 +130,69 @@ inline bool batchWithinBudget(std::size_t rowCount,
     *bytesOut = inputBytes + resultBytes;
   }
   return true;
+}
+
+// Fixed-width feature-engine slots derivable statically from the schema. This is
+// an observation-only upper bound, NOT an admission cap. Explicitly excluded
+// (cannot be reliably estimated statically): unordered_map nodes / buckets, every
+// string (grouping keys, rowKey, raw cells, labels), ORT output tensors and run
+// scratch (part ③), and JS-side marshaled objects.
+struct FeatureFixedEstimate {
+  std::size_t matrixBytes;   // N * F resolved doubles
+  std::size_t auxBytes;      // N * W fixed-width per-row slots
+  std::size_t windowBytes;   // rolling window samples
+  std::size_t totalBytes;
+};
+
+inline bool isBatchLevelOp(const std::string& op) {
+  return op == "share" || op.rfind("rolling_", 0) == 0 || op == "cumsum" ||
+         op == "trend_slope" || op == "yoy" || op == "mom";
+}
+
+// Upper bound for the fixed-width part of part ②. Sizes map to the in-engine
+// slots: a batch-level feature carries a rank index, an optional source value, a
+// missing flag and a resolved date; a rolling window holds { pos, value }
+// samples. The estimate is conservative where a slot is wider than its payload.
+inline FeatureFixedEstimate estimateFixedFeatureBytes(std::size_t rowCount,
+                                                     const schema::TabularSchema& schema) {
+  const std::size_t f = schema.continuous.size() + schema.categorical.size();
+  std::size_t w = 0;
+  std::size_t windowSamples = 0;
+  for (const auto& feature : schema.continuous) {
+    if (!isBatchLevelOp(feature.op)) continue;
+    ++w;
+    if (feature.op.rfind("rolling_", 0) == 0 && feature.window) {
+      windowSamples += static_cast<std::size_t>(feature.window->size);
+    }
+  }
+
+  const std::size_t auxPerRow = sizeof(std::size_t) + sizeof(double) + sizeof(bool) +
+                                sizeof(CalendarDate);
+  const std::size_t windowPerSample = sizeof(std::size_t) + sizeof(double);
+
+  auto checkedMul = [](std::size_t a, std::size_t b) -> std::size_t {
+    if (a == 0 || b == 0) return 0;
+    if (a > std::numeric_limits<std::size_t>::max() / b) {
+      return std::numeric_limits<std::size_t>::max();
+    }
+    return a * b;
+  };
+
+  FeatureFixedEstimate est{};
+  est.matrixBytes = checkedMul(checkedMul(rowCount, f), sizeof(double));
+  est.auxBytes = checkedMul(checkedMul(rowCount, w), auxPerRow);
+  est.windowBytes = checkedMul(windowSamples, windowPerSample);
+  if (est.matrixBytes == std::numeric_limits<std::size_t>::max() ||
+      est.auxBytes == std::numeric_limits<std::size_t>::max() ||
+      est.windowBytes == std::numeric_limits<std::size_t>::max() ||
+      est.matrixBytes > std::numeric_limits<std::size_t>::max() - est.auxBytes ||
+      est.matrixBytes + est.auxBytes > std::numeric_limits<std::size_t>::max() - est.windowBytes) {
+    est.matrixBytes = est.auxBytes = est.windowBytes = est.totalBytes =
+        std::numeric_limits<std::size_t>::max();
+    return est;
+  }
+  est.totalBytes = est.matrixBytes + est.auxBytes + est.windowBytes;
+  return est;
 }
 
 }  // namespace nitro::onnx::tabular::engine

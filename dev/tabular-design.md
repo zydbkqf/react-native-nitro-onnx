@@ -458,11 +458,11 @@ InputBinding（最终仍 missing → 绑定前拒绝）
 **分层边界（保持不变）**
 
 ```text
-Raw Input Row  →  Feature DAG  →  FeatureRow  →  InputBinding  →  ONNX Tensor
+Raw Input Row  →  Feature DAG  →  FeatureMatrix  →  InputBinding  →  ONNX Tensor
 ```
 
-- FeatureEngine 按拓扑顺序执行 DAG；InputBinder 只从 FeatureRow 按 feature name 取值，不知道 DAG 的存在。
-- InputBinding.columns 绑定最终 FeatureRow 的 feature name，不直接绑定原始列；原始列名不写回 FeatureRow。两个命名空间可以重名，但输出特征名必须唯一。
+- FeatureEngine 按拓扑顺序执行 DAG；InputBinder 只从 FeatureMatrix 按 feature name 取值，不知道 DAG 的存在。
+- InputBinding.columns 绑定最终 FeatureMatrix 的 feature name，不直接绑定原始列；原始列名不写回 FeatureMatrix。两个命名空间可以重名，但输出特征名必须唯一。
 
 **#60 交付拆分**
 
@@ -750,8 +750,8 @@ P0 先实现：`raw / ratio / difference / share / unit_price / time_component`�
 
 ### 7.2 两层特征与绑定
 
-- **语义特征层**：FeatureEngine 产出 `Map<featureName, double | int>`，与模型家族、张量布局无关。FeatureRow 的键只有特征名；原始 source 单元格从 JS 行读取、不作为输出键写回。
-- **输入绑定层**：InputBinder 按 `inputs[].columns` 取值组装 `[N,F]` 输入；每个 column 命名一个语义特征（FeatureRow 键），不绑定原始 source 列。加载期校验特征名全局唯一、每个输出特征都被某个 binding 消费，且每个 column 都对应一个已声明特征。
+- **语义特征层**：FeatureEngine 产出扁平 `FeatureMatrix`（row-major `[N,F]` double，NaN 表示缺失），与模型家族、张量布局无关。矩阵槽位按特征名索引；原始 source 单元格从 JS 行读取、不作为输出槽写回。
+- **输入绑定层**：InputBinder 按 `inputs[].columns` 取值组装 `[N,F]` 输入；每个 column 命名一个语义特征（矩阵槽位），不绑定原始 source 列。加载期校验特征名全局唯一、每个输出特征都被某个 binding 消费，且每个 column 都对应一个已声明特征。
 - **输出绑定层**：OutputBinder 按 `output` 解析并做 shape/dtype/范围/labels 校验；标签映射在 C++ 侧完成。
 
 ### 7.3 复用 core 的能力
@@ -780,7 +780,7 @@ inputs:
 #### 8.1.1 形状与列映射
 
 - P0 输入限定二维 `[N, F]`；`columns.length` 必须与 `F` 完全一致。
-- **一个 `columns` 项对应一个标量特征位置**；one-hot 展开、embedding 向量等多元素展开在 ONNX 图内部完成，InputBinder 不猜测一个语义特征如何展开成多维。column 名是语义特征名（FeatureRow 键），不是特征的原始 source 列。
+- **一个 `columns` 项对应一个标量特征位置**；one-hot 展开、embedding 向量等多元素展开在 ONNX 图内部完成，InputBinder 不猜测一个语义特征如何展开成多维。column 名是语义特征名（矩阵槽位），不是特征的原始 source 列。
 - 高维/序列输入（`[N, 2, 6]` 等）不在 P0 绑定范围。
 
 #### 8.1.2 dtype 转换白名单
@@ -1261,7 +1261,7 @@ P0 保留 `Record` 行 API；测量从 JS 参数进入 C++ 到推理完成的总
 - 单 binding 元素闸 `kMaxInputElements = 1<<28`（float 元素，`buildInputs` 内按 `rows × featureCount` 校验并防溢出）。
 - **输入数据总量闸（预算模型 part ①，已落地为占位）**：`inputWithinLimit` 按各 binding `rows × columns × sizeof(float)` 累计估算输入张量字节，跨 binding 元素总量 `kMaxInputElementsTotal` 与字节总量 `kMaxInputBytesTotal` 双重占位闸，准入层在特征计算之前拦截；逐 binding 乘积与累计均做溢出检查。
 - **预测结果上界闸（预算模型 part ④，已落地为占位）**：`resultWithinLimit` 按输出宽度（Regression 1、单列 binary 2、multiclass `labels.length`，空 labels 防御为 1）× `rows × sizeof(double)` 估算 Native 结果向量字节，乘积防溢出；`batchWithinBudget` 组合 part ① + part ④ 准入。label 字符串与 JS 编组对象不计入；ORT 输出 tensor scratch 属 part ③。
-- 仍未纳入估算：**part ② FeatureEngine 中间数据**（特征结果、窗口缓存、排序索引、临时缓冲）与 **part ③ ORT Tensor 临时分配**。占位上限不是经实测校准的内存安全上限，生产阈值待 part ②③ 建模与更宽特征/多 binding 覆盖后，按最低机型稳态水位与峰值增量定值（§15.1.1 / §16）。
+- part ② 定长槽已出观测上界（`estimateFixedFeatureBytes`：matrix `N×F×8` + 辅助定长槽 + 窗口样本，仅观测记录、不进准入硬拦）；分组 `groups` map 节点/桶、所有字符串键与 part ③ ORT Tensor 临时分配仍未纳入估算。占位上限不是经实测校准的内存安全上限，生产阈值待 part ②③ 剩余部分建模与更宽特征/多 binding 覆盖后，按最低机型稳态水位与峰值增量定值（§15.1.1 / §16）。
 - 词表内存与加载耗时在 M2 实测评估。
 
 ## 12. 校验与错误处理
@@ -1349,7 +1349,7 @@ M0 保留以下原始数据，供后续 C++ golden fixtures 生成，不只依�
 | **M2-B rows 窗口** | rows 窗口、分组、history、cumsum | 已落地：`rows` 窗口（`includeCurrent`/`minPeriods`/`insufficient`）、groupBy 分组、显式 history 拼接与 rowKey 重复校验、`cumsum`；增量和 + 单调队列、两栈 Welford 滑动方差、稳定 OLS 斜率。host 契约/数值单测覆盖；mean/min/max/variance/std（population + sample 模式）、分组 rolling mean 与 cumsum(none) 已端侧 Identity fixture 两端贯通 |
 | **M2-C duration 与周期** | duration 窗口、yoy/mom 对齐、稳定统计 | 已落地：`duration` 日历区间窗口（`closed` right/left/both）、`yoy`/`mom` 周期对齐（calendar_period / same_calendar_position / nearest 容差）、重复与同距离候选处理。host 单测覆盖；duration 窗口与 mom/yoy/nearest/same_position（含分组 yoy/mom 与分组 nearest 容差对齐）已端侧 Identity fixture 两端贯通 |
 | **M2-D 时间序依赖** | 特征级排序、share scope、time 轴、周期重置 | 已落地：timeColumn→sortBy→稳定序号排序底座、history 按目标行时间过滤、share `prefix`/`history_and_self`、`trend_slope` time 轴、`cumsum` day/month/quarter/year/week/fiscal_year 重置；`nearest` 默认仅过去候选，`usesFutureRows: true` 放开双向；DAG 依赖形态加载期校验（batch 输出不可被引用、跨类型拒绝）。host 单测覆盖；share `prefix`/`history_and_self`、time/index 轴 trend、cumsum month/week/fiscal_year 重置（含分组累计）已端侧 Identity fixture 两端贯通 |
-| **M3 闭环** | xlsx 端到端 | 已落地：输出解析抽离为纯逻辑 TU `output_reader`（rank/batch 对齐、dtype、有限、`[0,1]`、概率和、argmax+label 映射，host 单测覆盖正向与拒绝路径）；概率和容差定值 `1e-2`；harness 接入真实模型 clf / clf_multi（双 binding）/ reg / reg_mlp / wide_reg 的 8 行批量逐行对拍、batch 顺序对齐，iOS 模拟器 + Android 真机两端实跑通过；xlsx 读表→推理→回写编排两端贯通；批量安全阀 part ① 输入总量闸 + part ④ 结果上界闸（占位阈值，见 §16）；两端规模基线（§15.1.1，4 列 / 32 列两宽度，多轮 median/p90 + JS 堆 + Android Native 内存 + native 四段计时 `lastRunTiming`）；工厂 `listProviders()` 设备探测与会话 `activeProviders()` IO 端点归因出口，非 CPU provider 两端探测与透传实跑（§16）；量化可行性评估与复核（§16.1）。**仍差**：批量生产阈值定值（part ②③ 未建模，宽列大头尚未纳入预算）、p99 延迟与长稳基线（5 轮样本、单台最低机型 Android 真机 + iOS 模拟器）、框架级 marshaling 与 Native 峰值内存的端内埋点、节点级 EP 落位判定（端点归因已通，缺 profiling / EP 日志级证据）、更多宽度 / 多 binding 叠加 / 其他机型 / 模型族回归；流式小批路径见 §16.2 |
+| **M3 闭环** | xlsx 端到端 | 已落地：输出解析抽离为纯逻辑 TU `output_reader`（rank/batch 对齐、dtype、有限、`[0,1]`、概率和、argmax+label 映射，host 单测覆盖正向与拒绝路径）；概率和容差定值 `1e-2`；harness 接入真实模型 clf / clf_multi（双 binding）/ reg / reg_mlp / wide_reg 的 8 行批量逐行对拍、batch 顺序对齐，iOS 模拟器 + Android 真机两端实跑通过；xlsx 读表→推理→回写编排两端贯通；批量安全阀 part ① 输入总量闸 + part ④ 结果上界闸（占位阈值，见 §16）；两端规模基线（§15.1.1，4 列 / 32 列两宽度，多轮 median/p90 + JS 堆 + Android Native 内存 + native 四段计时 `lastRunTiming`）；工厂 `listProviders()` 设备探测与会话 `activeProviders()` IO 端点归因出口，非 CPU provider 两端探测与透传实跑（§16）；量化可行性评估与复核（§16.1）。**仍差**：批量生产阈值定值（part ② 分组 map/字符串与 part ③ ORT scratch 未建模，宽列大头尚未纳入预算）、p99 延迟与长稳基线（5 轮样本、单台最低机型 Android 真机 + iOS 模拟器）、框架级 marshaling 与 Native 峰值内存的端内埋点、节点级 EP 落位判定（端点归因已通，缺 profiling / EP 日志级证据）、更多宽度 / 多 binding 叠加 / 其他机型 / 模型族回归；流式小批路径见 §16.2 |
 | **P1** | 深度模型评估 | TabTransformer/FT-Transformer/TabNet 体积、算子、真机 p99；静态 batch=1 逐行兼容评估；schema 可信覆盖授权 |
 | **P2** | 时序预测 / 有状态流式 | 滑窗切片、多步 horizon；跨调用窗口状态生命周期与恢复语义 |
 
@@ -1449,7 +1449,7 @@ iOS 模拟器 host RSS：563 MB → 稳态 ~367 MB。模拟器 RSS 含共享框�
 
 **增长模型证据强度**：4 列 fixture 下 100k→500k（5× 行）内存表现为明显的规模相关增长（Native Pss 222→775、HeapAlloc 202→661、JS 堆 31→112MB）；本轮补了 4 列 vs 32 列的宽度对照（100k 宽列 HeapAlloc 654–814MB），但仍仅两档宽度、单机型、单模型族、三五个档位，不足以确定不同输入宽度下的内存增长模型或复杂度规律，不在此推导严格线性 / 超线性系数。
 
-**生产阈值仍不定值**：part ② FeatureEngine 中间数据、part ③ ORT 临时分配尚未纳入预算估算，当前 part ①+④ 上界不能覆盖宽列实测大头（100k×32 的 Native 峰值主要落在未建模的中间数据段）；本轮仍仅单机型、两档宽度、单模型族（树 / MLP 分类 / 回归 / 多分类 / 宽列）、5 轮样本，多 binding 仅补了 clf_multi 一条双 binding fixture（iOS 对拍 OK，Android 待真机复验），未覆盖更多宽度档位、多 binding 叠加、其他机型与 p99/长稳样本。安全阀保持 fail-closed，阈值需在 part ②③ 建模后，结合目标机型稳态水位、峰值内存余量与特征宽度定值。当前 1M 占位不会误拦已测档位；基线不构成容量或延迟承诺。
+**生产阈值仍不定值**：part ② 定长槽已出观测上界，但分组 map/字符串与 part ③ ORT 临时分配尚未纳入预算估算，当前 part ①+④ 上界仍不能覆盖宽列实测大头（100k×32 的 Native 峰值主要落在未建模的中间数据段）；本轮仍仅单机型、两档宽度、单模型族（树 / MLP 分类 / 回归 / 多分类 / 宽列）、5 轮样本，多 binding 仅补了 clf_multi 一条双 binding fixture（iOS 对拍 OK，Android 待真机复验），未覆盖更多宽度档位、多 binding 叠加、其他机型与 p99/长稳样本。安全阀保持 fail-closed，阈值需在 part ②③ 建模后，结合目标机型稳态水位、峰值内存余量与特征宽度定值。当前 1M 占位不会误拦已测档位；基线不构成容量或延迟承诺。
 
 ### 15.2 M1 测试分层
 
@@ -1468,8 +1468,8 @@ Host 测试落盘在 `packages/tabular/cpp/tests/`，不进 npm 包（`files` �
 | TreeEnsemble 端侧裁剪 | M0 两端 runtime 已确认 ML 域算子可用 | 后续新模型族回归验证 |
 | 窗口样本不足口径 | schema 级 `insufficient: missing` 或 `reject`，默认 `missing` | 已定（§6.4.1） |
 | 历史传入一致性 | 依赖调用方正确传 history | README/错误提示标注；缺 history 特征偏差风险 |
-| 批量上限阈值 | 安全阀骨架已落地（占位 `kMaxBatchRows = 1,000,000`，`BATCH_TOO_LARGE`），阈值未定；最低机型 4 列已测到 500k（峰值 Total PSS 928MB / Native HeapAlloc 661MB，勉强可行，§15.1.1），32 列 100k Native HeapAlloc 654–814MB。行数闸不反映特征宽度/字节量；单 binding 元素闸 `1<<28` 在位；跨 binding 输入元素/字节总量占位闸（part ①）与结果上界闸（part ④）已落地，FeatureEngine 中间 / ORT 临时未纳入 | part ②③ 纳入预算建模后，按最低机型稳态水位、峰值内存余量与特征宽度定值；当前 part ①+④ 上界不能覆盖宽列实测大头 |
-| 内存预算模型 | 准入预算分四部分：① 输入数据（各 binding `rows × features × sizeof(float)` 累计）；② FeatureEngine 中间数据（特征结果、窗口计算缓存、排序索引、临时缓冲）；③ ORT Tensor（输入/输出 Tensor 与运行时临时分配）；④ 预测结果（Native 结果对象向量；label 字符串与 JS 编组对象另计）。**part ① 已落地**（`inputWithinLimit`，跨 binding 元素/字节占位总量闸，含乘积与累计溢出检查）；**part ④ 已落地**（`resultWithinLimit` / `batchWithinBudget`，按输出宽度 × `rows × sizeof(double)` 防溢出）；②③ 尚未分别建模。本轮盘点 part② 缓冲：`featureRows`（`N×F` 个 `unordered_map<string,double>` 节点）、share/window 辅助向量（`rank`/`source`/`rowKey`/`rowMissing`，N 份）、窗口样本队列（受 schema 窗口宽度限，不随行数放大）；其中数值槽（double / size_t）可静态保守上界，但 map 节点与字符串键/桶开销、分组 map 键、part③ ORT scratch 随标准库实现与模型拓扑/EP 变化，无法可靠静态估算 | ② 数值槽可在端内采样标定后纳入保守上界；map/字符串/分组与 ③ ORT scratch 在有可靠估算模型前不标记为已覆盖。准入闸维持 part①④，不盲拍 part②③ 系数；生产阈值待 part②③ 建模与更多宽度/机型/模型族覆盖后定值 |
+| 批量上限阈值 | 安全阀骨架已落地（占位 `kMaxBatchRows = 1,000,000`，`BATCH_TOO_LARGE`），阈值未定；最低机型 4 列已测到 500k（峰值 Total PSS 928MB / Native HeapAlloc 661MB，勉强可行，§15.1.1），32 列 100k Native HeapAlloc 654–814MB。行数闸不反映特征宽度/字节量；单 binding 元素闸 `1<<28` 在位；跨 binding 输入元素/字节总量占位闸（part ①）与结果上界闸（part ④）已落地；FeatureEngine 定长槽已出观测上界（`estimateFixedFeatureBytes`），分组 map/字符串与 ORT 临时未纳入 | part ②③ 纳入预算建模后，按最低机型稳态水位、峰值内存余量与特征宽度定值；当前 part ①+④ 上界不能覆盖宽列实测大头 |
+| 内存预算模型 | 准入预算分四部分：① 输入数据（各 binding `rows × features × sizeof(float)` 累计）；② FeatureEngine 中间数据（特征结果、窗口计算缓存、排序索引、临时缓冲）；③ ORT Tensor（输入/输出 Tensor 与运行时临时分配）；④ 预测结果（Native 结果对象向量；label 字符串与 JS 编组对象另计）。**part ① 已落地**（`inputWithinLimit`，跨 binding 元素/字节占位总量闸，含乘积与累计溢出检查）；**part ④ 已落地**（`resultWithinLimit` / `batchWithinBudget`，按输出宽度 × `rows × sizeof(double)` 防溢出）。**part ② 结构已收口为扁平矩阵**：`FeatureRow` 的 `unordered_map<string,double>` 改为 `FeatureMatrix` row-major `[N,F]` double（NaN 表示缺失），load 期建 name→index，消除 `N×F` 个 map 节点与字符串键；share/window/period 的辅助 N 缓冲跨 batchLevel 特征复用。定长槽观测上界 `estimateFixedFeatureBytes`（matrix `N×F×8` + 辅助定长槽 `N×W×槽宽` + 窗口样本 `ΣS×样本宽`）仅作观测记录，不进准入硬拦。仍不可靠静态估算：分组 `groups` map 节点/桶、所有字符串（分组键/rowKey/原始单元格/label）、part ③ ORT scratch（随模型拓扑/EP 变化） | ② 定长槽已可出保守上界；map/字符串/分组与 ③ ORT scratch 在有可靠估算模型前不标记为已覆盖。准入闸维持 part①④，不盲拍 part②③ 系数；生产阈值待 part②③ 建模与更多宽度/机型/模型族覆盖后定值 |
 | 日期/公式单元格 | §5.5 已定 P0 解析规则：不做 locale 推断、xlsx 日期序列值在适配层转换 | formula 缓存值缺失的适配层约定 M1 明确 |
 | calendar 周期口径 | week 编号/quarter 口径/days_since 已定值：ISO 8601 周、日历季度、civil 日期差（§5.6）；`same_calendar_position` 月末对齐到周期最后一天、闰日 `previous_day` 已定 | 无 |
 | calendar 字段 | `timezone` / `weekStartsOn` / `fiscalYearStartMonth` 加载期必填校验；闰日 `previous_day`；DST 歧义与不存在时间固定 `reject`；反向候选接口与 `parseDateInput` 统一入口已落地；内置 `2026f` tzdb 子集两端同源，POSIX footer 未来规则展开为年度区间、初始默认 type 已落地，footer 无法识别时 fail closed，无 footer（v1）沿用最后 offset 作固定延伸、不承诺未来 DST，naive civil 年份限 1900..2200、raw epoch 不受限，标定脚本 `scripts/gen_tz_calibration.py`，真机/模拟器一致性验收通过；子集外 IANA id 加载期抛 `TIMEZONE_UNSUPPORTED`，不兜底 UTC | 更宽时区子集；footer 的 `Jn`/年日形式与秒级 offset；非 ISO 模板暂不支持带 offset 输入 |

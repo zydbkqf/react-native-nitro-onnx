@@ -83,8 +83,10 @@ await session.unload();
   or memory commitment. The row ceiling counts rows only and does not reflect
   feature width; the input total estimates dense input tensor bytes across
   bindings (memory-budget part ①) and the result upper bound estimates native
-  result doubles by output width (part ④); it does not cover FeatureEngine
-  intermediates or ORT scratch (part ②/③). Feature/contract failures return
+  result doubles by output width (part ④); it does not cover the remaining
+  FeatureEngine intermediates (group maps, strings) or ORT scratch (part ②/③).
+  A separate observation-only fixed-slot upper bound (`estimateFixedFeatureBytes`)
+  does not enforce admission. Feature/contract failures return
   a `BATCH_VALIDATION_FAILED` envelope with a `cause` reused from the top-level
   code set.
 - **Provider outlets**: `factory.listProviders()` probes the current device /
@@ -172,8 +174,8 @@ implementation and are verified through the Android / iOS end-to-end harness.
     a verified vocab asset `{"values": [...]}`; the array index is the category
     id. An unknown string routes to `unknownId`, a null/blank cell to
     `missingId`; the two ids must differ. A non-string cell is a type mismatch.
-    The FeatureRow key is the feature name only; a binding `columns` list names
-    the output features it consumes, never the raw source column.
+    The matrix slot is keyed by the feature name only; a binding `columns` list
+    names the output features it consumes, never the raw source column.
   - Feature dependency DAG: a feature may depend on other computed nodes through
     `inputs: [{ "kind": "column" | "feature", "name": ... }]`. `column` reads a
     raw row cell; `feature` reads an earlier computed node. The schema is
