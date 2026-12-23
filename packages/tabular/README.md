@@ -17,8 +17,10 @@ classification / regression over ONNX TreeEnsemble / MLP models, built on
 > filtering, and explicit history rows as batch candidates with `rowKey`
 > repeat validation. M3 adds the output-parsing pure-logic core with shape/width/
 > overflow validation, the spreadsheet read → predict → write-back orchestration,
-> a scale baseline on the lowest-end target device, and a fail-closed batch-size
-> safeguard placeholder. Remaining deferred options are listed under
+> a scale baseline on the lowest-end target device (4- and 32-column fixtures,
+> native four-segment timing via `lastRunTiming()`), a fail-closed batch-size
+> safeguard placeholder (input + result upper-bound estimate), and a read-only
+> `listProviders()` EP probe. Remaining deferred options are listed under
 > [boundary](#boundary).
 
 ## Install
@@ -79,8 +81,9 @@ await session.unload();
   fail-closed placeholders pending real-device scale baselines, not a capacity
   or memory commitment. The row ceiling counts rows only and does not reflect
   feature width; the input total estimates dense input tensor bytes across
-  bindings (memory-budget part ① only) and does not cover FeatureEngine
-  intermediates, ORT scratch or result buffers. Feature/contract failures return
+  bindings (memory-budget part ①) and the result upper bound estimates native
+  result doubles by output width (part ④); it does not cover FeatureEngine
+  intermediates or ORT scratch (part ②/③). Feature/contract failures return
   a `BATCH_VALIDATION_FAILED` envelope with a `cause` reused from the top-level
   code set.
 - **Table IO boundary**: this package does not open, read, or write spreadsheet
