@@ -96,12 +96,12 @@ implementation and are verified through the Android / iOS end-to-end harness.
 - **End-to-end harness** (iOS simulator + Android device): tensor construction,
   activation, probability/range validation and batch consistency. Derived-operator
   Identity fixtures cover single-row arithmetic, transform pipelines, share
-  batch/prefix/history-and-self, rolling mean/min/max/variance/std, duration
-  windows, cumsum (none and month reset), mom/yoy/nearest/same-position
-  alignment, the time-axis trend and explicit history rows; each on-device value
-  is compared against the host reference on both ends. Sample-mode rolling
-  statistics, the index-axis trend, week/fiscal-year cumsum resets and grouped
-  period/window variants remain host-only.
+  batch/prefix/history-and-self, rolling mean/min/max/variance/std (population
+  and sample modes), duration windows, cumsum (none, month/week/fiscal-year
+  reset), mom/yoy/nearest/same-position alignment, the time- and index-axis
+  trend, grouped rolling means and explicit history rows; each on-device value
+  is compared against the host reference on both ends. Grouped period alignment
+  and grouped cumsum-reset variants remain host-only.
 - **Contract reserved**: fields enumerated in the schema but rejected at load
   are listed under Boundary → Deferred / Later slices.
 
