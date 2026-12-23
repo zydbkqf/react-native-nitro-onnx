@@ -32,7 +32,8 @@ namespace nitro::onnx::tabular::platform {
 std::shared_ptr<engine::ITimezoneProvider> makeTimezoneProvider(const std::string& ianaId) {
   // Provider over the fixed-version embedded tzdb subset (§5.6); the Android
   // system TimeZone/Calendar is not used for zone rules, so both ends share the
-  // same rule set. A zone absent from the subset resolves to null.
+  // same rule set. A zone absent from the subset returns null and the loader
+  // raises TIMEZONE_UNSUPPORTED rather than falling back to UTC.
   return engine::makeTzdbProvider(ianaId);
 }
 

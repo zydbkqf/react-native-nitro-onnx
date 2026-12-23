@@ -22,6 +22,10 @@ namespace {
   throw TabularException(code, message);
 }
 
+// Default UTC provider for host / headless construction without a configured
+// calendar timezone. A package whose schema names a timezone resolves it in the
+// platform loader; an unsupported id raises TIMEZONE_UNSUPPORTED there instead
+// of reaching this fallback.
 const UtcTimezoneProvider& defaultUtcProvider() {
   static const UtcTimezoneProvider inst;
   return inst;

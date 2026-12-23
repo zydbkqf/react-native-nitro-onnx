@@ -1,10 +1,204 @@
 #include "base/zonefile.hpp"
 
+#include <cctype>
 #include <cstring>
 
 namespace nitro::onnx::tabular::base {
 
 namespace {
+
+bool isLeapYear(int y) {
+  return (y % 4 == 0 && y % 100 != 0) || (y % 4 == 0);
+}
+
+int daysInMonth(int y, int m) {
+  static const int dim[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+  if (m == 2 && isLeapYear(y)) return 29;
+  return dim[m - 1];
+}
+
+// Civil calendar date (proleptic Gregorian) → days since 1970-01-01.
+int64_t civilToDays(int y, int m, int d) {
+  y -= m <= 2;
+  const int64_t era = (y >= 0 ? y : y - 399) / 400;
+  const int yoe = static_cast<int>(y - era * 400);
+  const int doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+  const int doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  return era * 146097 + doe - 719468;
+}
+
+// Epoch seconds → civil calendar fields (UTC).
+void epochToCivil(int64_t epoch, int& y, int& m, int& d, int& hh, int& mm, int& ss) {
+  int64_t days = epoch / 86400;
+  int rem = static_cast<int>(epoch - days * 86400);
+  if (rem < 0) {
+    --days;
+    rem += 86400;
+  }
+  hh = rem / 3600;
+  mm = (rem % 3600) / 60;
+  ss = rem % 60;
+
+  // Howard Hinnant's civil_from_days.
+  const int64_t z = days + 719468;
+  const int64_t era = (z >= 0 ? z : z - 146096) / 146097;
+  const int doe = static_cast<int>(z - era * 146097);
+  const int yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+  const int yy = static_cast<int>(era * 400 + yoe);
+  const int doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+  const int mp = (5 * doy + 2) / 153;
+  d = doy - (153 * mp + 2) / 5 + 1;
+  m = mp + (mp < 10 ? 3 : -9);
+  y = yy + (m <= 2);
+}
+
+// Date of the `week`-th `weekday` (0=Sunday) in the given month; week 5 is the
+// last occurrence.
+int nthWeekdayDate(int y, int m, int week, int weekday) {
+  const int firstWd = static_cast<int>((civilToDays(y, m, 1) + 4) % 7);
+  const int offset = (weekday - firstWd + 7) % 7;
+  int day = 1 + offset + (week - 1) * 7;
+  if (week == 5) {
+    const int dim = daysInMonth(y, m);
+    if (day > dim) day -= 7;
+  }
+  return day;
+}
+
+// Parse a POSIX-style signed offset into seconds east of UTC. POSIX expresses
+// offsets as local-minus-UTC with west positive, so the sign is reversed here.
+// Returns false on a malformed token. `text` is advanced past the token.
+bool parsePosixOffset(std::string_view& text, int32_t& eastSeconds) {
+  if (text.empty()) return false;
+  int sign = 1;
+  if (text[0] == '-') {
+    sign = -1;
+    text.remove_prefix(1);
+  } else if (text[0] == '+') {
+    text.remove_prefix(1);
+  }
+  if (text.empty() || !std::isdigit(static_cast<unsigned char>(text[0]))) return false;
+  int hours = 0;
+  while (!text.empty() && std::isdigit(static_cast<unsigned char>(text[0]))) {
+    hours = hours * 10 + (text[0] - '0');
+    text.remove_prefix(1);
+  }
+  int minutes = 0;
+  if (!text.empty() && text[0] == ':') {
+    text.remove_prefix(1);
+    if (text.size() < 2 || !std::isdigit(static_cast<unsigned char>(text[0])) ||
+        !std::isdigit(static_cast<unsigned char>(text[1]))) {
+      return false;
+    }
+    minutes = (text[0] - '0') * 10 + (text[1] - '0');
+    text.remove_prefix(2);
+    if (!text.empty() && text[0] == ':') return false;  // seconds not supported
+  }
+  if (hours > 23 || minutes > 59) return false;
+  eastSeconds = -sign * (hours * 3600 + minutes * 60);
+  return true;
+}
+
+// Skip an alphabetic POSIX abbreviation.
+bool readAbbrev(std::string_view& text) {
+  if (text.empty() || !std::isalpha(static_cast<unsigned char>(text[0]))) return false;
+  while (!text.empty() && std::isalpha(static_cast<unsigned char>(text[0]))) {
+    text.remove_prefix(1);
+  }
+  return true;
+}
+
+// Parse one Mm.w.d[/hh[:mm]] transition rule; advances `text` past it.
+bool parseRule(std::string_view& text, int16_t& month, int16_t& week,
+               int16_t& weekday, int32_t& atSeconds) {
+  if (text.empty() || text[0] != 'M') return false;
+  text.remove_prefix(1);
+  auto readInt = [&](int& out) -> bool {
+    if (text.empty() || !std::isdigit(static_cast<unsigned char>(text[0]))) return false;
+    out = 0;
+    while (!text.empty() && std::isdigit(static_cast<unsigned char>(text[0]))) {
+      out = out * 10 + (text[0] - '0');
+      text.remove_prefix(1);
+    }
+    return true;
+  };
+  int m, w, d;
+  if (!readInt(m) || text.empty() || text[0] != '.' || (text.remove_prefix(1), !readInt(w)) ||
+      text.empty() || text[0] != '.' || (text.remove_prefix(1), !readInt(d))) {
+    return false;
+  }
+  if (m < 1 || m > 12 || w < 1 || w > 5 || d < 0 || d > 6) return false;
+  month = static_cast<int16_t>(m);
+  week = static_cast<int16_t>(w);
+  weekday = static_cast<int16_t>(d);
+
+  atSeconds = 2 * 3600;
+  if (!text.empty() && text[0] == '/') {
+    text.remove_prefix(1);
+    int h, mi = 0;
+    if (!readInt(h)) return false;
+    if (!text.empty() && text[0] == ':') {
+      text.remove_prefix(1);
+      if (!readInt(mi)) return false;
+    }
+    if (h > 23 || mi > 59) return false;
+    atSeconds = h * 3600 + mi * 60;
+  }
+  return true;
+}
+
+// Decode the POSIX TZ footer (RFC 8536 §3.3) into the future-rule subset.
+// Returns false for forms this layer does not model (Jn / day-of-year).
+bool parseFooter(std::string_view footer, ZoneRule::FooterRule& f) {
+  std::string_view t = footer;
+  if (!readAbbrev(t)) return false;  // standard abbreviation
+  if (!parsePosixOffset(t, f.stdOffsetSeconds)) return false;
+
+  if (!t.empty() && std::isalpha(static_cast<unsigned char>(t[0]))) {
+    if (!readAbbrev(t)) return false;  // daylight abbreviation
+    // Explicit daylight offset: a digit (or sign) starts the token; otherwise
+    // the default is standard plus one hour.
+    if (!t.empty() && (std::isdigit(static_cast<unsigned char>(t[0])) || t[0] == '+' || t[0] == '-')) {
+      if (!parsePosixOffset(t, f.dstOffsetSeconds)) return false;
+    } else {
+      f.dstOffsetSeconds = f.stdOffsetSeconds + 3600;
+    }
+  } else {
+    return false;  // no DST in this footer
+  }
+
+  if (t.empty() || t[0] != ',') return false;
+  t.remove_prefix(1);
+  if (!parseRule(t, f.startMonth, f.startWeek, f.startWeekday, f.startAtSeconds)) {
+    return false;
+  }
+  if (t.empty() || t[0] != ',') return false;
+  t.remove_prefix(1);
+  if (!parseRule(t, f.endMonth, f.endWeek, f.endWeekday, f.endAtSeconds)) {
+    return false;
+  }
+  f.active = true;
+  return true;
+}
+
+// Seconds east of UTC for an epoch past the last explicit transition, using
+// the footer's recurring annual rule.
+int32_t footerOffsetAtImpl(const ZoneRule::FooterRule& f, int64_t epoch) {
+  int y, mo, d, hh, mm, ss;
+  epochToCivil(epoch, y, mo, d, hh, mm, ss);
+
+  const int startDay = nthWeekdayDate(y, f.startMonth, f.startWeek, f.startWeekday);
+  const int endDay = nthWeekdayDate(y, f.endMonth, f.endWeek, f.endWeekday);
+  const int64_t startEpoch =
+      civilToDays(y, f.startMonth, startDay) * 86400 + f.startAtSeconds - f.stdOffsetSeconds;
+  const int64_t endEpoch =
+      civilToDays(y, f.endMonth, endDay) * 86400 + f.endAtSeconds - f.dstOffsetSeconds;
+
+  const bool northern = f.startMonth < f.endMonth;
+  const bool inDst = northern ? (epoch >= startEpoch && epoch < endEpoch)
+                              : (epoch >= startEpoch || epoch < endEpoch);
+  return inDst ? f.dstOffsetSeconds : f.stdOffsetSeconds;
+}
 
 class Reader {
  public:
@@ -101,14 +295,20 @@ bool parseSegment(Reader& r, bool wide, ZoneRule& out) {
     if (ti >= typeCnt) return false;
     out.transitions.push_back({times[i], infos[ti].offset, infos[ti].dst != 0});
   }
+  // The local type in use before the first listed transition is ttinfo[0]
+  // (RFC 8536 §3.2), not the type referenced by the first transition record.
   if (!infos.empty()) {
-    out.initialOffsetSeconds = infos[types.front()].offset;
-    out.initialDst = infos[types.front()].dst != 0;
+    out.initialOffsetSeconds = infos[0].offset;
+    out.initialDst = infos[0].dst != 0;
   }
   return true;
 }
 
 }  // namespace
+
+int32_t footerOffsetAt(const ZoneRule::FooterRule& footer, int64_t epoch) {
+  return footerOffsetAtImpl(footer, epoch);
+}
 
 std::optional<ZoneRule> parseZoneFile(std::string_view bytes) {
   if (bytes.size() < 20) return std::nullopt;
@@ -127,6 +327,17 @@ std::optional<ZoneRule> parseZoneFile(std::string_view bytes) {
     second.setPosition(second.position() + 20);  // second segment header
     ZoneRule wideRule;
     if (!parseSegment(second, true, wideRule)) return std::nullopt;
+
+    // Bytes left after the second segment are the POSIX TZ footer.
+    std::string_view footer = bytes.substr(second.position());
+    while (!footer.empty() && (footer.front() == '\n' || footer.front() == ' ')) {
+      footer.remove_prefix(1);
+    }
+    while (!footer.empty() && (footer.back() == '\n' || footer.back() == ' ' ||
+                               footer.back() == '\r')) {
+      footer.remove_suffix(1);
+    }
+    if (!footer.empty()) parseFooter(footer, wideRule.footer);
     return wideRule;
   }
   return rule;
@@ -143,7 +354,13 @@ int32_t offsetAt(const ZoneRule& rule, int64_t epoch) {
     else hi = mid;
   }
   if (lo == 0) return rule.initialOffsetSeconds;
-  return rule.transitions[lo - 1].offsetSeconds;
+  const int32_t last = rule.transitions[lo - 1].offsetSeconds;
+  // Epochs beyond the last explicit transition follow the footer's recurring
+  // rule instead of silently retaining the last recorded offset.
+  if (rule.footer.active && epoch > rule.transitions.back().epoch) {
+    return footerOffsetAt(rule.footer, epoch);
+  }
+  return last;
 }
 
 }  // namespace nitro::onnx::tabular::base

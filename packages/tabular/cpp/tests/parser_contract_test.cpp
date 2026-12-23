@@ -22,6 +22,7 @@
 #include "TabularErrors.hpp"
 #include "assets/json.hpp"
 #include "base/date_format.hpp"
+#include "base/tzdb_zones.hpp"
 #include "engine/cell.hpp"
 #include "engine/calendar.hpp"
 #include "engine/contract.hpp"
@@ -2144,6 +2145,18 @@ static void expectDate(const engine::CellValue& cell, const schema::CalendarSpec
   }
 }
 
+static void expectRejectTime(const engine::CellValue& cell, const schema::CalendarSpec* cal,
+                             const engine::ITimezoneProvider& tz, const std::string& label) {
+  engine::CalendarDate date;
+  ++checks;
+  try {
+    engine::parseCalendarCell(cell, cal, tz, date);
+    recordFailure(label, "did not reject");
+  } catch (const TabularException& e) {
+    checkCode(e, TabularErrorCode::InvalidTime, label);
+  }
+}
+
 static void futureRowsChecks() {
   auto expectUses = [](const schema::TabularSchema& s, bool expected, const std::string& label) {
     ++checks;
@@ -2362,6 +2375,162 @@ static void dateFormatTemplateChecks() {
       "dateFormat missing year/day rejected at load");
 }
 
+static void isoDateTimeEdgeChecks() {
+  engine::UtcTimezoneProvider utc;
+  // Accepted: fractional seconds 1-3 digits (precision discarded), Z offset,
+  // plain second-resolution time.
+  expectDate(engine::CellValue(std::string("2026-12-23T13:05:08.123")), nullptr, utc, 2026, 12, 23,
+             "ISO frac 3 digits");
+  expectDate(engine::CellValue(std::string("2026-12-23T13:05:08.123Z")), nullptr, utc, 2026, 12, 23,
+             "ISO frac 3 digits Z");
+  expectDate(engine::CellValue(std::string("2026-12-23T13:05:08.12")), nullptr, utc, 2026, 12, 23,
+             "ISO frac 2 digits");
+  expectDate(engine::CellValue(std::string("2026-12-23T13:05:08Z")), nullptr, utc, 2026, 12, 23,
+             "ISO Z offset");
+
+  // Rejected: empty time, short time, out-of-range fields, bad offset, trailing
+  // character, fractional second outside 1-3 digits.
+  expectRejectTime(engine::CellValue(std::string("2026-12-23T")), nullptr, utc, "ISO empty time");
+  expectRejectTime(engine::CellValue(std::string("2026-12-23T12:34")), nullptr, utc, "ISO short time");
+  expectRejectTime(engine::CellValue(std::string("2026-12-23T25:05:08")), nullptr, utc,
+                   "ISO hour out of range");
+  expectRejectTime(engine::CellValue(std::string("2026-12-23T13:65:08")), nullptr, utc,
+                   "ISO minute out of range");
+  expectRejectTime(engine::CellValue(std::string("2026-12-23T13:05:08+25:00")), nullptr, utc,
+                   "ISO offset hour out of range");
+  expectRejectTime(engine::CellValue(std::string("2026-12-23T13:05:08+08")), nullptr, utc,
+                   "ISO offset short form");
+  expectRejectTime(engine::CellValue(std::string("2026-12-23T13:05:08x")), nullptr, utc,
+                   "ISO trailing character");
+  expectRejectTime(engine::CellValue(std::string("2026-12-23T13:05:08.1234")), nullptr, utc,
+                   "ISO frac 4 digits");
+  expectRejectTime(engine::CellValue(std::string("2026-12-23T13:05:08.")), nullptr, utc,
+                   "ISO frac empty");
+}
+
+static void isoStrictChecks() {
+  schema::CalendarSpec spec;
+  spec.dateFormat = "DD/MM/YYYY";
+  FixedOffsetProvider plusEight(28800);
+  // A string that looks like an ISO datetime but is malformed stays with the ISO
+  // parser: it must not fall back to the dateFormat template.
+  expectRejectTime(engine::CellValue(std::string("2026-13-01T10:00:00")), &spec, plusEight,
+                   "bad ISO does not fall back to template");
+  // A well-formed naive ISO datetime still resolves under the template spec.
+  expectDate(engine::CellValue(std::string("2026-12-23T13:05:08")), &spec, plusEight, 2026, 12, 23,
+             "valid ISO under template spec");
+}
+
+static void templateDateOnlyChecks() {
+  // A date-only template must not go through the provider reverse lookup: even a
+  // provider that rejects every local time keeps the literal civil date.
+  FakeResolutionProvider rejecting;
+  rejecting.resolution = engine::LocalTimeResolution::Nonexistent;
+  rejecting.count = 0;
+
+  schema::CalendarSpec dateOnly;
+  dateOnly.dateFormat = "DD/MM/YYYY";
+  expectDate(engine::CellValue(std::string("23/12/2026")), &dateOnly, rejecting, 2026, 12, 23,
+             "date-only template skips provider");
+
+  // A datetime template does route through the provider and is rejected.
+  schema::CalendarSpec dateTime;
+  dateTime.dateFormat = "YYYY-MM-DD HH:mm:ss";
+  expectRejectTime(engine::CellValue(std::string("2026-12-23 13:05:08")), &dateTime, rejecting,
+                   "datetime template uses provider");
+}
+
+// Before the first listed transition the initial type (ttinfo[0], RFC 8536)
+// applies; past the last explicit transition the POSIX footer's recurring rule
+// decides the offset. 2038 instants are matched against zoneinfo 2026f.
+static void zonefileHistoryAndFooterChecks() {
+  struct FutureOffset {
+    int64_t epoch;
+    int32_t offset;
+    const char* label;
+  };
+  static const FutureOffset nyFuture[] = {
+      {2147187600, -18000, "NY 2038 winter std"},   // 2038-01-15 12:00
+      {2152195200, -14400, "NY 2038 spring dst"},  // 2038-03-14 12:00
+      {2161612800, -14400, "NY 2038 summer dst"},  // 2038-07-01 12:00
+      {2172762000, -18000, "NY 2038 fall std"},     // 2038-11-07 12:00
+  };
+  static const FutureOffset ldFuture[] = {
+      {2147169600, 0, "London 2038 winter std"},    // 2038-01-15 12:00
+      {2153386800, 3600, "London 2038 spring dst"},  // 2038-03-28 12:00
+      {2161594800, 3600, "London 2038 summer dst"}, // 2038-07-01 12:00
+      {2172139200, 0, "London 2038 fall std"},      // 2038-10-31 12:00
+  };
+
+  for (const base::EmbeddedZone& zone : base::kEmbeddedZones) {
+    auto rule = base::parseZoneFile(
+        std::string_view(reinterpret_cast<const char*>(zone.data), zone.len));
+    ++checks;
+    if (!rule) {
+      recordFailure("parse embedded zone", zone.iana);
+      continue;
+    }
+    // History: an epoch before the first transition uses the initial type.
+    const int64_t beforeFirst = rule->transitions.front().epoch - 86400;
+    ++checks;
+    if (base::offsetAt(*rule, beforeFirst) != rule->initialOffsetSeconds) {
+      recordFailure("history initial offset", zone.iana);
+    }
+    // The decoded footer must be active for the bundled zones.
+    ++checks;
+    if (!rule->footer.active) recordFailure("footer decoded", zone.iana);
+
+    const FutureOffset* future = nullptr;
+    size_t futureN = 0;
+    if (std::string_view(zone.iana) == "America/New_York") {
+      future = nyFuture;
+      futureN = sizeof(nyFuture) / sizeof(nyFuture[0]);
+    } else if (std::string_view(zone.iana) == "Europe/London") {
+      future = ldFuture;
+      futureN = sizeof(ldFuture) / sizeof(ldFuture[0]);
+    }
+    for (size_t i = 0; i < futureN; ++i) {
+      ++checks;
+      if (base::offsetAt(*rule, future[i].epoch) != future[i].offset) {
+        recordFailure(future[i].label, zone.iana);
+      }
+    }
+  }
+}
+
+static void providerConsistencyChecks() {
+  // Unique reported without a candidate: reject instead of reading slot 0.
+  {
+    FakeResolutionProvider fake;
+    fake.resolution = engine::LocalTimeResolution::Unique;
+    fake.count = 0;
+    engine::CalendarDate date;
+    ++checks;
+    try {
+      engine::parseCalendarCell(engine::CellValue(std::string("1970-01-01T00:00:00")), nullptr, fake,
+                                date);
+      recordFailure("unique without candidate", "did not reject");
+    } catch (const TabularException& e) {
+      checkCode(e, TabularErrorCode::InvalidTime, "unique without candidate");
+    }
+  }
+  // Ambiguous reported with a single candidate: rejected on the consistency check.
+  {
+    FakeResolutionProvider fake;
+    fake.resolution = engine::LocalTimeResolution::Ambiguous;
+    fake.count = 1;
+    engine::CalendarDate date;
+    ++checks;
+    try {
+      engine::parseCalendarCell(engine::CellValue(std::string("1970-01-01T00:00:00")), nullptr, fake,
+                                date);
+      recordFailure("ambiguous with one candidate", "did not reject");
+    } catch (const TabularException& e) {
+      checkCode(e, TabularErrorCode::InvalidTime, "ambiguous with one candidate");
+    }
+  }
+}
+
 static void expectResolution(const engine::ITimezoneProvider& tz, int y, int mo, int d,
                              int h, int mi, int s, engine::LocalTimeResolution res,
                              int count, int64_t c0, int64_t c1, const std::string& label) {
@@ -2428,6 +2597,59 @@ static void tzdbRealRuleChecks() {
   expectLocalCivil(*london, 1710000000, 2024, 3, 9, "London epoch 1710000000 local date");
   expectLocalCivil(*london, 1730000000, 2024, 10, 27, "London epoch 1730000000 local date");
 
+  // Future years (2025/2026) follow the POSIX footer's recurring annual rule once
+  // past the last explicit transition; values matched against zoneinfo 2026f.
+  // New York 2025.
+  expectResolution(*ny, 2025, 3, 9, 1, 30, 0, engine::LocalTimeResolution::Unique, 1, 1741501800, 0,
+                   "NY 2025 spring 01:30 unique");
+  expectResolution(*ny, 2025, 3, 9, 2, 30, 0, engine::LocalTimeResolution::Nonexistent, 0, 0, 0,
+                   "NY 2025 spring 02:30 nonexistent");
+  expectResolution(*ny, 2025, 3, 9, 3, 30, 0, engine::LocalTimeResolution::Unique, 1, 1741505400, 0,
+                   "NY 2025 spring 03:30 unique");
+  expectResolution(*ny, 2025, 11, 2, 0, 30, 0, engine::LocalTimeResolution::Unique, 1, 1762057800, 0,
+                   "NY 2025 fall 00:30 unique");
+  expectResolution(*ny, 2025, 11, 2, 1, 30, 0, engine::LocalTimeResolution::Ambiguous, 2, 1762061400,
+                   1762065000, "NY 2025 fall 01:30 ambiguous");
+  expectResolution(*ny, 2025, 11, 2, 2, 30, 0, engine::LocalTimeResolution::Unique, 1, 1762068600, 0,
+                   "NY 2025 fall 02:30 unique");
+  // New York 2026.
+  expectResolution(*ny, 2026, 3, 8, 1, 30, 0, engine::LocalTimeResolution::Unique, 1, 1772951400, 0,
+                   "NY 2026 spring 01:30 unique");
+  expectResolution(*ny, 2026, 3, 8, 2, 30, 0, engine::LocalTimeResolution::Nonexistent, 0, 0, 0,
+                   "NY 2026 spring 02:30 nonexistent");
+  expectResolution(*ny, 2026, 3, 8, 3, 30, 0, engine::LocalTimeResolution::Unique, 1, 1772955000, 0,
+                   "NY 2026 spring 03:30 unique");
+  expectResolution(*ny, 2026, 11, 1, 1, 30, 0, engine::LocalTimeResolution::Ambiguous, 2, 1793511000,
+                   1793514600, "NY 2026 fall 01:30 ambiguous");
+  expectResolution(*ny, 2026, 11, 1, 2, 30, 0, engine::LocalTimeResolution::Unique, 1, 1793518200, 0,
+                   "NY 2026 fall 02:30 unique");
+  // London 2025.
+  expectResolution(*london, 2025, 3, 30, 0, 30, 0, engine::LocalTimeResolution::Unique, 1, 1743294600, 0,
+                   "London 2025 spring 00:30 unique");
+  expectResolution(*london, 2025, 3, 30, 1, 30, 0, engine::LocalTimeResolution::Nonexistent, 0, 0, 0,
+                   "London 2025 spring 01:30 nonexistent");
+  expectResolution(*london, 2025, 3, 30, 2, 30, 0, engine::LocalTimeResolution::Unique, 1, 1743298200, 0,
+                   "London 2025 spring 02:30 unique");
+  expectResolution(*london, 2025, 10, 26, 0, 30, 0, engine::LocalTimeResolution::Unique, 1, 1761435000, 0,
+                   "London 2025 fall 00:30 unique");
+  expectResolution(*london, 2025, 10, 26, 1, 30, 0, engine::LocalTimeResolution::Ambiguous, 2, 1761438600,
+                   1761442200, "London 2025 fall 01:30 ambiguous");
+  expectResolution(*london, 2025, 10, 26, 2, 30, 0, engine::LocalTimeResolution::Unique, 1, 1761445800, 0,
+                   "London 2025 fall 02:30 unique");
+  // London 2026.
+  expectResolution(*london, 2026, 3, 29, 0, 30, 0, engine::LocalTimeResolution::Unique, 1, 1774744200, 0,
+                   "London 2026 spring 00:30 unique");
+  expectResolution(*london, 2026, 3, 29, 1, 30, 0, engine::LocalTimeResolution::Nonexistent, 0, 0, 0,
+                   "London 2026 spring 01:30 nonexistent");
+  expectResolution(*london, 2026, 3, 29, 2, 30, 0, engine::LocalTimeResolution::Unique, 1, 1774747800, 0,
+                   "London 2026 spring 02:30 unique");
+  expectResolution(*london, 2026, 10, 25, 0, 30, 0, engine::LocalTimeResolution::Unique, 1, 1792884600, 0,
+                   "London 2026 fall 00:30 unique");
+  expectResolution(*london, 2026, 10, 25, 1, 30, 0, engine::LocalTimeResolution::Ambiguous, 2, 1792888200,
+                   1792891800, "London 2026 fall 01:30 ambiguous");
+  expectResolution(*london, 2026, 10, 25, 2, 30, 0, engine::LocalTimeResolution::Unique, 1, 1792895400, 0,
+                   "London 2026 fall 02:30 unique");
+
   // Real reject path: ambiguous / nonexistent offset-less local times are InvalidTime.
   {
     engine::CalendarDate date;
@@ -2485,6 +2707,11 @@ int main() {
   timezoneChecks();
   dstResolutionChecks();
   dateFormatTemplateChecks();
+  isoDateTimeEdgeChecks();
+  isoStrictChecks();
+  templateDateOnlyChecks();
+  providerConsistencyChecks();
+  zonefileHistoryAndFooterChecks();
   tzdbRealRuleChecks();
   containmentPathChecks();
   materializedDirChecks();

@@ -295,7 +295,7 @@ LocalTimeCandidates resolveLocalTime(const CivilDateTime& local) const;
 - provider 只负责准确报告候选与分类，**不执行** `reject`/`earlier`/`later` 策略；策略属于上层 CalendarSpec。不能只返回单一 offset，否则会丢掉回拨时的歧义信息。
 - **错误分类必须分开**：timezone id 无效 / 未解析 / tzdb 不可用，与 ambiguous/nonexistent 是不同错误，不能伪装成普通日期解析失败。
 - DST 策略只作用于无 offset 本地 datetime；带 offset datetime 直接算 epoch 再转目标 zone，epoch timestamp 本身不存在歧义。
-- Apple/Android leaf 都转调中立层 `makeTzdbProvider(ianaId)`，不再走系统日历/JNI `TimeZone`；两端共用同一嵌入规则集。子集外的 IANA id 当前解析为 null，由引擎兜底 UTC（子集外 id 显式归 `MODEL_RUN_FAILED` 的错误分类尚未落地，见 §16）。
+- Apple/Android leaf 都转调中立层 `makeTzdbProvider(ianaId)`，不再走系统日历/JNI `TimeZone`；两端共用同一嵌入规则集。子集外的 IANA id 在包加载期装配 provider 时抛 `TIMEZONE_UNSUPPORTED`，不静默兜底 UTC；该错误与 ambiguous/nonexistent 的 `INVALID_TIME` 分开（见 §9.4、§16）。
 
 **非 ISO `dateFormat` 模板方言（#113，中立层已落地；host 单测覆盖）**
 
@@ -348,7 +348,7 @@ ParsedDateTime
 - 上表字段是 schema calendar 的**可配置项**，随模型包下发；默认值由 schema/包固定，**缺省不读设备**。
 - **可配置 ≠ 跟设备**：不静默回退设备本地时区或 locale。设备本地时区最多作为调用方显式传入的运行时入参覆盖，且 manifest 标注该包时区敏感；`weekStartsOn`/日历季度/财年口径始终固定，不随设备地区变化。
 - **日期系统归适配层**：xlsx 1900/1904 序列值起点、1900 闰年兼容在 xlsx 包 / 明确适配层处理（§5.5），tabular 只消费已转好的日期或行，不在 calendar policy 重复配置。
-- **落地节奏**：时间输入按四类分流（见下「时间输入语义」）；`timestampUnit` 贯通解析（默认毫秒）。时区转换经独立的 `ITimezoneProvider` adapter 注入：host/headless 与未解析 id 兜底 UTC；端侧按 schema 配置的 IANA id 由中立层 `makeTzdbProvider` 从嵌入 tzdb 子集构造 provider，不读设备默认时区、不走系统日历/JNI。歧义/不存在时间本切片固定 `reject`，不做自动推断。
+- **落地节奏**：时间输入按四类分流（见下「时间输入语义」）；`timestampUnit` 贯通解析（默认毫秒）。时区转换经独立的 `ITimezoneProvider` adapter 注入：host/headless 在未配置 calendar 时用 UTC 默认；端侧按 schema 配置的 IANA id 由中立层 `makeTzdbProvider` 从嵌入 tzdb 子集构造 provider，子集外 id 加载期抛 `TIMEZONE_UNSUPPORTED`，不读设备默认时区、不走系统日历/JNI。歧义/不存在时间本切片固定 `reject`，不做自动推断。
 
 > **已定口径（time_component 落地）**：`week` 采用 **ISO 8601 周**（周一始，含本年第一个周四的周为 W1，1–53，跨年周归 ISO 所属年）；`quarter` 为**日历季度**（1–3 月 Q1 … 10–12 Q4），财年季度只留给显式财年算子；`days_since` 为 **civil 公历日期序数差**（非时间戳/86400，规避 DST 23/25 小时），以 `baseDate` 为基准。
 >
@@ -1135,7 +1135,8 @@ export interface OnnxTabular extends HybridObject<{ ios: "c++"; android: "c++" }
 | `SCHEMA_COLUMN_MISSING` | 缺来源列 / `grouping.groupBy` 列 / sortBy 列 |
 | `SCHEMA_TYPE_MISMATCH` | 列类型与语义类型不符 |
 | `MISSING_TIME_COLUMN` | 时间算子需要时间列但缺失/未声明 |
-| `INVALID_TIME` | 时间值不可按 calendar 解析：非法日期/时间格式、DST 歧义（ambiguous）/不存在时间（nonexistent），均按固定 `reject`；timezone id 无效 / tzdb 不可用属 provider 运行期失败（`MODEL_RUN_FAILED`），不混入日期解析失败（§5.6 #112 错误分类） |
+| `INVALID_TIME` | 时间值不可按 calendar 解析：非法日期/时间格式、DST 歧义（ambiguous）/不存在时间（nonexistent），均按固定 `reject`（§5.6 #112 错误分类） |
+| `TIMEZONE_UNSUPPORTED` | 配置的 IANA id 不在嵌入 tzdb 子集内，或该 zone 规则集不可用；包加载期装配 provider 时失败，不静默兜底 UTC，与 `INVALID_TIME` 的日期解析失败分开（§5.6 #112 错误分类） |
 | `DUPLICATE_ROW_KEY` | history 内部或 history↔rows 重复 rowKey |
 | `WINDOW_SPEC_INVALID` | 窗口形态/参数非法（rows size ≤ 0、duration unit 未知等） |
 | `TRANSFORM_INVALID` | std=0、max=min、clip min>max 等加载期非法变换 |
@@ -1387,7 +1388,7 @@ Host 测试落盘在 `packages/tabular/cpp/tests/`，不进 npm 包（`files` �
 | 批量上限阈值 | 未定 | M0/M1 按真机内存/延迟定值 |
 | 日期/公式单元格 | §5.5 已定 P0 解析规则：不做 locale 推断、xlsx 日期序列值在适配层转换 | formula 缓存值缺失的适配层约定 M1 明确 |
 | calendar 周期口径 | week 编号/quarter 口径/days_since 已定值：ISO 8601 周、日历季度、civil 日期差（§5.6）；`same_calendar_position` 月末对齐到周期最后一天、闰日 `previous_day` 已定 | 无 |
-| calendar 字段 | `timezone` / `weekStartsOn` / `fiscalYearStartMonth` 加载期必填校验；闰日 `previous_day`；DST 歧义与不存在时间固定 `reject`；反向候选接口与 `parseDateInput` 统一入口已落地；内置 `2026f` tzdb 子集两端同源，真机/模拟器一致性验收通过 | 子集外 IANA id 暂兜底 UTC，显式归 `MODEL_RUN_FAILED` 的错误分类待落地 |
+| calendar 字段 | `timezone` / `weekStartsOn` / `fiscalYearStartMonth` 加载期必填校验；闰日 `previous_day`；DST 歧义与不存在时间固定 `reject`；反向候选接口与 `parseDateInput` 统一入口已落地；内置 `2026f` tzdb 子集两端同源，POSIX footer 未来规则与初始默认 type 已落地，真机/模拟器一致性验收通过；子集外 IANA id 加载期抛 `TIMEZONE_UNSUPPORTED`，不兜底 UTC | 更宽时区子集；footer 的 `Jn`/年日形式与南半球规则；非 ISO 模板暂不支持带 offset 输入 |
 | 非 CPU provider | core 支持 CoreML/NNAPI/XNNPACK/QNN | P0 默认 CPU；非 CPU provider 真机验收后开放 |
 | 量化 | 未承诺 INT8/FP16 | M3 后真机验证再开放 |
 | 词表规模与体积 | 未评估 | M2 测端侧词表内存与加载耗时 |

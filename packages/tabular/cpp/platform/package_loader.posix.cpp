@@ -21,7 +21,8 @@ namespace nitro::onnx::tabular::platform {
 
 std::shared_ptr<engine::ITimezoneProvider> makeTimezoneProvider(const std::string& ianaId) {
   // Host / headless build uses the embedded fixed-version tzdb subset (§5.6); a
-  // zone outside the subset returns null and the engine falls back to UTC.
+  // zone outside the subset returns null and the loader raises
+  // TIMEZONE_UNSUPPORTED rather than falling back to UTC.
   return engine::makeTzdbProvider(ianaId);
 }
 

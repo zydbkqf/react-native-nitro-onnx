@@ -55,14 +55,14 @@ podspec sources.
   (index or time axis), `yoy`/`mom` with all three alignments, explicit
   `history` rows with rowKey validation, time-ordered sorting and
   prior-timestamp filtering, nearest two-sided gating via `usesFutureRows`, and
-  the injected IANA timezone provider (UTC fallback, no device tz/locale).
+  the injected IANA timezone provider (no device tz/locale; an out-of-subset id
+  raises `TIMEZONE_UNSUPPORTED`).
 - Real-rule DST ambiguity / nonexistent-time detection is landed: the
   reverse-lookup provider interface, unified `parseDateInput`, and frozen
   `dateFormat` template dialect sit on an embedded fixed-version IANA tzdb subset
   (snapshot `2026f`) shared by both ends, with host `zoneinfo` calibration and
-  two-end simulator/device consistency. A zone outside the subset currently
-  falls back to UTC; flagging it as `MODEL_RUN_FAILED` (separate from
-  ambiguous/nonexistent `INVALID_TIME`) is not yet implemented. See design §5.6.
+  two-end simulator/device consistency. A zone outside the subset raises
+  `TIMEZONE_UNSUPPORTED` at load instead of falling back to UTC. See design §5.6.
 
 ## Non-CPU provider
 

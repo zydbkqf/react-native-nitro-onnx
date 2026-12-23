@@ -55,8 +55,8 @@ error. Always state that deployment must be verified on a real device.
   only when the manifest declares `usesFutureRows: true`. A `true` flag with no
   batch share or nearest alignment fails at load.
 - The configured IANA timezone resolves through an injected provider; an
-  unrecognized id or missing calendar falls back to UTC, never to the device
-  default timezone or locale.
+  unrecognized id raises `TIMEZONE_UNSUPPORTED` at load. A missing calendar uses
+  the host UTC default, never the device default timezone or locale.
 - Missing values follow the two-level rule: operator-level `reject` cannot be
   refilled by the feature-level `MissingSpec`.
 - Errors surface as `TabularError` with a stable `code`; `BATCH_VALIDATION_FAILED`

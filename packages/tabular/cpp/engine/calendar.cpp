@@ -71,10 +71,7 @@ bool allDigits(const std::string& text, size_t from, size_t to) {
 }
 
 bool parseIsoDate(const std::string& text, CalendarDate& out) {
-  std::string date = trim(text);
-  // A trailing time part (T...) is truncated to the calendar date.
-  const auto t = date.find('T');
-  if (t != std::string::npos) date = date.substr(0, t);
+  const std::string date = trim(text);
   if (date.size() != 10 || date[4] != '-' || date[7] != '-') return false;
   if (!allDigits(date, 0, 4) || !allDigits(date, 5, 7) || !allDigits(date, 8, 10)) {
     return false;
@@ -110,43 +107,68 @@ void fillDerived(CalendarDate& out) {
   out.isoWeek = static_cast<int>(1 + (thursday - jan4) / 7);
 }
 
-// Parse HH:mm:ss (trailing fractional seconds stripped) from `timePart`.
-bool parseTimeOfDay(const std::string& timePart, int& hh, int& mm, int& ss) {
-  if (timePart.size() < 5) return false;
-  if (timePart[2] != ':' || timePart[5] != ':') return false;
-  if (!allDigits(timePart, 0, 2) || !allDigits(timePart, 3, 5) ||
-      !allDigits(timePart, 6, 8)) {
+// Parse HH:mm:ss[.fff] from `body`. A fractional second of 1-3 digits is
+// consumed and discarded (the calendar keeps second resolution); any trailing
+// character fails. Every index is size-checked, so no out-of-range read.
+bool parseTimeOfDay(const std::string& body, int& hh, int& mm, int& ss) {
+  if (body.size() < 8) return false;
+  if (body[2] != ':' || body[5] != ':') return false;
+  if (!allDigits(body, 0, 2) || !allDigits(body, 3, 5) ||
+      !allDigits(body, 6, 8)) {
     return false;
   }
-  hh = std::atoi(timePart.substr(0, 2).c_str());
-  mm = std::atoi(timePart.substr(3, 2).c_str());
-  ss = std::atoi(timePart.substr(6, 8).c_str());
+  size_t pos = 8;
+  if (pos < body.size()) {
+    if (body[pos] != '.') return false;
+    ++pos;
+    const size_t fracStart = pos;
+    while (pos < body.size() &&
+           std::isdigit(static_cast<unsigned char>(body[pos]))) {
+      ++pos;
+    }
+    const int fracDigits = static_cast<int>(pos - fracStart);
+    if (fracDigits < 1 || fracDigits > 3) return false;
+  }
+  if (pos != body.size()) return false;  // trailing characters are rejected
+
+  hh = std::atoi(body.substr(0, 2).c_str());
+  mm = std::atoi(body.substr(3, 2).c_str());
+  ss = std::atoi(body.substr(6, 2).c_str());
   return hh <= 23 && mm <= 59 && ss <= 59;
 }
 
-// Parse a trailing Z or ±HH:mm offset; fills offset seconds and returns true
-// when an offset is present.
-bool parseOffset(const std::string& timePart, long long& offsetSec) {
-  if (timePart.empty()) return false;
+// Parse a trailing Z or ±HH:mm offset off the time body. Returns true when an
+// offset is present; `body` is stripped of it. A malformed offset rejects the
+// whole datetime rather than being silently ignored.
+bool extractOffset(const std::string& timePart, std::string& body,
+                   long long& offsetSec) {
   if (timePart.back() == 'Z') {
+    body = timePart.substr(0, timePart.size() - 1);
     offsetSec = 0;
     return true;
   }
-  const auto signPos = timePart.find_first_of("+-");
-  if (signPos == std::string::npos) return false;
+  const auto signPos = timePart.find_last_of("+-");
+  if (signPos == std::string::npos || signPos == 0) {
+    body = timePart;
+    return false;
+  }
   const char sign = timePart[signPos];
   const std::string off = timePart.substr(signPos + 1);
-  if (off.size() != 5 || off[2] != ':') return false;
-  if (!allDigits(off, 0, 2) || !allDigits(off, 3, 5)) return false;
+  if (off.size() != 5 || off[2] != ':' ||
+      !allDigits(off, 0, 2) || !allDigits(off, 3, 5)) {
+    return false;
+  }
   const int oh = std::atoi(off.substr(0, 2).c_str());
   const int om = std::atoi(off.substr(3, 2).c_str());
   if (oh > 23 || om > 59) return false;
   offsetSec = (oh * 3600LL + om * 60LL) * (sign == '-' ? -1 : 1);
+  body = timePart.substr(0, signPos);
   return true;
 }
 
 // Extract the civil date-time and offset from an ISO datetime
 // YYYY-MM-DDTHH:mm:ss[.fff][Z|±HH:mm]; does not reduce through a provider.
+// An empty time part is rejected (it is not a midnight default).
 bool extractIsoDateTime(const std::string& text, CivilDateTime& local,
                         bool& hasOffset, long long& offsetSec) {
   const auto t = text.find('T');
@@ -157,22 +179,17 @@ bool extractIsoDateTime(const std::string& text, CivilDateTime& local,
   local.month = date.month;
   local.day = date.day;
 
-  std::string timePart = text.substr(t + 1);
-  local.hour = local.minute = local.second = 0;
-  if (timePart.empty()) {
-    hasOffset = false;
-    return true;
-  }
+  const std::string timePart = text.substr(t + 1);
+  if (timePart.empty()) return false;
 
+  std::string body;
   offsetSec = 0;
-  hasOffset = parseOffset(timePart, offsetSec);
-  if (hasOffset) {
-    const auto signPos = timePart.find_first_of("+-Z");
-    if (signPos != std::string::npos) timePart = timePart.substr(0, signPos);
-  }
+  const auto offsetResult = extractOffset(timePart, body, offsetSec);
+  if (!offsetResult && body.empty()) return false;
+  hasOffset = offsetResult;
 
   int hh = 0, mm = 0, ss = 0;
-  if (!parseTimeOfDay(timePart, hh, mm, ss)) return false;
+  if (!parseTimeOfDay(body, hh, mm, ss)) return false;
   local.hour = hh;
   local.minute = mm;
   local.second = ss;
@@ -181,15 +198,27 @@ bool extractIsoDateTime(const std::string& text, CivilDateTime& local,
 
 // Resolve an offset-less wall-clock time through the provider's candidate
 // lookup. Ambiguous / nonexistent times are rejected under the fixed reject
-// policy; a unique candidate reduces to its local civil date.
+// policy; a unique candidate reduces to its local civil date. The provider
+// result is checked for resolution/count consistency before reading a slot.
 void resolveLocalCivil(const CivilDateTime& local, const ITimezoneProvider& tz,
                        CalendarDate& out) {
   const LocalTimeCandidates candidates = tz.resolveLocalTime(local);
-  if (candidates.resolution == LocalTimeResolution::Ambiguous) {
-    rejectTime("local time is ambiguous across a DST transition (reject policy)");
-  }
-  if (candidates.resolution == LocalTimeResolution::Nonexistent) {
-    rejectTime("local time does not exist across a DST transition (reject policy)");
+  switch (candidates.resolution) {
+    case LocalTimeResolution::Unique:
+      if (candidates.count != 1) {
+        rejectTime("timezone provider reported a unique time without a candidate");
+      }
+      break;
+    case LocalTimeResolution::Ambiguous:
+      if (candidates.count != 2) {
+        rejectTime("timezone provider reported an ambiguous time without two candidates");
+      }
+      rejectTime("local time is ambiguous across a DST transition (reject policy)");
+    case LocalTimeResolution::Nonexistent:
+      if (candidates.count != 0) {
+        rejectTime("timezone provider reported a nonexistent time with candidates");
+      }
+      rejectTime("local time does not exist across a DST transition (reject policy)");
   }
   const LocalCivil civil = tz.toLocalCivil(candidates.epochSeconds[0]);
   out.year = civil.year;
@@ -198,8 +227,11 @@ void resolveLocalCivil(const CivilDateTime& local, const ITimezoneProvider& tz,
 }
 
 // Parse a non-ISO string against the configured dateFormat template (§5.6).
+// A date-only template (no time group) yields a civil date that skips the
+// provider reverse lookup; a template with a time group goes through the zone.
 bool parseTemplateInput(const std::string& text, const schema::CalendarSpec* cal,
-                        const ITimezoneProvider& tz, CalendarDate& out) {
+                        const ITimezoneProvider& tz, CalendarDate& out,
+                        bool& hasTime) {
   if (cal == nullptr) return false;
   const auto compiled = base::compileDateFormat(cal->dateFormat);
   if (!compiled) return false;
@@ -214,7 +246,14 @@ bool parseTemplateInput(const std::string& text, const schema::CalendarSpec* cal
   if (local.day < 1 || local.day > daysInMonth(local.year, local.month)) return false;
   if (local.hour > 23 || local.minute > 59 || local.second > 59) return false;
 
-  resolveLocalCivil(local, tz, out);
+  hasTime = compiled->hasHour;  // minute/second travel in lockstep (§5.6 rule 4)
+  if (hasTime) {
+    resolveLocalCivil(local, tz, out);
+  } else {
+    out.year = local.year;
+    out.month = local.month;
+    out.day = local.day;
+  }
   return true;
 }
 
@@ -283,7 +322,16 @@ LocalTimeCandidates TzdbTimezoneProvider::resolveLocalTime(const CivilDateTime& 
     for (size_t i = 0; i < n; ++i) {
       const int64_t lo = transitions[i].epoch;
       const int64_t hi = i + 1 < n ? transitions[i + 1].epoch : INT64_MAX;
-      consider(transitions[i].offsetSeconds, lo, hi);
+      if (hi == INT64_MAX && rule_.footer.active) {
+        // Past the last explicit transition the recurring footer rule decides
+        // the offset; estimate the epoch against the last recorded offset and
+        // ask the footer for the offset active there.
+        const int32_t estimated =
+            base::footerOffsetAt(rule_.footer, naive - transitions.back().offsetSeconds);
+        consider(estimated, lo, hi);
+      } else {
+        consider(transitions[i].offsetSeconds, lo, hi);
+      }
     }
   }
 
@@ -326,15 +374,21 @@ bool parseDateInput(const CellValue& cell, const schema::CalendarSpec* cal,
     const std::string trimmed = trim(*text);
     if (trimmed.empty()) return false;
 
-    if (trimmed.size() == 10) {
-      // Plain civil date: no timezone conversion (§5.6).
-      if (!parseIsoDate(trimmed, out.date)) {
-        rejectTime("date cell is not a valid ISO YYYY-MM-DD value");
-      }
+    // Plain civil date YYYY-MM-DD: no timezone conversion (§5.6). A date-shaped
+    // string that fails the ISO date grammar falls through to the dateFormat
+    // template; only a string carrying 'T' is locked to the ISO datetime parser.
+    CalendarDate isoDate;
+    if (parseIsoDate(trimmed, isoDate)) {
+      out.date = isoDate;
       out.kind = ParsedKind::CivilDate;
       fillDerived(out.date);
       return true;
     }
+
+    // A string carrying a 'T' is an ISO datetime candidate: once recognized as
+    // such, the ISO parser owns it and a failure rejects directly; it must not
+    // fall back to the dateFormat template (§5.6 ISO-first rule).
+    const bool looksIsoDateTime = trimmed.find('T') != std::string::npos;
 
     CivilDateTime local;
     bool hasOffset = false;
@@ -357,9 +411,13 @@ bool parseDateInput(const CellValue& cell, const schema::CalendarSpec* cal,
       fillDerived(out.date);
       return true;
     }
+    if (looksIsoDateTime) {
+      rejectTime("date cell is not a valid ISO datetime");
+    }
 
-    if (parseTemplateInput(trimmed, cal, tz, out.date)) {
-      out.kind = ParsedKind::LocalDateTime;
+    bool tplHasTime = false;
+    if (parseTemplateInput(trimmed, cal, tz, out.date, tplHasTime)) {
+      out.kind = tplHasTime ? ParsedKind::LocalDateTime : ParsedKind::CivilDate;
       fillDerived(out.date);
       return true;
     }

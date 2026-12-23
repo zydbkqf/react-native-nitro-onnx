@@ -4,6 +4,7 @@
 #include <optional>
 #include <string>
 
+#include "TabularErrors.hpp"
 #include "package/assembler.hpp"
 
 namespace nitro::onnx::tabular::platform {
@@ -14,16 +15,23 @@ using LoadedPackage = package::AssemblyResult;
 
 // Builds the platform timezone adapter for the configured IANA id (§5.6).
 // Both ends resolve through the neutral embedded tzdb provider over the same
-// compiled-in rule set; a zone absent from the subset resolves to null so the
-// engine falls back to UTC. The adapter never reads the device default timezone.
+// compiled-in rule set. The adapter never reads the device default timezone.
 std::shared_ptr<engine::ITimezoneProvider> makeTimezoneProvider(const std::string& ianaId);
 
 // Resolves the schema's configured calendar timezone into the package's provider
-// slot; a package without a calendar, or an unresolved id, leaves the slot
-// null for the UTC fallback.
+// slot. An explicit timezone absent from the embedded subset raises
+// TIMEZONE_UNSUPPORTED at package load; it must not silently fall back to UTC,
+// which would compute a wrong date. A package without a calendar, or an empty
+// timezone, leaves the slot null for the legacy host default.
 inline void attachTimezoneProvider(LoadedPackage& pkg) {
   if (pkg.schema.calendar && !pkg.schema.calendar->timezone.empty()) {
-    pkg.tzProvider = makeTimezoneProvider(pkg.schema.calendar->timezone);
+    auto provider = makeTimezoneProvider(pkg.schema.calendar->timezone);
+    if (provider == nullptr) {
+      throw TabularException(TabularErrorCode::TimezoneUnsupported,
+          "timezone \"" + pkg.schema.calendar->timezone +
+              "\" is not in the embedded tzdb subset");
+    }
+    pkg.tzProvider = std::move(provider);
   }
 }
 

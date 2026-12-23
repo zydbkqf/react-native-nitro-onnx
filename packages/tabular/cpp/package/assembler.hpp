@@ -37,8 +37,10 @@ struct AssemblyResult {
   // verified package assets during assembly.
   std::unordered_map<std::string, engine::VocabLookup> vocabs;
   // Platform timezone adapter resolved from the schema calendar IANA id by the
-  // platform leaf; null means the engine falls back to UTC for host/headless
-  // builds. Held here so the engine's raw reference stays valid per session.
+  // platform leaf; an explicit id outside the embedded subset raises
+  // TIMEZONE_UNSUPPORTED at load, so a null slot only means no calendar timezone
+  // was configured (legacy host default). Held here so the engine's raw
+  // reference stays valid per session.
   std::shared_ptr<engine::ITimezoneProvider> tzProvider;
 };
 

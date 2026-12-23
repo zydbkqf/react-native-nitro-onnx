@@ -215,9 +215,10 @@ implementation and are verified through the Android / iOS end-to-end harness.
   template dialect are landed; an embedded fixed-version IANA tzdb subset
   (snapshot `2026f`) is compiled into the shared neutral layer and consumed by
   both ends, with host tests against `zoneinfo` calibration and two-end
-  simulator/device consistency. What remains: zones outside the embedded subset
-  currently fall back to UTC; surfacing an out-of-subset / unavailable-zone id
-  as `MODEL_RUN_FAILED` (separate from ambiguous/nonexistent `INVALID_TIME`) is
-  not yet implemented.
+  simulator/device consistency. A zone outside the subset fails at package load
+  as `TIMEZONE_UNSUPPORTED` (separate from ambiguous/nonexistent
+  `INVALID_TIME`); it never silently falls back to UTC. What remains: a wider
+  zone subset, `Jn`/day-of-year footer rules, and southern-hemisphere rule
+  handling.
 
 The full design contract lives in `dev/tabular-design.md`.
