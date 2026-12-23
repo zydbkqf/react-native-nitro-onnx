@@ -879,7 +879,7 @@ bool withinDuration(long long candOrd, long long leftOrd, long long targetOrd,
                     const std::string& closed) {
   if (candOrd > targetOrd) return false;
   if (closed == "right") return candOrd > leftOrd;  // (left, target]
-  if (closed == "left") return candOrd < targetOrd;  // [left, target)
+  if (closed == "left") return candOrd >= leftOrd && candOrd < targetOrd;  // [left, target)
   return candOrd >= leftOrd;                            // [left, target]
 }
 

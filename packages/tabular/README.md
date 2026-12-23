@@ -9,9 +9,10 @@ classification / regression over ONNX TreeEnsemble / MLP models, built on
 > follow the contract in `dev/tabular-design.md`. The feature-calculation layer
 > covers single-row operators (`raw`, `difference`, `ratio`, `unit_price`), the transform
 > pipeline, categorical vocab encoding, `time_component`, `share` (batch /
-> prefix / history_and_self scopes), `rows` and `duration` rolling windows,
-> ordered and period-reset `cumsum`, `trend_slope` index and time axes,
-> `yoy` / `mom` period growth with `calendar_period` /
+> prefix / history_and_self scopes), `rows` and `duration` rolling windows with
+> `rolling_mean` / `rolling_min` / `rolling_max` / `rolling_std` /
+> `rolling_variance`, ordered and period-reset `cumsum`, `trend_slope` index and
+> time axes, `yoy` / `mom` period growth with `calendar_period` /
 > `same_calendar_position` / `nearest` alignment, time-ordered history
 > filtering, and explicit history rows as batch candidates with `rowKey`
 > repeat validation. Remaining deferred options are listed under

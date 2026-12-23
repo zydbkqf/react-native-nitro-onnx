@@ -1465,14 +1465,17 @@ static void windowChecks() {
   }
 
   // rolling_variance: population divides by n; sample by n-1 (one sample is
-  // insufficient under sample mode).
+  // insufficient under sample mode). rolling_std is the square root of the same
+  // variance under the matching mode.
   {
     const auto schema = parseContinuousSchema(
         R"([
           {"name":"vp","op":"rolling_variance","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"window":{"kind":"rows","size":3,"includeCurrent":true,"minPeriods":1,"insufficient":"missing"},"varianceMode":"population"},
-          {"name":"vs","op":"rolling_variance","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"window":{"kind":"rows","size":3,"includeCurrent":true,"minPeriods":2,"insufficient":"missing"},"varianceMode":"sample"}
+          {"name":"vs","op":"rolling_variance","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"window":{"kind":"rows","size":3,"includeCurrent":true,"minPeriods":2,"insufficient":"missing"},"varianceMode":"sample"},
+          {"name":"sp","op":"rolling_std","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"window":{"kind":"rows","size":3,"includeCurrent":true,"minPeriods":1,"insufficient":"missing"},"varianceMode":"population"},
+          {"name":"ss","op":"rolling_std","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"window":{"kind":"rows","size":3,"includeCurrent":true,"minPeriods":2,"insufficient":"missing"},"varianceMode":"sample"}
         ])",
-        R"(["vp","vs"])");
+        R"(["vp","vs","sp","ss"])");
     const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute({
       makeRow({{"x", engine::CellValue(10.0)}}),
       makeRow({{"x", engine::CellValue(20.0)}}),
@@ -1490,6 +1493,10 @@ static void windowChecks() {
     expectNear(requireFeature(rows[1], "vs"), 50.0, "sample variance two");
     expectNear(requireFeature(rows[2], "vs"), 100.0, "sample variance three");
     expectNear(requireFeature(rows[3], "vs"), 100.0, "sample variance four");
+    expectNear(requireFeature(rows[1], "sp"), 5.0, "population std two");
+    expectNear(requireFeature(rows[2], "sp"), std::sqrt(200.0 / 3.0), "population std three");
+    expectNear(requireFeature(rows[1], "ss"), std::sqrt(50.0), "sample std two");
+    expectNear(requireFeature(rows[2], "ss"), 10.0, "sample std three");
   }
 
   // Stable variance (§11.2): large, near-equal values must not lose precision
@@ -1551,20 +1558,29 @@ static void windowChecks() {
     expectNear(requireFeature(rows[2], "m"), 20.0, "group B singleton");
   }
 
-  // Duration window: rolling_mean over a trailing 7-day closed interval ending
-  // 03-10. 03-04 (6d, 10) and 03-08 (2d, 30) and the current 03-10 (40) are
-  // inside; 03-02 (8d, 20) is outside. mean = (10+30+40)/3.
+  // Duration window: trailing 7-day interval ending 03-10, leftOrd = 03-03.
+  // 03-02 (8d, 20) precedes the left boundary; 03-03 (5) is the left boundary;
+  // 03-04 (10) is interior; 03-10 (40) is the target day. The three closed
+  // modes differ only on the two boundary points:
+  //   both [03-03, 03-10] -> {5, 10, 40}; right (03-03, 03-10] -> {10, 40};
+  //   left [03-03, 03-10) -> {5, 10} (current row excluded by includeCurrent).
   {
     const auto schema = schema::parseSchema(
-        R"({"task":"classification","timeColumn":"t","features":{"continuous":[{"name":"m","op":"rolling_mean","source":["amt"],"grouping":{"missingGroupPolicy":"missing"},"window":{"kind":"duration","value":7,"unit":"day","direction":"trailing","closed":"both","includeCurrent":true,"minPeriods":1,"insufficient":"missing"}}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["m"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+        R"({"task":"classification","timeColumn":"t","features":{"continuous":[
+          {"name":"b","op":"rolling_mean","source":["amt"],"grouping":{"missingGroupPolicy":"missing"},"window":{"kind":"duration","value":7,"unit":"day","direction":"trailing","closed":"both","includeCurrent":true,"minPeriods":1,"insufficient":"missing"}},
+          {"name":"r","op":"rolling_mean","source":["amt"],"grouping":{"missingGroupPolicy":"missing"},"window":{"kind":"duration","value":7,"unit":"day","direction":"trailing","closed":"right","includeCurrent":true,"minPeriods":1,"insufficient":"missing"}},
+          {"name":"l","op":"rolling_mean","source":["amt"],"grouping":{"missingGroupPolicy":"missing"},"window":{"kind":"duration","value":7,"unit":"day","direction":"trailing","closed":"left","includeCurrent":false,"minPeriods":1,"insufficient":"missing"}}
+        ]},"inputs":[{"name":"i","dtype":"float32","shape":["N",3],"columns":["b","r","l"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
         "schema.json");
     const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute({
       makeRow({{"t", engine::CellValue(std::string("2024-03-02"))}, {"amt", engine::CellValue(20.0)}}),
+      makeRow({{"t", engine::CellValue(std::string("2024-03-03"))}, {"amt", engine::CellValue(5.0)}}),
       makeRow({{"t", engine::CellValue(std::string("2024-03-04"))}, {"amt", engine::CellValue(10.0)}}),
-      makeRow({{"t", engine::CellValue(std::string("2024-03-08"))}, {"amt", engine::CellValue(30.0)}}),
       makeRow({{"t", engine::CellValue(std::string("2024-03-10"))}, {"amt", engine::CellValue(40.0)}}),
     });
-    expectNear(requireFeature(rows[3], "m"), 80.0 / 3.0, "duration 7-day mean");
+    expectNear(requireFeature(rows[3], "b"), 55.0 / 3.0, "duration both boundary mean");
+    expectNear(requireFeature(rows[3], "r"), 25.0, "duration right excludes left boundary");
+    expectNear(requireFeature(rows[3], "l"), 7.5, "duration left includes left boundary, excludes target");
   }
 
   // cumsum: includeCurrent=true accumulates the current row; false outputs the
