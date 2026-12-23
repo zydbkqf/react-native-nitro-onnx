@@ -275,19 +275,38 @@ export interface TabularConfig {
     schemaSource?: SchemaSource;
 }
 export interface ClassificationPrediction {
-    task: "classification";
+    task: TabularTask;
     label: string;
     classIndex: number;
     probabilities: number[];
 }
 export interface RegressionPrediction {
-    task: "regression";
+    task: TabularTask;
     value: number;
 }
 export type TabularPrediction = ClassificationPrediction | RegressionPrediction;
 export interface PredictOptions {
     /** 显式历史行；P0 keeps no cross-call state. */
     history?: Record<string, CellValue>[];
+}
+/**
+ * Stage timings of the most recent `predict`, in milliseconds. Null before the
+ * first successful run. This is a lightweight attribution outlet, not a
+ * profiler: `boundaryMs` covers the native row conversion after the Nitro
+ * boundary unpacks the JS array; framework-level argument marshaling itself is
+ * not measured.
+ */
+export interface RunTiming {
+    /** Native row conversion after the Nitro boundary unpacks the JS array. */
+    boundaryMs: number;
+    /** FeatureEngine computation. */
+    featureMs: number;
+    /** Dense input tensor construction. */
+    tensorMs: number;
+    /** ORT session run. */
+    runMs: number;
+    /** Wall-clock total of the predict body. */
+    totalMs: number;
 }
 /**
  * One model package, one owner. State machine per design §9.2:
@@ -298,12 +317,22 @@ export interface TabularSession extends HybridObject<TabularPlatforms> {
     load(config: TabularConfig): Promise<void>;
     predict(rows: Record<string, CellValue>[], options?: PredictOptions): Promise<TabularPrediction[]>;
     unload(): Promise<void>;
+    /** Stage timings of the most recent `predict`; null before the first run. */
+    lastRunTiming(): RunTiming | null;
 }
-/** Shared Nitro module, created with `getOnnxTabular()`. */
+/**
+ * Execution providers the current runtime + device report as available right
+ * now (core `listProviders`, filtered to `available`). Names are the canonical
+ * ONNX Runtime provider names. This is a capability probe only: it does not
+ * prove a given model places its nodes on that provider, and an unavailable
+ * provider still falls back to CPU when `provider` is passed.
+ */
 export interface OnnxTabular extends HybridObject<TabularPlatforms> {
     /** A session that owns its loaded model package, schema and label table. */
     createSession(): TabularSession;
     /** Native library version. */
     readonly version: string;
+    /** Canonical names of the execution providers available on this device. */
+    listProviders(): string[];
 }
 export {};

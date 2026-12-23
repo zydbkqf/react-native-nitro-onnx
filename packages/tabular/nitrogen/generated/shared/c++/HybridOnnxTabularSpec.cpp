@@ -16,6 +16,7 @@ namespace margelo::nitro::onnx::tabular {
     registerHybrids(this, [](Prototype& prototype) {
       prototype.registerHybridGetter("version", &HybridOnnxTabularSpec::getVersion);
       prototype.registerHybridMethod("createSession", &HybridOnnxTabularSpec::createSession);
+      prototype.registerHybridMethod("listProviders", &HybridOnnxTabularSpec::listProviders);
     });
   }
 

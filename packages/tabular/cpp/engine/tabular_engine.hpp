@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <unordered_map>
 #include <vector>
@@ -12,6 +13,15 @@
 #include "schema/tabular_schema.hpp"
 
 namespace nitro::onnx::tabular::engine {
+
+// Nanosecond timings for the three engine-side predict stages. The Nitro
+// boundary row conversion lives in the session layer; the output parse/marshal
+// is not timed here.
+struct StageNanos {
+  std::int64_t feature = 0;
+  std::int64_t tensor = 0;
+  std::int64_t run = 0;
+};
 
 // The orchestration half of one loaded session: it owns the core session, the
 // verified schema/manifest and the resolved contract, and turns resolved feature
@@ -44,6 +54,10 @@ class TabularEngine {
 
   const schema::TabularSchema& schema() const { return schema_; }
 
+  // Stage timings recorded by the most recent predict; empty before the first
+  // run. Read under the session-layer mutex by the session getter.
+  const StageNanos& lastStageTiming() const noexcept { return lastStage_; }
+
  private:
   LoadedModelSession model_;
   schema::TabularSchema schema_;
@@ -51,6 +65,7 @@ class TabularEngine {
   ResolvedContract contract_;
   std::unordered_map<std::string, engine::VocabLookup> vocabs_;
   std::shared_ptr<engine::ITimezoneProvider> tzProvider_;
+  mutable StageNanos lastStage_;
 };
 
 }  // namespace nitro::onnx::tabular::engine

@@ -30,6 +30,7 @@ class NitroTabularSession final : public HybridTabularSessionSpec {
   predict(const std::vector<std::unordered_map<std::string, std::variant<nitro::NullType, bool, std::string, double>>>& rows,
           const std::optional<PredictOptions>& options) override;
   std::shared_ptr<Promise<void>> unload() override;
+  std::variant<nitro::NullType, RunTiming> lastRunTiming() override;
 
  private:
   void assertLoadedUnderLock();
@@ -39,6 +40,7 @@ class NitroTabularSession final : public HybridTabularSessionSpec {
       ::nitro::onnx::tabular::TabularLoadState::Created;
   std::atomic<int> inFlight_{0};
   ::nitro::onnx::tabular::engine::TabularEngine engine_;
+  std::optional<RunTiming> lastTiming_;
 };
 
 }  // namespace margelo::nitro::onnx::tabular

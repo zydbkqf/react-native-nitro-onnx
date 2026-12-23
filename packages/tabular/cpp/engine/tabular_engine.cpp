@@ -1,5 +1,6 @@
 #include "engine/tabular_engine.hpp"
 
+#include <chrono>
 #include <variant>
 
 #include "TabularErrors.hpp"
@@ -46,21 +47,25 @@ std::vector<Prediction> TabularEngine::predict(const std::vector<RawRow>& rows,
                                " rows exceeds the limit of " +
                                std::to_string(kMaxBatchRows));
   }
-  std::size_t estimatedInputBytes = 0;
-  if (!inputWithinLimit(rows.size(), schema_.inputs, &estimatedInputBytes)) {
+  std::size_t estimatedBytes = 0;
+  if (!batchWithinBudget(rows.size(), schema_, &estimatedBytes)) {
     throw TabularException(TabularErrorCode::BatchTooLarge,
                            "input batch exceeds the placeholder total input-size limit");
   }
 
+  const auto featureStart = std::chrono::steady_clock::now();
   const FeatureEngine features(schema_, vocabs_,
                                tzProvider_ ? tzProvider_.get() : nullptr,
                                manifest_.usesFutureRows);
   const std::vector<FeatureRow> featureRows = features.compute(rows, history);
+  const auto tensorStart = std::chrono::steady_clock::now();
 
   std::vector<std::vector<float>> scratch;
   auto views = buildInputs(schema_, featureRows, scratch);
+  const auto runStart = std::chrono::steady_clock::now();
 
   const auto result = model_.session->run(contract_.inputNames, views, {contract_.outputName});
+  const auto runEnd = std::chrono::steady_clock::now();
   if (const auto* error = std::get_if<core::NativeError>(&result)) {
     throw TabularException(tabularCodeForCoreError(error->code, ErrorStage::Run), error->message);
   }
@@ -69,6 +74,11 @@ std::vector<Prediction> TabularEngine::predict(const std::vector<RawRow>& rows,
   if (tensors.empty()) {
     throw TabularException(TabularErrorCode::ModelContractMismatch, "model returned no output");
   }
+
+  lastStage_.feature = std::chrono::duration_cast<std::chrono::nanoseconds>(tensorStart - featureStart).count();
+  lastStage_.tensor = std::chrono::duration_cast<std::chrono::nanoseconds>(runStart - tensorStart).count();
+  lastStage_.run = std::chrono::duration_cast<std::chrono::nanoseconds>(runEnd - runStart).count();
+
   return readOutputs(schema_.output, tensors.front(), rows.size());
 }
 

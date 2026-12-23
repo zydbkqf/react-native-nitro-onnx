@@ -71,4 +71,63 @@ inline bool inputWithinLimit(std::size_t rowCount,
   return true;
 }
 
+// §16 budget part ④ (result objects only): doubles held per result row in the
+// native prediction vector. Label strings and the JS-side marshaled object are
+// not counted; ORT output-tensor scratch and runtime temps are part ③ and stay
+// deferred.
+inline std::size_t resultDoubleWidth(const schema::OutputBinding& output) noexcept {
+  if (output.task == schema::Task::Regression) {
+    return 1;
+  }
+  if (output.positiveClassIndex.has_value()) {
+    return 2;  // binary: two-class probability pair
+  }
+  return output.labels.empty() ? 1 : output.labels.size();
+}
+
+// Upper-bound native result bytes for `rowCount` rows. Returns false on product
+// overflow; the result width is static from the schema, so no separate element
+// cap is applied here.
+inline bool resultWithinLimit(std::size_t rowCount,
+                              const schema::OutputBinding& output,
+                              std::size_t* bytesOut) {
+  const std::size_t width = resultDoubleWidth(output);
+  if (rowCount == 0 || width == 0) {
+    if (bytesOut != nullptr) *bytesOut = 0;
+    return true;
+  }
+  if (rowCount > std::numeric_limits<std::size_t>::max() / width) {
+    return false;
+  }
+  const std::size_t elements = rowCount * width;
+  const std::size_t resultBytes = elements * sizeof(double);
+  if (bytesOut != nullptr) {
+    *bytesOut = resultBytes;
+  }
+  return true;
+}
+
+// Combined admission estimate: part ① input tensors + part ④ native result
+// doubles. ORT scratch, FeatureEngine intermediates, label strings and JS
+// marshaling are not included. Returns false on any overflow or cap violation.
+inline bool batchWithinBudget(std::size_t rowCount,
+                              const schema::TabularSchema& schema,
+                              std::size_t* bytesOut) {
+  std::size_t inputBytes = 0;
+  std::size_t resultBytes = 0;
+  if (!inputWithinLimit(rowCount, schema.inputs, &inputBytes)) {
+    return false;
+  }
+  if (!resultWithinLimit(rowCount, schema.output, &resultBytes)) {
+    return false;
+  }
+  if (inputBytes > std::numeric_limits<std::size_t>::max() - resultBytes) {
+    return false;
+  }
+  if (bytesOut != nullptr) {
+    *bytesOut = inputBytes + resultBytes;
+  }
+  return true;
+}
+
 }  // namespace nitro::onnx::tabular::engine

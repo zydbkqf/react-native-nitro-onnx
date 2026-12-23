@@ -2,6 +2,7 @@
 
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "HybridOnnxTabularSpec.hpp"
 
@@ -15,6 +16,7 @@ class NitroOnnxTabular final : public HybridOnnxTabularSpec {
 
   std::string getVersion() override;
   std::shared_ptr<HybridTabularSessionSpec> createSession() override;
+  std::vector<std::string> listProviders() override;
 };
 
 }  // namespace margelo::nitro::onnx::tabular

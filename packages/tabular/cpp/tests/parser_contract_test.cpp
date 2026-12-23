@@ -2707,6 +2707,63 @@ static void inputLimitChecks() {
   }
 }
 
+// Result-side upper bound (budget part ④): native result doubles per row.
+static void resultLimitChecks() {
+  // Regression: one double per row.
+  {
+    const auto out = makeOutput(schema::Task::Regression, schema::OutputKind::Regression,
+                                schema::Activation::Identity, std::nullopt, {});
+    ++checks;
+    if (engine::resultDoubleWidth(out) != 1) {
+      recordFailure("result width regression", "expected 1 double per row");
+    }
+    std::size_t bytes = 0;
+    ++checks;
+    if (!engine::resultWithinLimit(1000, out, &bytes) || bytes != 1000 * sizeof(double)) {
+      recordFailure("result bytes regression", "estimated result bytes mismatch");
+    }
+  }
+
+  // Binary: two-class probability pair per row.
+  {
+    const auto out = makeOutput(schema::Task::Classification, schema::OutputKind::Probabilities,
+                                schema::Activation::Identity, 0, {});
+    ++checks;
+    if (engine::resultDoubleWidth(out) != 2) {
+      recordFailure("result width binary", "expected 2 doubles per row");
+    }
+  }
+
+  // Multiclass: labels.size() doubles per row.
+  {
+    const auto out = makeOutput(schema::Task::Classification, schema::OutputKind::Probabilities,
+                                schema::Activation::Softmax, std::nullopt, {"a", "b", "c"});
+    ++checks;
+    if (engine::resultDoubleWidth(out) != 3) {
+      recordFailure("result width multiclass", "expected 3 doubles per row");
+    }
+    std::size_t bytes = 0;
+    ++checks;
+    if (!engine::resultWithinLimit(1000, out, &bytes) || bytes != 1000 * 3 * sizeof(double)) {
+      recordFailure("result bytes multiclass", "estimated result bytes mismatch");
+    }
+  }
+
+  // Combined budget: input floats + result doubles, summed in bytes.
+  {
+    schema::TabularSchema schema;
+    schema.inputs.push_back(makeTestBinding({"a", "b", "c", "d"}));
+    schema.output = makeOutput(schema::Task::Regression, schema::OutputKind::Regression,
+                               schema::Activation::Identity, std::nullopt, {});
+    std::size_t bytes = 0;
+    ++checks;
+    if (!engine::batchWithinBudget(1000, schema, &bytes) ||
+        bytes != 1000 * 4 * sizeof(float) + 1000 * sizeof(double)) {
+      recordFailure("combined budget bytes", "input+result bytes mismatch");
+    }
+  }
+}
+
 // Pure-logic output binding reader (no ORT): shape/batch alignment, activation
 // dispatch, finite / [0,1] / probability-sum checks and label mapping.
 static void outputReaderChecks() {
@@ -3099,6 +3156,7 @@ int main() {
   outputReaderChecks();
   batchLimitChecks();
   inputLimitChecks();
+  resultLimitChecks();
   zonefileHistoryAndFooterChecks();
   footerFailClosedChecks();
   tzdbRealRuleChecks();

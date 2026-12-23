@@ -21,6 +21,8 @@ namespace margelo::nitro::onnx::tabular { struct ClassificationPrediction; }
 namespace margelo::nitro::onnx::tabular { struct RegressionPrediction; }
 // Forward declaration of `PredictOptions` to properly resolve imports.
 namespace margelo::nitro::onnx::tabular { struct PredictOptions; }
+// Forward declaration of `RunTiming` to properly resolve imports.
+namespace margelo::nitro::onnx::tabular { struct RunTiming; }
 
 #include <NitroModules/Promise.hpp>
 #include "TabularConfig.hpp"
@@ -33,6 +35,7 @@ namespace margelo::nitro::onnx::tabular { struct PredictOptions; }
 #include <unordered_map>
 #include "PredictOptions.hpp"
 #include <optional>
+#include "RunTiming.hpp"
 
 namespace margelo::nitro::onnx::tabular {
 
@@ -68,6 +71,7 @@ namespace margelo::nitro::onnx::tabular {
       virtual std::shared_ptr<Promise<void>> load(const TabularConfig& config) = 0;
       virtual std::shared_ptr<Promise<std::vector<std::variant<ClassificationPrediction, RegressionPrediction>>>> predict(const std::vector<std::unordered_map<std::string, std::variant<nitro::NullType, bool, std::string, double>>>& rows, const std::optional<PredictOptions>& options) = 0;
       virtual std::shared_ptr<Promise<void>> unload() = 0;
+      virtual std::variant<nitro::NullType, RunTiming> lastRunTiming() = 0;
 
     protected:
       // Hybrid Setup

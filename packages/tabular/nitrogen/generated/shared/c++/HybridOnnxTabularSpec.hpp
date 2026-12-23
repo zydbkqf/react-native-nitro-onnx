@@ -19,6 +19,7 @@ namespace margelo::nitro::onnx::tabular { class HybridTabularSessionSpec; }
 #include <string>
 #include <memory>
 #include "HybridTabularSessionSpec.hpp"
+#include <vector>
 
 namespace margelo::nitro::onnx::tabular {
 
@@ -52,6 +53,7 @@ namespace margelo::nitro::onnx::tabular {
     public:
       // Methods
       virtual std::shared_ptr<HybridTabularSessionSpec> createSession() = 0;
+      virtual std::vector<std::string> listProviders() = 0;
 
     protected:
       // Hybrid Setup

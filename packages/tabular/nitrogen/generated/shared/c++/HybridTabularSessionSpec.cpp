@@ -17,6 +17,7 @@ namespace margelo::nitro::onnx::tabular {
       prototype.registerHybridMethod("load", &HybridTabularSessionSpec::load);
       prototype.registerHybridMethod("predict", &HybridTabularSessionSpec::predict);
       prototype.registerHybridMethod("unload", &HybridTabularSessionSpec::unload);
+      prototype.registerHybridMethod("lastRunTiming", &HybridTabularSessionSpec::lastRunTiming);
     });
   }
 

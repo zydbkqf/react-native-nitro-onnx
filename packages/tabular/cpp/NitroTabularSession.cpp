@@ -1,6 +1,7 @@
 #include "NitroTabularSession.hpp"
 
 #include <atomic>
+#include <chrono>
 #include <exception>
 #include <utility>
 
@@ -123,11 +124,16 @@ NitroTabularSession::predict(
     assertLoadedUnderLock();
   }
 
+  const auto boundaryStart = std::chrono::steady_clock::now();
   auto features = rowsFromSpec(rows);
   std::optional<std::vector<engine::RawRow>> history;
   if (options.has_value() && options->history.has_value()) {
     history = rowsFromSpec(*options->history);
   }
+  const auto boundaryNanos =
+      std::chrono::duration_cast<std::chrono::nanoseconds>(
+          std::chrono::steady_clock::now() - boundaryStart)
+          .count();
 
   state::admitRun(mutex_, state_, inFlight_);
   state::SyncRunGuard sync(inFlight_);
@@ -135,13 +141,15 @@ NitroTabularSession::predict(
   return state::spawnAdmitted<
       Promise<std::vector<std::variant<ClassificationPrediction, RegressionPrediction>>>>(
       sync, [self = std::dynamic_pointer_cast<NitroTabularSession>(shared_from_this()),
-             features = std::move(features), history = std::move(history)]() {
+             features = std::move(features), history = std::move(history), boundaryNanos]() {
         RunGuard guard{self->inFlight_};
         std::vector<engine::Prediction> outcome;
+        engine::StageNanos stage;
         {
           std::unique_lock lock(self->mutex_);
           self->assertLoadedUnderLock();
           outcome = self->engine_.predict(features, history.has_value() ? &*history : nullptr);
+          stage = self->engine_.lastStageTiming();
         }
 
         std::vector<std::variant<ClassificationPrediction, RegressionPrediction>> results;
@@ -161,8 +169,26 @@ NitroTabularSession::predict(
             results.emplace_back(std::move(regression));
           }
         }
+
+        const auto toMs = [](std::int64_t nanos) {
+          return static_cast<double>(nanos) / 1'000'000.0;
+        };
+        const std::int64_t totalNanos = boundaryNanos + stage.feature + stage.tensor + stage.run;
+        {
+          std::unique_lock lock(self->mutex_);
+          self->lastTiming_ = RunTiming(toMs(boundaryNanos), toMs(stage.feature),
+                                         toMs(stage.tensor), toMs(stage.run), toMs(totalNanos));
+        }
         return results;
       });
+}
+
+std::variant<nitro::NullType, RunTiming> NitroTabularSession::lastRunTiming() {
+  std::unique_lock lock(mutex_);
+  if (!lastTiming_.has_value()) {
+    return nitro::NullType{};
+  }
+  return *lastTiming_;
 }
 
 std::shared_ptr<Promise<void>> NitroTabularSession::unload() {
