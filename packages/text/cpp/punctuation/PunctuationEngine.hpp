@@ -9,20 +9,10 @@
 #include "jieba/jieba_adapter.hpp"
 #include "model/ModelContract.hpp"
 #include "model/SessionFactory.hpp"
+#include "punctuation/PunctuationOutput.hpp"
 #include "punctuation/PunctuationVocab.hpp"
 
 namespace nitro::onnx::text {
-
-struct PunctuationEditText {
-  int32_t position = 0;  // UTF-16 code units into the original text
-  std::string text;
-};
-
-struct PunctuationOutput {
-  std::vector<PunctuationEditText> edits;
-  /** Edited text, assembled with the frozen same-position merge rule. */
-  std::string text;
-};
 
 // Char-level punctuation restoration (P1 §5.2). Owns one session; chunking, the
 // vocabulary and the position mapping live here so the object layer only does

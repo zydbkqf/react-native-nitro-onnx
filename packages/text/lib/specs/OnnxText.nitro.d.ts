@@ -663,6 +663,8 @@ export interface PunctuationEdit {
     /** UTF-16 code unit index in the original text, on a grapheme cluster boundary. */
     position: number;
     text: string;
+    /** Contract label (none / comma / period / question / exclamation); WordPiece variant only. */
+    label?: string;
 }
 export interface PunctuationResult {
     /** `restore(text, edits)` applied — assembled with the same frozen merge rule. */
@@ -671,20 +673,39 @@ export interface PunctuationResult {
     edits: PunctuationEdit[];
 }
 export interface PunctuatorOutputs {
-    /** `[B, T, 4]`; the label order is frozen (0 none / 1 comma / 2 period / 3 question). */
+    /**
+     * `[B, T, C]`. The WordPiece DistilBERT variant carries five raw classes that
+     * remap through `labelMap` onto the frozen 5-label contract
+     * (0 none / 1 comma / 2 period / 3 question / 4 exclamation); the legacy
+     * char-level CT-Transformer variant keeps four labels.
+     */
     logits: string;
 }
 export interface PunctuatorConfig {
-    /** CT-Transformer (4 labels: none / comma / period / question). */
     model: ModelPath;
-    /** Character vocabulary; must come from the same export as the model. */
-    vocab: ModelPath;
+    /**
+     * Legacy char-level variant: single code-point vocabulary, must come from the
+     * same export as the model. Absent for the WordPiece variant, which uses
+     * `tokenizer` instead.
+     */
+    vocab?: ModelPath;
+    /** WordPiece variant: tokenizer.json, subword-packed per real word. */
+    tokenizer?: TextTokenizerConfig;
     /** Every text input the graph declares; `inputIds` is required. */
     inputs: ModelInputs;
     outputs: PunctuatorOutputs;
     /**
-     * Word boundaries come from cppjieba. Optional: defaults to the packaged
-     * `dict-jieba` unit; pass it to override that with your own dictionaries.
+     * WordPiece variant only: raw checkpoint class -> frozen contract label id,
+     * five entries in 0..4. Raw order for `ldenoue/distilbert-punctuator` is
+     * `[3, 4, 1, 0, 2]` (QUESTIONMARK / EXLAMATIONMARK / COMMA / O / PERIOD).
+     */
+    labelMap?: number[];
+    /** WordPiece variant only: subword aggregation; defaults to `first`. */
+    aggregation?: NerAggregation;
+    /**
+     * Word boundaries come from cppjieba on the legacy char-level variant.
+     * Optional: defaults to the packaged `dict-jieba` unit; pass it to override
+     * that with your own dictionaries.
      */
     jieba?: JiebaDictionary;
     /** Chunk budget in code points; 480 by default, must be positive. */

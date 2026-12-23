@@ -157,6 +157,7 @@ ModelContract resolveContract(const ModelConfig& config, const core::ModelMetada
   out.labelScheme = config.labelScheme;
   out.tagset = config.tagset;
   out.id2label = config.id2label;
+  out.punctLabelMap = config.punctLabelMap;
   out.scoreMode = config.scoreMode;
   out.typeIdsMode = config.typeIdsMode;
 
@@ -197,6 +198,29 @@ ModelContract resolveContract(const ModelConfig& config, const core::ModelMetada
     }
   } else if (config.premiseSide.has_value()) {
     configInvalid("premiseSide belongs to task 'nli' only");
+  }
+
+  // Punctuation WordPiece variant: the checkpoint carries five raw classes that
+  // remap through labelMap onto the frozen contract labels. An empty labelMap
+  // keeps the legacy char-level path, whose four labels are checked generically.
+  if (config.task == TaskKind::Punctuation && !config.punctLabelMap.empty()) {
+    if (config.typeIdsMode != TypeIdsMode::None) {
+      configInvalid("task 'punctuation' takes no type ids");
+    }
+    static const std::vector<std::string> kPunctLabels = {
+        "none", "comma", "period", "question", "exclamation"};
+    if (config.id2label != kPunctLabels) {
+      configInvalid("task 'punctuation' labels must be the frozen "
+                    "none/comma/period/question/exclamation in order");
+    }
+    if (config.punctLabelMap.size() != 5) {
+      configInvalid("task 'punctuation' needs a 5-class labelMap");
+    }
+    for (const std::int32_t mapped : config.punctLabelMap) {
+      if (mapped < 0 || mapped >= 5) {
+        configInvalid("labelMap entries must be in the 0..4 label range");
+      }
+    }
   }
 
   out.premiseSide = config.task == TaskKind::Nli ? config.premiseSide.value_or(PremiseSide::First)

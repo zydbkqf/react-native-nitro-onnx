@@ -74,6 +74,10 @@ struct ModelConfig {
   NerLabelScheme labelScheme = NerLabelScheme::Bio;
   PosScheme tagset = PosScheme::Ud;
 
+  // Punctuation WordPiece variant only: raw checkpoint class -> frozen contract
+  // label id. Empty keeps the legacy char-level path. Five entries, each in 0..4.
+  std::vector<std::int32_t> punctLabelMap;
+
   // Model-level truncation. Absent means "inherit whatever the tokenizer uses"
   // (design §6.2: the tokenizer supplies the default, the model may be stricter).
   std::optional<bool> truncate;
@@ -142,6 +146,9 @@ struct ModelContract {
   NerLabelScheme labelScheme = NerLabelScheme::Bio;
   PosScheme tagset = PosScheme::Ud;
   std::vector<std::string> id2label;
+
+  // Resolved copy of ModelConfig::punctLabelMap for the WordPiece variant.
+  std::vector<std::int32_t> punctLabelMap;
 
   /** Resolved from ModelConfig; First when the config said nothing. */
   PremiseSide premiseSide = PremiseSide::First;

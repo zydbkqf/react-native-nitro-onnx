@@ -2286,12 +2286,24 @@ class PunctuatorHandle implements TextPunctuator {
       throw new TextError("CONFIG_INVALID", "config is required");
     }
     assertModelPath(config.model, "model");
-    assertModelPath(config.vocab, "vocab");
+    if (config.vocab != null) assertModelPath(config.vocab, "vocab");
+    if (config.tokenizer != null) {
+      assertModelPath(config.tokenizer.tokenizer, "tokenizer.tokenizer");
+    }
     if (config.inputs == null || typeof config.inputs.inputIds !== "string" || config.inputs.inputIds.length === 0) {
       throw new TextError("CONFIG_INVALID", "inputs.inputIds is required");
     }
     if (config.outputs == null || typeof config.outputs.logits !== "string" || config.outputs.logits.length === 0) {
       throw new TextError("CONFIG_INVALID", "outputs.logits is required");
+    }
+    if (config.labelMap != null) {
+      if (!Array.isArray(config.labelMap) || config.labelMap.length !== 5 ||
+          !config.labelMap.every((v) => Number.isInteger(v) && v >= 0 && v <= 4)) {
+        throw new TextError("CONFIG_INVALID", "labelMap must be five integers in 0..4");
+      }
+    }
+    if (config.aggregation != null && !["simple", "first", "max"].includes(config.aggregation)) {
+      throw new TextError("CONFIG_INVALID", `unknown aggregation: ${String(config.aggregation)}`);
     }
     // Optional: the native layer falls back to the packaged dict-jieba unit and
     // rejects the load itself when this build ships no bundle. Only a partially
@@ -2307,8 +2319,11 @@ class PunctuatorHandle implements TextPunctuator {
     const nativeConfig: PunctuatorConfigSpec = {
       model: config.model,
       vocab: config.vocab,
+      tokenizer: config.tokenizer,
       inputs: config.inputs,
       outputs: config.outputs,
+      labelMap: config.labelMap,
+      aggregation: config.aggregation,
       jieba: config.jieba,
       maxChars: config.maxChars,
       executionProviders: toSpecEpPreferences(config),

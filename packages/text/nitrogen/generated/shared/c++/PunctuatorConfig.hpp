@@ -30,18 +30,24 @@
 
 // Forward declaration of `ModelPath` to properly resolve imports.
 namespace margelo::nitro::onnx::text { struct ModelPath; }
+// Forward declaration of `TextTokenizerConfig` to properly resolve imports.
+namespace margelo::nitro::onnx::text { struct TextTokenizerConfig; }
 // Forward declaration of `ModelInputs` to properly resolve imports.
 namespace margelo::nitro::onnx::text { struct ModelInputs; }
 // Forward declaration of `PunctuatorOutputs` to properly resolve imports.
 namespace margelo::nitro::onnx::text { struct PunctuatorOutputs; }
+// Forward declaration of `NerAggregation` to properly resolve imports.
+namespace margelo::nitro::onnx::text { enum class NerAggregation; }
 // Forward declaration of `JiebaDictionary` to properly resolve imports.
 namespace margelo::nitro::onnx::text { struct JiebaDictionary; }
 // Forward declaration of `EpPreference` to properly resolve imports.
 namespace margelo::nitro::onnx::text { struct EpPreference; }
 
 #include "ModelPath.hpp"
+#include "TextTokenizerConfig.hpp"
 #include "ModelInputs.hpp"
 #include "PunctuatorOutputs.hpp"
+#include "NerAggregation.hpp"
 #include "JiebaDictionary.hpp"
 #include <optional>
 #include "EpPreference.hpp"
@@ -56,9 +62,12 @@ namespace margelo::nitro::onnx::text {
   struct PunctuatorConfig final {
   public:
     ModelPath model     SWIFT_PRIVATE;
-    ModelPath vocab     SWIFT_PRIVATE;
+    std::optional<ModelPath> vocab     SWIFT_PRIVATE;
+    std::optional<TextTokenizerConfig> tokenizer     SWIFT_PRIVATE;
     ModelInputs inputs     SWIFT_PRIVATE;
     PunctuatorOutputs outputs     SWIFT_PRIVATE;
+    std::optional<std::vector<double>> labelMap     SWIFT_PRIVATE;
+    std::optional<NerAggregation> aggregation     SWIFT_PRIVATE;
     std::optional<JiebaDictionary> jieba     SWIFT_PRIVATE;
     std::optional<double> maxChars     SWIFT_PRIVATE;
     std::optional<std::vector<EpPreference>> executionProviders     SWIFT_PRIVATE;
@@ -68,7 +77,7 @@ namespace margelo::nitro::onnx::text {
 
   public:
     PunctuatorConfig() = default;
-    explicit PunctuatorConfig(ModelPath model, ModelPath vocab, ModelInputs inputs, PunctuatorOutputs outputs, std::optional<JiebaDictionary> jieba, std::optional<double> maxChars, std::optional<std::vector<EpPreference>> executionProviders, std::optional<std::string> provider, std::optional<double> intraOpThreads, std::optional<double> interOpThreads): model(model), vocab(vocab), inputs(inputs), outputs(outputs), jieba(jieba), maxChars(maxChars), executionProviders(executionProviders), provider(provider), intraOpThreads(intraOpThreads), interOpThreads(interOpThreads) {}
+    explicit PunctuatorConfig(ModelPath model, std::optional<ModelPath> vocab, std::optional<TextTokenizerConfig> tokenizer, ModelInputs inputs, PunctuatorOutputs outputs, std::optional<std::vector<double>> labelMap, std::optional<NerAggregation> aggregation, std::optional<JiebaDictionary> jieba, std::optional<double> maxChars, std::optional<std::vector<EpPreference>> executionProviders, std::optional<std::string> provider, std::optional<double> intraOpThreads, std::optional<double> interOpThreads): model(model), vocab(vocab), tokenizer(tokenizer), inputs(inputs), outputs(outputs), labelMap(labelMap), aggregation(aggregation), jieba(jieba), maxChars(maxChars), executionProviders(executionProviders), provider(provider), intraOpThreads(intraOpThreads), interOpThreads(interOpThreads) {}
 
   public:
     friend bool operator==(const PunctuatorConfig& lhs, const PunctuatorConfig& rhs) = default;
@@ -85,9 +94,12 @@ namespace margelo::nitro {
       jsi::Object obj = arg.asObject(runtime);
       return margelo::nitro::onnx::text::PunctuatorConfig(
         JSIConverter<margelo::nitro::onnx::text::ModelPath>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "model"))),
-        JSIConverter<margelo::nitro::onnx::text::ModelPath>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "vocab"))),
+        JSIConverter<std::optional<margelo::nitro::onnx::text::ModelPath>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "vocab"))),
+        JSIConverter<std::optional<margelo::nitro::onnx::text::TextTokenizerConfig>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "tokenizer"))),
         JSIConverter<margelo::nitro::onnx::text::ModelInputs>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "inputs"))),
         JSIConverter<margelo::nitro::onnx::text::PunctuatorOutputs>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "outputs"))),
+        JSIConverter<std::optional<std::vector<double>>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "labelMap"))),
+        JSIConverter<std::optional<margelo::nitro::onnx::text::NerAggregation>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "aggregation"))),
         JSIConverter<std::optional<margelo::nitro::onnx::text::JiebaDictionary>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "jieba"))),
         JSIConverter<std::optional<double>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "maxChars"))),
         JSIConverter<std::optional<std::vector<margelo::nitro::onnx::text::EpPreference>>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "executionProviders"))),
@@ -99,9 +111,12 @@ namespace margelo::nitro {
     static inline jsi::Value toJSI(jsi::Runtime& runtime, const margelo::nitro::onnx::text::PunctuatorConfig& arg) {
       jsi::Object obj(runtime);
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "model"), JSIConverter<margelo::nitro::onnx::text::ModelPath>::toJSI(runtime, arg.model));
-      obj.setProperty(runtime, PropNameIDCache::get(runtime, "vocab"), JSIConverter<margelo::nitro::onnx::text::ModelPath>::toJSI(runtime, arg.vocab));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "vocab"), JSIConverter<std::optional<margelo::nitro::onnx::text::ModelPath>>::toJSI(runtime, arg.vocab));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "tokenizer"), JSIConverter<std::optional<margelo::nitro::onnx::text::TextTokenizerConfig>>::toJSI(runtime, arg.tokenizer));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "inputs"), JSIConverter<margelo::nitro::onnx::text::ModelInputs>::toJSI(runtime, arg.inputs));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "outputs"), JSIConverter<margelo::nitro::onnx::text::PunctuatorOutputs>::toJSI(runtime, arg.outputs));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "labelMap"), JSIConverter<std::optional<std::vector<double>>>::toJSI(runtime, arg.labelMap));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "aggregation"), JSIConverter<std::optional<margelo::nitro::onnx::text::NerAggregation>>::toJSI(runtime, arg.aggregation));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "jieba"), JSIConverter<std::optional<margelo::nitro::onnx::text::JiebaDictionary>>::toJSI(runtime, arg.jieba));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "maxChars"), JSIConverter<std::optional<double>>::toJSI(runtime, arg.maxChars));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "executionProviders"), JSIConverter<std::optional<std::vector<margelo::nitro::onnx::text::EpPreference>>>::toJSI(runtime, arg.executionProviders));
@@ -119,9 +134,12 @@ namespace margelo::nitro {
         return false;
       }
       if (!JSIConverter<margelo::nitro::onnx::text::ModelPath>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "model")))) return false;
-      if (!JSIConverter<margelo::nitro::onnx::text::ModelPath>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "vocab")))) return false;
+      if (!JSIConverter<std::optional<margelo::nitro::onnx::text::ModelPath>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "vocab")))) return false;
+      if (!JSIConverter<std::optional<margelo::nitro::onnx::text::TextTokenizerConfig>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "tokenizer")))) return false;
       if (!JSIConverter<margelo::nitro::onnx::text::ModelInputs>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "inputs")))) return false;
       if (!JSIConverter<margelo::nitro::onnx::text::PunctuatorOutputs>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "outputs")))) return false;
+      if (!JSIConverter<std::optional<std::vector<double>>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "labelMap")))) return false;
+      if (!JSIConverter<std::optional<margelo::nitro::onnx::text::NerAggregation>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "aggregation")))) return false;
       if (!JSIConverter<std::optional<margelo::nitro::onnx::text::JiebaDictionary>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "jieba")))) return false;
       if (!JSIConverter<std::optional<double>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "maxChars")))) return false;
       if (!JSIConverter<std::optional<std::vector<margelo::nitro::onnx::text::EpPreference>>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "executionProviders")))) return false;

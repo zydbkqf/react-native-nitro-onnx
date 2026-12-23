@@ -128,6 +128,7 @@ set(NITRO_TEXT_SOURCES
   ${NITRO_ONNX_TEXT_ROOT}/cpp/punctuation/PunctuationChunker.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/punctuation/PunctuationVocab.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/punctuation/PunctuationEngine.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/punctuation/PunctuationWordEngine.cpp
   # Model tasks: contract validation, pooling, batch building and the engines.
   # These consume core's session, which ships separately as a prefab module.
   ${NITRO_ONNX_TEXT_ROOT}/cpp/model/MatchDecision.cpp
@@ -140,6 +141,7 @@ set(NITRO_TEXT_SOURCES
   ${NITRO_ONNX_TEXT_ROOT}/cpp/model/RerankScoring.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/model/TextBatchBuilder.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/model/EnginePostProcess.cpp
+  ${NITRO_ONNX_TEXT_ROOT}/cpp/model/PunctuationDecode.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/model/TextModelEngines.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/model/TextRerankerEngine.cpp
   ${NITRO_ONNX_TEXT_ROOT}/cpp/model/TokenDecoding.cpp

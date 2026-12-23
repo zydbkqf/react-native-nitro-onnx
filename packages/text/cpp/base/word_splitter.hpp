@@ -30,4 +30,11 @@ struct WordSplitResult {
 // separate tokens; pure punctuation never produces a token.
 WordSplitResult splitWords(std::string_view utf8);
 
+/**
+ * Whether the slice holds any letter / number / mark code point. Pure
+ * punctuation and whitespace return false; used to skip structural tokens
+ * instead of recovering a mark after them.
+ */
+bool containsWordChar(std::string_view utf8);
+
 }  // namespace nitro::onnx::text

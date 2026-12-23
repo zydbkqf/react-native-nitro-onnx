@@ -10,12 +10,16 @@
 namespace nitro::onnx::text {
 class JiebaSegmenter;
 class PunctuationEngine;
+class PunctuationWordEngine;
 }  // namespace nitro::onnx::text
 
 namespace margelo::nitro::onnx::text {
 
-// P1 §5.2. Punctuation restoration runs one chunk at a time through the jieba
-// frontend; the object only owns state, admission and result conversion.
+// Punctuation restoration keeps two variants behind one object: the legacy
+// char-level CT-Transformer engine on the jieba frontend, and the DistilBERT
+// WordPiece engine whose five raw classes remap onto the frozen contract labels.
+// The load() config selects which one is built; the object only owns state,
+// admission and result conversion.
 class NitroTextPunctuator final : public HybridTextPunctuatorSpec {
  public:
   NitroTextPunctuator();
@@ -34,6 +38,7 @@ class NitroTextPunctuator final : public HybridTextPunctuatorSpec {
   std::atomic<int> inFlight_{0};
   std::unique_ptr<::nitro::onnx::text::PunctuationEngine> engine_;
   std::unique_ptr<::nitro::onnx::text::JiebaSegmenter> jieba_;
+  std::shared_ptr<::nitro::onnx::text::PunctuationWordEngine> wordEngine_;
 };
 
 }  // namespace margelo::nitro::onnx::text

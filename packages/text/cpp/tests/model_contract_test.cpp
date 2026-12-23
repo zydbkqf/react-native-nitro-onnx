@@ -377,6 +377,59 @@ void testNliContract() {
         "an embedding contract always reports first");
 }
 
+// DistilBERT-style punctuation: five raw classes remap onto the frozen five-label
+// contract through labelMap. The legacy char-level path keeps an empty map and
+// falls through to the generic token-level checks.
+void testPunctuationContract() {
+  auto metadata = dynamicMetadata({"logits"});
+  metadata.outputs[0].shape = {-1, -1, 5};
+
+  ModelConfig config;
+  config.task = TaskKind::Punctuation;
+  config.inputIds = "input_ids";
+  config.attentionMask = "attention_mask";
+  config.logits = "logits";
+  config.id2label = {"none", "comma", "period", "question", "exclamation"};
+  config.punctLabelMap = {3, 4, 1, 0, 2};
+  config.maxSequenceLength = 512;
+  config.maxBatchSize = 1;
+  config.hasPadToken = true;
+  config.padTokenId = 0;
+
+  const auto contract = resolveContract(config, metadata);
+  check(contract.punctLabelMap == config.punctLabelMap, "labelMap carries into the contract");
+  check(contract.id2label.size() == 5, "the frozen five labels are kept");
+
+  auto reordered = config;
+  reordered.id2label = {"none", "comma", "period", "exclamation", "question"};
+  check(reject(reordered, metadata) == "CONFIG_INVALID", "contract label order is frozen");
+
+  auto shortMap = config;
+  shortMap.punctLabelMap = {3, 4, 1, 0};
+  check(reject(shortMap, metadata) == "CONFIG_INVALID", "a four-entry labelMap is refused");
+
+  auto rangeMap = config;
+  rangeMap.punctLabelMap = {3, 4, 1, 0, 5};
+  check(reject(rangeMap, metadata) == "CONFIG_INVALID", "a labelMap entry outside 0..4 is refused");
+
+  auto zeros = config;
+  zeros.typeIdsMode = TypeIdsMode::Zeros;
+  zeros.typeIds = "token_type_ids";
+  check(reject(zeros, metadata) == "CONFIG_INVALID", "punctuation takes no type ids");
+
+  auto typedMetadata = metadata;
+  typedMetadata.inputs.push_back(tensor("token_type_ids", core::DType::Int64, {-1, -1}));
+  check(reject(config, typedMetadata) == "MODEL_CONTRACT_MISMATCH",
+        "a declared token_type_ids with typeIds none is a mismatch");
+
+  auto fourWide = metadata;
+  fourWide.outputs[0].shape = {-1, -1, 4};
+  auto fourLabels = config;
+  fourLabels.id2label = {"none", "comma", "period", "question"};
+  fourLabels.punctLabelMap.clear();
+  check(reject(fourLabels, fourWide) == "", "the legacy four-label char-level head still loads");
+}
+
 }  // namespace
 
 int main() {
@@ -386,6 +439,7 @@ int main() {
   testBatch();
   testRerankContract();
   testNliContract();
+  testPunctuationContract();
   testTypeIdsMode();
   testPaddingTokenId();
   if (g_failures != 0) {
