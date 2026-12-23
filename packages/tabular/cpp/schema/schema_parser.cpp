@@ -3,12 +3,12 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstdlib>
-#include <initializer_list>
 #include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_set>
+#include <vector>
 
 #include "TabularErrors.hpp"
 #include "assets/json.hpp"
@@ -35,7 +35,7 @@ using assets::JsonValue;
 // Rejects every key not in the M1 allow-list. The M2 feature config (transform,
 // missing, grouping, window, period, ...) must fail at load instead of being
 // silently dropped by a parser that only reads a subset of the fields.
-void rejectUnknownKeys(const JsonValue& object, std::initializer_list<std::string_view> allowed,
+void rejectUnknownKeys(const JsonValue& object, std::vector<std::string_view> allowed,
                        const std::string& what) {
   for (const auto& [key, _] : object.members()) {
     if (std::find(allowed.begin(), allowed.end(), std::string_view(key)) == allowed.end()) {
@@ -509,7 +509,7 @@ std::vector<TransformSpec> parseTransforms(const JsonValue& value, const std::st
 
 ContinuousFeature parseContinuous(const JsonValue& value) {
   const std::string op = requireString(value, "op");
-  std::initializer_list<std::string_view> allowed;
+  std::vector<std::string_view> allowed;
   if (op == "time_component") {
     allowed = {"name", "op", "source", "inputs", "component", "baseDate", "missing", "transform"};
   } else if (op == "share") {
