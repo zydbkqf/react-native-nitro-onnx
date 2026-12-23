@@ -8,9 +8,8 @@ namespace nitro::onnx::tabular::schema {
 
 // Mirror of the TypeScript contract in src/specs/OnnxTabular.nitro.ts (design
 // §8, §9.1). These are the parsed schema/manifest shapes the native side owns
-// after load. The M1 reader accepts only the raw direct-read subset; derived
-// operators, categorical encoding and history/window config arrive with the M2
-// feature layer and are rejected at load.
+// after load. M2 feature operators (single-row, share, rolling, cumsum, trend,
+// period) are parsed and executed; fields still deferred are rejected at load.
 
 enum class Task { Classification, Regression };
 
@@ -87,8 +86,8 @@ struct GroupingSpec {
   std::string missingGroupPolicy;  // "reject" | "missing"
 };
 
-// Window shape (§6.4.1). Only `rows` is implemented in this slice; `duration`
-// windows are rejected at load and arrive with the period/time-axis slice.
+// Window shape (§6.4.1): `rows` keeps N records; `duration` keeps a trailing
+// calendar interval.
 enum class WindowKind { Rows, Duration };
 enum class InsufficientPolicy { Missing, Reject };
 
@@ -134,7 +133,7 @@ enum class AlignmentKind { CalendarPeriod, SameCalendarPosition, Nearest };
 
 struct PeriodAlignment {
   AlignmentKind kind = AlignmentKind::CalendarPeriod;
-  // nearest tolerance (unused until the nearest slice lands).
+  // nearest tolerance (used when kind == Nearest).
   double nearestValue = 0.0;
   std::string nearestUnit;
 };

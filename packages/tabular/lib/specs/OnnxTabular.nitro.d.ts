@@ -130,6 +130,11 @@ type FeatureDeps = {
     inputs: FeatureRef[];
     source?: never;
 };
+type SingleDeps = {
+    source: [string];
+} | {
+    inputs: [FeatureRef];
+};
 export type ContinuousFeature = ContinuousBase & FeatureDeps & {
     op: "raw";
     unit?: string;
@@ -166,27 +171,23 @@ export type ContinuousFeature = ContinuousBase & FeatureDeps & {
     match: MatchSpec;
     missingPeriod: "missing" | "reject";
     denominator?: DenominatorPolicy;
-} | ContinuousBase & {
+} | ContinuousBase & SingleDeps & {
     op: "rolling_mean" | "rolling_min" | "rolling_max";
-    source: [string];
     grouping: GroupingSpec;
     window: WindowSpec;
-} | ContinuousBase & {
+} | ContinuousBase & SingleDeps & {
     op: "rolling_std" | "rolling_variance";
-    source: [string];
     grouping: GroupingSpec;
     window: WindowSpec;
     varianceMode: "population" | "sample";
-} | ContinuousBase & {
+} | ContinuousBase & SingleDeps & {
     op: "trend_slope";
-    source: [string];
     grouping: GroupingSpec;
     window: WindowSpec;
     slopeAxis: "index" | "time";
     timeUnit?: CalendarUnit;
-} | ContinuousBase & {
+} | ContinuousBase & SingleDeps & {
     op: "cumsum";
-    source: [string];
     grouping: GroupingSpec;
     reset: {
         period: "none" | "day" | "week" | "month" | "quarter" | "year" | "fiscal_year";

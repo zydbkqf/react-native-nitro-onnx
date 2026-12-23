@@ -86,6 +86,19 @@ The `test:parser` binary compiles the pure-logic C++ TUs against the core header
 and does not link ONNX Runtime. Tensor / numeric binder paths depend on the ORT
 implementation and are verified through the Android / iOS end-to-end harness.
 
+**Verification status**
+
+- **Host regression** (`test:parser`): parser/manifest/contract rejections and the
+  feature-engine numeric logic (single-row, share, rolling, cumsum, trend, period
+  operators) are covered by C++ checks; this layer does not link ORT, so a green
+  host run is not a real-model end-to-end pass.
+- **End-to-end harness** (iOS simulator + Android device): tensor construction,
+  activation, probability/range validation and batch consistency. The early
+  derived-operator fixtures are verified on both ends; the newer M2-D alignment
+  and period/window variants still lack a real-model package and reference.
+- **Contract reserved**: fields enumerated in the schema but rejected at load
+  are listed under Boundary → Deferred / Later slices.
+
 ## Boundary
 
 **Implemented**
@@ -125,9 +138,13 @@ implementation and are verified through the Android / iOS end-to-end harness.
     raw row cell; `feature` reads an earlier computed node. The schema is
     validated as a DAG at load — dangling reference, self reference, duplicate
     dependency, and a cycle (the cycle path is reported) are rejected — and
-    nodes run in a topological order; the binding still consumes feature names
-    only. Legacy `source: [...]` (raw columns) stays supported and is mutually
-    exclusive with `inputs`.
+    single-row nodes run in a topological order; the binding still consumes
+    feature names only. A `feature` dependency may reference a single-row node
+    only: batch-scope outputs (share / rolling / cumsum / trend_slope / yoy /
+    mom) are not visible to other nodes, and a continuous feature cannot
+    reference a categorical node; both shapes fail with
+    `FEATURE_DEPENDENCY_UNSUPPORTED`. Legacy `source: [...]` (raw columns) stays
+    supported and is mutually exclusive with `inputs`.
   - `time_component`: resolves a date column to a calendar component — `year`,
     `month`, `quarter`, ISO `week`, `weekday`, `day_of_month`, `day_of_year`, or
     `days_since` against an ISO `baseDate`. ISO `YYYY-MM-DD` strings or epoch
@@ -183,9 +200,8 @@ implementation and are verified through the Android / iOS end-to-end harness.
   the feature `name` must equal its column name (legacy `source`, or a
   `kind: "column"` `inputs` entry). A multi-source raw feature or a renamed
   alias fails at load with `CONFIG_INVALID`.
-- History / window feature assembly. Other unsupported operators or extra fields
-  fail with `TRANSFORM_INVALID` / `CONFIG_INVALID` instead of being silently
-  ignored.
+- Unsupported operators or extra fields fail with `TRANSFORM_INVALID` /
+  `CONFIG_INVALID` instead of being silently ignored.
 
 **Later slices**
 

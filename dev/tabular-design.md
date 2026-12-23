@@ -1254,9 +1254,10 @@ M0 保留以下原始数据，供后续 C++ golden fixtures 生成，不只依�
 |---|---|---|
 | **M0 Spike** | core 通路 + schema 可表达性 + 两层解耦 + 规模基线 | 真实导出模型：XGBoost classifier、LightGBM regressor、小 MLP（单/多输入、动态 batch）、单列二分类、类别编码案例；**同一语义特征两种 InputBinding 跑通**；核对输入输出名/dtype/shape/概率；两端 runtime 验 ML 算子；测 1k/10k/100k 行与 history 规模基线；留存 §14.3 资产。验收拆四条独立证据链（§15.1） |
 | **M1 骨架** | 包结构与契约落地 | 模型包解析/manifest/路径安全、Nitro spec、Schema 三者一致性检查、错误码、Session 封装、Input/Output 绑定与 labels 校验；输入行须已是模型期望的数值标量（直读绑定，无 FeatureEngine 派生/编码），小 MLP classification/regression 跑通；派生算子、类别编码、history/窗口/`cast` 等未实现配置在加载期拒绝（README "M1 boundary"） |
-| **M2-A 单行特征** | 单行派生、类别编码、变换管线 | 已落地（首切片）：`difference` / `ratio` / `unit_price` 单行算子、分母 zero/negative 策略、特征级 `MissingSpec`（fixed/mean）回填、Cell 解析（null/空白/数值串/bool 拒绝）；host 逻辑回归 + 两端 fixture。后置：`share` / `time_component`、词表编码/缺失 id、有序 `transform` 管线 |
-| **M2-B rows 窗口** | rows 窗口、分组、history、cumsum | rows 窗口、groupBy、history 拼接与重复校验、cumsum 重置与恢复；稳定增量统计 |
-| **M2-C duration 与周期** | duration 窗口、yoy/mom 对齐、稳定统计 | duration 边界、周期对齐/重复候选/同距离候选、rolling_std 稳定方差；落地 §5.6 时间细节；分组交错/周期边界 fixtures |
+| **M2-A 单行特征** | 单行派生、类别编码、变换管线 | 已落地：`difference` / `ratio` / `unit_price` / `time_component` 单行算子、分母 zero/negative 策略、特征级 `MissingSpec`（fixed/mean）回填、Cell 解析（null/空白/数值串/bool 拒绝）、词表编码/缺失 id、有序 `transform` 管线；host 逻辑回归 + 两端 fixture |
+| **M2-B rows 窗口** | rows 窗口、分组、history、cumsum | 已落地：`rows` 窗口（`includeCurrent`/`minPeriods`/`insufficient`）、groupBy 分组、显式 history 拼接与 rowKey 重复校验、`cumsum`；增量和 + 单调队列、两栈 Welford 滑动方差、稳定 OLS 斜率。host 契约/数值单测覆盖；早期派生算子两端 fixture 贯通 |
+| **M2-C duration 与周期** | duration 窗口、yoy/mom 对齐、稳定统计 | 已落地：`duration` 日历区间窗口（`closed` right/left/both）、`yoy`/`mom` 周期对齐（calendar_period / same_calendar_position / nearest 容差）、重复与同距离候选处理。host 单测覆盖；新对齐变体待补真实模型 fixture |
+| **M2-D 时间序依赖** | 特征级排序、share scope、time 轴、周期重置 | 已落地：timeColumn→sortBy→稳定序号排序底座、history 按目标行时间过滤、share `prefix`/`history_and_self`、`trend_slope` time 轴、`cumsum` day/month/quarter/year 重置；DAG 依赖形态加载期校验（batch 输出不可被引用、跨类型拒绝）。host 单测覆盖；端侧 fixture 待补。`week`/`fiscal_year` 重置、双向 nearest 仍 deferred |
 | **M3 闭环** | xlsx 端到端 | 读表 → 派生 → 推理 → 回写；缺失/边界/并发/顺序/输出校验用例；真机延迟与稳定性 |
 | **P1** | 深度模型评估 | TabTransformer/FT-Transformer/TabNet 体积、算子、真机 p99；静态 batch=1 逐行兼容评估；schema 可信覆盖授权 |
 | **P2** | 时序预测 / 有状态流式 | 滑窗切片、多步 horizon；跨调用窗口状态生命周期与恢复语义 |

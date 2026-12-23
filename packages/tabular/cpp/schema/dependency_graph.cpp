@@ -30,6 +30,14 @@ std::vector<FeatureRef> depsOf(const ContinuousFeature& feature) {
   return out;
 }
 
+// Batch-scope operators resolve over the combined sequence in a fixed pass
+// order (share -> window -> period); their outputs are not visible to other
+// nodes, so a batch-scope feature cannot be referenced as a dependency (§5.10).
+bool isBatchOp(const std::string& op) {
+  return op == "share" || op.rfind("rolling_", 0) == 0 || op == "cumsum" ||
+         op == "trend_slope" || op == "yoy" || op == "mom";
+}
+
 }  // namespace
 
 std::vector<std::string> topologicalOrder(const TabularSchema& schema) {
@@ -77,6 +85,11 @@ std::vector<std::string> topologicalOrder(const TabularSchema& schema) {
       if (dependency == i) {
         reject(TabularErrorCode::FeatureDependencyCycle,
                "feature \"" + feature.name + "\" references itself");
+      }
+      if (isBatchOp(features[dependency].op)) {
+        reject(TabularErrorCode::FeatureDependencyUnsupported,
+               "feature \"" + feature.name + "\" references batch-scope feature \"" +
+                   ref.name + "\"; only single-row features may be dependencies");
       }
       adjacency[dependency].push_back(i);
       ++indegree[i];

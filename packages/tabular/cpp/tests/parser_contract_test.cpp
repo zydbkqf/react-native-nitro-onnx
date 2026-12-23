@@ -1170,6 +1170,22 @@ static void dagChecks() {
   expectSchemaCode(
       R"({"task":"classification","features":{"continuous":[{"name":"f","op":"raw","inputs":[{"kind":"row","name":"f"}]}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
       TabularErrorCode::ConfigInvalid, "unknown ref kind");
+
+  // J: a single-row operator cannot depend on a batch-scope node (rolling).
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":[
+        {"name":"rm","op":"rolling_mean","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"window":{"kind":"rows","size":3,"includeCurrent":true,"minPeriods":1,"insufficient":"missing"}},
+        {"name":"r","op":"ratio","inputs":[{"kind":"feature","name":"rm"},{"kind":"column","name":"y"}]}
+      ]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["r"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::FeatureDependencyUnsupported, "single-row depends on batch");
+
+  // K: a batch operator cannot depend on another batch-scope node (share -> rolling).
+  expectSchemaCode(
+      R"({"task":"classification","features":{"continuous":[
+        {"name":"rm","op":"rolling_mean","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"window":{"kind":"rows","size":3,"includeCurrent":true,"minPeriods":1,"insufficient":"missing"}},
+        {"name":"sh","op":"share","inputs":[{"kind":"feature","name":"rm"}],"grouping":{"missingGroupPolicy":"missing"},"denominatorAggregate":"sum","scope":"batch","aggregateMissing":"skip"}
+      ]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["sh"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::FeatureDependencyUnsupported, "batch depends on batch");
 }
 
 static void timeShareChecks() {
@@ -1249,6 +1265,28 @@ static void timeShareChecks() {
     expectNear(requireFeature(rows[0], "share"), 0.25, "share A first");
     expectNear(requireFeature(rows[1], "share"), 0.75, "share A second");
     expectNear(requireFeature(rows[2], "share"), 1.0, "share B singleton");
+  }
+
+  // share numerator reads a single-row derived feature: ratio = debt/income,
+  // then share divides each ratio by the group's ratio sum. debt=100/100 ->
+  // ratio 1; 300/100 -> ratio 3; group sum 4 -> 0.25 / 0.75.
+  {
+    const auto schema = parseContinuousSchema(
+        R"([
+          {"name":"debt","op":"raw","source":["debt"]},
+          {"name":"income","op":"raw","source":["income"]},
+          {"name":"ratio","op":"ratio","inputs":[{"kind":"feature","name":"debt"},{"kind":"feature","name":"income"}]},
+          {"name":"share","op":"share","inputs":[{"kind":"feature","name":"ratio"}],"grouping":{"groupBy":["region"],"missingGroupPolicy":"missing"},"denominatorAggregate":"sum","scope":"batch","aggregateMissing":"skip"}
+        ])",
+        R"(["ratio","share"])");
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute({
+      makeRow({{"debt", engine::CellValue(100.0)}, {"income", engine::CellValue(100.0)},
+               {"region", engine::CellValue(std::string("A"))}}),
+      makeRow({{"debt", engine::CellValue(300.0)}, {"income", engine::CellValue(100.0)},
+               {"region", engine::CellValue(std::string("A"))}}),
+    });
+    expectNear(requireFeature(rows[0], "share"), 0.25, "share over ratio first");
+    expectNear(requireFeature(rows[1], "share"), 0.75, "share over ratio second");
   }
 
   // share without groupBy: whole-batch share, 10 / 40 and 30 / 40.
@@ -1563,6 +1601,71 @@ static void windowChecks() {
       makeRow({{"t", engine::CellValue(std::string("2024-01-04"))}, {"x", engine::CellValue(40.0)}}),
     });
     expectNear(requireFeature(rows[2], "sl"), 10.0, "trend slope day axis");
+  }
+
+  // Alternating-sign samples through a sliding eviction: [-3, 3, -3, 3], window
+  // 3. The two-stack Welford queue must keep a non-negative, stable variance as
+  // samples leave; k1 [-3,3] pop 9 / sample 18, k3 [3,-3,3] pop 8 / sample 12.
+  {
+    const auto schema = parseContinuousSchema(
+        R"([
+          {"name":"vp","op":"rolling_variance","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"window":{"kind":"rows","size":3,"includeCurrent":true,"minPeriods":1,"insufficient":"missing"},"varianceMode":"population"},
+          {"name":"vs","op":"rolling_variance","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"window":{"kind":"rows","size":3,"includeCurrent":true,"minPeriods":2,"insufficient":"missing"},"varianceMode":"sample"}
+        ])",
+        R"(["vp","vs"])");
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute({
+      makeRow({{"x", engine::CellValue(-3.0)}}),
+      makeRow({{"x", engine::CellValue(3.0)}}),
+      makeRow({{"x", engine::CellValue(-3.0)}}),
+      makeRow({{"x", engine::CellValue(3.0)}}),
+    });
+    expectNear(requireFeature(rows[1], "vp"), 9.0, "alternating pop variance k1");
+    expectNear(requireFeature(rows[1], "vs"), 18.0, "alternating sample variance k1");
+    expectNear(requireFeature(rows[3], "vp"), 8.0, "alternating pop variance k3");
+    expectNear(requireFeature(rows[3], "vs"), 12.0, "alternating sample variance k3");
+    for (const auto& row : rows) {
+      for (const auto& [name, v] : row) {
+        if (name == "vp" || name == "vs") {
+          ++checks;
+          if (v < 0.0) recordFailure("non-negative variance", name + " < 0");
+        }
+      }
+    }
+  }
+
+  // Missing samples interleave with present ones: the mean aggregates only the
+  // non-missing window members. [10, _, 20, _, 30], window 3 -> k2 mean 15,
+  // k4 mean 25.
+  {
+    const auto schema = parseContinuousSchema(
+        R"([{"name":"m","op":"rolling_mean","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"window":{"kind":"rows","size":3,"includeCurrent":true,"minPeriods":1,"insufficient":"missing"}}])",
+        R"(["m"])");
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute({
+      makeRow({{"x", engine::CellValue(10.0)}}),
+      makeRow({{"x", engine::CellValue(std::monostate{})}}),
+      makeRow({{"x", engine::CellValue(20.0)}}),
+      makeRow({{"x", engine::CellValue(std::monostate{})}}),
+      makeRow({{"x", engine::CellValue(30.0)}}),
+    });
+    expectNear(requireFeature(rows[2], "m"), 15.0, "mixed-missing mean k2");
+    expectNear(requireFeature(rows[4], "m"), 25.0, "mixed-missing mean k4");
+  }
+
+  // cumsum overflow: a running sum reaching infinity must reject as
+  // NON_FINITE_VALUE rather than write an infinite feature.
+  {
+    const auto schema = parseContinuousSchema(
+        R"([{"name":"cs","op":"cumsum","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"reset":{"period":"none"},"includeCurrent":true,"missingBehavior":"skip_continue","missing":{"kind":"fixed","value":0.0}}])",
+        R"(["cs"])");
+    try {
+      engine::FeatureEngine(schema, emptyVocabs).compute({
+        makeRow({{"x", engine::CellValue(1e308)}}),
+        makeRow({{"x", engine::CellValue(1e308)}}),
+      });
+      recordFailure("cumsum overflow", "did not throw");
+    } catch (const TabularException& e) {
+      checkCode(e, TabularErrorCode::NonFiniteValue, "cumsum overflow");
+    }
   }
 
   // Load-time rejections: invalid window size / minPeriods, missing grouping,

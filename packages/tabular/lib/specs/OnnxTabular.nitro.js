@@ -7,11 +7,12 @@
 // onto the model's actual inputs. The model family and tensor layout stay out
 // of the feature layer.
 //
-// M2-A native scope: the reader accepts raw direct-read continuous features,
-// single-row derived operators (`difference` / `ratio` / `unit_price`), the
-// ordered transform pipeline and categorical vocab encoding. `share`,
-// `time_component`, history/window grouping and any `cast` are rejected at
-// load; see the package README "Boundary".
+// Feature scope (M2): single-row operators (`difference` / `ratio` /
+// `unit_price` / `time_component`), the ordered transform pipeline,
+// categorical vocab encoding, share scopes, `rows`/`duration` rolling windows,
+// `cumsum`, `trend_slope`, `yoy`/`mom` period growth, and explicit history
+// rows. A `feature` dependency may reference a single-row node only; batch-
+// scope outputs are not visible to other nodes. See the README "Boundary".
 //
 // Every data-returning method is async; the factory creates the session object
 // synchronously. Schema/metadata/session errors surface as a coded rejection

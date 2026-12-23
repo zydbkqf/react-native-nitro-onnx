@@ -7,11 +7,12 @@
 // onto the model's actual inputs. The model family and tensor layout stay out
 // of the feature layer.
 //
-// M2-A native scope: the reader accepts raw direct-read continuous features,
-// single-row derived operators (`difference` / `ratio` / `unit_price`), the
-// ordered transform pipeline and categorical vocab encoding. `share`,
-// `time_component`, history/window grouping and any `cast` are rejected at
-// load; see the package README "Boundary".
+// Feature scope (M2): single-row operators (`difference` / `ratio` /
+// `unit_price` / `time_component`), the ordered transform pipeline,
+// categorical vocab encoding, share scopes, `rows`/`duration` rolling windows,
+// `cumsum`, `trend_slope`, `yoy`/`mom` period growth, and explicit history
+// rows. A `feature` dependency may reference a single-row node only; batch-
+// scope outputs are not visible to other nodes. See the README "Boundary".
 //
 // Every data-returning method is async; the factory creates the session object
 // synchronously. Schema/metadata/session errors surface as a coded rejection
@@ -162,6 +163,10 @@ type FeatureDeps =
   | { source: string[]; inputs?: never }
   | { inputs: FeatureRef[]; source?: never };
 
+// A single dependency: one raw column or one single-row feature node (batch
+// operators consume exactly one source).
+type SingleDeps = { source: [string] } | { inputs: [FeatureRef] };
+
 export type ContinuousFeature =
   | ContinuousBase & FeatureDeps & { op: "raw"; unit?: string }
   | ContinuousBase & FeatureDeps & { op: "ratio"; denominator?: DenominatorPolicy }
@@ -204,30 +209,26 @@ export type ContinuousFeature =
       missingPeriod: "missing" | "reject";
       denominator?: DenominatorPolicy;
     }
-  | ContinuousBase & {
+  | ContinuousBase & SingleDeps & {
       op: "rolling_mean" | "rolling_min" | "rolling_max";
-      source: [string];
       grouping: GroupingSpec;
       window: WindowSpec;
     }
-  | ContinuousBase & {
+  | ContinuousBase & SingleDeps & {
       op: "rolling_std" | "rolling_variance";
-      source: [string];
       grouping: GroupingSpec;
       window: WindowSpec;
       varianceMode: "population" | "sample";
     }
-  | ContinuousBase & {
+  | ContinuousBase & SingleDeps & {
       op: "trend_slope";
-      source: [string];
       grouping: GroupingSpec;
       window: WindowSpec;
       slopeAxis: "index" | "time";
       timeUnit?: CalendarUnit;
     }
-  | ContinuousBase & {
+  | ContinuousBase & SingleDeps & {
       op: "cumsum";
-      source: [string];
       grouping: GroupingSpec;
       reset: { period: "none" | "day" | "week" | "month" | "quarter" | "year" | "fiscal_year" };
       includeCurrent: boolean;
