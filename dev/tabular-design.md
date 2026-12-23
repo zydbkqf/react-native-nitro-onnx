@@ -1349,7 +1349,7 @@ M0 保留以下原始数据，供后续 C++ golden fixtures 生成，不只依�
 | **M2-B rows 窗口** | rows 窗口、分组、history、cumsum | 已落地：`rows` 窗口（`includeCurrent`/`minPeriods`/`insufficient`）、groupBy 分组、显式 history 拼接与 rowKey 重复校验、`cumsum`；增量和 + 单调队列、两栈 Welford 滑动方差、稳定 OLS 斜率。host 契约/数值单测覆盖；mean/min/max/variance/std（population + sample 模式）、分组 rolling mean 与 cumsum(none) 已端侧 Identity fixture 两端贯通 |
 | **M2-C duration 与周期** | duration 窗口、yoy/mom 对齐、稳定统计 | 已落地：`duration` 日历区间窗口（`closed` right/left/both）、`yoy`/`mom` 周期对齐（calendar_period / same_calendar_position / nearest 容差）、重复与同距离候选处理。host 单测覆盖；duration 窗口与 mom/yoy/nearest/same_position（含分组 yoy/mom 与分组 nearest 容差对齐）已端侧 Identity fixture 两端贯通 |
 | **M2-D 时间序依赖** | 特征级排序、share scope、time 轴、周期重置 | 已落地：timeColumn→sortBy→稳定序号排序底座、history 按目标行时间过滤、share `prefix`/`history_and_self`、`trend_slope` time 轴、`cumsum` day/month/quarter/year/week/fiscal_year 重置；`nearest` 默认仅过去候选，`usesFutureRows: true` 放开双向；DAG 依赖形态加载期校验（batch 输出不可被引用、跨类型拒绝）。host 单测覆盖；share `prefix`/`history_and_self`、time/index 轴 trend、cumsum month/week/fiscal_year 重置（含分组累计）已端侧 Identity fixture 两端贯通 |
-| **M3 闭环** | xlsx 端到端 | 已落地：输出解析抽离为纯逻辑 TU `output_reader`（rank/batch 对齐、dtype、有限、`[0,1]`、概率和、argmax+label 映射，host 单测覆盖正向与拒绝路径）；概率和容差定值 `1e-2`；harness 接入真实模型 clf/reg/reg_mlp/wide_reg 的 8 行批量逐行对拍、batch 顺序对齐，iOS 模拟器 + Android 真机两端实跑通过；xlsx 读表→推理→回写编排两端贯通；批量安全阀 part ① 输入总量闸 + part ④ 结果上界闸（占位阈值，见 §16）；两端规模基线（§15.1.1，4 列 / 32 列两宽度，多轮 median/p90 + JS 堆 + Android Native 内存 + native 四段计时 `lastRunTiming`）；非 CPU provider 两端探测与透传实跑（§16）；量化可行性评估与复核（§16.1）。**仍差**：批量生产阈值定值（part ②③ 未建模，宽列大头尚未纳入预算）、p99 延迟与长稳基线（5 轮样本、单台最低机型 Android 真机 + iOS 模拟器）、框架级 marshaling 与 Native 峰值内存的端内埋点、EP 节点落位归因、更多宽度 / 多 binding 叠加 / 其他机型 / 模型族回归；流式小批路径见 §16.2 |
+| **M3 闭环** | xlsx 端到端 | 已落地：输出解析抽离为纯逻辑 TU `output_reader`（rank/batch 对齐、dtype、有限、`[0,1]`、概率和、argmax+label 映射，host 单测覆盖正向与拒绝路径）；概率和容差定值 `1e-2`；harness 接入真实模型 clf / clf_multi（双 binding）/ reg / reg_mlp / wide_reg 的 8 行批量逐行对拍、batch 顺序对齐，iOS 模拟器 + Android 真机两端实跑通过；xlsx 读表→推理→回写编排两端贯通；批量安全阀 part ① 输入总量闸 + part ④ 结果上界闸（占位阈值，见 §16）；两端规模基线（§15.1.1，4 列 / 32 列两宽度，多轮 median/p90 + JS 堆 + Android Native 内存 + native 四段计时 `lastRunTiming`）；工厂 `listProviders()` 设备探测与会话 `activeProviders()` IO 端点归因出口，非 CPU provider 两端探测与透传实跑（§16）；量化可行性评估与复核（§16.1）。**仍差**：批量生产阈值定值（part ②③ 未建模，宽列大头尚未纳入预算）、p99 延迟与长稳基线（5 轮样本、单台最低机型 Android 真机 + iOS 模拟器）、框架级 marshaling 与 Native 峰值内存的端内埋点、节点级 EP 落位判定（端点归因已通，缺 profiling / EP 日志级证据）、更多宽度 / 多 binding 叠加 / 其他机型 / 模型族回归；流式小批路径见 §16.2 |
 | **P1** | 深度模型评估 | TabTransformer/FT-Transformer/TabNet 体积、算子、真机 p99；静态 batch=1 逐行兼容评估；schema 可信覆盖授权 |
 | **P2** | 时序预测 / 有状态流式 | 滑窗切片、多步 horizon；跨调用窗口状态生命周期与恢复语义 |
 
@@ -1441,7 +1441,7 @@ iOS 模拟器 host RSS：563 MB → 稳态 ~367 MB。模拟器 RSS 含共享框�
 
 - JS 侧可观测：JS 构造输入对象、`predict` 端到端（含 Nitro 传参 → Native 解析特征 → Tensor 构造 → ORT Run → 输出回传）、JS 堆。
 - **已落地**：Native 侧 boundary / feature / tensor / run 四段计时经 `lastRunTiming()` 出口（见上表）；轻量时钟出口，不构成 profiler。
-- **仍缺口**：① Nitro 框架级 marshaling（JS 对象 ↔ Native 编组）成本不在 boundary 口径内；② Native 峰值内存只能外部 `dumpsys` / host ps 观察，端内无内存埋点；③ 分段计时只覆盖当前线性 predict，不含长稳 / p99。这些作为后续独立性能任务，不在 M3 闭环内仓促引入一套成熟 profiler。
+- **仍缺口**：① Nitro 框架级 marshaling（JS 对象 ↔ Native 编组）成本不在 boundary 口径内，属框架行为，端内无法单独拆分；② Native 峰值内存只能外部 `dumpsys` / host ps 观察，端内无内存埋点；③ 分段计时只覆盖当前线性 predict，不含长稳 / p99。端内采样可行性已评估：Android 可读 `/proc/self/smaps_rollup`（Pss/Rss）或 `/proc/self/status` VmRSS，iOS 可读 `mach_task_basic_info` resident_size；但端内 PSS/RSS 口径与外部 `dumpsys meminfo` 不一致，分段峰值需在 feature/tensor/run 段前后各读一次进程内存取增量，两套口径并存会混基线，故留作独立观测任务，先与既有外部口径对齐。这些作为后续独立性能任务，不在 M3 闭环内仓促引入一套成熟 profiler。
 
 **阈值评估（A1）**：最低机型（k62v1，3.8GB RAM）实测峰值随档位：4 列 100k Total PSS 394MB / Native HeapAlloc 202MB；250k 633MB / 403MB；500k 928MB / 661MB。**宽列 32 列 100k** Native HeapAlloc 过程采样 654–814MB（回收后 ~157MB）——同一 100k 行，宽度从 4 列升到 32 列，Native 峰值放大数倍，证实行数闸单独不足以约束内存。500k 勉强跑通但余量已小；粗估外推 1M 行（4 列）Total PSS 接近或超过 1.7GB、Native HeapAlloc 超 1.1GB，超出端侧宽松可行范围，占位 1M 行不是内存安全上限。
 
@@ -1449,7 +1449,7 @@ iOS 模拟器 host RSS：563 MB → 稳态 ~367 MB。模拟器 RSS 含共享框�
 
 **增长模型证据强度**：4 列 fixture 下 100k→500k（5× 行）内存表现为明显的规模相关增长（Native Pss 222→775、HeapAlloc 202→661、JS 堆 31→112MB）；本轮补了 4 列 vs 32 列的宽度对照（100k 宽列 HeapAlloc 654–814MB），但仍仅两档宽度、单机型、单模型族、三五个档位，不足以确定不同输入宽度下的内存增长模型或复杂度规律，不在此推导严格线性 / 超线性系数。
 
-**生产阈值仍不定值**：part ② FeatureEngine 中间数据、part ③ ORT 临时分配尚未纳入预算估算，当前 part ①+④ 上界不能覆盖宽列实测大头（100k×32 的 Native 峰值主要落在未建模的中间数据段）；本轮仅单机型、两档宽度、单模型族、5 轮样本，未覆盖更多宽度、多 binding 叠加与其他机型。安全阀保持 fail-closed，阈值需在 part ②③ 建模后，结合目标机型稳态水位、峰值内存余量与特征宽度定值。当前 1M 占位不会误拦已测档位；基线不构成容量或延迟承诺。
+**生产阈值仍不定值**：part ② FeatureEngine 中间数据、part ③ ORT 临时分配尚未纳入预算估算，当前 part ①+④ 上界不能覆盖宽列实测大头（100k×32 的 Native 峰值主要落在未建模的中间数据段）；本轮仍仅单机型、两档宽度、单模型族（树 / MLP 分类 / 回归 / 多分类 / 宽列）、5 轮样本，多 binding 仅补了 clf_multi 一条双 binding fixture（iOS 对拍 OK，Android 待真机复验），未覆盖更多宽度档位、多 binding 叠加、其他机型与 p99/长稳样本。安全阀保持 fail-closed，阈值需在 part ②③ 建模后，结合目标机型稳态水位、峰值内存余量与特征宽度定值。当前 1M 占位不会误拦已测档位；基线不构成容量或延迟承诺。
 
 ### 15.2 M1 测试分层
 
@@ -1457,7 +1457,7 @@ iOS 模拟器 host RSS：563 MB → 稳态 ~367 MB。模拟器 RSS 含共享框�
 |---|---|---|---|
 | 错误码映射 | `npm run test:errors` | TS/JS 错误码 wire 名与枚举一致性 | node:test |
 | Host C++ 回归 | `npm run test:parser` | schema/manifest/contract 解析拒绝、路径 containment、排他物化目录、会话状态机竞态、输出解析纯逻辑（`output_reader`：rank/batch/dtype/有限/`[0,1]`/概率和/label 映射的正向与拒绝路径）；纯逻辑 TU，不链接 ONNX Runtime | 核心头文件 |
-| 端到端 harness | Android 真机 + iOS 模拟器 | Tensor 构造、激活、概率/范围校验、batch 一致性等依赖 ORT 实现的正向路径；真实模型 clf/reg/reg_mlp 8 行批量 label/概率/回归值对拍，行序对齐 | 两端 runtime |
+| 端到端 harness | Android 真机 + iOS 模拟器 | Tensor 构造、激活、概率/范围校验、batch 一致性等依赖 ORT 实现的正向路径；真实模型 clf / clf_multi（cont+cat 双 binding）/ reg / reg_mlp / wide_reg 8 行批量 label/概率/回归值对拍，行序对齐 | 两端 runtime |
 
 Host 测试落盘在 `packages/tabular/cpp/tests/`，不进 npm 包（`files` 白名单与 podspec `exclude_files` 均排除）。
 
@@ -1469,11 +1469,11 @@ Host 测试落盘在 `packages/tabular/cpp/tests/`，不进 npm 包（`files` �
 | 窗口样本不足口径 | schema 级 `insufficient: missing` 或 `reject`，默认 `missing` | 已定（§6.4.1） |
 | 历史传入一致性 | 依赖调用方正确传 history | README/错误提示标注；缺 history 特征偏差风险 |
 | 批量上限阈值 | 安全阀骨架已落地（占位 `kMaxBatchRows = 1,000,000`，`BATCH_TOO_LARGE`），阈值未定；最低机型 4 列已测到 500k（峰值 Total PSS 928MB / Native HeapAlloc 661MB，勉强可行，§15.1.1），32 列 100k Native HeapAlloc 654–814MB。行数闸不反映特征宽度/字节量；单 binding 元素闸 `1<<28` 在位；跨 binding 输入元素/字节总量占位闸（part ①）与结果上界闸（part ④）已落地，FeatureEngine 中间 / ORT 临时未纳入 | part ②③ 纳入预算建模后，按最低机型稳态水位、峰值内存余量与特征宽度定值；当前 part ①+④ 上界不能覆盖宽列实测大头 |
-| 内存预算模型 | 准入预算分四部分：① 输入数据（各 binding `rows × features × sizeof(float)` 累计）；② FeatureEngine 中间数据（特征结果、窗口计算缓存、排序索引、临时缓冲）；③ ORT Tensor（输入/输出 Tensor 与运行时临时分配）；④ 预测结果（Native 结果对象向量；label 字符串与 JS 编组对象另计）。**part ① 已落地**（`inputWithinLimit`，跨 binding 元素/字节占位总量闸，含乘积与累计溢出检查）；**part ④ 已落地**（`resultWithinLimit` / `batchWithinBudget`，按输出宽度 × `rows × sizeof(double)` 防溢出）；②③ 尚未分别建模。FeatureEngine 可能存在与输入规模不同的中间存储，ORT 也有自有临时分配，不能都按输入 Tensor 字节数估算 | ② FeatureEngine 中间数据、③ ORT 临时再逐步纳入估算；无法可靠估算的部分不标记为已覆盖；生产阈值待 part ②③ 建模与更多宽度/机型覆盖后定值 |
+| 内存预算模型 | 准入预算分四部分：① 输入数据（各 binding `rows × features × sizeof(float)` 累计）；② FeatureEngine 中间数据（特征结果、窗口计算缓存、排序索引、临时缓冲）；③ ORT Tensor（输入/输出 Tensor 与运行时临时分配）；④ 预测结果（Native 结果对象向量；label 字符串与 JS 编组对象另计）。**part ① 已落地**（`inputWithinLimit`，跨 binding 元素/字节占位总量闸，含乘积与累计溢出检查）；**part ④ 已落地**（`resultWithinLimit` / `batchWithinBudget`，按输出宽度 × `rows × sizeof(double)` 防溢出）；②③ 尚未分别建模。本轮盘点 part② 缓冲：`featureRows`（`N×F` 个 `unordered_map<string,double>` 节点）、share/window 辅助向量（`rank`/`source`/`rowKey`/`rowMissing`，N 份）、窗口样本队列（受 schema 窗口宽度限，不随行数放大）；其中数值槽（double / size_t）可静态保守上界，但 map 节点与字符串键/桶开销、分组 map 键、part③ ORT scratch 随标准库实现与模型拓扑/EP 变化，无法可靠静态估算 | ② 数值槽可在端内采样标定后纳入保守上界；map/字符串/分组与 ③ ORT scratch 在有可靠估算模型前不标记为已覆盖。准入闸维持 part①④，不盲拍 part②③ 系数；生产阈值待 part②③ 建模与更多宽度/机型/模型族覆盖后定值 |
 | 日期/公式单元格 | §5.5 已定 P0 解析规则：不做 locale 推断、xlsx 日期序列值在适配层转换 | formula 缓存值缺失的适配层约定 M1 明确 |
 | calendar 周期口径 | week 编号/quarter 口径/days_since 已定值：ISO 8601 周、日历季度、civil 日期差（§5.6）；`same_calendar_position` 月末对齐到周期最后一天、闰日 `previous_day` 已定 | 无 |
 | calendar 字段 | `timezone` / `weekStartsOn` / `fiscalYearStartMonth` 加载期必填校验；闰日 `previous_day`；DST 歧义与不存在时间固定 `reject`；反向候选接口与 `parseDateInput` 统一入口已落地；内置 `2026f` tzdb 子集两端同源，POSIX footer 未来规则展开为年度区间、初始默认 type 已落地，footer 无法识别时 fail closed，无 footer（v1）沿用最后 offset 作固定延伸、不承诺未来 DST，naive civil 年份限 1900..2200、raw epoch 不受限，标定脚本 `scripts/gen_tz_calibration.py`，真机/模拟器一致性验收通过；子集外 IANA id 加载期抛 `TIMEZONE_UNSUPPORTED`，不兜底 UTC | 更宽时区子集；footer 的 `Jn`/年日形式与秒级 offset；非 ISO 模板暂不支持带 offset 输入 |
-| 非 CPU provider | core 支持 CoreML/NNAPI/XNNPACK/QNN。tabular 工厂只读出口 `listProviders()`（调 core `listProviders()` 过滤 `available`，返回规范 ORT 名）。两端实跑：Android k62v1 可用 CPU/XNNPACK/NNAPI（无 QNN），XNNPACK、NNAPI 8 行回归预测 OK，数值在 `1e-2` 容差内与 CPU 参考一致；iOS 模拟器可用 CPU/XNNPACK/CoreML（无 NNAPI），XNNPACK、CoreML 8 行 OK | **口径边界**：`listProviders` 是设备/运行时能力探测，不证明模型节点实际落位该 EP；不可用 EP 透传后回落 CPU 不报错。节点落位归因未独立核验（未扩 `activeProviders()` 出口，需跨 core `NativeSession` 接口扩展并重编 prefab/框架）。QNN 未在当前真机探测到；非 CPU 路径的长稳 / 更宽模型族回归待补 |
+| 非 CPU provider | core 支持 CoreML/NNAPI/XNNPACK/QNN。两个只读出口：工厂 `listProviders()`（调 core `listProviders()` 过滤 `available`，设备/运行时能力探测，返回规范 ORT 名）；会话 `activeProviders()`（core `NativeSession` 虚方法透传 `Session::activeProviders()`，经 engine 到 JS，返回已加载模型的 IO 端点归因）。两端实跑：Android k62v1 可用 CPU/XNNPACK/NNAPI（无 QNN），XNNPACK、NNAPI 8 行回归预测 OK；iOS 模拟器可用 CPU/XNNPACK/CoreML（无 NNAPI），XNNPACK、CoreML 8 行 OK。iOS 实测：tiny MLP 经 CoreML/XNNPACK preference 加载后，`activeProviders()` 端点归因返回 `CPUExecutionProvider`，端点不出现该 EP | **口径边界**：`listProviders` 是设备能力探测；`activeProviders` 是 IO 端点归因（`SessionGetEpDeviceForInputs/Outputs`），均不证明模型内部节点落位该 EP——端点出现某 EP 不等于内部跑在其上，中间分区不归因；端点不出现某 EP 也不证明 cpu-only。ORT 1.28 C API 无节点级分区报告，在接入 profiling / EP 日志等节点级证据前，不输出 ep-only / mixed / cpu-only 判定。Android 侧 `activeProviders` 归因待真机复验；QNN 未在当前真机探测到；非 CPU 路径的长稳 / 更宽模型族回归待补 |
 | 量化 | core 层 dtype 中立（`DType` 枚举 / `elementSize` / ORT dtype 双向映射覆盖 Float16/Int8/UInt8 等），不阻塞；tabular 绑定层整条钉死 FP32（见下「量化/半精度接入缺口」） | M3 后真机验证再开放；本轮只出可行性结论，不承诺 INT8/FP16 |
 | 词表规模与体积 | 未评估 | M2 测端侧词表内存与加载耗时 |
 | 列式输入 API | 备选 | 仅 Record API 成瓶颈时再评估（M0 分项计时判定） |

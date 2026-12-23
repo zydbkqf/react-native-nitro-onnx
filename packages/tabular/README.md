@@ -19,8 +19,9 @@ classification / regression over ONNX TreeEnsemble / MLP models, built on
 > overflow validation, the spreadsheet read → predict → write-back orchestration,
 > a scale baseline on the lowest-end target device (4- and 32-column fixtures,
 > native four-segment timing via `lastRunTiming()`), a fail-closed batch-size
-> safeguard placeholder (input + result upper-bound estimate), and a read-only
-> `listProviders()` EP probe. Remaining deferred options are listed under
+> safeguard placeholder (input + result upper-bound estimate), a read-only
+> `listProviders()` device EP probe, and a per-session `activeProviders()`
+> IO-endpoint attribution outlet. Remaining deferred options are listed under
 > [boundary](#boundary).
 
 ## Install
@@ -86,6 +87,13 @@ await session.unload();
   intermediates or ORT scratch (part ②/③). Feature/contract failures return
   a `BATCH_VALIDATION_FAILED` envelope with a `cause` reused from the top-level
   code set.
+- **Provider outlets**: `factory.listProviders()` probes the current device /
+  runtime and returns the canonical ORT names of providers reported available;
+  `session.activeProviders()` returns the loaded model's IO-endpoint attribution
+  from ONNX Runtime. Both are evidence only: an endpoint appearing on an EP does
+  not prove the internal nodes ran on it, and there is no node-level partition
+  report in the ORT C API. `activeProviders()` is empty before `load()` or when
+  ORT exposes no device for the session.
 - **Table IO boundary**: this package does not open, read, or write spreadsheet
   files. `predict` consumes `TabularRow[]` (`Record<string, CellValue>`, where
   `CellValue = string | number | boolean | null`) and returns
@@ -123,10 +131,11 @@ implementation and are verified through the Android / iOS end-to-end harness.
   reset, grouped), mom/yoy/nearest/same-position alignment (including grouped
   yoy/mom and grouped nearest), the time- and index-axis trend, grouped rolling
   means and explicit history rows; each on-device value is compared against the
-  host reference on both ends. Real-model fixtures run the clf/reg/reg_mlp ONNX
-  models over an 8-row batch; classification label index / probability vector and
-  regression value are matched row-for-row against the spike reference, with batch
-  order aligned to the input rows.
+  host reference on both ends. Real-model fixtures run the clf / clf_multi
+  (cont + cat multi-binding) / reg / reg_mlp / wide_reg ONNX models over an
+  8-row batch; classification label index / probability vector and regression
+  value are matched row-for-row against the spike reference, with batch order
+  aligned to the input rows.
 - **Contract reserved**: fields enumerated in the schema but rejected at load
   are listed under Boundary → Deferred / Later slices.
 
