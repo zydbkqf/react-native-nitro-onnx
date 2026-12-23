@@ -98,10 +98,10 @@ implementation and are verified through the Android / iOS end-to-end harness.
   Identity fixtures cover single-row arithmetic, transform pipelines, share
   batch/prefix/history-and-self, rolling mean/min/max/variance/std (population
   and sample modes), duration windows, cumsum (none, month/week/fiscal-year
-  reset), mom/yoy/nearest/same-position alignment, the time- and index-axis
-  trend, grouped rolling means and explicit history rows; each on-device value
-  is compared against the host reference on both ends. Grouped period alignment
-  and grouped cumsum-reset variants remain host-only.
+  reset, grouped), mom/yoy/nearest/same-position alignment (including grouped
+  yoy/mom), the time- and index-axis trend, grouped rolling means and explicit
+  history rows; each on-device value is compared against the host reference on
+  both ends. Only the grouped nearest-alignment variant remains host-only.
 - **Contract reserved**: fields enumerated in the schema but rejected at load
   are listed under Boundary → Deferred / Later slices.
 
