@@ -306,6 +306,8 @@ ClassifyOutcome TextClassifierEngine::applyBatch(const TextBatch& batch, size_t 
   }
 
   const float* data = static_cast<const float*>(logits.data());
+  requireFinite(data, rows * classes, "classification logits");
+
   ClassifyOutcome out;
   out.isProbability = contract_.activation != Activation::None;
   out.rows.reserve(batch.textCount);
@@ -313,6 +315,7 @@ ClassifyOutcome TextClassifierEngine::applyBatch(const TextBatch& batch, size_t 
   const size_t keep = classifierKeep(classes, topK, all);
   for (size_t row = 0; row < batch.textCount; ++row) {
     const std::vector<float> scores = activate(data + row * classes, classes, contract_.activation);
+    requireFinite(scores.data(), classes, "classification scores");
     out.rows.push_back(rankClassifyRow(scores, keep));
   }
   return out;
@@ -528,6 +531,7 @@ std::vector<std::vector<WordPrediction>> TextTokenEngine::runRows(const TextBatc
   }
 
   const float* data = static_cast<const float*>(logits.data());
+  requireFinite(data, rowsCount * sequence * classes, "token logits");
   std::vector<std::vector<WordPrediction>> out;
   out.reserve(batch.textCount);
 
@@ -544,11 +548,16 @@ std::vector<std::vector<WordPrediction>> TextTokenEngine::runRows(const TextBatc
     auto flushRun = [&]() {
       if (run.count == 0) return;
       finishSimpleAggregate(aggregate, aggregation, run.count);
+      requireFinite(aggregate.data(), classes, "token aggregate");
       const std::vector<float> scores = activate(aggregate.data(), classes, contract_.activation);
+      requireFinite(scores.data(), classes, "token scores");
       const std::optional<size_t> best = argmaxClass(scores.data(), classes);
+      if (!best.has_value()) {
+        throw TextException(TextErrorCode::InferenceFailed, "token logits contain no classes");
+      }
       WordPrediction word;
-      word.labelId = static_cast<std::int32_t>(best.value_or(0));
-      word.score = scores[best.value_or(0)];
+      word.labelId = static_cast<std::int32_t>(*best);
+      word.score = scores[*best];
       word.start = (*tokens.offsets)[run.first].start;
       word.end = (*tokens.offsets)[run.last].end;
       word.text = std::string(units.slice(word.start, word.end));
@@ -575,7 +584,7 @@ std::vector<std::vector<WordPrediction>> TextTokenEngine::runRows(const TextBatc
         run.first = position;
         run.last = position;
       }
-      accumulateSubword(aggregate, tokenLogits, aggregation, run.count);
+      accumulateSubword(aggregate, std::span<const float>(tokenLogits, classes), aggregation, run.count);
       run.last = position;
       ++run.count;
     }

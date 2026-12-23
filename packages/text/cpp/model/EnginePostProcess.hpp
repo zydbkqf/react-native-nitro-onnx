@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <vector>
 
 #include "ModelContract.hpp"
@@ -14,10 +15,6 @@ namespace nitro::onnx::text {
 // a session or ONNX Runtime. The engine still owns the session call, the tensor
 // shape checks and the row slicing; everything below only sees plain rows of
 // floats.
-//
-// Non-finite values are not sanitized here: the seam preserves whatever the
-// activation produced. Rejecting NaN / Infinity before it reaches the public
-// output is the engine's responsibility, not this seam's.
 
 // One classifier candidate: `id` is the class index, `score` is the already
 // activated class score.
@@ -38,6 +35,14 @@ inline size_t classifierKeep(size_t classes, size_t topK, bool all) {
 }
 
 /**
+ * Rejects NaN / Infinity in `values` with an InferenceFailed error. The engine
+ * must call this before a non-finite score reaches the sorting comparator or
+ * the argmax: NaN breaks the strict weak ordering, and the public result must
+ * not carry a non-finite label score. `what` names the stage for the message.
+ */
+void requireFinite(const float* values, size_t count, const char* what);
+
+/**
  * Ranks one activated row of `activated` scores: score descending, ties keep the
  * lower id first so the order is reproducible. Then keeps the `keep` prefix.
  * The activation itself is applied by the caller through `activate`; this
@@ -55,14 +60,15 @@ std::optional<size_t> argmaxClass(const float* scores, size_t classes);
 
 /**
  * Accumulates one subword row into a running aggregate. The aggregate's size
- * fixes the class count; `tokenLogits` must hold the same many entries.
+ * fixes the class count; `tokenLogits` must hold the same many entries, or an
+ * InferenceFailed dimension-mismatch error is thrown.
  *  - `First`: the first subword already recorded wins; later rows are ignored.
  *  - `Simple`: logits are summed, averaged after the run closes.
  *  - `Max`: per-dimension maximum.
  * `runCount` is the number of subwords already in the run (0 for its opening
  * subword).
  */
-void accumulateSubword(std::vector<float>& aggregate, const float* tokenLogits,
+void accumulateSubword(std::vector<float>& aggregate, std::span<const float> tokenLogits,
                        NerAggregation aggregation, size_t runCount);
 
 /**

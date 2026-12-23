@@ -1,18 +1,22 @@
 // Post-process seams for the classifier / token-classifier / encoder engines.
 // These are the rules the engines apply after the session returns: top-K
-// trimming, tie order, subword aggregation, argmax and the similarity batch
-// precondition. Pure functions, so they run without a session or ONNX Runtime.
+// trimming, tie order, subword aggregation, argmax, the finite-value guard and
+// the similarity batch precondition. Pure functions, so they run without a
+// session or ONNX Runtime.
 //
 // Build:  cmake -S packages/text -B /tmp/text-build -DNITRO_ONNX_TEXT_BUILD_TESTS=ON
 // Run:    /tmp/text-build/engine_postprocess_test
 
 #include <cmath>
 #include <cstdio>
+#include <functional>
+#include <limits>
 #include <optional>
 #include <vector>
 
 #include "model/EnginePostProcess.hpp"
 #include "model/ModelContract.hpp"
+#include "TextErrors.hpp"
 
 using namespace nitro::onnx::text;
 
@@ -29,6 +33,46 @@ void check(bool ok, const char* what) {
 
 bool near(float a, float b, float eps = 1e-5f) {
   return std::fabs(a - b) <= eps;
+}
+
+// Runs `body` and reports whether it raised an InferenceFailed error.
+bool throwsInferenceFailed(const std::function<void()>& body) {
+  try {
+    body();
+  } catch (const TextException& error) {
+    return error.code() == TextErrorCode::InferenceFailed;
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------------------
+// Finite-value guard
+// ---------------------------------------------------------------------------
+
+void testRequireFiniteAcceptsFinite() {
+  const std::vector<float> finite{0.1f, -0.25f, 3.0f, 0.0f};
+  bool passed = true;
+  try {
+    requireFinite(finite.data(), finite.size(), "probe");
+  } catch (const TextException&) {
+    passed = false;
+  }
+  check(passed, "a finite row passes the guard");
+}
+
+void testRequireFiniteRejectsNan() {
+  std::vector<float> values{0.1f, std::numeric_limits<float>::quiet_NaN(), 0.3f};
+  check(throwsInferenceFailed([&] { requireFinite(values.data(), values.size(), "probe"); }),
+        "a NaN row is rejected as InferenceFailed");
+}
+
+void testRequireFiniteRejectsInfinity() {
+  std::vector<float> plusInf{0.1f, std::numeric_limits<float>::infinity(), 0.3f};
+  check(throwsInferenceFailed([&] { requireFinite(plusInf.data(), plusInf.size(), "probe"); }),
+        "a +Inf row is rejected as InferenceFailed");
+  std::vector<float> minusInf{0.1f, -std::numeric_limits<float>::infinity(), 0.3f};
+  check(throwsInferenceFailed([&] { requireFinite(minusInf.data(), minusInf.size(), "probe"); }),
+        "a -Inf row is rejected as InferenceFailed");
 }
 
 // ---------------------------------------------------------------------------
@@ -95,18 +139,18 @@ void testAggregateFirstSubword() {
   // First aggregation: the opening subword wins, later rows are ignored.
   std::vector<float> aggregate{0.0f, 0.0f};
   const std::vector<float> first{1.0f, 2.0f};
-  accumulateSubword(aggregate, first.data(), NerAggregation::First, 0);
+  accumulateSubword(aggregate, first, NerAggregation::First, 0);
   const std::vector<float> later{9.0f, 8.0f};
-  accumulateSubword(aggregate, later.data(), NerAggregation::First, 1);
+  accumulateSubword(aggregate, later, NerAggregation::First, 1);
   check(near(aggregate[0], 1.0f) && near(aggregate[1], 2.0f), "First keeps the opening subword");
 }
 
 void testAggregateSimpleSumsThenAverages() {
   std::vector<float> aggregate{0.0f, 0.0f};
   const std::vector<float> row0{1.0f, 2.0f};
-  accumulateSubword(aggregate, row0.data(), NerAggregation::Simple, 0);
+  accumulateSubword(aggregate, row0, NerAggregation::Simple, 0);
   const std::vector<float> row1{3.0f, 4.0f};
-  accumulateSubword(aggregate, row1.data(), NerAggregation::Simple, 1);
+  accumulateSubword(aggregate, row1, NerAggregation::Simple, 1);
   check(near(aggregate[0], 4.0f) && near(aggregate[1], 6.0f), "Simple sums before closing");
   finishSimpleAggregate(aggregate, NerAggregation::Simple, 2);
   check(near(aggregate[0], 2.0f) && near(aggregate[1], 3.0f), "Simple averages the two subwords");
@@ -121,27 +165,36 @@ void testAggregateSimpleSingleSubwordUnchanged() {
 void testAggregateMax() {
   std::vector<float> aggregate{0.0f, 0.0f};
   const std::vector<float> row0{1.0f, 5.0f};
-  accumulateSubword(aggregate, row0.data(), NerAggregation::Max, 0);
+  accumulateSubword(aggregate, row0, NerAggregation::Max, 0);
   const std::vector<float> row1{4.0f, 2.0f};
-  accumulateSubword(aggregate, row1.data(), NerAggregation::Max, 1);
+  accumulateSubword(aggregate, row1, NerAggregation::Max, 1);
   check(near(aggregate[0], 4.0f) && near(aggregate[1], 5.0f), "Max takes per-dimension maxima");
   finishSimpleAggregate(aggregate, NerAggregation::Max, 2);
   check(near(aggregate[0], 4.0f) && near(aggregate[1], 5.0f), "Max is not averaged on close");
 }
 
-void testAggregateSizeContract() {
+void testAggregateSameWidth() {
   // The aggregate's own size fixes the class count; a three-dimensional
-  // aggregate accumulates three entries regardless of any other width.
+  // aggregate accumulates three entries of matching width.
   std::vector<float> aggregate{0.0f, 0.0f, 0.0f};
   const std::vector<float> row{2.0f, 5.0f, 7.0f};
-  accumulateSubword(aggregate, row.data(), NerAggregation::Simple, 0);
+  accumulateSubword(aggregate, row, NerAggregation::Simple, 0);
   check(aggregate.size() == 3, "aggregate keeps its three dimensions");
   check(near(aggregate[0], 2.0f) && near(aggregate[1], 5.0f) && near(aggregate[2], 7.0f),
         "opening subword copies every dimension");
   const std::vector<float> row2{1.0f, 1.0f, 1.0f};
-  accumulateSubword(aggregate, row2.data(), NerAggregation::Max, 1);
+  accumulateSubword(aggregate, row2, NerAggregation::Max, 1);
   check(near(aggregate[0], 2.0f) && near(aggregate[1], 5.0f) && near(aggregate[2], 7.0f),
         "Max stays within the aggregate's dimensions");
+}
+
+void testAggregateRejectsWidthMismatch() {
+  // A three-dimensional aggregate fed a two-dimensional logit row is a tensor
+  // width mismatch, not a valid aggregation.
+  std::vector<float> aggregate{0.0f, 0.0f, 0.0f};
+  const std::vector<float> narrow{1.0f, 2.0f};
+  check(throwsInferenceFailed([&] { accumulateSubword(aggregate, narrow, NerAggregation::Simple, 0); }),
+        "a width mismatch is rejected as InferenceFailed");
 }
 
 // ---------------------------------------------------------------------------
@@ -165,6 +218,9 @@ void testSimilarityBatchPrecondition() {
 }  // namespace
 
 int main() {
+  testRequireFiniteAcceptsFinite();
+  testRequireFiniteRejectsNan();
+  testRequireFiniteRejectsInfinity();
   testKeepCount();
   testRankDescendingAndTieOrder();
   testRankTrimsToKeep();
@@ -176,7 +232,8 @@ int main() {
   testAggregateSimpleSumsThenAverages();
   testAggregateSimpleSingleSubwordUnchanged();
   testAggregateMax();
-  testAggregateSizeContract();
+  testAggregateSameWidth();
+  testAggregateRejectsWidthMismatch();
   testSimilarityBatchPrecondition();
 
   if (g_failures != 0) {

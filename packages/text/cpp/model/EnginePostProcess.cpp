@@ -1,8 +1,21 @@
 #include "EnginePostProcess.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <string>
+
+#include "TextErrors.hpp"
 
 namespace nitro::onnx::text {
+
+void requireFinite(const float* values, size_t count, const char* what) {
+  for (size_t i = 0; i < count; ++i) {
+    if (!std::isfinite(values[i])) {
+      throw TextException(TextErrorCode::InferenceFailed,
+                          std::string(what) + " contain a non-finite value (NaN or infinity)");
+    }
+  }
+}
 
 std::vector<LabelScore> rankClassifyRow(const std::vector<float>& activated, size_t keep) {
   const size_t classes = activated.size();
@@ -27,12 +40,15 @@ std::optional<size_t> argmaxClass(const float* scores, size_t classes) {
   return best;
 }
 
-void accumulateSubword(std::vector<float>& aggregate, const float* tokenLogits,
+void accumulateSubword(std::vector<float>& aggregate, std::span<const float> tokenLogits,
                        NerAggregation aggregation, size_t runCount) {
   const size_t classes = aggregate.size();
+  if (tokenLogits.size() != classes) {
+    throw TextException(TextErrorCode::InferenceFailed, "subword logits do not match the class count");
+  }
   if (runCount == 0) {
     // First subword of the run replaces the placeholder aggregate.
-    std::copy(tokenLogits, tokenLogits + classes, aggregate.begin());
+    std::copy(tokenLogits.begin(), tokenLogits.end(), aggregate.begin());
     return;
   }
   if (aggregation == NerAggregation::Max) {
