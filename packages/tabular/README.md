@@ -73,6 +73,13 @@ await session.unload();
 - **Errors**: coded `TabularError`; batch validation returns a
   `BATCH_VALIDATION_FAILED` envelope with a `cause` reused from the top-level
   code set.
+- **Table IO boundary**: this package does not open, read, or write spreadsheet
+  files. `predict` consumes `TabularRow[]` (`Record<string, CellValue>`, where
+  `CellValue = string | number | boolean | null`) and returns
+  `TabularPrediction[]` in input-row order — classification carries
+  `label` / `classIndex` / `probabilities`, regression carries `value`. A
+  separate spreadsheet IO package maps worksheet rows to these records and
+  writes predictions back; only the JS row-record contract crosses this boundary.
 
 ## Development
 

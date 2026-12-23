@@ -1202,6 +1202,7 @@ C++ `.def` 生成 enum 与 wire 名表；JS `internal/errors.ts` 与测试对齐
 
 - tabular 不依赖 xlsx 包；通过 JS 层行记录结构衔接，可独立测试。
 - xlsx `toJSON` 输出统一为 `string | number | boolean | null`；P0 只承诺 number/string/boolean；date 按 calendar 时间戳转换，formula 按 raw value 或先拒绝。
+- `predict` 返回按输入行序对齐的判别联合：分类 `{ task: "classification", label, classIndex, probabilities }`，回归 `{ task: "regression", value }`；回写哪几列由调用方选择，xlsx 包负责落格与 `getBuffer` 序列化，序列化后的 workbook 可经 `openWorkbookFromBuffer` 重新打开回读校验。
 
 回写示例：
 
