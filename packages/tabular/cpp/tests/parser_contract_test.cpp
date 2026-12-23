@@ -2713,6 +2713,29 @@ static void outputReaderChecks() {
     expectReaderCode(out, {1.0f}, {1}, 1, TabularErrorCode::ModelContractMismatch, "output rank 1");
     expectReaderCode(out, {1.0f, 2.0f}, {2, 1}, 1, TabularErrorCode::ModelContractMismatch,
                      "output batch mismatch");
+    expectReaderCode(out, {1.0f}, {-1, 1}, 1, TabularErrorCode::ModelContractMismatch,
+                     "negative row dimension");
+    expectReaderCode(out, {1.0f}, {1, -1}, 1, TabularErrorCode::ModelContractMismatch,
+                     "negative class dimension");
+    expectReaderCode(out, {1.0f}, {0, 1}, 1, TabularErrorCode::ModelContractMismatch,
+                     "zero row dimension");
+
+    const auto bin = makeOutput(schema::Task::Classification, schema::OutputKind::Logits,
+                                schema::Activation::Sigmoid, 1, {"否", "是"});
+    expectReaderCode(bin, {0.1f, 0.2f, 0.3f}, {1, 3}, 1, TabularErrorCode::ModelContractMismatch,
+                     "binary output must be single column");
+
+    const auto mc = makeOutput(schema::Task::Classification, schema::OutputKind::Logits,
+                               schema::Activation::Softmax, std::nullopt, {"a", "b", "c"});
+    expectReaderCode(mc, {}, {1, 0}, 1, TabularErrorCode::ModelContractMismatch,
+                     "multiclass zero columns");
+    expectReaderCode(mc, {0.5f}, {1, 1}, 1, TabularErrorCode::ModelContractMismatch,
+                     "multiclass single column");
+
+    // Overflow: 2^62 rows x 4 classes wraps size_t; rejected before any data access.
+    const int64_t big = static_cast<int64_t>(1) << 62;
+    expectReaderCode(mc, {}, {big, 4}, static_cast<std::size_t>(big),
+                     TabularErrorCode::ModelContractMismatch, "element count overflow");
   }
 }
 

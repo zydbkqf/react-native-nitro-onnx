@@ -56,14 +56,28 @@ std::vector<Prediction> readOutputsBinding(const schema::OutputBinding& output,
                                            const std::vector<int64_t>& shape,
                                            std::size_t expectedRows) {
   if (shape.size() != 2) reject(TabularErrorCode::ModelContractMismatch, "output rank is not 2");
+  // A negative dimension would wrap to a huge unsigned value on cast, so reject
+  // before converting.
+  if (shape[0] < 0 || shape[1] < 0) {
+    reject(TabularErrorCode::ModelContractMismatch, "output shape has a negative dimension");
+  }
   const std::size_t rowsCount = static_cast<std::size_t>(shape[0]);
+  const std::size_t classes = static_cast<std::size_t>(shape[1]);
+  if (rowsCount == 0) {
+    reject(TabularErrorCode::ModelContractMismatch, "output batch dimension is zero");
+  }
   if (rowsCount != expectedRows) {
     reject(TabularErrorCode::ModelContractMismatch,
            "output batch count (" + std::to_string(rowsCount) + ") does not match input rows (" +
                std::to_string(expectedRows) + ")");
   }
-  const std::size_t classes = static_cast<std::size_t>(shape[1]);
-  if (data == nullptr && rowsCount * classes != 0) {
+  // Guard the row-major element count against size_t overflow before any
+  // row*classes addressing.
+  if (classes > std::numeric_limits<std::size_t>::max() / rowsCount) {
+    reject(TabularErrorCode::ModelContractMismatch, "output shape element count overflows");
+  }
+  const std::size_t total = rowsCount * classes;
+  if (data == nullptr && total != 0) {
     reject(TabularErrorCode::ModelContractMismatch, "output tensor has no data");
   }
 
@@ -88,6 +102,13 @@ std::vector<Prediction> readOutputsBinding(const schema::OutputBinding& output,
   }
 
   const bool singleColumn = output.positiveClassIndex.has_value();
+  if (singleColumn) {
+    if (classes != 1) {
+      reject(TabularErrorCode::ModelContractMismatch, "single-column binary output must have one class column");
+    }
+  } else if (classes < 2) {
+    reject(TabularErrorCode::ModelContractMismatch, "multi-class output must have at least two class columns");
+  }
   std::vector<Prediction> predictions;
   predictions.reserve(rowsCount);
 
