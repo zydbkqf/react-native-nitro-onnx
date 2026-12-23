@@ -7,7 +7,7 @@ classification / regression over ONNX TreeEnsemble / MLP models, built on
 > Status: M2. The package loader, manifest/hash/path safety, metadata cross-check,
 > input/output binding and labels validation are landed; the C++ session and binder
 > follow the contract in `dev/tabular-design.md`. The feature-calculation layer
-> covers single-row operators (`difference`, `ratio`, `unit_price`), the transform
+> covers single-row operators (`raw`, `difference`, `ratio`, `unit_price`), the transform
 > pipeline, categorical vocab encoding, `time_component`, `share` (batch /
 > prefix / history_and_self scopes), `rows` and `duration` rolling windows,
 > ordered and period-reset `cumsum`, `trend_slope` index and time axes,
@@ -168,10 +168,10 @@ implementation and are verified through the Android / iOS end-to-end harness.
     `varianceMode` `population` (divide by n) or `sample` (divide by n−1).
   - `cumsum`: ordered cumulative sum within `grouping`, `includeCurrent`, and
     `missingBehavior` `skip_continue` / `propagate_missing`; a `missing` spec
-    is required. `reset.period` may be `none`, `day`, `month`, `quarter`, or
-    `year` (the running sum clears at the period boundary); `week` and
-    `fiscal_year` are rejected until the start-of-week / fiscal-year
-    configuration lands.
+    is required. `reset.period` may be `none`, `day`, `week`, `month`,
+    `quarter`, `year`, or `fiscal_year` (the running sum clears at the period
+    boundary; `week` follows `weekStartsOn`, `fiscal_year` follows
+    `fiscalYearStartMonth`).
   - `trend_slope`: least-squares slope. The `index` axis uses the row position;
     the `time` axis uses calendar distance (`timeUnit: day | week | month |
     year`) and requires a `timeColumn`.

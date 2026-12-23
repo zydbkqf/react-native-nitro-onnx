@@ -47,16 +47,19 @@ podspec sources.
 ## Scope vs later
 
 - Landed: package resolution, manifest/hash/path safety, metadata cross-check,
-  binder + labels validation, basic single-row features (`difference`, `ratio`,
-  `unit_price`) with divisor policies and `MissingSpec` fill, the ordered
-  transform pipeline (`log1p` / `clip` / `standard` / `minmax`), categorical
-  vocab encoding (`unknownId` / `missingId`), `time_component`, batch-scope
-  `share`, rows rolling windows / `cumsum` / index `trend_slope`, `yoy` /
-  `mom` period growth, and explicit `history` rows as batch candidates with
-  `rowKey` repeat validation.
-- Deferred: `duration` windows, `trend_slope` `time` axis, cumsum period
-  `reset.period`, `same_calendar_position` / `nearest` alignment, time-ordered
-  history filtering, and the share `prefix` / `history_and_self` scopes.
+  binder + labels validation, single-row features (`raw`, `difference`,
+  `ratio`, `unit_price`, `time_component`) with divisor policies and
+  `MissingSpec` fill, the ordered transform pipeline, categorical vocab
+  encoding, `share` (`batch` / `prefix` / `history_and_self`), rolling
+  windows (`rows` and `duration`), `cumsum` with period reset, `trend_slope`
+  (index or time axis), `yoy`/`mom` with all three alignments, explicit
+  `history` rows with rowKey validation, time-ordered sorting and
+  prior-timestamp filtering, nearest two-sided gating via `usesFutureRows`, and
+  the injected IANA timezone provider (UTC fallback, no device tz/locale).
+- Deferred (contract frozen, implementation blocked): DST ambiguity /
+  nonexistent-time detection beyond the fixed `reject`; non-ISO `dateFormat`
+  template parsing. Both await a reverse timezone interface and a pinned IANA
+  tzdb; see design §5.6.
 
 ## Non-CPU provider
 

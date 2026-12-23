@@ -21,12 +21,14 @@ structured-data prediction into an app. Keep this in mind.
 
 - Model package resolution, manifest/hash/path safety, schema ↔ metadata
   cross-check, Input/Output binding and labels validation.
-- Basic single-row features: `difference`, `ratio`, `unit_price`, with divisor
-  policies and feature-level `MissingSpec` fill. The ordered transform pipeline
-  (`log1p` / `clip` / `standard` / `minmax`) and categorical vocab encoding are
-  landed.
-- `share` / `time_component`, grouping, and window / period features (rolling,
-  yoy/mom, cumsum, trend_slope) are deferred; do not promise them in examples.
+- Single-row features: `raw`, `difference`, `ratio`, `unit_price`,
+  `time_component`, with divisor policies and feature-level `MissingSpec` fill;
+  the ordered transform pipeline (`log1p` / `clip` / `standard` / `minmax`) and
+  categorical vocab encoding are landed.
+- Grouping / window / period features are landed: `share` (`batch` / `prefix` /
+  `history_and_self`), rolling mean/min/max/std/variance, `cumsum` with period
+  reset, `trend_slope` (index or time axis), and `yoy`/`mom` with
+  `calendar_period` / `same_calendar_position` / `nearest` alignment.
 
 ## ⚠️ Before recommending any non-CPU provider — remind the developer to test
 
@@ -46,8 +48,15 @@ error. Always state that deployment must be verified on a real device.
   `options.history`. They are prepended to the batch as share / window / cumsum /
   period candidates, and feature rows are returned for `rows` only. A declared
   `rowKey` rejects duplicates inside history and keys shared between history and
-  rows; repeats inside rows are allowed. This slice does not sort history by
-  `timeColumn` / `sortBy` or filter to prior-timestamp rows.
+  rows; repeats inside rows are allowed. Time-ordered features sort by
+  `timeColumn` → `sortBy` → stable input order, and a target row only uses
+  history candidates no later than its own timestamp.
+- `nearest` period matching is past-only by default; two-sided matching opens
+  only when the manifest declares `usesFutureRows: true`. A `true` flag with no
+  batch share or nearest alignment fails at load.
+- The configured IANA timezone resolves through an injected provider; an
+  unrecognized id or missing calendar falls back to UTC, never to the device
+  default timezone or locale.
 - Missing values follow the two-level rule: operator-level `reject` cannot be
   refilled by the feature-level `MissingSpec`.
 - Errors surface as `TabularError` with a stable `code`; `BATCH_VALIDATION_FAILED`

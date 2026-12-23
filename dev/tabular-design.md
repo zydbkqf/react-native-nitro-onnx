@@ -253,7 +253,7 @@ model-package/
 | 字段 | 含义 |
 |---|---|
 | `timezone` | IANA 时区 id（`Area/City`，如 `America/Los_Angeles`；拒绝缩写与固定偏移）；DST 规则由端侧 provider 按一致规则集解析 |
-| `dateFormat` | 非 ISO 日期串的格式；ISO `YYYY-MM-DD` 优先按 ISO 规则解析。非 ISO 串解析在本切片预留，未接入 |
+| `dateFormat` | 非 ISO 日期串的格式；ISO `YYYY-MM-DD` 优先按 ISO 规则解析。最小模板方言已冻结（§5.6），解析器未接入 |
 | `timestampUnit` | `second` / `millisecond` |
 | `weekStartsOn` | `monday` / `sunday` |
 | `fiscalYearStartMonth` | 财年起始月（1–12）；**只影响显式依赖财年的算子**（如财年 cumsum），不改普通 `yoy` 日历年口径 |
@@ -1381,12 +1381,12 @@ Host 测试落盘在 `packages/tabular/cpp/tests/`，不进 npm 包（`files` �
 | 项 | 现状 | 待办 |
 |---|---|---|
 | TreeEnsemble 端侧裁剪 | M0 两端 runtime 已确认 ML 域算子可用 | 后续新模型族回归验证 |
-| 窗口样本不足口径 | `missing` vs `reject` 默认值未定 | M2 在 schema 级配置，文档补默认值 |
+| 窗口样本不足口径 | schema 级 `insufficient: missing` 或 `reject`，默认 `missing` | 已定（§6.4.1） |
 | 历史传入一致性 | 依赖调用方正确传 history | README/错误提示标注；缺 history 特征偏差风险 |
 | 批量上限阈值 | 未定 | M0/M1 按真机内存/延迟定值 |
 | 日期/公式单元格 | §5.5 已定 P0 解析规则：不做 locale 推断、xlsx 日期序列值在适配层转换 | formula 缓存值缺失的适配层约定 M1 明确 |
 | calendar 周期口径 | week 编号/quarter 口径/days_since 已定值：ISO 8601 周、日历季度、civil 日期差（§5.6）；`same_calendar_position` 月末对齐到周期最后一天、闰日 `previous_day` 已定 | 无 |
-| calendar 默认值 | 闰日策略已定 `previous_day`；时区/周起始/财年起始月/DST 歧义与不存在时间默认值未定 | 对应算子切片落地前定值 |
+| calendar 字段 | `timezone` / `weekStartsOn` / `fiscalYearStartMonth` 加载期必填校验；闰日 `previous_day`；DST 歧义与不存在时间固定 `reject` | 已定（§5.6）；非 ISO `dateFormat` 解析与反向 tz 接口仍阻塞 |
 | 非 CPU provider | core 支持 CoreML/NNAPI/XNNPACK/QNN | P0 默认 CPU；非 CPU provider 真机验收后开放 |
 | 量化 | 未承诺 INT8/FP16 | M3 后真机验证再开放 |
 | 词表规模与体积 | 未评估 | M2 测端侧词表内存与加载耗时 |
