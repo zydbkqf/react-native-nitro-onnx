@@ -1344,7 +1344,7 @@ M0 保留以下原始数据，供后续 C++ golden fixtures 生成，不只依�
 | **M2-B rows 窗口** | rows 窗口、分组、history、cumsum | 已落地：`rows` 窗口（`includeCurrent`/`minPeriods`/`insufficient`）、groupBy 分组、显式 history 拼接与 rowKey 重复校验、`cumsum`；增量和 + 单调队列、两栈 Welford 滑动方差、稳定 OLS 斜率。host 契约/数值单测覆盖；mean/min/max/variance/std（population + sample 模式）、分组 rolling mean 与 cumsum(none) 已端侧 Identity fixture 两端贯通 |
 | **M2-C duration 与周期** | duration 窗口、yoy/mom 对齐、稳定统计 | 已落地：`duration` 日历区间窗口（`closed` right/left/both）、`yoy`/`mom` 周期对齐（calendar_period / same_calendar_position / nearest 容差）、重复与同距离候选处理。host 单测覆盖；duration 窗口与 mom/yoy/nearest/same_position（含分组 yoy/mom 与分组 nearest 容差对齐）已端侧 Identity fixture 两端贯通 |
 | **M2-D 时间序依赖** | 特征级排序、share scope、time 轴、周期重置 | 已落地：timeColumn→sortBy→稳定序号排序底座、history 按目标行时间过滤、share `prefix`/`history_and_self`、`trend_slope` time 轴、`cumsum` day/month/quarter/year/week/fiscal_year 重置；`nearest` 默认仅过去候选，`usesFutureRows: true` 放开双向；DAG 依赖形态加载期校验（batch 输出不可被引用、跨类型拒绝）。host 单测覆盖；share `prefix`/`history_and_self`、time/index 轴 trend、cumsum month/week/fiscal_year 重置（含分组累计）已端侧 Identity fixture 两端贯通 |
-| **M3 闭环** | xlsx 端到端 | 已落地：输出解析抽离为纯逻辑 TU `output_reader`（rank/batch 对齐、dtype、有限、`[0,1]`、概率和、argmax+label 映射，host 单测覆盖正向与拒绝路径）；概率和容差定值 `1e-2`；harness 接入真实模型 clf/reg/reg_mlp 的 8 行批量逐行对拍、batch 顺序对齐，iOS 模拟器 + Android 真机两端实跑通过；xlsx 读表→推理→回写编排两端贯通；批量上限安全阀骨架（占位阈值，见 §16）；两端 1k/10k/100k 规模基线（§15.1.1，JS 构造 + predict 端到端）；量化可行性评估（§16.1）。**仍差**：批量上限生产阈值定值、真机延迟与稳定性基线（多轮中位数 / p99 / 内存占用）、端内分段计时埋点（Nitro 传参 / Native 解析 / Tensor 构造 / ORT Run / 峰值内存）；流式小批路径见 §16.2 |
+| **M3 闭环** | xlsx 端到端 | 已落地：输出解析抽离为纯逻辑 TU `output_reader`（rank/batch 对齐、dtype、有限、`[0,1]`、概率和、argmax+label 映射，host 单测覆盖正向与拒绝路径）；概率和容差定值 `1e-2`；harness 接入真实模型 clf/reg/reg_mlp 的 8 行批量逐行对拍、batch 顺序对齐，iOS 模拟器 + Android 真机两端实跑通过；xlsx 读表→推理→回写编排两端贯通；批量上限安全阀骨架（占位阈值，见 §16）；两端规模基线（§15.1.1，多轮 median/p90 + JS 堆 + Android Native 内存，稳定性观察）；量化可行性评估（§16.1）。**仍差**：批量上限生产阈值定值（待更高档位与多机型内存余量）、p99 延迟与多机型/长稳基线（本轮 5 轮样本、单台 Android 真机 + iOS 模拟器）、端内分段计时埋点（Nitro 传参 / Native 解析 / Tensor 构造 / ORT Run / 峰值内存）；流式小批路径见 §16.2 |
 | **P1** | 深度模型评估 | TabTransformer/FT-Transformer/TabNet 体积、算子、真机 p99；静态 batch=1 逐行兼容评估；schema 可信覆盖授权 |
 | **P2** | 时序预测 / 有状态流式 | 滑窗切片、多步 horizon；跨调用窗口状态生命周期与恢复语义 |
 
@@ -1372,25 +1372,43 @@ M0 不再只记录端到端总耗时，验收拆成四条独立证据链：
 
 > 当前输入是 `Array<Record<string, CellValue>>`，最大未知数未必是 ORT 推理，而可能是大量 JS 对象进入 Native 的成本；分项数据用于判断是否需要改列式 API（见 §16 备选）。
 
-#### 15.1.1 规模基线实测（M3 补测，harness `run bench`）
+#### 15.1.1 规模基线实测（M3，harness `run bench`）
 
-测量口径：回归 identity fixture（4 个连续 raw 列 `f0..f3`，单输入 `[N,4]` float32）；确定性合成行（无随机）；`Date.now()` 毫秒精度，**单次测量未取中位数**，仅作规模量级参考。计时在 harness JS 侧完成，未改 tabular/core 原生层。
+测量口径：回归 identity fixture（4 个连续 raw 列 `f0..f3`，单输入 `[N,4]` float32）；确定性合成行（无随机）；`Date.now()` 毫秒精度；每档 warm-up 后跑 **5 轮**，取 median / p90 / max。计时在 harness JS 侧完成，未改 tabular/core 原生层。JS 堆取引擎暴露的 heap gauge（Hermes，MB）；Native 内存 Android 走 `dumpsys meminfo`，iOS 模拟器走 host `ps` RSS。
 
-| 档位 | iOS 模拟器¹ build / predict | Android 真机² build / predict | 返回行数 |
+**延迟（`predict` 端到端，ms）**
+
+| 档位 | iOS 模拟器¹ median / p90 / max | Android 真机² median / p90 / max | JS 堆（Android / iOS） |
 |---|---|---|---|
-| 1,000 | 0.0 ms / 16.0 ms | 2.0 ms / 34.0 ms | 全部一致，OK |
-| 10,000 | 2.0 ms / 144.0 ms | 22.0 ms / 740.0 ms | 全部一致，OK |
-| 100,000 | 29.0 ms / 1478.0 ms | 220.0 ms / 2527.0 ms | 全部一致，OK |
+| 1,000 | 15–17 / 15–18 / 15–18 | 26–33 / 35–40 / 35–40 | 12.0 / 20.1 MB |
+| 10,000 | 140–141 / 144–259 / 144–259 | 247–263 / 718–795 / 718–795 | 19.8 / 13.8–15.6 MB |
+| 100,000 | 1423–1449 / 1461–1465 / 1461–1465 | 2453–2501 / 2514–2543 / 2514–2543 | 31.2–31.4 / 36.6–45.9 MB |
 
-¹ iPhone 18 Pro simulator，iOS 27.2（模拟器跑在宿主 CPU，非真机，数值不代表量产机型延迟）。
-² k62v1 真机，arm64-v8a。
+¹ iPhone 18 Pro simulator，iOS 27.2，两轮各 5 轮；模拟器跑在宿主 CPU，数值不代表量产机型延迟。
+² k62v1 真机，arm64-v8a，三轮各 5 轮。
+
+**内存（Android 真机 `dumpsys meminfo`）**
+
+| 阶段 | Total PSS | Native Pss | Native HeapAlloc |
+|---|---|---|---|
+| 基线（冷启动 + 既有 fixture） | 204 MB | 76 MB | 94 MB |
+| 峰值（100k 推理） | 394 MB | 222 MB | 202 MB |
+| 稳态（多轮后） | 270 MB | 98 MB | 136 MB |
+
+iOS 模拟器 host RSS：563 MB → 稳态 ~367 MB。模拟器 RSS 含共享框架镜像，**不能作为真机内存水位**，仅观察方向。
+
+**稳定性观察**：
+
+- 5 轮 ×（Android 3 次 / iOS 2 次）均无崩溃、OOM、超时；100k 返回行数逐轮一致。
+- 100k 延迟方差小（median 贴近 p90）；10k 的 p90 抬高来自首轮冷缓存 / JIT，复跑后回落至贴近 median。
+- Android Native 堆多轮后稳定在稳态水位，无持续爬升迹象（100k 临时 tensor/scratch 在 predict 后释放）。
 
 **可观测段与缺口（与 §15.1 六段分解对照）：**
 
-- 本轮 JS 侧可观测：① JS 构造输入对象耗时（表中 build）；② `predict` 端到端耗时（表中 predict，含 Nitro 传参 → Native 解析特征 → Tensor 构造 → ORT Run → 输出回传）。
-- **缺口（本轮未埋点）**：Nitro 参数传递、Native 解析与特征计算、Tensor 构造、ORT Run 四段在端内无计时出口，predict 端到端无法进一步拆分；峰值内存无标准 JS API 可采。上述分段需后续在 tabular/core 原生层加计时埋点或走 profiler 才能分解。
-- 100k 档在 iOS 模拟器与 Android 真机均未 OOM/未超时；表中 `build` 随规模近似线性，Android 构造成本高于 iOS（Hermes 对象构造/GC 差异，待后续分段埋点确认）。
-- 批量上限安全阀 `kMaxBatchRows = 1,000,000` 为占位阈值（见 §16 / 错误码 `BATCH_TOO_LARGE`），生产阈值待真机延迟与稳定性基线（多轮取中位数、内存占用）后定值；本轮基线不构成容量或延迟承诺。
+- JS 侧可观测：JS 构造输入对象、`predict` 端到端（含 Nitro 传参 → Native 解析特征 → Tensor 构造 → ORT Run → 输出回传）、JS 堆。
+- **缺口（本轮未埋点）**：Nitro 传参、Native 解析与特征计算、Tensor 构造、ORT Run 四段端内无计时出口；Native 峰值内存只能外部 `dumpsys` / host ps 观察，端内无埋点。分段需后续在原生层加计时/内存埋点或走 profiler 才能分解。
+
+**阈值评估（A1）**：100k 在该真机峰值 Total PSS 394MB、Native HeapAlloc 202MB；占位 1M 行线性外推 Native 约 2GB，超出端侧可行范围。本轮仅测到 100k 一个高档位、单台 Android 真机 + iOS 模拟器，未覆盖 250k/500k 与低端机型内存档位，**生产阈值仍不定值**：安全阀保持 fail-closed，待更高档位与多机型内存采样后，按最低目标机型峰值内存余量定值。当前 1M 占位不会误拦 100k 基线；基线不构成容量或延迟承诺。
 
 ### 15.2 M1 测试分层
 
@@ -1409,7 +1427,7 @@ Host 测试落盘在 `packages/tabular/cpp/tests/`，不进 npm 包（`files` �
 | TreeEnsemble 端侧裁剪 | M0 两端 runtime 已确认 ML 域算子可用 | 后续新模型族回归验证 |
 | 窗口样本不足口径 | schema 级 `insufficient: missing` 或 `reject`，默认 `missing` | 已定（§6.4.1） |
 | 历史传入一致性 | 依赖调用方正确传 history | README/错误提示标注；缺 history 特征偏差风险 |
-| 批量上限阈值 | 安全阀骨架已落地（占位 `kMaxBatchRows = 1,000,000`，`BATCH_TOO_LARGE`），阈值未定 | 按真机内存/延迟基线（多轮中位数 + 占用）后定值 |
+| 批量上限阈值 | 安全阀骨架已落地（占位 `kMaxBatchRows = 1,000,000`，`BATCH_TOO_LARGE`），阈值未定；100k 真机水位已测（峰值 Total PSS 394MB / Native HeapAlloc 202MB，§15.1.1） | 补 250k/500k 档位与多机型内存采样后，按最低目标机型峰值内存余量定值 |
 | 日期/公式单元格 | §5.5 已定 P0 解析规则：不做 locale 推断、xlsx 日期序列值在适配层转换 | formula 缓存值缺失的适配层约定 M1 明确 |
 | calendar 周期口径 | week 编号/quarter 口径/days_since 已定值：ISO 8601 周、日历季度、civil 日期差（§5.6）；`same_calendar_position` 月末对齐到周期最后一天、闰日 `previous_day` 已定 | 无 |
 | calendar 字段 | `timezone` / `weekStartsOn` / `fiscalYearStartMonth` 加载期必填校验；闰日 `previous_day`；DST 歧义与不存在时间固定 `reject`；反向候选接口与 `parseDateInput` 统一入口已落地；内置 `2026f` tzdb 子集两端同源，POSIX footer 未来规则展开为年度区间、初始默认 type 已落地，footer 无法识别时 fail closed，无 footer（v1）沿用最后 offset 作固定延伸、不承诺未来 DST，naive civil 年份限 1900..2200、raw epoch 不受限，标定脚本 `scripts/gen_tz_calibration.py`，真机/模拟器一致性验收通过；子集外 IANA id 加载期抛 `TIMEZONE_UNSUPPORTED`，不兜底 UTC | 更宽时区子集；footer 的 `Jn`/年日形式与秒级 offset；非 ISO 模板暂不支持带 offset 输入 |
