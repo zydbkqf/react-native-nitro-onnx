@@ -34,6 +34,7 @@
 #include "package/manifest.hpp"
 #include "platform/absolute_file.hpp"
 #include "platform/materialized_dir.hpp"
+#include "platform/process_memory.hpp"
 #include "schema/schema_parser.hpp"
 #include "state/TabularLoadState.hpp"
 
@@ -3337,6 +3338,31 @@ static void envelopeContractChecks() {
   }
 }
 
+static void processMemoryChecks() {
+  const auto memory = platform::readProcessMemory();
+
+  ++checks;
+  if (!memory.available) {
+    recordFailure("process memory available", "resident reading reported unavailable");
+  }
+
+  ++checks;
+  if (memory.available && memory.rssBytes == 0) {
+    recordFailure("process memory rss", "resident bytes reported as zero");
+  }
+
+  ++checks;
+#if defined(__APPLE__)
+  if (std::string(memory.source) != "mach") {
+    recordFailure("process memory source", std::string("expected mach, got ") + memory.source);
+  }
+#elif defined(__linux__)
+  if (std::string(memory.source) != "proc-status") {
+    recordFailure("process memory source", std::string("expected proc-status, got ") + memory.source);
+  }
+#endif
+}
+
 int main() {
   validSamplesParse();
   schemaRejections();
@@ -3371,6 +3397,7 @@ int main() {
   materializedDirChecks();
   stateMachineChecks();
   envelopeContractChecks();
+  processMemoryChecks();
 
   std::printf("parser/contract tests: %d checks, %d failures\n", checks, failures);
   return failures == 0 ? 0 : 1;

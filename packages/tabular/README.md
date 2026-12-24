@@ -20,8 +20,9 @@ classification / regression over ONNX TreeEnsemble / MLP models, built on
 > a scale baseline on the lowest-end target device (4- and 32-column fixtures,
 > native four-segment timing via `lastRunTiming()`), a fail-closed batch-size
 > safeguard placeholder (input + result upper-bound estimate), a read-only
-> `listProviders()` device EP probe, and a per-session `activeProviders()`
-> IO-endpoint attribution outlet. Remaining deferred options are listed under
+> `listProviders()` device EP probe, a per-session `activeProviders()`
+> IO-endpoint attribution outlet, and an observation-only `processMemory()`
+> resident snapshot. Remaining deferred options are listed under
 > [boundary](#boundary).
 
 ## Install
@@ -96,6 +97,12 @@ await session.unload();
   not prove the internal nodes ran on it, and there is no node-level partition
   report in the ORT C API. `activeProviders()` is empty before `load()` or when
   ORT exposes no device for the session.
+- **Memory outlet**: `session.processMemory()` returns an observation-only
+  process-wide resident snapshot (`ProcessMemoryInfo { rssBytes, source, available }`):
+  Apple reads `mach_task_basic_info` `resident_size`, Linux/Android reads
+  `/proc/self/status` VmRSS, and unavailable sources report `available=false`.
+  This is an instantaneous RSS reading, a separate unit from the external
+  `dumpsys meminfo` PSS / HeapAlloc baseline; the two are not mixed.
 - **Table IO boundary**: this package does not open, read, or write spreadsheet
   files. `predict` consumes `TabularRow[]` (`Record<string, CellValue>`, where
   `CellValue = string | number | boolean | null`) and returns

@@ -31,6 +31,7 @@ class NitroTabularSession final : public HybridTabularSessionSpec {
           const std::optional<PredictOptions>& options) override;
   std::shared_ptr<Promise<void>> unload() override;
   std::variant<nitro::NullType, RunTiming> lastRunTiming() override;
+  ProcessMemoryInfo processMemory() override;
   std::vector<std::string> activeProviders() override;
 
  private:

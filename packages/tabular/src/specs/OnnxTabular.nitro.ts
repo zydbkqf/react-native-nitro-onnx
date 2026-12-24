@@ -379,6 +379,21 @@ export interface RunTiming {
 }
 
 /**
+ * On-device process memory snapshot, observation-only. This is a process-wide
+ * resident reading (Android `/proc/self/status` VmRSS; iOS mach `resident_size`).
+ * It is NOT the `dumpsys meminfo` PSS / HeapAlloc benchmark baseline and must
+ * not be mixed with the external benchmark numbers.
+ */
+export interface ProcessMemoryInfo {
+  /** Resident set size in bytes; 0 when unavailable. */
+  rssBytes: number;
+  /** Where the reading came from: `"proc-status"`, `"mach"`, or `"unavailable"`. */
+  source: string;
+  /** False when the platform could not provide a resident reading. */
+  available: boolean;
+}
+
+/**
  * One model package, one owner. State machine per design §9.2:
  * Created -> Loading -> Loaded -> Unloaded; a failed load returns to Created
  * only after its resources are cleaned up.
@@ -389,6 +404,12 @@ export interface TabularSession extends HybridObject<TabularPlatforms> {
   unload(): Promise<void>;
   /** Stage timings of the most recent `predict`; null before the first run. */
   lastRunTiming(): RunTiming | null;
+  /**
+   * Process-wide resident memory snapshot, independent of any loaded model and
+   * of the most recent `predict`. Observation-only; the resident reading is a
+   * different unit than the external `dumpsys meminfo` PSS baseline.
+   */
+  processMemory(): ProcessMemoryInfo;
   /**
    * Execution providers the loaded session attributes to its model inputs and
    * outputs (core `SessionGetEpDeviceForInputs/Outputs`). Empty before `load()`

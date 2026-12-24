@@ -35,6 +35,7 @@ add_library(
   # Platform assembly leaf
   ${NITRO_ONNX_TABULAR_ROOT}/cpp/platform/absolute_file.cpp
   ${NITRO_ONNX_TABULAR_ROOT}/cpp/platform/materialized_dir.cpp
+  ${NITRO_ONNX_TABULAR_ROOT}/cpp/platform/process_memory.cpp
   ${NITRO_ONNX_TABULAR_ROOT}/cpp/platform/android_environment.cpp
   ${NITRO_ONNX_TABULAR_ROOT}/cpp/platform/package_loader.android.cpp
   # Nitro binding

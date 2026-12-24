@@ -9,6 +9,7 @@
 
 #include "TabularErrors.hpp"
 #include "platform/package_loader.hpp"
+#include "platform/process_memory.hpp"
 
 namespace margelo::nitro::onnx::tabular {
 
@@ -198,6 +199,14 @@ std::variant<nitro::NullType, RunTiming> NitroTabularSession::lastRunTiming() {
     return nitro::NullType{};
   }
   return *lastTiming_;
+}
+
+ProcessMemoryInfo NitroTabularSession::processMemory() {
+  const auto memory = ::nitro::onnx::tabular::platform::readProcessMemory();
+  return ProcessMemoryInfo(
+      static_cast<double>(memory.rssBytes),
+      std::string(memory.source),
+      memory.available);
 }
 
 std::vector<std::string> NitroTabularSession::activeProviders() {
