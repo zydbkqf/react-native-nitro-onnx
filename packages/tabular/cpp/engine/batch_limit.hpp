@@ -162,8 +162,9 @@ inline bool batchWithinBudget(std::size_t rowCount,
 // an observation-only upper bound for the static slots only, NOT an admission
 // cap and NOT a whole-FeatureEngine memory upper bound. Explicitly excluded
 // (cannot be reliably estimated statically): ORT output tensors and run scratch
-// (part ③), JS-side marshaled objects, and the runtime-sized candidate buffers
-// for duration windows, period / nearest matching and groupings.
+// (part ③), JS-side marshaled objects, the raw input cells / label strings, and
+// the runtime-sized candidate buffers for duration windows, period / nearest
+// matching.
 //
 // `groupKeyBytes` is a fixed-coefficient conservative estimate for the grouping
 // / row-key strings and their hash-table slots: key content is variable-length,
@@ -171,10 +172,13 @@ inline bool batchWithinBudget(std::size_t rowCount,
 // overhead. It is an over-estimate, not a precise upper bound; see the design
 // §16 budget notes.
 struct FeatureFixedEstimate {
-  std::size_t matrixBytes;   // N * F resolved doubles
-  std::size_t auxBytes;      // N * W fixed-width per-row slots
+  std::size_t matrixBytes;   // internal N×F resolved doubles
+  std::size_t auxBytes;      // N×W fixed-width per-row slots
   std::size_t windowBytes;   // rolling window samples
   std::size_t groupKeyBytes; // grouping / row-key strings + hash slots (fixed coefficient)
+  std::size_t copyBytes;     // output matrix copy rows×F doubles
+  std::size_t groupIndexBytes; // grouping member index vectors (N×size_t)
+  std::size_t denomBytes;    // share denominator map G≤N doubles
   std::size_t totalBytes;
 };
 
@@ -192,10 +196,19 @@ inline bool isBatchLevelOp(const std::string& op) {
 // Static-slot estimate for the fixed-width part of part ②. Sizes map to the
 // in-engine slots: a batch-level feature carries a rank index, an optional source
 // value, a missing flag and a resolved date; a rows-kind rolling window holds
-// { pos, value } samples. Duration / period / nearest candidate buffers are not
-// statically sized and are excluded (see FeatureFixedEstimate notes). The estimate
-// is conservative where a slot is wider than its payload, and it is not a
-// whole-FeatureEngine upper bound.
+// { pos, value } samples. The output matrix copy, grouping member index vectors
+// and share denominator map are added at fixed coefficients. Duration / period /
+// nearest candidate buffers are not statically sized and are excluded (see
+// FeatureFixedEstimate notes). The estimate is conservative where a slot is
+// wider than its payload, and it is not a whole-FeatureEngine upper bound.
+//
+// Part ③ (ORT input/output tensors and run scratch) cannot be bounded statically
+// here: it depends on the model topology, per-op shapes, the EP and the ORT
+// thread pool, none of which the tabular layer sees at admission time. Part ③
+// coverage relies on an offline model-package graph analysis (separate toolchain)
+// or on-device RSS baselines (the feature/tensor/run segment RSS deltas already
+// exported), not on a static coefficient here. The admission gate stays part ①
+// + ④; this estimate is observation-only.
 inline FeatureFixedEstimate estimateFixedFeatureBytes(std::size_t rowCount,
                                                      const schema::TabularSchema& schema) {
   const std::size_t f = schema.continuous.size() + schema.categorical.size();
@@ -224,6 +237,7 @@ inline FeatureFixedEstimate estimateFixedFeatureBytes(std::size_t rowCount,
   const schema::GroupingSpec emptyGrouping;
   std::size_t groupFeatureSlots = 0;
   std::size_t groupKeyParts = 0;
+  std::size_t shareFeatureSlots = 0;
   auto countGrouping = [&](const schema::GroupingSpec* grouping) {
     if (grouping && grouping->groupBy && !grouping->groupBy->empty()) {
       ++groupFeatureSlots;
@@ -233,6 +247,9 @@ inline FeatureFixedEstimate estimateFixedFeatureBytes(std::size_t rowCount,
   for (const auto& feature : schema.continuous) {
     countGrouping(feature.grouping ? &*feature.grouping : &emptyGrouping);
     countGrouping(feature.match ? &feature.match->grouping : &emptyGrouping);
+    if (feature.op == "share") {
+      ++shareFeatureSlots;
+    }
   }
   if (schema.rowKey) {
     ++groupFeatureSlots;
@@ -253,19 +270,41 @@ inline FeatureFixedEstimate estimateFixedFeatureBytes(std::size_t rowCount,
   est.windowBytes = checkedMul(windowSamples, windowPerSample);
   est.groupKeyBytes = checkedMul(rowCount, groupFeatureSlots) * kKeySlotOverhead +
                       checkedMul(rowCount, groupKeyParts) * kKeyPartChars;
+  // Output matrix copy: the engine materializes a rows×F result matrix after the
+  // combined internal matrix; the two coexist until compute returns. Charged at
+  // the combined row count, a conservative over-estimate.
+  est.copyBytes = checkedMul(rowCount, f) * sizeof(double);
+  // Grouping member index vectors: the per-group index vectors total at most N
+  // entries. Charged once per batch when any grouping feature is present.
+  est.groupIndexBytes = groupFeatureSlots > 0 ? checkedMul(rowCount, sizeof(std::size_t)) : 0;
+  // Share denominator map: at most one aggregate double per group, G≤N. Charged
+  // once per batch when any share feature is present.
+  est.denomBytes = shareFeatureSlots > 0 ? checkedMul(rowCount, sizeof(double)) : 0;
   if (est.matrixBytes == std::numeric_limits<std::size_t>::max() ||
       est.auxBytes == std::numeric_limits<std::size_t>::max() ||
       est.windowBytes == std::numeric_limits<std::size_t>::max() ||
       est.groupKeyBytes == std::numeric_limits<std::size_t>::max() ||
+      est.copyBytes == std::numeric_limits<std::size_t>::max() ||
+      est.groupIndexBytes == std::numeric_limits<std::size_t>::max() ||
+      est.denomBytes == std::numeric_limits<std::size_t>::max() ||
       est.matrixBytes > std::numeric_limits<std::size_t>::max() - est.auxBytes ||
       est.matrixBytes + est.auxBytes > std::numeric_limits<std::size_t>::max() - est.windowBytes ||
       est.matrixBytes + est.auxBytes + est.windowBytes >
-          std::numeric_limits<std::size_t>::max() - est.groupKeyBytes) {
-    est.matrixBytes = est.auxBytes = est.windowBytes = est.groupKeyBytes = est.totalBytes =
-        std::numeric_limits<std::size_t>::max();
+          std::numeric_limits<std::size_t>::max() - est.groupKeyBytes ||
+      est.matrixBytes + est.auxBytes + est.windowBytes + est.groupKeyBytes >
+          std::numeric_limits<std::size_t>::max() - est.copyBytes ||
+      est.matrixBytes + est.auxBytes + est.windowBytes + est.groupKeyBytes + est.copyBytes >
+          std::numeric_limits<std::size_t>::max() - est.groupIndexBytes ||
+      est.matrixBytes + est.auxBytes + est.windowBytes + est.groupKeyBytes + est.copyBytes +
+              est.groupIndexBytes >
+          std::numeric_limits<std::size_t>::max() - est.denomBytes) {
+    est.matrixBytes = est.auxBytes = est.windowBytes = est.groupKeyBytes = est.copyBytes =
+        est.groupIndexBytes = est.denomBytes = est.totalBytes =
+            std::numeric_limits<std::size_t>::max();
     return est;
   }
-  est.totalBytes = est.matrixBytes + est.auxBytes + est.windowBytes + est.groupKeyBytes;
+  est.totalBytes = est.matrixBytes + est.auxBytes + est.windowBytes + est.groupKeyBytes +
+                   est.copyBytes + est.groupIndexBytes + est.denomBytes;
   return est;
 }
 

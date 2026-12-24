@@ -3066,7 +3066,10 @@ static void fixedEstimateChecks() {
     const auto est = engine::estimateFixedFeatureBytes(n, schema);
     ++checks;
     if (est.matrixBytes != n * 2 * sizeof(double) || est.auxBytes != 0 ||
-        est.windowBytes != 0 || est.totalBytes != est.matrixBytes) {
+        est.windowBytes != 0 || est.groupKeyBytes != 0 ||
+        est.groupIndexBytes != 0 || est.denomBytes != 0 ||
+        est.copyBytes != n * 2 * sizeof(double) ||
+        est.totalBytes != est.matrixBytes + est.copyBytes) {
       recordFailure("fixed estimate raw", "fixed-width bytes mismatch");
     }
   }
@@ -3102,6 +3105,11 @@ static void fixedEstimateChecks() {
     if (est.windowBytes != 3 * (sizeof(std::size_t) + sizeof(double))) {
       recordFailure("fixed estimate window", "window sample bytes mismatch");
     }
+    ++checks;
+    if (est.copyBytes != n * 2 * sizeof(double) || est.groupIndexBytes != 0 ||
+        est.denomBytes != 0) {
+      recordFailure("fixed estimate copy", "output copy / index / denom bytes mismatch");
+    }
   }
 
   // A duration-kind window's candidate count is decided at runtime by the date
@@ -3134,6 +3142,11 @@ static void fixedEstimateChecks() {
     if (est.windowBytes != 0) {
       recordFailure("fixed estimate duration window", "duration window samples should be excluded");
     }
+    ++checks;
+    if (est.copyBytes != n * 1 * sizeof(double) || est.groupIndexBytes != 0 ||
+        est.denomBytes != 0) {
+      recordFailure("fixed estimate duration copy", "output copy bytes mismatch");
+    }
   }
 
   // One grouped share feature (two groupBy columns) plus a rowKey: fixed-coefficient
@@ -3161,9 +3174,16 @@ static void fixedEstimateChecks() {
       recordFailure("fixed estimate group keys", "grouping/row-key bytes mismatch");
     }
     ++checks;
+    if (est.copyBytes != n * 1 * sizeof(double) ||
+        est.groupIndexBytes != n * sizeof(std::size_t) ||
+        est.denomBytes != n * sizeof(double)) {
+      recordFailure("fixed estimate group index/denom", "index/denom bytes mismatch");
+    }
+    ++checks;
     if (est.totalBytes !=
-        est.matrixBytes + est.auxBytes + est.windowBytes + est.groupKeyBytes) {
-      recordFailure("fixed estimate group keys total", "total should include groupKeyBytes");
+        est.matrixBytes + est.auxBytes + est.windowBytes + est.groupKeyBytes +
+            est.copyBytes + est.groupIndexBytes + est.denomBytes) {
+      recordFailure("fixed estimate group keys total", "total should include all fixed slots");
     }
   }
 }
