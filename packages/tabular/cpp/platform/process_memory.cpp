@@ -54,15 +54,22 @@ std::uint64_t parseVmRssKb() {
 }  // namespace
 
 ProcessMemory readProcessMemory() noexcept {
-  const std::uint64_t rssKb = parseVmRssKb();
-  if (rssKb == 0) {
+  // The std::ifstream / string / istringstream below can allocate and may throw
+  // std::bad_alloc or IO errors; this is a noexcept diagnostic outlet, so any
+  // failure must surface as unavailable rather than terminate the process.
+  try {
+    const std::uint64_t rssKb = parseVmRssKb();
+    if (rssKb == 0) {
+      return ProcessMemory{};
+    }
+    ProcessMemory memory;
+    memory.rssBytes = rssKb * 1024;
+    memory.source = "proc-status";
+    memory.available = true;
+    return memory;
+  } catch (...) {
     return ProcessMemory{};
   }
-  ProcessMemory memory;
-  memory.rssBytes = rssKb * 1024;
-  memory.source = "proc-status";
-  memory.available = true;
-  return memory;
 }
 
 #else

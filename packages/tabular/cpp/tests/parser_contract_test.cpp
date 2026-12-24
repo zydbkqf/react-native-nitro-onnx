@@ -2707,6 +2707,12 @@ static void batchLimitChecks() {
   if (engine::batchWithinLimit(limit * 2)) {
     recordFailure("batch limit overflow rejected", "2x limit rows should exceed the limit");
   }
+  // History shares the same combined row ceiling and keeps its own independent
+  // bound, which equals the predict-row limit.
+  ++checks;
+  if (engine::kMaxHistoryRows != engine::kMaxBatchRows) {
+    recordFailure("history limit parity", "history bound should match the batch row limit");
+  }
 }
 
 static schema::InputBinding makeTestBinding(std::vector<std::string> columns) {
@@ -2857,6 +2863,36 @@ static void resultLimitChecks() {
       recordFailure("combined budget bytes", "input+result bytes mismatch");
     }
   }
+
+  // Result byte ceiling: a wide classifier whose doubles exceed the independent
+  // part ④ cap is rejected, even though the dense input stays small. The
+  // elements × sizeof(double) overflow branch is not exercised on the 64-bit host
+  // (see inputLimitChecks note).
+  {
+    const std::size_t labels = 134218;  // 1000 rows × 134218 × 8 > 1 GiB
+    const auto out = makeOutput(schema::Task::Classification, schema::OutputKind::Probabilities,
+                                schema::Activation::Softmax, std::nullopt,
+                                std::vector<std::string>(labels, "c"));
+    std::size_t bytes = 0;
+    ++checks;
+    if (engine::resultWithinLimit(1000, out, &bytes)) {
+      recordFailure("result cap rejected", "result bytes over the part ④ cap should be rejected");
+    }
+  }
+
+  // The combined total ceiling sits above the per-part caps; a normal-scale batch
+  // stays admitted and the reported bytes are input + result.
+  {
+    schema::TabularSchema schema;
+    schema.inputs.push_back(makeTestBinding({"a"}));
+    schema.output = makeOutput(schema::Task::Regression, schema::OutputKind::Regression,
+                               schema::Activation::Identity, std::nullopt, {});
+    std::size_t bytes = 0;
+    ++checks;
+    if (!engine::batchWithinBudget(1000, schema, &bytes)) {
+      recordFailure("combined cap admitted", "normal-scale batch should pass the total ceiling");
+    }
+  }
 }
 
 // Fixed-width part-② observation upper bound: only schema-derived slots are
@@ -2910,6 +2946,38 @@ static void fixedEstimateChecks() {
     ++checks;
     if (est.windowBytes != 3 * (sizeof(std::size_t) + sizeof(double))) {
       recordFailure("fixed estimate window", "window sample bytes mismatch");
+    }
+  }
+
+  // A duration-kind window's candidate count is decided at runtime by the date
+  // range, so its sample buffer stays excluded from the static estimate: no
+  // window samples, but the batch-level aux slot is still counted.
+  {
+    schema::TabularSchema schema;
+    schema::ContinuousFeature rm;
+    rm.name = "rm";
+    rm.op = "rolling_mean";
+    rm.source = {"x"};
+    schema::WindowSpec win;
+    win.kind = schema::WindowKind::Duration;
+    win.size = 3;  // ignored by the static estimate for a duration window
+    rm.window = win;
+    schema.continuous.push_back(rm);
+
+    const auto est = engine::estimateFixedFeatureBytes(n, schema);
+    const std::size_t auxPerRow = sizeof(std::size_t) + sizeof(double) + sizeof(bool) +
+                                  sizeof(engine::CalendarDate);
+    ++checks;
+    if (est.matrixBytes != n * 1 * sizeof(double)) {
+      recordFailure("fixed estimate duration matrix", "feature matrix bytes mismatch");
+    }
+    ++checks;
+    if (est.auxBytes != n * 1 * auxPerRow) {
+      recordFailure("fixed estimate duration aux", "aux slot bytes mismatch");
+    }
+    ++checks;
+    if (est.windowBytes != 0) {
+      recordFailure("fixed estimate duration window", "duration window samples should be excluded");
     }
   }
 }

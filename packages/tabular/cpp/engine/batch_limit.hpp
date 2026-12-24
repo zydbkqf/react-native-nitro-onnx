@@ -18,6 +18,12 @@ namespace schema = ::nitro::onnx::tabular::schema;
 // baseline scale so it does not block the benchmark runs.
 constexpr std::size_t kMaxBatchRows = 1'000'000;
 
+// History is a reference context prepended to the batch for window / period /
+// share matching; it is admitted under the same combined row ceiling as the
+// predict rows, and also has this independent upper bound. Placeholder pending
+// the on-device baseline.
+constexpr std::size_t kMaxHistoryRows = kMaxBatchRows;
+
 // True when the requested row count is within the safeguard limit. An empty
 // batch is admitted here and rejected separately as BATCH_EMPTY.
 inline bool batchWithinLimit(std::size_t rowCount) noexcept {
@@ -32,6 +38,14 @@ inline bool batchWithinLimit(std::size_t rowCount) noexcept {
 // threshold is set after wider-feature and multi-binding coverage.
 constexpr std::size_t kMaxInputElementsTotal = std::size_t(2) << 28;
 constexpr std::size_t kMaxInputBytesTotal = kMaxInputElementsTotal * sizeof(float);
+
+// Part ④ (native result doubles) has its own byte ceiling, independent of the
+// input tensor cap: a wide-classifier probability array can be large even when
+// the dense input stays small. These are fail-closed placeholder caps, not a
+// calibrated on-device memory ceiling; the production thresholds are set after
+// the §15.1.1 wider-feature / multi-class coverage.
+constexpr std::size_t kMaxResultBytesTotal = std::size_t(1) << 30;  // 1 GiB
+constexpr std::size_t kMaxCombinedBytesTotal = kMaxInputBytesTotal + kMaxResultBytesTotal;
 
 // Estimates the dense input tensor bytes for `rowCount` rows across `bindings`.
 // Returns false when any per-binding element product overflows, or the summed
@@ -87,9 +101,10 @@ inline std::size_t resultDoubleWidth(const schema::OutputBinding& output) noexce
   return output.labels.empty() ? 1 : output.labels.size();
 }
 
-// Upper-bound native result bytes for `rowCount` rows. Returns false on product
-// overflow; the result width is static from the schema, so no separate element
-// cap is applied here.
+// Upper-bound native result bytes for `rowCount` rows. Returns false on either
+// product overflow (rows × width, or elements × sizeof(double)) or when the
+// estimated result bytes exceed the independent part ④ cap. The result width
+// is static from the schema.
 inline bool resultWithinLimit(std::size_t rowCount,
                               const schema::OutputBinding& output,
                               std::size_t* bytesOut) {
@@ -102,7 +117,13 @@ inline bool resultWithinLimit(std::size_t rowCount,
     return false;
   }
   const std::size_t elements = rowCount * width;
+  if (elements > std::numeric_limits<std::size_t>::max() / sizeof(double)) {
+    return false;
+  }
   const std::size_t resultBytes = elements * sizeof(double);
+  if (resultBytes > kMaxResultBytesTotal) {
+    return false;
+  }
   if (bytesOut != nullptr) {
     *bytesOut = resultBytes;
   }
@@ -110,8 +131,9 @@ inline bool resultWithinLimit(std::size_t rowCount,
 }
 
 // Combined admission estimate: part ① input tensors + part ④ native result
-// doubles. ORT scratch, FeatureEngine intermediates, label strings and JS
-// marshaling are not included. Returns false on any overflow or cap violation.
+// doubles, with a summed byte ceiling on top of the per-part caps. ORT scratch,
+// FeatureEngine intermediates, label strings and JS marshaling are not included.
+// Returns false on any overflow or cap violation.
 inline bool batchWithinBudget(std::size_t rowCount,
                               const schema::TabularSchema& schema,
                               std::size_t* bytesOut) {
@@ -126,17 +148,23 @@ inline bool batchWithinBudget(std::size_t rowCount,
   if (inputBytes > std::numeric_limits<std::size_t>::max() - resultBytes) {
     return false;
   }
+  const std::size_t totalBytes = inputBytes + resultBytes;
+  if (totalBytes > kMaxCombinedBytesTotal) {
+    return false;
+  }
   if (bytesOut != nullptr) {
-    *bytesOut = inputBytes + resultBytes;
+    *bytesOut = totalBytes;
   }
   return true;
 }
 
 // Fixed-width feature-engine slots derivable statically from the schema. This is
-// an observation-only upper bound, NOT an admission cap. Explicitly excluded
+// an observation-only upper bound for the static slots only, NOT an admission
+// cap and NOT a whole-FeatureEngine memory upper bound. Explicitly excluded
 // (cannot be reliably estimated statically): unordered_map nodes / buckets, every
 // string (grouping keys, rowKey, raw cells, labels), ORT output tensors and run
-// scratch (part ③), and JS-side marshaled objects.
+// scratch (part ③), JS-side marshaled objects, and the runtime-sized candidate
+// buffers for duration windows, period / nearest matching and groupings.
 struct FeatureFixedEstimate {
   std::size_t matrixBytes;   // N * F resolved doubles
   std::size_t auxBytes;      // N * W fixed-width per-row slots
@@ -149,10 +177,13 @@ inline bool isBatchLevelOp(const std::string& op) {
          op == "trend_slope" || op == "yoy" || op == "mom";
 }
 
-// Upper bound for the fixed-width part of part ②. Sizes map to the in-engine
-// slots: a batch-level feature carries a rank index, an optional source value, a
-// missing flag and a resolved date; a rolling window holds { pos, value }
-// samples. The estimate is conservative where a slot is wider than its payload.
+// Static-slot estimate for the fixed-width part of part ②. Sizes map to the
+// in-engine slots: a batch-level feature carries a rank index, an optional source
+// value, a missing flag and a resolved date; a rows-kind rolling window holds
+// { pos, value } samples. Duration / period / nearest candidate buffers are not
+// statically sized and are excluded (see FeatureFixedEstimate notes). The estimate
+// is conservative where a slot is wider than its payload, and it is not a
+// whole-FeatureEngine upper bound.
 inline FeatureFixedEstimate estimateFixedFeatureBytes(std::size_t rowCount,
                                                      const schema::TabularSchema& schema) {
   const std::size_t f = schema.continuous.size() + schema.categorical.size();
@@ -161,7 +192,12 @@ inline FeatureFixedEstimate estimateFixedFeatureBytes(std::size_t rowCount,
   for (const auto& feature : schema.continuous) {
     if (!isBatchLevelOp(feature.op)) continue;
     ++w;
-    if (feature.op.rfind("rolling_", 0) == 0 && feature.window) {
+    // Only a rows-kind window has a statically known sample count. A duration
+    // window's candidate set is decided by the date range at runtime, and
+    // period / nearest candidates are likewise not derivable from `window->size`;
+    // their temporary space stays excluded from this static estimate.
+    if (feature.op.rfind("rolling_", 0) == 0 && feature.window &&
+        feature.window->kind == schema::WindowKind::Rows) {
       windowSamples += static_cast<std::size_t>(feature.window->size);
     }
   }

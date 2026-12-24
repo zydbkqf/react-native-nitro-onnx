@@ -1,6 +1,7 @@
 #include "engine/tabular_engine.hpp"
 
 #include <chrono>
+#include <limits>
 #include <variant>
 
 #include "TabularErrors.hpp"
@@ -61,14 +62,38 @@ std::vector<Prediction> TabularEngine::predict(const std::vector<RawRow>& rows,
                                " rows exceeds the limit of " +
                                std::to_string(kMaxBatchRows));
   }
-  std::size_t estimatedBytes = 0;
-  if (!batchWithinBudget(rows.size(), schema_, &estimatedBytes)) {
+
+  // History rows are prepended to the combined candidate matrix, so the row
+  // safeguard and feature-matrix budget cover rows + history together; the
+  // input tensor and result vectors still cover the predict rows only.
+  const std::size_t historySize = history ? history->size() : 0;
+  if (historySize > kMaxHistoryRows) {
+    throw TabularException(TabularErrorCode::BatchTooLarge,
+                           "history of " + std::to_string(historySize) +
+                               " rows exceeds the limit of " +
+                               std::to_string(kMaxHistoryRows));
+  }
+  if (rows.size() > std::numeric_limits<std::size_t>::max() - historySize) {
+    throw TabularException(TabularErrorCode::BatchTooLarge,
+                           "rows + history row count overflows");
+  }
+  const std::size_t combinedRows = rows.size() + historySize;
+  if (!batchWithinLimit(combinedRows)) {
+    throw TabularException(TabularErrorCode::BatchTooLarge,
+                           "combined batch (rows + history) of " +
+                               std::to_string(combinedRows) +
+                               " rows exceeds the limit of " +
+                               std::to_string(kMaxBatchRows));
+  }
+  if (!batchWithinBudget(rows.size(), schema_, nullptr)) {
     throw TabularException(TabularErrorCode::BatchTooLarge,
                            "input batch exceeds the placeholder total input-size limit");
   }
 
-  const auto featureStart = std::chrono::steady_clock::now();
+  // RSS snapshots are taken outside the timed stage boundaries so the reading
+  // itself does not inflate the stage wall-clock delta.
   const auto memBeforeFeature = platform::readProcessMemory();
+  const auto featureStart = std::chrono::steady_clock::now();
   const FeatureEngine features(schema_, vocabs_,
                                tzProvider_ ? tzProvider_.get() : nullptr,
                                manifest_.usesFutureRows);
@@ -109,7 +134,7 @@ std::vector<Prediction> TabularEngine::predict(const std::vector<RawRow>& rows,
   } else {
     lastRss_ = StageRssDelta{};
   }
-  lastFixed_ = estimateFixedFeatureBytes(rows.size(), schema_);
+  lastFixed_ = estimateFixedFeatureBytes(combinedRows, schema_);
 
   return readOutputs(schema_.output, tensors.front(), rows.size());
 }

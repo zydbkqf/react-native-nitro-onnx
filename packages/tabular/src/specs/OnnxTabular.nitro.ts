@@ -380,7 +380,8 @@ export interface RunTiming {
   tensorMs: number;
   /** ORT session run. */
   runMs: number;
-  /** Wall-clock total of the predict body. */
+  /** Sum of the measured boundary, feature, tensor and run stages. Output
+   *  parsing, result-object conversion and Nitro marshaling are not included. */
   totalMs: number;
   /** RSS net delta over the feature stage, bytes. */
   featureRssBytes: number;

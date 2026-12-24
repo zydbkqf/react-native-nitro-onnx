@@ -1163,6 +1163,10 @@ FeatureMatrix FeatureEngine::compute(const std::vector<RawRow>& rows,
   combined.insert(combined.end(), rows.begin(), rows.end());
 
   const std::size_t width = names_.size();
+  if (width != 0 && combined.size() > std::numeric_limits<std::size_t>::max() / width) {
+    reject(TabularErrorCode::BatchTooLarge,
+           "combined feature matrix elements overflow");
+  }
   FeatureMatrix matrix;
   matrix.names = names_;
   matrix.index = index_;

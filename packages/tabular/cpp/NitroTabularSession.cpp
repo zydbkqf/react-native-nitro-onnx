@@ -8,6 +8,7 @@
 #include <NitroModules/Promise.hpp>
 
 #include "TabularErrors.hpp"
+#include "engine/batch_limit.hpp"
 #include "platform/package_loader.hpp"
 #include "platform/process_memory.hpp"
 
@@ -126,6 +127,21 @@ NitroTabularSession::predict(
   }
 
   const auto boundaryStart = std::chrono::steady_clock::now();
+  // Lightweight row guard before the rows are materialized into RawRow maps;
+  // the engine repeats the combined rows + history admission as a fail-closed
+  // backstop.
+  if (rows.size() > engine::kMaxBatchRows) {
+    throw ::nitro::onnx::tabular::TabularException(
+        ::nitro::onnx::tabular::TabularErrorCode::BatchTooLarge,
+        "predict batch of " + std::to_string(rows.size()) + " rows exceeds the limit");
+  }
+  const std::size_t incomingHistory =
+      (options.has_value() && options->history.has_value()) ? options->history->size() : 0;
+  if (incomingHistory > engine::kMaxHistoryRows) {
+    throw ::nitro::onnx::tabular::TabularException(
+        ::nitro::onnx::tabular::TabularErrorCode::BatchTooLarge,
+        "history of " + std::to_string(incomingHistory) + " rows exceeds the limit");
+  }
   auto features = rowsFromSpec(rows);
   std::optional<std::vector<engine::RawRow>> history;
   if (options.has_value() && options->history.has_value()) {
