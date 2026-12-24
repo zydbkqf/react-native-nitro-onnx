@@ -165,6 +165,7 @@ export type ContinuousFeature = ContinuousBase & FeatureDeps & {
     alignment: PeriodAlignment;
     match: MatchSpec;
     missingPeriod: "missing" | "reject";
+    aggregateMissing?: AggregateMissing;
     denominator?: DenominatorPolicy;
 } | ContinuousBase & FeatureDeps & {
     op: "mom";
@@ -172,6 +173,7 @@ export type ContinuousFeature = ContinuousBase & FeatureDeps & {
     alignment: PeriodAlignment;
     match: MatchSpec;
     missingPeriod: "missing" | "reject";
+    aggregateMissing?: AggregateMissing;
     denominator?: DenominatorPolicy;
 } | ContinuousBase & SingleDeps & {
     op: "rolling_mean" | "rolling_min" | "rolling_max";

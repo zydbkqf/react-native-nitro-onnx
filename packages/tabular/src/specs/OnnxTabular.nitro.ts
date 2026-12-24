@@ -201,6 +201,7 @@ export type ContinuousFeature =
       alignment: PeriodAlignment;
       match: MatchSpec;
       missingPeriod: "missing" | "reject";
+      aggregateMissing?: AggregateMissing;
       denominator?: DenominatorPolicy;
     }
   | ContinuousBase & FeatureDeps & {
@@ -209,6 +210,7 @@ export type ContinuousFeature =
       alignment: PeriodAlignment;
       match: MatchSpec;
       missingPeriod: "missing" | "reject";
+      aggregateMissing?: AggregateMissing;
       denominator?: DenominatorPolicy;
     }
   | ContinuousBase & SingleDeps & {

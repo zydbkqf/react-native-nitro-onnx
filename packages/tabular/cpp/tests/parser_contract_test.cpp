@@ -1995,6 +1995,55 @@ static void periodChecks() {
     expectNear(requireFeature(rows, 3, "g"), 0.3, "group B yoy");
   }
 
+  // propagate: a missing matched participant taints the reference to missing;
+  // the February second row has no amt, so the March growth is unavailable.
+  {
+    const auto schema = parsePeriodSchema(
+        R"([{"name":"g","op":"mom","source":["amt"],"period":"month","alignment":{"alignment":"calendar_period"},"match":{"grouping":{"missingGroupPolicy":"missing"},"aggregate":"sum","onMultiple":"aggregate"},"missingPeriod":"missing","aggregateMissing":"propagate"}])");
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute({
+      makeRow({{"t", engine::CellValue(std::string("2024-02-15"))}, {"amt", engine::CellValue(100.0)}}),
+      makeRow({{"t", engine::CellValue(std::string("2024-02-20"))}}),
+      makeRow({{"t", engine::CellValue(std::string("2024-03-15"))}, {"amt", engine::CellValue(120.0)}}),
+    });
+    ++checks;
+    if (rows.has(2, "g")) {
+      recordFailure("mom propagate pollution", "tainted reference wrote a growth value");
+    }
+  }
+
+  // skip (default): the missing participant is excluded; reference = 100, growth 0.2.
+  {
+    const auto schema = parsePeriodSchema(
+        R"([{"name":"g","op":"mom","source":["amt"],"period":"month","alignment":{"alignment":"calendar_period"},"match":{"grouping":{"missingGroupPolicy":"missing"},"aggregate":"sum","onMultiple":"aggregate"},"missingPeriod":"missing","aggregateMissing":"skip"}])");
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute({
+      makeRow({{"t", engine::CellValue(std::string("2024-02-15"))}, {"amt", engine::CellValue(100.0)}}),
+      makeRow({{"t", engine::CellValue(std::string("2024-02-20"))}}),
+      makeRow({{"t", engine::CellValue(std::string("2024-03-15"))}, {"amt", engine::CellValue(120.0)}}),
+    });
+    expectNear(requireFeature(rows, 2, "g"), 0.2, "mom skip growth");
+  }
+
+  // propagate + missingPeriod=reject: a matched-but-unavailable reference routes to
+  // missing and does not trigger reject; reject fires only when no record matched.
+  {
+    const auto schema = parsePeriodSchema(
+        R"([{"name":"g","op":"mom","source":["amt"],"period":"month","alignment":{"alignment":"calendar_period"},"match":{"grouping":{"missingGroupPolicy":"missing"},"aggregate":"sum","onMultiple":"aggregate"},"missingPeriod":"reject","aggregateMissing":"propagate"}])");
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute({
+      makeRow({{"t", engine::CellValue(std::string("2024-02-15"))}, {"amt", engine::CellValue(100.0)}}),
+      makeRow({{"t", engine::CellValue(std::string("2024-02-20"))}}),
+      makeRow({{"t", engine::CellValue(std::string("2024-03-15"))}, {"amt", engine::CellValue(120.0)}}),
+    });
+    ++checks;
+    if (rows.has(2, "g")) {
+      recordFailure("mom propagate reject guard", "tainted reference wrote a growth value");
+    }
+  }
+
+  // aggregateMissing accepts skip|propagate; any other value is rejected.
+  expectSchemaCode(
+      R"({"task":"classification","timeColumn":"t","features":{"continuous":[{"name":"g","op":"mom","source":["amt"],"period":"month","alignment":{"alignment":"calendar_period"},"match":{"grouping":{"missingGroupPolicy":"missing"},"aggregate":"sum","onMultiple":"aggregate"},"missingPeriod":"missing","aggregateMissing":"median"}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["g"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "period aggregateMissing unknown policy");
+
   // Reject: period operator without a timeColumn throws MissingTimeColumn.
   expectSchemaCode(
       R"({"task":"classification","features":{"continuous":[{"name":"g","op":"yoy","source":["amt"],"period":"year","alignment":{"alignment":"calendar_period"},"match":{"grouping":{"missingGroupPolicy":"missing"},"aggregate":"sum","onMultiple":"aggregate"},"missingPeriod":"missing"}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["g"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",

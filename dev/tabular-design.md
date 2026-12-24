@@ -20,7 +20,7 @@
 12. **P0 输入限定二维 `[N, F]`**：一个 `columns` 项对应一个标量特征位置；one-hot/embedding 展开在 ONNX 图内完成，绑定层不猜测展开。
 13. **连续特征公共基类（v0.6 拍板）**：所有连续算子共享 `name / source / transform? / missing? / 分组属性`；`transform` 与 `MissingSpec` 不再由各联合分支各自维护。执行顺序唯一：source parse → 算子计算 → MissingSpec 填充 → transform → transform 产出的 missing 再由同一 MissingSpec 填充一次（不重复循环填充）。
 14. **分组缺失语义（v0.6 拍板）**：`missingGroupPolicy: missing` 时**当前目标特征**产生 missing；**不得**把所有缺失 group key 合并进同一个虚拟分组（避免跨记录污染）。
-15. **聚合缺失（v0.6 拍板，本轮收口 share 侧）**：share 分母聚合支持 `skip`（缺失参与者剔除）与 `propagate`（任一参与者缺失则该组聚合 missing），覆盖 `sum/mean/max/min` × `batch/prefix/history_and_self`；period（yoy/mom）同期匹配聚合暂不挂 `propagate`，维持 `missingPeriod` 既有语义。
+15. **聚合缺失（v0.6 拍板）**：share 分母聚合与 period（yoy/mom）参考聚合均支持 `skip`（缺失参与者剔除）与 `propagate`（任一参与者缺失则该组聚合 missing），覆盖 `sum/mean/max/min`；`propagate` 污染不触发 `missingPeriod` 拒绝（§6.6）。period 段 `aggregateMissing` 缺省 `skip`。
 16. **批次校验 envelope（v0.6 拍板）**：输入与特征计算阶段的逐行校验失败走统一 `BATCH_VALIDATION_FAILED` envelope，`cause` 复用顶层错误码集合；模型加载错误、模型输出错误不走该 envelope。
 17. **周期匹配候选只取过去（v0.6 拍板）**：P0 `nearest` 仅允许匹配目标时间**之前**的记录；双向最近匹配需显式 `usesFutureRows`。
 18. **materialize 是性能提示，不可关闭安全物化（v0.6 拍板）**：`ModelPath.materialize` 仅作偏好；平台要求物化才能访问 ORT 时，Native 必须自动物化，不能由调用方关闭可访问性或 TOCTOU 防护。
@@ -514,7 +514,7 @@ Raw Input Row  →  Feature DAG  →  FeatureMatrix  →  InputBinding  →  ONN
     missingGroupPolicy: missing
   denominatorAggregate: sum        # sum | mean | max | min（原 aggregate 改名）
   scope: batch                    # batch | prefix | history_and_self
-  aggregateMissing: skip           # skip | propagate（§6.6，仅 share 分母聚合）
+  aggregateMissing: skip           # skip | propagate（§6.6）
 ```
 
 **计算公式**：
@@ -645,15 +645,15 @@ denominator:
 
 命中策略后按 `missing` 填充或整批拒绝；负分母 `allow` 时允许负比率/负增速。
 
-### 6.6 聚合缺失与非有限（v0.5 补充，本轮收口 share 侧）
+### 6.6 聚合缺失与非有限
 
 聚合算子（`sum / mean / max / min`，含 share 分母、周期匹配聚合）参与者中的缺失值：
 
 - **`aggregateMissing: skip`**：missing 参与者剔除，不参与聚合。
-- **`aggregateMissing: propagate`（share 分母聚合已落地）**：任一参与者缺失，则该组（该 scope 槽位）聚合结果 missing，覆盖 `sum/mean/max/min` × `batch/prefix/history_and_self`。
+- **`aggregateMissing: propagate`**：任一参与者缺失，则该组（该 scope 槽位）聚合结果 missing，覆盖 `sum/mean/max/min`。share 分母聚合覆盖 `batch/prefix/history_and_self`；period（yoy/mom）参考聚合同样支持。
 - 有效样本数为 0 → 产生 missing（按特征级 MissingSpec 填充，最终仍 missing 则绑定前拒绝）。
 - 聚合结果非有限 → `NON_FINITE_VALUE`。
-- **period（yoy/mom）同期匹配聚合暂不挂 `propagate`**：维持 `missingPeriod`（missing/reject）既有语义；若后续开放，需另行定义缺失候选与 `missingPeriod` 的交互规则。
+- **period 与 `missingPeriod` 的交互**：`missingPeriod` 只处理「上一周期无任何匹配记录」（`reject` 整批拒绝 / `missing` 留 missing）；候选有匹配记录但参考聚合不可用（`skip` 下全缺、或 `propagate` 污染）→ 结果留 missing，**不触发** `missingPeriod` 的 `reject`。period 段 `aggregateMissing` 缺省 `skip`，旧 schema 不带该字段仍合法。
 
 ### 6.7 历史上下文与重复校验
 
@@ -709,6 +709,7 @@ denominator:
     aggregate: sum               # sum | mean | max | min
     onMultiple: aggregate         # aggregate | reject
   missingPeriod: missing
+  aggregateMissing: skip          # skip | propagate（§6.6，缺省 skip）
   denominator: { zero: reject, negative: allow }
 ```
 
@@ -722,7 +723,7 @@ growth = (current − reference) / reference
 
 - `current`：当前行 `source` 值；`reference`：匹配到的同期候选经 `match.aggregate` 聚合后的值。
 - `denominator` 的 `zero / negative` 策略作用于 **`reference`**（分母）；`reference` 为 0/负按 §6.5 处理。
-- `reference` 缺失（无候选 / 候选全部 skip 后为空）→ 走 `missingPeriod`；`current` 缺失 → 按特征级 MissingSpec 处理。
+- `reference` 缺失：无任何匹配记录 → 走 `missingPeriod`；有匹配记录但聚合后不可用（`skip` 全缺 / `propagate` 污染）→ 留 missing，不触发 `missingPeriod` 拒绝；`current` 缺失 → 按特征级 MissingSpec 处理。
 - 注意是 `(current − reference) / reference`（增速/变化率），**不是** `current / reference`（比值）；两者差一个 1，训练与推理口径必须一致。
 
 **候选定义（v0.6 补充）**：
@@ -989,9 +990,11 @@ export type ContinuousFeature =
       component: "year"|"month"|"quarter"|"week"|"weekday"|"day_of_month"|"day_of_year"|"days_since";
       baseDate?: string }
   | ContinuousBase & FeatureDeps & { op: "yoy"; period: "year"; alignment: PeriodAlignment;
-      match: MatchSpec; missingPeriod: "missing"|"reject"; denominator?: DenominatorPolicy }
+      match: MatchSpec; missingPeriod: "missing"|"reject"; aggregateMissing?: AggregateMissing;
+      denominator?: DenominatorPolicy }
   | ContinuousBase & FeatureDeps & { op: "mom"; period: "month"; alignment: PeriodAlignment;
-      match: MatchSpec; missingPeriod: "missing"|"reject"; denominator?: DenominatorPolicy }
+      match: MatchSpec; missingPeriod: "missing"|"reject"; aggregateMissing?: AggregateMissing;
+      denominator?: DenominatorPolicy }
   | ContinuousBase & { op: "rolling_mean"|"rolling_min"|"rolling_max"; source: [string];
       grouping: GroupingSpec; window: WindowSpec }
   | ContinuousBase & { op: "rolling_std"|"rolling_variance"; source: [string]; grouping: GroupingSpec;
@@ -1644,7 +1647,7 @@ Host 测试落盘在 `packages/tabular/cpp/tests/`，不进 npm 包（`files` �
 | 列式输入 API | 备选。现有基线 100k 档 boundary 段（Native Record→variant→RawRow 转换）约占 native 总时长 18–22%（4 列 / 32 列两端一致），feature 段仍是大头；框架级 JS↔Native marshaling 未被四段计时覆盖，列式化（逐列 TypedArray 直传）能省 Record 编组，但其收益无法从现有基线量化 | 判据保留：boundary/编组占比在宽列、多 binding 叠加下持续上升、Record 编组成为瓶颈时，再评估列式 API；当前不预改造 |
 | 概率和容差 | 已定：多分类概率和允许偏差 `1e-2`（1%），硬编码常量，P0 不开放 schema 配置 | — |
 | 只读历史上下文对象 | 备选。history 随单次 `predict` 一次性编组：session 层 `rowsFromSpec` 深拷贝为 `vector<RawRow>` 后 move 进协程，engine 收只读指针；无会话常驻缓存，历史不跨批保留 | 判据保留：同一历史在多批间重复传输、编组拷贝成为可观成本时，再评估只读引用 / 会话级缓存；当前契约 history 随请求进、随请求出 |
-| share 聚合 propagate | 已落地：share 分母聚合支持 `skip`/`propagate`；`propagate` 下组内任一参与者缺失则该组（scope 槽位）聚合 `nullopt`，覆盖 `sum/mean/max/min` × `batch/prefix/history_and_self`，host 正向/拒绝断言已覆盖。与 `cumsum` 的 `skip_continue`/`propagate_missing` 互不重叠 | period（yoy/mom）同期匹配聚合暂不挂 `propagate`，维持 `missingPeriod`；若开放需另行定义缺失候选与 `missingPeriod` 的交互规则 |
+| 聚合 propagate（share + period） | 已落地：share 分母聚合与 period（yoy/mom）参考聚合均支持 `skip`/`propagate`；`propagate` 下组内任一参与者缺失则该组（scope 槽位 / 参考候选）聚合 `nullopt`，覆盖 `sum/mean/max/min`；share 覆盖 `batch/prefix/history_and_self`，host 正向/拒绝断言已覆盖。与 `cumsum` 的 `skip_continue`/`propagate_missing` 互不重叠 | 无；period `propagate` 污染不触发 `missingPeriod` 拒绝（§6.6），period 段缺省 `skip` 向后兼容 |
 | 批次校验 envelope | predict 会话边界按 cause 白名单（`FEATURE_INVALID` / `SCHEMA_TYPE_MISMATCH` / `NON_FINITE_VALUE` / `MISSING_TIME_COLUMN` / `INVALID_TIME` / `DUPLICATE_ROW_KEY` / `MATCH_MULTIPLE_CANDIDATES`）把输入解析与特征计算阶段拒绝重包成 `BATCH_VALIDATION_FAILED` envelope；加载期、运行期、输出校验码原样透传。`cause` 与原 detail 已携带；`rowIndex` / `feature` / `source` 目前从 detail 文本恢复，未在抛点链路逐点结构化透传 | 契约允许字段可选；若端侧调用方需要稳定的结构化 rowIndex/feature/source，再在抛点与异常对象上补结构化上下文，当前不预改造 |
 
 ### 16.1 量化 / 半精度接入缺口（可行性评估，未开放）

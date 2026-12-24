@@ -989,6 +989,7 @@ void applyPeriodFeatures(const schema::TabularSchema& schema, const std::vector<
     const auto& grouping = match.grouping;
     const bool rejectMissingKey = grouping.missingGroupPolicy == "reject";
     const auto& policy = feature.denominator.value_or(schema::DenominatorPolicy{});
+    const auto missingPolicy = feature.aggregateMissing.value_or(schema::AggregateMissing::Skip);
 
     key.assign(rows.size(), std::nullopt);
     date.assign(rows.size(), std::nullopt);
@@ -1024,9 +1025,13 @@ void applyPeriodFeatures(const schema::TabularSchema& schema, const std::vector<
         const bool nearest = align.kind == schema::AlignmentKind::Nearest;
         std::vector<std::pair<double, double>> near;  // distance, value (nearest only)
         std::vector<double> candidates;
+        bool matched = false;     // a same-group record matches the prior-period slot
+        bool hasMissing = false;  // a matched record's source value was absent
         for (size_t j = 0; j < rows.size(); ++j) {
-          if (j == i || rowMissing[j] || !key[j] || !date[j] || !source[j]) continue;
+          if (j == i || rowMissing[j] || !key[j] || !date[j]) continue;
           if (*key[j] != *key[i]) continue;
+          matched = true;
+          if (!source[j]) { hasMissing = true; continue; }
           // §6.4.3: without future-row access, skip candidates later than the
           // target row; same timestamp stays eligible (tie-break by stable
           // input order, not dropped). With usesFutureRows, nearest may draw on
@@ -1061,9 +1066,17 @@ void applyPeriodFeatures(const schema::TabularSchema& schema, const std::vector<
           reject(TabularErrorCode::MatchMultipleCandidates,
                  "period feature \"" + feature.name + "\" matched multiple same-period candidates");
         }
-        const auto reference = periodAggregate(match.aggregate, candidates);
+        std::optional<double> reference;
+        if (missingPolicy == schema::AggregateMissing::Propagate && hasMissing) {
+          reference = std::nullopt;  // a matched participant is absent: reference is untrustworthy
+        } else {
+          reference = periodAggregate(match.aggregate, candidates);
+        }
         if (!reference) {
-          if (feature.missingPeriod == schema::MissingPeriod::Reject) {
+          // missingPeriod=reject fires only when no prior-period record matched at
+          // all; a matched-but-unavailable reference (skip all-missing or propagate
+          // pollution) routes to missing rather than a hard reject.
+          if (!matched && feature.missingPeriod == schema::MissingPeriod::Reject) {
             reject(TabularErrorCode::FeatureInvalid,
                    "period feature \"" + feature.name + "\" has no reference for the period");
           }

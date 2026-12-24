@@ -664,7 +664,7 @@ ContinuousFeature parseContinuous(const JsonValue& value) {
                "missingBehavior", "missing"};
   } else if (op == "yoy" || op == "mom") {
     allowed = {"name", "op", "source", "inputs", "period", "alignment", "match",
-               "missingPeriod", "denominator"};
+               "missingPeriod", "aggregateMissing", "denominator"};
   } else {
     allowed = {"name", "op", "source", "inputs", "denominator", "missing", "transform"};
   }
@@ -835,6 +835,10 @@ ContinuousFeature parseContinuous(const JsonValue& value) {
     if (missing == "missing") feature.missingPeriod = MissingPeriod::Missing;
     else if (missing == "reject") feature.missingPeriod = MissingPeriod::Reject;
     else invalid("feature \"" + feature.name + "\": missingPeriod must be missing|reject");
+    feature.aggregateMissing = AggregateMissing::Skip;
+    if (findField(value, "aggregateMissing") != nullptr) {
+      feature.aggregateMissing = parseAggregateMissing(value, feature.name);
+    }
     feature.denominator = parseDenominator(value, feature.name);
   } else {
     unsupported("continuous operator \"" + feature.op + "\" is not supported in this slice");
