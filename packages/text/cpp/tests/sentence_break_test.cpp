@@ -110,6 +110,11 @@ void testBuiltinAbbreviations() {
   expectSpans(Expected{"Acme Inc. He left.", {"Acme Inc. He left."}}, __LINE__, options);
   // "etc." before lowercase is already SB8; the table must not change that.
   expectSpans(Expected{"He said etc. and left.", {"He said etc. and left."}}, __LINE__, options);
+  // Dot-less spellings are listed as well as the dotted forms.
+  expectSpans(Expected{"She has a PhD. then left.", {"She has a PhD. then left."}}, __LINE__, options);
+  expectSpans(Expected{"She holds a BA. in arts.", {"She holds a BA. in arts."}}, __LINE__, options);
+  expectSpans(Expected{"He is an MD. at the clinic.", {"He is an MD. at the clinic."}}, __LINE__, options);
+  expectSpans(Expected{"The UK. economy grew.", {"The UK. economy grew."}}, __LINE__, options);
 
   // Off must stay byte-for-byte identical to P0 v7.3.
   SentenceBreakOptions off;

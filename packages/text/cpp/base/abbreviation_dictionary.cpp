@@ -76,6 +76,7 @@ void addBuiltin(AbbreviationDictionary& dict) {
       "mr",   "mrs",  "ms",   "dr",   "prof", "sr",   "jr",   "st",   "inc",
       "ltd",  "co",   "corp", "llc",  "etc",  "e.g",  "i.e",  "vs",   "fig",
       "no",   "dept", "univ", "assn", "bros", "ph.d", "m.d",  "u.s",  "u.k",
+      "phd",  "md",   "ba",   "eg",   "ie",   "uk",
       "a.m",  "p.m",  "jan",  "feb",  "mar",  "apr",  "jun",  "jul",  "aug",
       "sep",  "sept", "oct",  "nov",  "dec",
   };
