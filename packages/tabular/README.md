@@ -242,6 +242,10 @@ implementation and are verified through the Android / iOS end-to-end harness.
     to the previous day), or `nearest` (closest past record within
     `nearestWithin`). A missing prior-period reference follows `missingPeriod`
     (`missing` / `reject`); the divisor policy applies to the reference.
+    `aggregateMissing` (`skip` default | `propagate`) governs a missing matched
+    participant: `skip` drops it from the reference aggregate, `propagate` marks
+    the reference missing; a propagated/fully-dropped reference routes to
+    missing and does not trigger a `missingPeriod: reject`.
   - History context: explicit `history` rows are prepended to the batch and
     participate as share / window / cumsum / period candidates; time-ordered
     features sort by `timeColumn` → `sortBy` → stable input order, and a target
