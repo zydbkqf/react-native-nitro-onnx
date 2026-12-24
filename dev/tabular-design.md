@@ -1650,6 +1650,26 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 
 **复核记录（本轮）**：逐条对照代码与上述五层，现状与本节一致、无漂移——`parseDtype` 仅认 `float32`；输入 scratch 为 `vector<vector<float>>`、TensorView 标 Float32、经 `tryConvertFloat32`；`asFloat32` 非 FP32 直接拒绝；core `DType`/`elementSize` 已覆盖 Float16/Int8/UInt8 不构成阻塞。本轮不开放量化（无资产、未真机验证），契约层无可独立落地而不破坏现有 FP32 契约的项，保留挂账。
 
+### 16.3 Hugging Face 取模普查与可补模型族（本轮调研，未新增端侧 fixture）
+
+**通道口径**：本机直连 `huggingface.co` 超时（8s 无响应，`000`）；经 `hf-mirror.com` 镜像可达（首页/API/resolve 均 200，约 1s）。镜像对低流量仓的 `tree` / `siblings` 元数据常返回空，需逐个 `resolve/<file>` 探测真实权重类型；`tags=` 交集过滤在镜像上不生效，返回的是同一批高下载 LLM/GGUF。
+
+**现成 ONNX 表格模型普查结论**：
+
+| 类别 | 普查结果 | 处置 |
+|---|---|---|
+| 现成可接入 ONNX 表格件 | 仅 `amandaodoo/casas-sklearn-exportar-onnx`：单节点 `LinearRegressor`（`ai.onnx.ml`），IR 8 / opset 18，输入 `X` float32 `[1,3]`、输出 `variable` float32 `[1,1]`。已接入 `static_reg`，host ORT CPU EP 跑通、输出有限 | 已在链路内，无需重复接入 |
+| onnx-tag 树 / boosting 仓 | RF / LGB / XGB / GBM 等候选仓发布物多为 pickle / skops / joblib / pth，**非 ONNX**；个别 pipeline 含 `ColumnTransformer` + `OrdinalEncoder` 预处理子图，超出当前 spike 导出范围 | 不在 HF 侧直接取；若用其样本需本机再转 ONNX 并裁掉预处理子图 |
+| 高下载 onnx-tag 模型 | 以 LLM/GGUF、NLP/CV 大模型为主，输入输出与张量形态均不适用端侧表格链路 | 排除 |
+| 多输入（多 binding）表格 ONNX | HF 无现成双/多输入表格件；当前 `wide_multi`（16+16，图头 `Concat`）为本机构造，更多 binding 叠加走同一路径 | 本机构造，不从 HF 取 |
+| 量化表格 ONNX（INT8/FP16） | HF 无现成表格量化件；量化阻塞点在 tabular 绑定层（§16.1 五层），找模型绕不开——非 FP32 在 schema 加载期即被 `parseDtype` 判 `DtypeCastRejected`，到不了 ORT 执行环节 | 开放须先打通绑定层 dtype 链路；TreeEnsemble INT8 在 ORT ML 域的支持仍需单独实测，不假设可量化 |
+
+**本机可补模型族（`skl2onnx` 探针已验证可转 ONNX；仅证明可导出，不等于已过 harness 输出重绑 / 概率 / 有限性契约）**：
+
+- 已覆盖：RF clf/reg/sig、GBM reg、XGB clf、LGB reg、MLP clf/reg/wide8/wide64/multi、KNN clf/reg、lin_reg、log_reg、gnb、svc、svr。
+- 探针可转 ONNX、尚未入 harness：HistGradientBoosting clf/reg、ExtraTrees clf/reg、GradientBoostingClassifier、BernoulliNB、MultinomialNB、Ridge、ElasticNet。
+- 补入 harness 时仍须走既有链路：输出重绑（分类概率列 / 单正类列）、host 参考值提取、有限性与 `[0,1]` / 概率和校验、8 行批量对拍；本机 `onnxruntime.quantization` 动态量化与 `onnxmltools` xgb/lgb 转换器可用，`torch` 缺失（训练期半精度导出路径不可用）。
+
 ### 16.2 流式读取 / 小批推理（备选路径，未开放）
 
 **现状耦合**：`predict(rows)` 是一条一次性管线——JS `Array<Record>` 整体序列化进 C++ `vector<RawRow>` → `FeatureEngine.compute` 整批算特征 → 整批 `scratch`/tensor → 单次 `session->run` → 整批输出校验。当前契约不暴露游标或增量入口。
