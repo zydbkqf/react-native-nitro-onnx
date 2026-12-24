@@ -142,11 +142,11 @@ fn bpe_merge_layout_safe(bytes: &[u8]) -> bool {
         return true;
     };
     let max_len = vocab.keys().map(|k| k.len()).max().unwrap_or(0);
-    let prefix_len = model
+    let prefix = model
         .get("continuing_subword_prefix")
         .and_then(|p| p.as_str())
-        .map(|p| p.len())
-        .unwrap_or(0);
+        .unwrap_or("");
+    let prefix_len = prefix.len();
     let Some(merges) = model.get("merges").and_then(|m| m.as_array()) else {
         return true;
     };
@@ -167,7 +167,11 @@ fn bpe_merge_layout_safe(bytes: &[u8]) -> bool {
             _ => None,
         };
         let Some((a, b)) = pair else { continue };
-        // Memory-safety guard first, independent of vocab membership.
+        // The right token must actually carry the prefix; otherwise the
+        // upstream slice at prefix_len can cut through a multi-byte char.
+        if !b.starts_with(prefix) {
+            return false;
+        }
         if b.len() < prefix_len {
             return false;
         }
@@ -1051,6 +1055,15 @@ mod tests {
         assert!(!check(r#"{"model":{"type":"BPE","continuing_subword_prefix":"__","vocab":{"__a":0,"b":1},"merges":[["__a","b"]]}}"#));
         // Prefix present, right token carries it and is long enough.
         assert!(check(r#"{"model":{"type":"BPE","continuing_subword_prefix":"__","vocab":{"a":0,"__b":1,"a__b":2},"merges":[["a","__b"]]}}"#));
+        // Prefix must actually match the right token's start, not just its length.
+        assert!(check(r###"{"model":{"type":"BPE","continuing_subword_prefix":"##","vocab":{"##word":0},"merges":[["w","##word"]]}}"###));
+        assert!(!check(r###"{"model":{"type":"BPE","continuing_subword_prefix":"##","vocab":{"a":0},"merges":[["a","word"]]}}"###));
+        // Non-ASCII prefix: combined é matches, a plain token does not.
+        assert!(check(r#"{"model":{"type":"BPE","continuing_subword_prefix":"é","vocab":{"éabc":0},"merges":[["x","éabc"]]}}"#));
+        assert!(!check(r#"{"model":{"type":"BPE","continuing_subword_prefix":"é","vocab":{"a":0},"merges":[["a","abc"]]}}"#));
+        // Decomposed é (e + combining acute) is a different byte sequence, so it
+        // must not match the precomposed prefix.
+        assert!(!check(r#"{"model":{"type":"BPE","continuing_subword_prefix":"é","vocab":{"e\u0301abc":0},"merges":[["x","e\u0301abc"]]}}"#));
         // Non-ASCII tokens count by UTF-8 bytes, not chars: ã is 2 bytes each,
         // so the merge length 4 exceeds the 2-byte longest key.
         assert!(!check(r#"{"model":{"type":"BPE","vocab":{"ã":0},"merges":[["ã","ã"]]}}"#));
