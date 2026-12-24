@@ -16,8 +16,11 @@ namespace core = ::nitro_onnx::core;
   throw TabularException(TabularErrorCode::ModelContractMismatch, "contract: " + message);
 }
 
-// Boundary dtypes the tabular binder can encode / decode. float64, int16/32/64
-// and bool remain rejected at load, not surfaced as a Run-stage mismatch.
+// Boundary dtypes the tabular binder can encode / decode. float64, int16/uint16,
+// int32/uint32, int64 and bool are rejected at load (DtypeCastRejected), not
+// surfaced as a Run-stage mismatch: the tabular feature matrix resolves to a
+// float-valued row, and these types carry neither a float-passthrough nor a
+// schema-declared quantization contract the binder can apply.
 std::optional<core::DType> parseDtype(std::string_view value) {
   if (value == "float32") return core::DType::Float32;
   if (value == "float16") return core::DType::Float16;

@@ -361,22 +361,31 @@ static core::TensorInfo tensorInfo(std::string_view name, core::DType dtype,
 }
 
 static void contractDtypeRejection() {
-  // The parser stores the dtype string; the contract must reject a non-float32
-  // dtype at load instead of building a float32 buffer later in Run.
-  const std::string json =
-      R"({"task":"classification","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}]},"inputs":[{"name":"input","dtype":"int64","shape":["N",1],"columns":["f0"]}],"output":{"task":"classification","name":"probabilities","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})";
-  auto schema = schema::parseSchema(json, "schema.json");
+  // The parser stores the dtype string; the contract must reject a dtype outside
+  // the four bindable boundary types at load instead of building a float32
+  // buffer later in Run.
+  const std::pair<std::string, core::DType> rejected[] = {
+      {"int16", core::DType::Int16},   {"uint16", core::DType::UInt16},
+      {"int32", core::DType::Int32},   {"uint32", core::DType::UInt32},
+      {"int64", core::DType::Int64},   {"float64", core::DType::Float64},
+      {"bool", core::DType::Bool},
+  };
+  for (const auto& [dtypeStr, metaDtype] : rejected) {
+    const std::string json =
+        R"({"task":"classification","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}]},"inputs":[{"name":"input","dtype":")" +
+        dtypeStr + R"(","shape":["N",1],"columns":["f0"]}],"output":{"task":"classification","name":"probabilities","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})";
+    auto schema = schema::parseSchema(json, "schema.json");
+    core::ModelMetadata metadata;
+    metadata.inputs.push_back(tensorInfo("input", metaDtype, {-1, 1}));
+    metadata.outputs.push_back(tensorInfo("probabilities", core::DType::Float32, {-1, 2}));
 
-  core::ModelMetadata metadata;
-  metadata.inputs.push_back(tensorInfo("input", core::DType::Int64, {-1, 1}));
-  metadata.outputs.push_back(tensorInfo("probabilities", core::DType::Float32, {-1, 2}));
-
-  ++checks;
-  try {
-    engine::resolveContract(schema, metadata);
-    recordFailure("int64 contract", "did not reject non-float32 dtype");
-  } catch (const TabularException& e) {
-    checkCode(e, TabularErrorCode::DtypeCastRejected, "int64 contract");
+    ++checks;
+    try {
+      engine::resolveContract(schema, metadata);
+      recordFailure("dtype rejected " + dtypeStr, "did not reject " + dtypeStr + " dtype");
+    } catch (const TabularException& e) {
+      checkCode(e, TabularErrorCode::DtypeCastRejected, "dtype rejected " + dtypeStr);
+    }
   }
 
   // The float32 positive path resolves against matching metadata.

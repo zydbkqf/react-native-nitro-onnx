@@ -266,7 +266,8 @@ export type CastSpec =
 
 // Boundary tensor dtype the tabular binder encodes / decodes. int8/uint8 carry
 // schema-declared quantization parameters; the binder does not read scale /
-// zero-point from internal QLinear nodes of the model graph.
+// zero-point from internal QLinear nodes of the model graph. float64,
+// int16/uint16, int32/uint32, int64 and bool are rejected at load (not listed).
 export type BoundaryDtype = "float32" | "float16" | "int8" | "uint8";
 
 export interface InputBindingSpec {

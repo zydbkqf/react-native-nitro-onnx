@@ -28,6 +28,10 @@ constexpr std::size_t kMaxInputElements = std::size_t(1) << 28;
   throw TabularException(code, message, std::move(context));
 }
 
+// The contract (resolveContract) already rejects any dtype outside the
+// boundary whitelist before the binder is reached, so this string->DType map
+// only re-derives the approved value; an unknown string can no longer surface
+// here as a silent float32 buffer.
 core::DType parseBoundaryDtype(std::string_view value) noexcept {
   if (value == "float16") return core::DType::Float16;
   if (value == "int8") return core::DType::Int8;
