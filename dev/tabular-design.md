@@ -1642,7 +1642,7 @@ Host 测试落盘在 `packages/tabular/cpp/tests/`，不进 npm 包（`files` �
 | calendar 周期口径 | week 编号/quarter 口径/days_since 已定值：ISO 8601 周、日历季度、civil 日期差（§5.6）；`same_calendar_position` 月末对齐到周期最后一天、闰日 `previous_day` 已定 | 无 |
 | calendar 字段 | `timezone` / `weekStartsOn` / `fiscalYearStartMonth` 加载期必填校验；闰日 `previous_day`；DST 歧义与不存在时间固定 `reject`；反向候选接口与 `parseDateInput` 统一入口已落地；内置 `2026f` tzdb 子集两端同源，POSIX footer 未来规则展开为年度区间、初始默认 type 已落地，footer 无法识别时 fail closed，无 footer（v1）沿用最后 offset 作固定延伸、不承诺未来 DST，naive civil 年份限 1900..2200、raw epoch 不受限，标定脚本 `scripts/gen_tz_calibration.py`，真机/模拟器一致性验收通过；子集外 IANA id 加载期抛 `TIMEZONE_UNSUPPORTED`，不兜底 UTC | 更宽时区子集；footer 的 `Jn`/年日形式与秒级 offset；非 ISO 模板暂不支持带 offset 输入 |
 | 非 CPU provider | core 支持 CoreML/NNAPI/XNNPACK/QNN。两个只读出口：工厂 `listProviders()`（调 core `listProviders()` 过滤 `available`，设备/运行时能力探测，返回规范 ORT 名）；会话 `activeProviders()`（core `NativeSession` 虚方法透传 `Session::activeProviders()`，经 engine 到 JS，返回已加载模型的 IO 端点归因）。两端实跑：Android k62v1 可用 CPU/XNNPACK/NNAPI（无 QNN），XNNPACK、NNAPI 8 行回归预测 OK；iOS 模拟器可用 CPU/XNNPACK/CoreML（无 NNAPI），XNNPACK、CoreML 8 行 OK。iOS 实测：tiny MLP 经 CoreML/XNNPACK preference 加载后，`activeProviders()` 端点归因返回 `CPUExecutionProvider`，端点不出现该 EP | **口径边界**：`listProviders` 是设备能力探测；`activeProviders` 是 IO 端点归因（`SessionGetEpDeviceForInputs/Outputs`），均不证明模型内部节点落位该 EP——端点出现某 EP 不等于内部跑在其上，中间分区不归因；端点不出现某 EP 也不证明 cpu-only。ORT 1.28 C API 无节点级分区查询接口（已核对 C 头：无 `GetNodeProvider` / 节点归属 API）；节点级证据在 C 层可接的唯一路径是 session options `EnableProfiling` → `SessionEndProfiling` 落盘 profiling JSON（含节点耗时与 provider 归属），或 EP 自身日志，当前均未接入；本轮决定暂不启动 Profiler 接入，维持 `activeProviders` 端点归因与 `AssignmentNotVerified` 分类（Profiler 属 core 层独立改造，trace 也不提供可靠节点 EP 归属）。在接入这类节点级证据前，`classifyExecution` 恒返回 `AssignmentNotVerified`，不输出 ep-only / mixed / cpu-only 判定。Android 侧 `activeProviders` 归因已在 k62v1 与 2607DRA18C 两台真机复验（XNNPACK/NNAPI 端点归因均回落到 CPUExecutionProvider）；QNN 未在当前真机探测到；非 CPU 路径的长稳 / 更宽模型族回归待补 |
-| 量化 | core 层 dtype 中立（`DType` 枚举 / `elementSize` / ORT dtype 双向映射覆盖 Float16/Int8/UInt8 等），不阻塞；tabular 绑定层静态切片已落地：schema 声明 `dtype: float32|float16|int8|uint8` 与可选 `scale`/`zeroPoint`，contract 白名单 + 量化参数校验，binder 按 dtype 编码输入 / 解码输出（half 位模式、int8/uint8 量化往返），host 纯逻辑单测覆盖（见 §16.1） | 端侧 half/int8 图未实跑验证、无可入 harness 量化 fixture；量化分类概率在 `1e-2` 容差内稳定性、TreeEnsemble ML 域 INT8 实例化仍待真机核对，不在 host 纯逻辑层断言 |
+| 量化 | core 层 dtype 中立（`DType` 枚举 / `elementSize` / ORT dtype 双向映射覆盖 Float16/Int8/UInt8 等），不阻塞；tabular 绑定层静态切片已落地：schema 声明 `dtype: float32|float16|int8|uint8` 与可选 `scale`/`zeroPoint`，contract 白名单 + 量化参数校验，binder 按 dtype 编码输入 / 解码输出（half 位模式、int8/uint8 量化往返），host 纯逻辑单测覆盖（见 §16.1） | **本轮 CPU 端侧已实跑**：6 个 weight-only fixture（FP32 基准 q_lr/q_ridge、INT8 q_lr_int8/q_ridge_int8、Cast-FP16 q_lr_fp16/q_ridge_fp16）在 iOS 模拟器与 Android k62v1 CPU 上加载 / 推理 OK，标签一致、输出有限、概率和 1，数值落在量化专用容差（INT8 概率 0.02、FP16 概率 0.06；回归 INT8 绝对 1.0、FP16 0.4）。**CoreML 观察**：4 个量化图经 CoreML preference 加载后推理正常，但 `activeProviders=[CPUExecutionProvider]`，`MatMulInteger` / half MatMul 未被 CoreML 接管、整图回退 CPU，端侧未见 CoreML 节点落位。**剩余挂账**：XNNPACK/NNAPI/QNN 量化 EP 实跑留最后一轮；B 类边界 dtype（half/int8 输入输出）图未构造；TreeEnsemble ML 域 INT8 实例化仍待单独实测；不在 host 纯逻辑层断言端侧数值 |
 | 词表规模与体积 | Native 常驻 `VocabLookup::index_` 为 `unordered_map<string,int>`，每个类别一个变长字符串键 + map 节点。静态可估上界：条目数 V ×（变长键字符长 + int + map 节点/桶），键长变长、不可靠精确静态估；条目数与 asset 字节可在加载期观测。词表属模型包加载期常驻，不随行数增长，不进入批内 part ② 预算闸 | 端侧词表实际驻留内存与加载耗时需真机/模拟器采样；当前不拍常驻内存系数 |
 | 列式输入 API | 备选。现有基线 100k 档 boundary 段（Native Record→variant→RawRow 转换）约占 native 总时长 18–22%（4 列 / 32 列两端一致），feature 段仍是大头；框架级 JS↔Native marshaling 未被四段计时覆盖，列式化（逐列 TypedArray 直传）能省 Record 编组，但其收益无法从现有基线量化 | 判据保留：boundary/编组占比在宽列、多 binding 叠加下持续上升、Record 编组成为瓶颈时，再评估列式 API；当前不预改造 |
 | 概率和容差 | 已定：多分类概率和允许偏差 `1e-2`（1%），硬编码常量，P0 不开放 schema 配置 | — |
@@ -1650,7 +1650,7 @@ Host 测试落盘在 `packages/tabular/cpp/tests/`，不进 npm 包（`files` �
 | 聚合 propagate（share + period） | 已落地：share 分母聚合与 period（yoy/mom）参考聚合均支持 `skip`/`propagate`；`propagate` 下组内任一参与者缺失则该组（scope 槽位 / 参考候选）聚合 `nullopt`，覆盖 `sum/mean/max/min`；share 覆盖 `batch/prefix/history_and_self`，host 正向/拒绝断言已覆盖。与 `cumsum` 的 `skip_continue`/`propagate_missing` 互不重叠 | 无；period `propagate` 污染不触发 `missingPeriod` 拒绝（§6.6），period 段缺省 `skip` 向后兼容 |
 | 批次校验 envelope | predict 会话边界按 cause 白名单（`FEATURE_INVALID` / `SCHEMA_TYPE_MISMATCH` / `NON_FINITE_VALUE` / `MISSING_TIME_COLUMN` / `INVALID_TIME` / `DUPLICATE_ROW_KEY` / `MATCH_MULTIPLE_CANDIDATES`）把输入解析与特征计算阶段拒绝重包成 `BATCH_VALIDATION_FAILED` envelope；加载期、运行期、输出校验码原样透传。抛点抛 `ErrorContext{rowIndex, feature, source}`：合并 history+rows 内部索引映射回原始 rows 索引，history 段不填 `rowIndex`；calendar 行级日期解析（timeColumn 读取、ISO/模板/epoch 拒绝、DST ambiguous/nonexistent）沿 `rowDate`/`parseCalendarCell`/`parseDateInput` 链透传上下文，timeColumn 场景无单一特征归属，`feature` 留空；provider 内部不变量（候选计数一致性）抛点保持空 ctx。会话边界把上下文打包进 wire 前缀 `cause=… rowIndex=… feature=… source=…; <detail>`，外层异常对象同时保留结构化上下文，TS 侧按正则解析回 `TabularError` 字段 | 契约字段可选；provider 内部不变量抛点不带行上下文 |
 
-### 16.1 量化 / 半精度链路（静态切片已落地，端侧验证挂账）
+### 16.1 量化 / 半精度链路（绑定层静态切片落地，CPU 端侧已实跑，非 CPU EP 部分挂账）
 
 core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 校验字节数、经 `dtypeToOrt` 建 ORT 张量；输出经 `dtypeFromOrt` 回映射、`copyTo` 按原始字节 memcpy。`DType` 枚举与 `elementSize` 已覆盖 Float16 / Int8 / UInt8 等，core 不构成非 FP32 阻塞。本轮把 tabular 绑定层从整条钉死 FP32 放开为四 dtype 静态切片，分层现状：
 
@@ -1662,14 +1662,20 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 
 **量化参数来源口径**：`scale` / `zeroPoint` 由 schema 按 binding 显式声明；binder 不解析模型图内部 QLinear 节点的初始张量。整图静态量化（int8 输入 / int8 输出）的参数须在模型包 schema 中与边界 dtype 一并声明。
 
+**端侧实跑结论（本轮，iOS 模拟器 + Android k62v1）**：
+
+- 6 个 weight-only fixture（FP32 基准 / INT8 动态量化 / Cast-FP16，分类 `q_lr*`、回归 `q_ridge*`）在两端 CPU 上加载与推理通过；分类标签与 host 参考逐行一致，概率有限、和 ≈1；回归值在量化专用绝对容差内。harness 量化用例读取 `probTol` / `valueAbsTol` 放宽容差，标签 / 有限性 / 概率和仍为硬断言。
+- CoreML preference 下 4 个量化图加载、推理正常，但 `activeProviders=[CPUExecutionProvider]`：`MatMulInteger` 与 half `MatMul` 未被 CoreML 接管，整图回退 CPU，端侧未见 CoreML 节点落位；此为端点归因，非节点级证据（§1644 口径边界）。
+- **导出侧 IR 版本约束（踩坑）**：端侧打包 ORT 在 `Model` 构造的 IR 上限闸拒绝 `ir_version` 超出其编译 onnx 版本的模型（`model.cc`，报 "Unsupported model IR version"）。`helper.make_model` 按本机 onnx 库默认产出 IR 14，既有 skl2onnx 包为 IR 8；导出脚本统一把每个模型 `ir_version` 固定到 8（与既有包基线对齐），否则端侧加载期即 `MODEL_LOAD_FAILED`。
+
 **仍挂账（host 纯逻辑层不覆盖）**：
 
-- 端侧 half/int8 图在 CPU / XNNPACK / CoreML 的 kernel 覆盖与实跑结果，需真机 + harness 量化 fixture 核对；编入包的 `libonnxruntime.so` / `onnxruntime.framework` core int8 路径 `MatMulInteger` / `QLinearMatMul` 在位，FP16 主 Gemm/MatMul kernel 为 float、half 经 Cast 节点。
-- 量化分类概率在 `1e-2` 容差内是否稳定；weight-only INT8 与 Cast-half 图能否在端侧 CPU/XNNPACK 跑通。
-- 无可直接入 harness 的量化 fixture；TreeEnsemble ML 域 INT8 实例化仍需单独实测。
+- 非 CPU 量化 EP 实跑：XNNPACK / NNAPI / QNN 上的 weight-only INT8 与 Cast-half kernel 覆盖与数值待最后一轮真机核对；CoreML 对量化算子零接管的进一步原因（算子不支持 vs. 分区策略）待节点级证据。
+- B 类边界 dtype 图（half/int8 直接作为输入或输出张量，非图内权重量化）未构造；core `dtypeFromOrt` 已覆盖 Float16/Int8/UInt8，但端侧边界 dtype 张量的编解码与跑通未实跑。
+- TreeEnsemble（XGB/LGB/HistGBM/ExtraTrees）在 ORT ML 域的 INT8 实例化仍未见 int8 权重产出，不假设可量化。
 - int16/uint16/int32/uint32/int64/float64/bool 等其余 dtype 仍在白名单外，加载期拒绝。
 
-**复核记录（本轮）**：绑定层四 dtype 编码 / 解码、schema 量化参数、contract 校验与 host 往返 / 拒绝断言均已落地；core `DType`/`elementSize` 覆盖 Float16/Int8/UInt8 不构成阻塞。端侧 half/int8 实跑、量化 fixture 与概率容差稳定性维持挂账，不据 host 纯逻辑断言承诺端侧数值。
+**复核记录（本轮）**：绑定层四 dtype 编码 / 解码、schema 量化参数、contract 校验与 host 往返 / 拒绝断言均已落地；core `DType`/`elementSize` 覆盖 Float16/Int8/UInt8 不构成阻塞。CPU 端侧量化 fixture 已入 harness 并两端对拍通过；非 CPU EP 量化实跑、B 类边界 dtype 图与 TreeEnsemble INT8 维持挂账，不据 host 纯逻辑断言承诺端侧数值。
 
 ### 16.3 Hugging Face 取模普查与可补模型族（调研 + 本机导出族三端对拍）
 
