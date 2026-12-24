@@ -1,9 +1,13 @@
 #include "engine/binder.hpp"
 
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <limits>
+#include <vector>
 
 #include "TabularErrors.hpp"
+#include "engine/quant_codec.hpp"
 #include "engine/value_cast.hpp"
 #include "engine/output_reader.hpp"
 #include "nitro_onnx/core/dtype.hpp"
@@ -24,18 +28,52 @@ constexpr std::size_t kMaxInputElements = std::size_t(1) << 28;
   throw TabularException(code, message, std::move(context));
 }
 
-const float* asFloat32(const core::Tensor& tensor) {
-  if (tensor.dtype() != core::DType::Float32) {
-    reject(TabularErrorCode::ModelContractMismatch, "output tensor is not float32");
+core::DType parseBoundaryDtype(std::string_view value) noexcept {
+  if (value == "float16") return core::DType::Float16;
+  if (value == "int8") return core::DType::Int8;
+  if (value == "uint8") return core::DType::UInt8;
+  return core::DType::Float32;
+}
+
+// Writes one encoded element into the byte buffer at `byteOffset`. The caller
+// has already rejected NaN / non-finite values; float32 overflow was checked in
+// the float32 branch of the caller.
+void encodeElement(std::vector<std::uint8_t>& bytes, std::size_t byteOffset,
+                   core::DType dtype, double value, double scale, double zeroPoint) {
+  switch (dtype) {
+    case core::DType::Float32: {
+      const float out = static_cast<float>(value);
+      std::memcpy(bytes.data() + byteOffset, &out, sizeof(out));
+      break;
+    }
+    case core::DType::Float16: {
+      const float f = static_cast<float>(value);
+      const std::uint16_t half = floatToHalf(f);
+      std::memcpy(bytes.data() + byteOffset, &half, sizeof(half));
+      break;
+    }
+    case core::DType::Int8: {
+      const std::int32_t code = quantizeInt(value, scale, zeroPoint, -128, 127);
+      const auto q = static_cast<std::int8_t>(code);
+      std::memcpy(bytes.data() + byteOffset, &q, sizeof(q));
+      break;
+    }
+    case core::DType::UInt8: {
+      const std::int32_t code = quantizeInt(value, scale, zeroPoint, 0, 255);
+      const auto q = static_cast<std::uint8_t>(code);
+      std::memcpy(bytes.data() + byteOffset, &q, sizeof(q));
+      break;
+    }
+    default:
+      break;
   }
-  return static_cast<const float*>(tensor.data());
 }
 
 }  // namespace
 
 std::vector<core::TensorView> buildInputs(const schema::TabularSchema& schema,
                                           const FeatureMatrix& rows,
-                                          std::vector<std::vector<float>>& scratch) {
+                                          std::vector<std::vector<std::uint8_t>>& scratch) {
   const std::size_t rowsCount = rows.rowCount();
   std::vector<core::TensorView> inputs;
   inputs.reserve(schema.inputs.size());
@@ -51,8 +89,14 @@ std::vector<core::TensorView> buildInputs(const schema::TabularSchema& schema,
       reject(TabularErrorCode::BatchTooLarge, "binding \"" + binding.name + "\" input size exceeds the limit");
     }
     const std::size_t elementCount = rowsCount * featureCount;
-    std::vector<float> buffer(elementCount, 0.0f);
+    const core::DType dtype = parseBoundaryDtype(binding.dtype);
+    const std::size_t elemBytes = core::elementSize(dtype);
+    if (elementCount > std::numeric_limits<std::size_t>::max() / elemBytes) {
+      reject(TabularErrorCode::BatchTooLarge, "binding \"" + binding.name + "\" input bytes overflow");
+    }
+    const std::size_t byteCount = elementCount * elemBytes;
 
+    std::vector<std::uint8_t> buffer(byteCount, 0);
     for (std::size_t row = 0; row < rowsCount; ++row) {
       for (std::size_t col = 0; col < featureCount; ++col) {
         const auto& feature = binding.columns[col];
@@ -66,14 +110,24 @@ std::vector<core::TensorView> buildInputs(const schema::TabularSchema& schema,
                  "feature \"" + feature + "\" has no resolved value for row " + std::to_string(row),
                  ctx);
         }
-        float converted = 0.0f;
-        if (!tryConvertFloat32(value, converted)) {
+        if (!std::isfinite(value)) {
           reject(TabularErrorCode::NonFiniteValue,
-                 "feature \"" + feature + "\" is not finite in float32 for row " +
-                     std::to_string(row),
+                 "feature \"" + feature + "\" is not finite for row " + std::to_string(row),
                  ctx);
         }
-        buffer[row * featureCount + col] = converted;
+        // float32 still goes through the overflow helper; other dtypes are finite.
+        if (dtype == core::DType::Float32) {
+          float converted = 0.0f;
+          if (!tryConvertFloat32(value, converted)) {
+            reject(TabularErrorCode::NonFiniteValue,
+                   "feature \"" + feature + "\" is not finite in float32 for row " +
+                       std::to_string(row),
+                   ctx);
+          }
+        }
+        const std::size_t elementIndex = row * featureCount + col;
+        encodeElement(buffer, elementIndex * elemBytes, dtype, value, binding.scale,
+                      binding.zeroPoint);
       }
     }
 
@@ -81,16 +135,56 @@ std::vector<core::TensorView> buildInputs(const schema::TabularSchema& schema,
     const auto& owned = scratch.back();
     const std::vector<std::int64_t> shape{static_cast<std::int64_t>(rowsCount),
                                           static_cast<std::int64_t>(featureCount)};
-    inputs.push_back(core::TensorView{owned.data(), owned.size() * sizeof(float), shape,
-                                      core::DType::Float32});
+    inputs.push_back(core::TensorView{owned.data(), owned.size(), shape, dtype});
   }
   return inputs;
 }
 
 std::vector<Prediction> readOutputs(const schema::OutputBinding& output, const core::Tensor& tensor,
                                     std::size_t expectedRows) {
-  const float* data = asFloat32(tensor);
-  return readOutputsBinding(output, data, tensor.shape(), expectedRows);
+  const core::DType dtype = tensor.dtype();
+  const auto& shape = tensor.shape();
+  const std::size_t elemBytes = core::elementSize(dtype);
+  // Count elements from the owned byte size rather than the shape product: the
+  // batch axis may be dynamic (-1), which must not collapse the count to zero.
+  const std::size_t elementCount = elemBytes == 0 ? 0 : tensor.byteSize() / elemBytes;
+
+  // Decode the boundary dtype back to a float buffer; the activation /
+  // probability rules in readOutputsBinding stay dtype-agnostic on float.
+  std::vector<float> decoded;
+  const float* data = nullptr;
+  if (dtype == core::DType::Float32) {
+    data = static_cast<const float*>(tensor.data());
+  } else {
+    decoded.resize(elementCount, 0.0f);
+    const std::uint8_t* raw = static_cast<const std::uint8_t*>(tensor.data());
+    for (std::size_t i = 0; i < elementCount; ++i) {
+      switch (dtype) {
+        case core::DType::Float16: {
+          std::uint16_t half = 0;
+          std::memcpy(&half, raw + i * sizeof(half), sizeof(half));
+          decoded[i] = halfToFloat(half);
+          break;
+        }
+        case core::DType::Int8: {
+          std::int8_t q = 0;
+          std::memcpy(&q, raw + i * sizeof(q), sizeof(q));
+          decoded[i] = static_cast<float>(dequantizeInt(q, output.scale, output.zeroPoint));
+          break;
+        }
+        case core::DType::UInt8: {
+          std::uint8_t q = 0;
+          std::memcpy(&q, raw + i * sizeof(q), sizeof(q));
+          decoded[i] = static_cast<float>(dequantizeInt(q, output.scale, output.zeroPoint));
+          break;
+        }
+        default:
+          break;
+      }
+    }
+    data = decoded.data();
+  }
+  return readOutputsBinding(output, data, shape, expectedRows);
 }
 
 }  // namespace nitro::onnx::tabular::engine

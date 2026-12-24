@@ -101,7 +101,7 @@ std::vector<Prediction> TabularEngine::predict(const std::vector<RawRow>& rows,
   const auto tensorStart = std::chrono::steady_clock::now();
   const auto memAfterFeature = platform::readProcessMemory();
 
-  std::vector<std::vector<float>> scratch;
+  std::vector<std::vector<std::uint8_t>> scratch;
   auto views = buildInputs(schema_, featureRows, scratch);
   const auto runStart = std::chrono::steady_clock::now();
   const auto memAfterTensor = platform::readProcessMemory();

@@ -20,23 +20,33 @@ enum class Activation { Identity, Softmax, Sigmoid };
 /** P0 two-dimensional [N, F]; one scalar feature position per column (§8.1.1). */
 struct InputBinding {
   std::string name;
-  std::string dtype;
+  std::string dtype;  // float32 | float16 | int8 | uint8
   // Axis entries: "N" is the dynamic batch axis; every other entry is a fixed
   // integer dimension.
   std::vector<std::string> shape;
   std::vector<std::string> columns;
+  // Quantization parameters for an int8/uint8 boundary dtype. Unused for
+  // float32 / float16. Declared on the schema; the binder does not read scale /
+  // zero-point from internal QLinear nodes of the model graph.
+  double scale = 1.0;
+  double zeroPoint = 0.0;
 };
 
 struct OutputBinding {
   Task task;
   std::string name;
-  std::string dtype;
+  std::string dtype;  // float32 | float16 | int8 | uint8
   OutputKind kind;
   Activation activation;
   std::optional<int> classAxis;
   std::vector<std::string> labels;
   // Present only for the single-column binary form [N,1].
   std::optional<int> positiveClassIndex;
+  // Quantization parameters for an int8/uint8 boundary dtype; unused for
+  // float32 / float16. Used to dequantize the output back to float before the
+  // activation / probability rules apply.
+  double scale = 1.0;
+  double zeroPoint = 0.0;
 };
 
 struct CategoricalFeature {

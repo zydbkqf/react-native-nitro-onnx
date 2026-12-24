@@ -141,6 +141,12 @@ std::optional<int> optInt(const JsonValue& object, std::string_view key) {
   return parseInt(*value, std::string(key));
 }
 
+std::optional<double> optDouble(const JsonValue& object, std::string_view key) {
+  const auto* value = findField(object, key);
+  if (value == nullptr || value->isNull()) return std::nullopt;
+  return parseDouble(*value, std::string(key));
+}
+
 CalendarSpec parseCalendar(const JsonValue& object) {
   rejectUnknownKeys(object,
                     {"timezone", "dateFormat", "timestampUnit", "weekStartsOn",
@@ -244,10 +250,13 @@ InputBinding parseInput(const JsonValue& value) {
   if (findField(value, "cast") != nullptr) {
     unsupported("input cast is not supported in M1");
   }
-  rejectUnknownKeys(value, {"name", "dtype", "shape", "columns"}, "input binding");
+  rejectUnknownKeys(value, {"name", "dtype", "shape", "columns", "scale", "zeroPoint"},
+                    "input binding");
   InputBinding input;
   input.name = requireIdentifier(value, "name");
   input.dtype = requireString(value, "dtype");
+  if (auto s = optDouble(value, "scale")) input.scale = *s;
+  if (auto z = optDouble(value, "zeroPoint")) input.zeroPoint = *z;
 
   const auto& shape = requireField(value, "shape");
   if (!shape.isArray()) invalid("input \"" + input.name + "\": shape must be an array");
@@ -267,7 +276,7 @@ InputBinding parseInput(const JsonValue& value) {
 OutputBinding parseOutput(const JsonValue& value, Task task) {
   rejectUnknownKeys(value,
                     {"task", "name", "dtype", "kind", "activation", "classAxis", "labels",
-                     "positiveClassIndex"},
+                     "positiveClassIndex", "scale", "zeroPoint"},
                     "output binding");
 
   if (const auto* declared = findField(value, "task"); declared != nullptr) {
@@ -281,6 +290,8 @@ OutputBinding parseOutput(const JsonValue& value, Task task) {
   output.task = task;
   output.name = requireString(value, "name");
   output.dtype = requireString(value, "dtype");
+  if (auto s = optDouble(value, "scale")) output.scale = *s;
+  if (auto z = optDouble(value, "zeroPoint")) output.zeroPoint = *z;
   output.kind = parseKind(requireString(value, "kind"));
   output.activation = parseActivation(requireString(value, "activation"));
 

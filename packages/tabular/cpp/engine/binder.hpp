@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <limits>
 #include <string>
 #include <unordered_map>
@@ -67,14 +68,15 @@ using RawRow = std::unordered_map<std::string, CellValue>;
 
 // Assembles one dense [N, F] input view per declared InputBinding. The scratch
 // buffers hold the borrowed bytes the TensorView references, so they must stay
-// alive and unchanged until the run returns (§13). M1 produces float32
-// inputs; other dtypes follow the §8.1.2 cast whitelist in a later phase.
+// alive and unchanged until the run returns (§13). The boundary dtype follows
+// the schema declaration: float32, float16, int8 or uint8; int8/uint8 carry the
+// schema-declared scale / zero-point quantization parameters.
 //
 // Throws FEATURE_INVALID when a declared column has no resolved value for a row,
 // and NON_FINITE_VALUE when a resolved value is not finite.
 std::vector<core::TensorView> buildInputs(const schema::TabularSchema& schema,
                                           const FeatureMatrix& rows,
-                                          std::vector<std::vector<float>>& scratch);
+                                          std::vector<std::vector<std::uint8_t>>& scratch);
 
 // Reads the model output into predictions, applying the declared activation
 // (identity / sigmoid / softmax) and schema label mapping. Validates finite

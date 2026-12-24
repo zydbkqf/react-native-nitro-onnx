@@ -264,13 +264,22 @@ export type CastSpec =
   | { kind: "safe_widen" }
   | { kind: "float64_to_float32"; precisionLoss: "allow" };
 
+// Boundary tensor dtype the tabular binder encodes / decodes. int8/uint8 carry
+// schema-declared quantization parameters; the binder does not read scale /
+// zero-point from internal QLinear nodes of the model graph.
+export type BoundaryDtype = "float32" | "float16" | "int8" | "uint8";
+
 export interface InputBindingSpec {
   name: string;
-  dtype: string;
+  dtype: BoundaryDtype;
   /** `N` marks the dynamic batch axis; the remaining dimensions must match metadata. */
   shape: Array<string | number>;
   /** One scalar feature position per column; each entry names an output feature. */
   columns: string[];
+  /** Quantization scale for int8/uint8; must be positive. Ignored for float dtypes. */
+  scale?: number;
+  /** Quantization zero-point for int8/uint8; range must match the dtype. */
+  zeroPoint?: number;
   cast?: CastSpec;
 }
 
@@ -278,19 +287,23 @@ export type OutputBindingSpec =
   | {
       task: "classification";
       name: string;
-      dtype: "float32";
+      dtype: BoundaryDtype;
       kind: "probabilities" | "logits";
       activation: "identity" | "softmax" | "sigmoid";
       classAxis: 1;
       labels: string[];
       positiveClassIndex?: number;
+      scale?: number;
+      zeroPoint?: number;
     }
   | {
       task: "regression";
       name: string;
-      dtype: "float32";
+      dtype: BoundaryDtype;
       kind: "regression";
       activation: "identity";
+      scale?: number;
+      zeroPoint?: number;
     };
 
 // ------------------------------------------------------------------------------

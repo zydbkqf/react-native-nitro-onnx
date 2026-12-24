@@ -16,12 +16,32 @@ namespace core = ::nitro_onnx::core;
   throw TabularException(TabularErrorCode::ModelContractMismatch, "contract: " + message);
 }
 
-// M1 only builds float32 buffers (§8.1.2). Other dtypes and the cast whitelist
-// land with the feature/cast layer in a later phase; declaring one here must
-// fail at load, not surface as a Run-stage mismatch.
+// Boundary dtypes the tabular binder can encode / decode. float64, int16/32/64
+// and bool remain rejected at load, not surfaced as a Run-stage mismatch.
 std::optional<core::DType> parseDtype(std::string_view value) {
   if (value == "float32") return core::DType::Float32;
+  if (value == "float16") return core::DType::Float16;
+  if (value == "int8") return core::DType::Int8;
+  if (value == "uint8") return core::DType::UInt8;
   return std::nullopt;
+}
+
+// Validates the quantization parameters for an int8/uint8 boundary dtype.
+// Float32 / float16 carry no scale / zero-point and ignore any declared values.
+void checkQuant(const core::DType& dtype, double scale, double zeroPoint,
+                const std::string& label, const std::string& bindingName) {
+  const std::string where = label + " \"" + bindingName + "\"";
+  if (dtype == core::DType::Int8) {
+    if (!(scale > 0.0)) mismatch(where + ": int8 scale must be positive");
+    if (zeroPoint < -128.0 || zeroPoint > 127.0) {
+      mismatch(where + ": int8 zeroPoint must be in [-128, 127]");
+    }
+  } else if (dtype == core::DType::UInt8) {
+    if (!(scale > 0.0)) mismatch(where + ": uint8 scale must be positive");
+    if (zeroPoint < 0.0 || zeroPoint > 255.0) {
+      mismatch(where + ": uint8 zeroPoint must be in [0, 255]");
+    }
+  }
 }
 
 const core::TensorInfo* findTensor(const std::vector<core::TensorInfo>& infos,
@@ -67,6 +87,7 @@ void checkInput(const schema::InputBinding& binding, const core::TensorInfo& inf
   if (*dtype != info.dtype) {
     mismatch("input \"" + binding.name + "\" dtype " + binding.dtype + " does not match metadata");
   }
+  checkQuant(*dtype, binding.scale, binding.zeroPoint, "input", binding.name);
 
   // Batch axis (index 0). A static extent of 1 is accepted for the per-row
   // (fixedBatch=1) path; extents >1, 0 or below -1 are rejected at load. The
@@ -135,6 +156,7 @@ void checkOutput(const schema::OutputBinding& output, const core::ModelMetadata&
   if (*dtype != info->dtype) {
     mismatch("output \"" + output.name + "\" dtype " + output.dtype + " does not match metadata");
   }
+  checkQuant(*dtype, output.scale, output.zeroPoint, "output", output.name);
 
   if (output.task == schema::Task::Regression) {
     // M1 requires a fixed output width: the value column cannot be dynamic.

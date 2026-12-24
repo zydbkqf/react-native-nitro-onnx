@@ -28,6 +28,7 @@
 #include "engine/batch_limit.hpp"
 #include "engine/contract.hpp"
 #include "engine/feature_engine.hpp"
+#include "engine/quant_codec.hpp"
 #include "engine/output_reader.hpp"
 #include "engine/tabular_engine.hpp"
 #include "engine/value_cast.hpp"
@@ -390,6 +391,58 @@ static void contractDtypeRejection() {
     engine::resolveContract(fp32Schema, fp32Meta);
   } catch (const TabularException& e) {
     recordFailure("float32 contract", e.what());
+  }
+}
+
+static void contractQuantRejection() {
+  // int8 with a non-positive scale must be rejected at load.
+  {
+    const std::string json =
+        R"({"task":"classification","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}]},"inputs":[{"name":"input","dtype":"int8","scale":0,"zeroPoint":0,"shape":["N",1],"columns":["f0"]}],"output":{"task":"classification","name":"probabilities","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})";
+    auto schema = schema::parseSchema(json, "schema.json");
+    core::ModelMetadata metadata;
+    metadata.inputs.push_back(tensorInfo("input", core::DType::Int8, {-1, 1}));
+    metadata.outputs.push_back(tensorInfo("probabilities", core::DType::Float32, {-1, 2}));
+    ++checks;
+    try {
+      engine::resolveContract(schema, metadata);
+      recordFailure("int8 zero scale", "did not reject non-positive scale");
+    } catch (const TabularException& e) {
+      checkCode(e, TabularErrorCode::ModelContractMismatch, "int8 zero scale");
+    }
+  }
+
+  // uint8 zero-point above 255 is rejected.
+  {
+    const std::string json =
+        R"({"task":"classification","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}]},"inputs":[{"name":"input","dtype":"uint8","scale":0.01,"zeroPoint":256,"shape":["N",1],"columns":["f0"]}],"output":{"task":"classification","name":"probabilities","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})";
+    auto schema = schema::parseSchema(json, "schema.json");
+    core::ModelMetadata metadata;
+    metadata.inputs.push_back(tensorInfo("input", core::DType::UInt8, {-1, 1}));
+    metadata.outputs.push_back(tensorInfo("probabilities", core::DType::Float32, {-1, 2}));
+    ++checks;
+    try {
+      engine::resolveContract(schema, metadata);
+      recordFailure("uint8 zp out of range", "did not reject zero-point outside [0,255]");
+    } catch (const TabularException& e) {
+      checkCode(e, TabularErrorCode::ModelContractMismatch, "uint8 zp out of range");
+    }
+  }
+
+  // int8 with legal parameters resolves against matching int8 metadata.
+  {
+    const std::string json =
+        R"({"task":"classification","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}]},"inputs":[{"name":"input","dtype":"int8","scale":0.1,"zeroPoint":0,"shape":["N",1],"columns":["f0"]}],"output":{"task":"classification","name":"probabilities","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})";
+    auto schema = schema::parseSchema(json, "schema.json");
+    core::ModelMetadata metadata;
+    metadata.inputs.push_back(tensorInfo("input", core::DType::Int8, {-1, 1}));
+    metadata.outputs.push_back(tensorInfo("probabilities", core::DType::Float32, {-1, 2}));
+    ++checks;
+    try {
+      engine::resolveContract(schema, metadata);
+    } catch (const TabularException& e) {
+      recordFailure("int8 legal contract", e.what());
+    }
   }
 }
 
@@ -866,6 +919,59 @@ static void valueCastChecks() {
     float out = 0.0f;
     if (!engine::tryConvertFloat32(-static_cast<double>(fmax), out) || out != -fmax) {
       recordFailure("cast negative float max", "-float max did not round-trip");
+    }
+  }
+}
+
+static void codecRoundTripChecks() {
+  // Half <-> float round-trips for values exactly representable in half.
+  const float halfValues[] = {0.0f, 1.0f, -1.0f, 0.5f, -0.25f, 2.0f, -2.0f};
+  for (const float f : halfValues) {
+    ++checks;
+    const std::uint16_t half = engine::floatToHalf(f);
+    const float back = engine::halfToFloat(half);
+    if (std::abs(back - f) > 1e-3f) {
+      recordFailure("half round-trip", "value did not survive half encode/decode");
+    }
+  }
+
+  // Zero encodes to a zero half bit pattern.
+  ++checks;
+  if (engine::halfToFloat(engine::floatToHalf(0.0f)) != 0.0f) {
+    recordFailure("half zero", "zero did not map to zero");
+  }
+
+  // int8 asymmetric quantization round-trip stays within half a quantization step.
+  ++checks;
+  {
+    const double scale = 0.1;
+    const double zp = 0.0;
+    const double value = 0.5;
+    const std::int32_t q = engine::quantizeInt(value, scale, zp, -128, 127);
+    const double back = engine::dequantizeInt(q, scale, zp);
+    if (std::abs(back - value) > scale * 0.5 + 1e-9) {
+      recordFailure("int8 round-trip", "int8 quant/dequant drift exceeds one step");
+    }
+  }
+
+  // uint8 zero-point midpoint maps zero back to zero.
+  ++checks;
+  {
+    const double scale = 0.01;
+    const double zp = 128.0;
+    const std::int32_t q = engine::quantizeInt(0.0, scale, zp, 0, 255);
+    if (q != 128 || engine::dequantizeInt(q, scale, zp) != 0.0) {
+      recordFailure("uint8 zero-point", "zero did not sit on the zero-point code");
+    }
+  }
+
+  // Out-of-range values clamp to the dtype range instead of wrapping.
+  ++checks;
+  {
+    const std::int32_t high = engine::quantizeInt(1e9, 0.1, 0.0, -128, 127);
+    const std::int32_t low = engine::quantizeInt(-1e9, 0.1, 0.0, 0, 255);
+    if (high != 127 || low != 0) {
+      recordFailure("quant clamp", "out-of-range code did not clamp to dtype bounds");
     }
   }
 }
@@ -3029,6 +3135,37 @@ static void fixedEstimateChecks() {
       recordFailure("fixed estimate duration window", "duration window samples should be excluded");
     }
   }
+
+  // One grouped share feature (two groupBy columns) plus a rowKey: fixed-coefficient
+  // grouping/key strings and hash slots are charged per row.
+  {
+    schema::TabularSchema schema;
+    schema.rowKey = "id";
+    schema::ContinuousFeature sh;
+    sh.name = "share";
+    sh.op = "share";
+    sh.source = {"v"};
+    schema::GroupingSpec g;
+    g.groupBy = std::vector<std::string>{"c1", "c2"};
+    g.missingGroupPolicy = "missing";
+    sh.grouping = g;
+    schema.continuous.push_back(sh);
+
+    const auto est = engine::estimateFixedFeatureBytes(n, schema);
+    const std::size_t slots = 2;   // 1 grouping feature + 1 rowKey key
+    const std::size_t parts = 3;   // 2 groupBy columns + 1 rowKey part
+    const std::size_t expectedKeys =
+        n * slots * engine::kKeySlotOverhead + n * parts * engine::kKeyPartChars;
+    ++checks;
+    if (est.groupKeyBytes != expectedKeys) {
+      recordFailure("fixed estimate group keys", "grouping/row-key bytes mismatch");
+    }
+    ++checks;
+    if (est.totalBytes !=
+        est.matrixBytes + est.auxBytes + est.windowBytes + est.groupKeyBytes) {
+      recordFailure("fixed estimate group keys total", "total should include groupKeyBytes");
+    }
+  }
 }
 
 // Pure-logic output binding reader (no ORT): shape/batch alignment, activation
@@ -3556,8 +3693,10 @@ int main() {
   schemaRejections();
   manifestRejections();
   contractDtypeRejection();
+  contractQuantRejection();
   contractRejections();
   valueCastChecks();
+  codecRoundTripChecks();
   featureEngineChecks();
   vocabLookupChecks();
   dagChecks();

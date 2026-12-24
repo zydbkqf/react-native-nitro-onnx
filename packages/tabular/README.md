@@ -166,9 +166,11 @@ implementation and are verified through the Android / iOS end-to-end harness.
   (per-row); any other static extent is rejected at load. A static batch of 1
   pairs with a static output of 1, and the run-time row count must equal the
   fixed batch. The output batch axis matches the resolved input batch contract.
-- Input binding to dense FP32 tensors; output activation (softmax / sigmoid /
-  identity) and probability range / sum validation (multiclass probability sum
-  within `1e-2` of 1; no silent renormalization); label mapping.
+- Input binding encodes to the schema-declared boundary dtype (default dense
+  FP32; float16/int8/uint8 static slice, see §Quantized below); output activation
+  (softmax / sigmoid / identity) and probability range / sum validation
+  (multiclass probability sum within `1e-2` of 1; no silent renormalization);
+  label mapping.
 - Basic single-row features (`FeatureEngine`):
   - `difference` `[left, right]`, `ratio` `[numerator, denominator]`,
     `unit_price` `[amount, quantity]`.
@@ -298,10 +300,12 @@ implementation and are verified through the Android / iOS end-to-end harness.
   raw epoch timestamps are not bound by that range. Reference epochs are
   regenerated against system `zoneinfo` by `scripts/gen_tz_calibration.py`.
 
-- Quantized / half-precision inputs (INT8 / FP16) are not opened: the binding
-  layer accepts dense FP32 only. The core dtype mapping is dtype-neutral, but
-  the schema-contract whitelist, binder input encoding, output decoding, and
-  on-device kernel / numeric-tolerance gaps remain (design §16.1); no INT8/FP16
-  commitment is made in this release.
+- Quantized / half-precision boundary dtypes (float16 / int8 / uint8) are wired
+  through the static schema-contract, binder input encoding and output decoding
+  slice, with schema-declared `scale` / `zeroPoint` and host round-trip /
+  rejection tests. On-device kernel coverage and numeric-tolerance stability for
+  half/int8 graphs are not yet verified (design §16.1); no on-device INT8/FP16
+  commitment is made in this release. The default and fully verified path remains
+  dense FP32.
 
 The full design contract lives in `dev/tabular-design.md`.
