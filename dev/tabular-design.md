@@ -1605,7 +1605,11 @@ iOS 模拟器 host RSS：563 MB → 稳态 ~367 MB。模拟器 RSS 含共享框�
 - iOS 模拟器：宽列 100k 一轮 `feature` +15296KB / `tensor` +12512KB / `run` +6304KB；二轮 `feature` −44784KB / `tensor` −7968KB / `run` +7296KB。
 - 小批次增量低于采样精度时三段归零，属正常口径；`boundary` 段在 session 编组层、engine 不可达，不挂 RSS 增量。
 
-**8 / 64 列中间宽度对拍**：`wide8_reg`（8 特征）、`wide64_reg`（64 特征）在两台 Android 真机与 iOS 模拟器均 8 行批量对拍 OK（label / 回归值与 reference 一致）。两者仅走对拍链路，**未纳入 synthBench 规模档位**，8 / 64 列的延迟 / 内存规模基线仍缺。
+**8 / 64 列中间宽度对拍**：`wide8_reg`（8 特征）、`wide64_reg`（64 特征）在两台 Android 真机与 iOS 模拟器均 8 行批量对拍 OK（label / 回归值与 reference 一致）。
+
+**8 / 32 / 64 列规模档（iOS 模拟器趋势，不进生产基线）**：harness `bench-wide` 已参数化为 8 / 32 / 64 三模型 × 1k / 10k / 100k 档，iPhone 18 Pro 模拟器（宿主 CPU）两轮复跑全绿、无崩溃 / OOM。100k 行延迟随列数近线性放大（median，ms）：x8 2.90s → x32 10.85s → x64 21.43s；100k JS 堆 86.0 / 68.1 / 151.6 MB。模拟器跑在宿主 CPU、内存含共享框架镜像，**数值不代表量产机型**，仅观察宽度方向；真机 8 / 64 列的延迟 / 内存规模基线仍待最低配机型连回复测。
+
+**长稳（iOS 模拟器趋势，不进生产基线）**：`run stable` 探针单会话 50 轮 10k 行 median 149.0 / p99 209.0 / max 209.0 ms、堆 44.0MB；5 次会话 create / load / predict / unload 循环首末轮 median 持平 150.0ms，未见跨会话延迟爬升，结束态堆 109.7MB。真机长稳 p99（多会话、长轮次、跨机型长尾）仍属后续独立任务，模拟器样本不代表量产长尾。
 
 **扩展模型族三端对拍（本轮新增 7 族）**：本机 `skl2onnx` 导出的小模型，经既有输出重绑 / host 参考值 / 有限性与 `[0,1]` / 概率和校验后入 harness，在 k62v1（Android 10，3.96GB）、iolite（Android 16，11.67GB）、iPhone 18 Pro 模拟器三台 8 行批量对拍全部 OK，既有族不退化：
 
