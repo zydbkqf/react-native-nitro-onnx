@@ -3821,6 +3821,159 @@ static void processMemoryChecks() {
   }
 }
 
+static void expectMatrixEqual(const engine::FeatureMatrix& a, const engine::FeatureMatrix& b,
+                              const std::string& label) {
+  ++checks;
+  if (a.rowCount() != b.rowCount()) {
+    recordFailure(label, "row count mismatch");
+    return;
+  }
+  for (std::size_t r = 0; r < a.rowCount(); ++r) {
+    for (const auto& name : a.names) {
+      ++checks;
+      const double av = a.at(r, name);
+      const double bv = b.at(r, name);
+      if (std::isnan(av) != std::isnan(bv)) {
+        recordFailure(label + ":" + name, "presence mismatch");
+        continue;
+      }
+      if (!std::isnan(av) && std::fabs(av - bv) > 1e-9) {
+        recordFailure(label + ":" + name, "value mismatch");
+      }
+    }
+  }
+}
+
+static engine::FeatureMatrix runChunked(const engine::FeatureMatrix& ref,
+                                        const schema::TabularSchema& schema,
+                                        const std::vector<engine::RawRow>& rows,
+                                        const std::vector<std::size_t>& chunks) {
+  engine::StreamingFeatureEngine engine(schema, emptyVocabs);
+  engine::FeatureMatrix out;
+  out.names = ref.names;
+  out.index = ref.index;
+  std::size_t pos = 0;
+  for (const std::size_t sz : chunks) {
+    std::vector<engine::RawRow> part(rows.begin() + pos, rows.begin() + pos + sz);
+    const auto m = engine.processChunk(part);
+    out.data.insert(out.data.end(), m.data.begin(), m.data.end());
+    pos += sz;
+  }
+  return out;
+}
+
+static void expectStreamingReject(const std::string& continuous, const std::string& columns,
+                                  const std::string& label) {
+  ++checks;
+  try {
+    const auto schema = parseContinuousSchema(continuous, columns);
+    engine::StreamingFeatureEngine engine(schema, emptyVocabs);
+    engine.processChunk({});
+    recordFailure(label, "did not throw");
+  } catch (const TabularException& e) {
+    checkCode(e, TabularErrorCode::ConfigInvalid, label);
+  }
+}
+
+static void streamingEngineChecks() {
+  // Mixed stateless + incremental operators, no grouping. The one-shot batch
+  // result is the reference; splitting the same rows into [1,2,3] chunks must
+  // reproduce it cell-for-cell.
+  {
+    const auto schema = parseContinuousSchema(
+        R"([
+          {"name":"x","op":"raw","source":["x"]},
+          {"name":"y","op":"raw","source":["y"]},
+          {"name":"diff","op":"difference","source":["x","y"]},
+          {"name":"cs","op":"cumsum","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"reset":{"period":"none"},"includeCurrent":true,"missingBehavior":"skip_continue","missing":{"kind":"fixed","value":0.0}},
+          {"name":"rm","op":"rolling_mean","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"window":{"kind":"rows","size":3,"includeCurrent":true,"minPeriods":1,"insufficient":"missing"}},
+          {"name":"lo","op":"rolling_min","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"window":{"kind":"rows","size":3,"includeCurrent":true,"minPeriods":1,"insufficient":"missing"}},
+          {"name":"rv","op":"rolling_variance","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"window":{"kind":"rows","size":3,"includeCurrent":true,"minPeriods":1,"insufficient":"missing"},"varianceMode":"population"},{"name":"rp","op":"rolling_mean","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"window":{"kind":"rows","size":3,"includeCurrent":false,"minPeriods":1,"insufficient":"missing"}},{"name":"sh","op":"share","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"denominatorAggregate":"sum","scope":"prefix","aggregateMissing":"skip"}
+        ])",
+        R"(["x","y","diff","cs","rm","lo","rv","rp","sh"])");
+    const std::vector<engine::RawRow> rows = {
+        makeRow({{"x", engine::CellValue(10.0)}, {"y", engine::CellValue(5.0)}}),
+        makeRow({{"x", engine::CellValue(20.0)}, {"y", engine::CellValue(10.0)}}),
+        makeRow({{"x", engine::CellValue(30.0)}, {"y", engine::CellValue(15.0)}}),
+        makeRow({{"x", engine::CellValue(40.0)}, {"y", engine::CellValue(20.0)}}),
+        makeRow({{"x", engine::CellValue(50.0)}, {"y", engine::CellValue(25.0)}}),
+        makeRow({{"x", engine::CellValue(60.0)}, {"y", engine::CellValue(30.0)}}),
+    };
+    const auto ref = engine::FeatureEngine(schema, emptyVocabs).compute(rows);
+    const auto chunked = runChunked(ref, schema, rows, {1, 2, 3});
+    expectMatrixEqual(ref, chunked, "mixed chunked parity");
+  }
+
+  // Grouped incremental features with interleaved regions; chunks [2,1,2].
+  {
+    const auto schema = parseContinuousSchema(
+        R"([
+          {"name":"x","op":"raw","source":["x"]},
+          {"name":"cs","op":"cumsum","source":["x"],"grouping":{"groupBy":["region"],"missingGroupPolicy":"missing"},"reset":{"period":"none"},"includeCurrent":true,"missingBehavior":"skip_continue","missing":{"kind":"fixed","value":0.0}},
+          {"name":"rm","op":"rolling_mean","source":["x"],"grouping":{"groupBy":["region"],"missingGroupPolicy":"missing"},"window":{"kind":"rows","size":2,"includeCurrent":true,"minPeriods":1,"insufficient":"missing"}},
+          {"name":"sh","op":"share","source":["x"],"grouping":{"groupBy":["region"],"missingGroupPolicy":"missing"},"denominatorAggregate":"sum","scope":"prefix","aggregateMissing":"skip"}
+        ])",
+        R"(["x","cs","rm","sh"])");
+    const std::vector<engine::RawRow> rows = {
+        makeRow({{"x", engine::CellValue(10.0)}, {"region", engine::CellValue(std::string("A"))}}),
+        makeRow({{"x", engine::CellValue(30.0)}, {"region", engine::CellValue(std::string("A"))}}),
+        makeRow({{"x", engine::CellValue(20.0)}, {"region", engine::CellValue(std::string("B"))}}),
+        makeRow({{"x", engine::CellValue(40.0)}, {"region", engine::CellValue(std::string("A"))}}),
+        makeRow({{"x", engine::CellValue(10.0)}, {"region", engine::CellValue(std::string("B"))}}),
+    };
+    const auto ref = engine::FeatureEngine(schema, emptyVocabs).compute(rows);
+    const auto chunked = runChunked(ref, schema, rows, {2, 1, 2});
+    expectMatrixEqual(ref, chunked, "grouped chunked parity");
+  }
+
+  // Batch-closure and not-yet-ported operators reject at construction.
+  {
+    expectStreamingReject(
+        R"([{"name":"sh","op":"share","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"denominatorAggregate":"sum","scope":"batch","aggregateMissing":"skip"}])",
+        R"(["sh"])", "batch share rejected");
+
+    expectStreamingReject(
+        R"([{"name":"t","op":"trend_slope","source":["x"],"grouping":{"missingGroupPolicy":"missing"}}])",
+        R"(["t"])", "trend_slope rejected");
+
+    expectStreamingReject(
+        R"([{"name":"yoy","op":"yoy","source":["x"],"grouping":{"missingGroupPolicy":"missing"}}])",
+        R"(["yoy"])", "yoy rejected");
+
+    expectStreamingReject(
+        R"([{"name":"mom","op":"mom","source":["x"],"grouping":{"missingGroupPolicy":"missing"}}])",
+        R"(["mom"])", "mom rejected");
+
+    expectStreamingReject(
+        R"([{"name":"d","op":"rolling_mean","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"window":{"kind":"duration","value":7,"unit":"day","direction":"trailing","closed":"both","includeCurrent":true,"minPeriods":1,"insufficient":"missing"}}])",
+        R"(["d"])", "duration window rejected");
+  }
+
+  // resetStream drops carried state: after a reset the next chunk starts cold, so
+  // the first row's cumsum is its own value rather than the prior running total.
+  {
+    const auto schema = parseContinuousSchema(
+        R"([
+          {"name":"x","op":"raw","source":["x"]},
+          {"name":"cs","op":"cumsum","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"reset":{"period":"none"},"includeCurrent":true,"missingBehavior":"skip_continue","missing":{"kind":"fixed","value":0.0}}
+        ])",
+        R"(["x","cs"])");
+    engine::StreamingFeatureEngine engine(schema, emptyVocabs);
+    const auto first = engine.processChunk({
+        makeRow({{"x", engine::CellValue(10.0)}}),
+        makeRow({{"x", engine::CellValue(20.0)}}),
+    });
+    expectNear(requireFeature(first, 1, "cs"), 30.0, "pre-reset cumsum");
+    engine.resetStream();
+    const auto second = engine.processChunk({
+        makeRow({{"x", engine::CellValue(50.0)}}),
+        makeRow({{"x", engine::CellValue(60.0)}}),
+    });
+    expectNear(requireFeature(second, 0, "cs"), 50.0, "post-reset cumsum cold start");
+    expectNear(requireFeature(second, 1, "cs"), 110.0, "post-reset cumsum second");
+  }
+}
+
 int main() {
   validSamplesParse();
   schemaRejections();
@@ -3859,6 +4012,7 @@ int main() {
   envelopeContractChecks();
   invalidTimeContextChecks();
   streamingPolicyChecks();
+  streamingEngineChecks();
   processMemoryChecks();
 
   std::printf("parser/contract tests: %d checks, %d failures\n", checks, failures);

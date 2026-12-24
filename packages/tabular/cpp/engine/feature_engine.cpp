@@ -13,6 +13,7 @@
 #include "TabularErrors.hpp"
 #include "engine/calendar.hpp"
 #include "engine/cell.hpp"
+#include "engine/streaming_policy.hpp"
 
 namespace nitro::onnx::tabular::engine {
 
@@ -1337,6 +1338,415 @@ FeatureMatrix FeatureEngine::compute(const std::vector<RawRow>& rows,
               result.data.begin() + i * width);
   }
   return result;
+}
+
+namespace {
+
+// Features the streaming path can resolve without cross-chunk state beyond the
+// carried StreamState. BatchClosure operators are already rejected at
+// construction; the remaining incremental features not yet ported here reject
+// with ConfigInvalid rather than silently drifting from the batch semantics.
+bool streamingSupported(const schema::ContinuousFeature& f) {
+  if (f.op == "cumsum") return true;
+  if (f.op.rfind("rolling_", 0) == 0) {
+    return f.window && f.window->kind == schema::WindowKind::Rows;
+  }
+  if (f.op == "share") {
+    const auto scope = f.scope.value_or(schema::ShareScope::Batch);
+    return scope != schema::ShareScope::Batch;  // prefix / history_and_self
+  }
+  // raw / difference / ratio / unit_price / time_component and transforms are
+  // stateless; trend_slope (index axis) is not ported in this slice.
+  return f.op != "trend_slope" && f.op != "yoy" && f.op != "mom";
+}
+
+}  // namespace
+
+StreamingFeatureEngine::StreamingFeatureEngine(
+    const schema::TabularSchema& schema,
+    const std::unordered_map<std::string, engine::VocabLookup>& vocabs,
+    const engine::ITimezoneProvider* tz, [[maybe_unused]] bool usesFutureRows)
+    : schema_(schema),
+      vocabs_(vocabs),
+      tz_(tz != nullptr ? *tz : defaultUtcProvider()) {
+  names_.reserve(schema.continuous.size() + schema.categorical.size());
+  for (const auto& feature : schema.continuous) {
+    index_.emplace(feature.name, names_.size());
+    names_.push_back(feature.name);
+  }
+  for (const auto& feature : schema.categorical) {
+    index_.emplace(feature.name, names_.size());
+    names_.push_back(feature.name);
+  }
+
+  const StreamingPolicy policy = classifyStreaming(schema_);
+  if (policy.hasBatchClosure) {
+    reject(TabularErrorCode::ConfigInvalid,
+           "schema contains a batch-closure feature that cannot run on the "
+           "streaming chunk path");
+  }
+  for (const auto& feature : schema_.continuous) {
+    if (!streamingSupported(feature)) {
+      reject(TabularErrorCode::ConfigInvalid,
+             "feature \"" + feature.name + "\" op \"" + feature.op +
+                 "\" is not supported on the streaming chunk path");
+    }
+  }
+}
+
+void StreamingFeatureEngine::resetStream() {
+  state_ = StreamState{};
+}
+
+FeatureMatrix StreamingFeatureEngine::processChunk(const std::vector<RawRow>& rows) {
+  const std::size_t width = names_.size();
+  FeatureMatrix matrix;
+  matrix.names = names_;
+  matrix.index = index_;
+  matrix.data.assign(rows.size() * width, std::numeric_limits<double>::quiet_NaN());
+  if (rows.empty()) return matrix;
+
+  resolveChunkRows(rows, matrix);
+  applyStreamingIncremental(rows, matrix);
+  return matrix;
+}
+
+void StreamingFeatureEngine::resolveChunkRows(const std::vector<RawRow>& rows,
+                                              FeatureMatrix& matrix) {
+  std::unordered_map<std::string, const schema::ContinuousFeature*> byName;
+  for (const auto& feature : schema_.continuous) byName.emplace(feature.name, &feature);
+
+  for (std::size_t rowIdx = 0; rowIdx < rows.size(); ++rowIdx) {
+    const auto& row = rows[rowIdx];
+    const std::vector<std::string>& order = schema_.executionOrder;
+    for (const auto& name : order) {
+      const auto found = byName.find(name);
+      if (found == byName.end()) continue;
+      const auto& feature = *found->second;
+
+      const bool batchLevel = feature.op == "share" || feature.op.rfind("rolling_", 0) == 0 ||
+                              feature.op == "cumsum" || feature.op == "trend_slope" ||
+                              feature.op == "yoy" || feature.op == "mom";
+      if (batchLevel) continue;
+
+      ErrorContext ctx;
+      ctx.feature = feature.name;
+      ctx.source = RowSource::Rows;
+      ctx.rowIndex = rowIdx;
+
+      std::optional<double> value;
+      if (feature.op == "time_component") {
+        CellValue dateCell = std::monostate{};
+        if (resolveDateCell(feature, row, dateCell)) {
+          CalendarDate date;
+          const auto* cal = schema_.calendar ? &*schema_.calendar : nullptr;
+          if (parseCalendarCell(dateCell, cal, tz_, date, ctx)) {
+            value = dateComponentValue(*feature.timeComponent, date, feature.baseDate, ctx);
+          }
+        }
+      } else {
+        std::vector<double> inputs;
+        bool missing = false;
+        for (const auto& ref : featureRefs(feature)) {
+          const auto dependency =
+              resolveDependency(ref, row, matrix, rowIdx, feature.name, ctx);
+          if (!dependency) {
+            missing = true;
+            break;
+          }
+          inputs.push_back(*dependency);
+        }
+        if (!missing) value = computeOperator(feature, inputs, ctx);
+      }
+
+      if (!value) value = fillFromSpec(feature, ctx);
+      if (!value) continue;
+
+      for (const auto& transform : feature.transform) {
+        auto next = applyTransform(transform, *value, ctx);
+        if (!next) {
+          value = fillFromSpec(feature, ctx);
+          break;
+        }
+        value = next;
+      }
+      if (!value) continue;
+      if (!std::isfinite(*value)) {
+        reject(TabularErrorCode::NonFiniteValue,
+               "feature \"" + feature.name + "\" produced a non-finite value", ctx);
+      }
+      matrix.set(rowIdx, feature.name, *value);
+    }
+
+    for (const auto& feature : schema_.categorical) {
+      ErrorContext catCtx;
+      catCtx.feature = feature.name;
+      catCtx.source = RowSource::Rows;
+      catCtx.rowIndex = rowIdx;
+      const auto vocab = vocabs_.find(feature.name);
+      if (vocab == vocabs_.end()) {
+        reject(TabularErrorCode::FeatureInvalid,
+               "categorical feature \"" + feature.name + "\" has no loaded vocabulary", catCtx);
+      }
+      CellValue cell = std::monostate{};
+      if (const auto it = row.find(feature.source); it != row.end()) cell = it->second;
+      const int id = vocab->second.lookup(cell, feature.unknownId, feature.missingId, catCtx);
+      matrix.set(rowIdx, feature.name, static_cast<double>(id));
+    }
+  }
+}
+
+namespace {
+
+void streamingCumsum(const schema::TabularSchema& schema, const std::vector<RawRow>& rows,
+                      FeatureMatrix& matrix, StreamState& state, const ITimezoneProvider& tz) {
+  for (const auto& feature : schema.continuous) {
+    if (feature.op != "cumsum") continue;
+    const auto& grouping = *feature.grouping;
+    const bool rejectMissingKey = grouping.missingGroupPolicy == "reject";
+    const bool resetPeriod = feature.resetPeriod != schema::ResetPeriod::None;
+    const auto* cal = schema.calendar ? &*schema.calendar : nullptr;
+
+    auto& groups = state.features[feature.name].cumsum;
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+      const auto key = groupKey(grouping, rows[i]);
+      if (!key) {
+        if (rejectMissingKey) {
+          reject(TabularErrorCode::FeatureInvalid,
+                 "cumsum feature \"" + feature.name + "\" has a missing group key (reject policy)",
+                 rowContext(i, 0, feature.name));
+        }
+        continue;
+      }
+      const auto dep = featureRefs(feature)[0];
+      std::optional<double> source =
+          resolveDependency(dep, rows[i], matrix, i, feature.name, rowContext(i, 0, feature.name));
+      if (source && !std::isfinite(*source)) source = std::nullopt;
+
+      CumSumState& st = groups[*key];
+      if (resetPeriod) {
+        if (const auto td = rowDate(schema, rows[i], tz, rowContext(i, 0, ""))) {
+          const long long pk = cumsumPeriodKey(*td, *feature.resetPeriod, cal);
+          if (st.prevKey && pk != *st.prevKey) {
+            st.running = 0.0;
+            st.hasRunning = false;
+          }
+          st.prevKey = pk;
+        }
+      }
+      if (source) {
+        st.running += *source;
+        st.hasRunning = true;
+      }
+
+      std::optional<double> value;
+      if (!feature.includeCurrent) {
+        if (st.hasRunning) value = st.running - (source.value_or(0.0));
+      } else if (source) {
+        value = st.running;
+      } else if (feature.missingBehavior == schema::MissingBehavior::SkipContinue) {
+        if (st.hasRunning) value = st.running;
+      }
+
+      if (!value) value = fillFromSpec(feature, rowContext(i, 0, feature.name));
+      if (!value) continue;
+      if (!std::isfinite(*value)) {
+        reject(TabularErrorCode::NonFiniteValue,
+               "cumsum feature \"" + feature.name + "\" produced a non-finite value",
+               rowContext(i, 0, feature.name));
+      }
+      matrix.set(i, feature.name, *value);
+    }
+  }
+}
+
+std::vector<double> rollingValues(const RollingState& st) {
+  std::vector<double> values;
+  values.reserve(st.samples.size());
+  for (const auto& s : st.samples) values.push_back(s.value);
+  return values;
+}
+
+std::optional<double> rollingAggregateState(const schema::ContinuousFeature& feature,
+                                            const RollingState& st) {
+  const int n = static_cast<int>(st.samples.size());
+  if (n == 0) return std::nullopt;
+  double sum = 0.0, min = std::numeric_limits<double>::infinity();
+  double max = -std::numeric_limits<double>::infinity();
+  for (const auto& s : st.samples) {
+    sum += s.value;
+    min = std::min(min, s.value);
+    max = std::max(max, s.value);
+  }
+  if (feature.op == "rolling_mean") return sum / static_cast<double>(n);
+  if (feature.op == "rolling_min") return min;
+  if (feature.op == "rolling_max") return max;
+  const auto values = rollingValues(st);
+  double variance = std::max(stableVariance(values, *feature.varianceMode), 0.0);
+  return feature.op == "rolling_variance" ? variance : std::sqrt(variance);
+}
+
+void streamingRolling(const schema::TabularSchema& schema, const std::vector<RawRow>& rows,
+                      FeatureMatrix& matrix, StreamState& state) {
+  for (const auto& feature : schema.continuous) {
+    if (feature.op.rfind("rolling_", 0) != 0) continue;
+    const auto& grouping = *feature.grouping;
+    const bool rejectMissingKey = grouping.missingGroupPolicy == "reject";
+    const auto& window = *feature.window;
+    const std::size_t size = static_cast<std::size_t>(window.size);
+    const int minPeriods = window.minPeriods;
+    const bool includeCurrent = window.includeCurrent;
+
+    auto& groups = state.features[feature.name].rolling;
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+      const auto key = groupKey(grouping, rows[i]);
+      if (!key) {
+        if (rejectMissingKey) {
+          reject(TabularErrorCode::FeatureInvalid,
+                 "window feature \"" + feature.name + "\" has a missing group key (reject policy)",
+                 rowContext(i, 0, feature.name));
+        }
+        continue;
+      }
+      const auto dep = featureRefs(feature)[0];
+      std::optional<double> source =
+          resolveDependency(dep, rows[i], matrix, i, feature.name, rowContext(i, 0, feature.name));
+      if (source && !std::isfinite(*source)) source = std::nullopt;
+
+      RollingState& st = groups[*key];
+      std::optional<double> value;
+      if (includeCurrent) {
+        if (source) st.samples.push_back({st.nextOrdinal++, *source});
+        while (st.samples.size() > size) st.samples.pop_front();
+        if (static_cast<int>(st.samples.size()) >= minPeriods) {
+          value = rollingAggregateState(feature, st);
+        }
+      } else {
+        if (static_cast<int>(st.samples.size()) >= minPeriods) {
+          value = rollingAggregateState(feature, st);
+        }
+        if (source) st.samples.push_back({st.nextOrdinal++, *source});
+        // The batch path computes the excluded-current window over indices
+        // [lo, k-1], which retains at most size-1 historical samples; match that
+        // slot count rather than the full size window.
+        const std::size_t historyCap = size > 1 ? size - 1 : 0;
+        while (st.samples.size() > historyCap) st.samples.pop_front();
+      }
+
+      if (!value) {
+        if (window.insufficient == schema::InsufficientPolicy::Reject) {
+          reject(TabularErrorCode::WindowSpecInvalid,
+                 "window feature \"" + feature.name + "\" has fewer than minPeriods samples",
+                 rowContext(i, 0, feature.name));
+        }
+        value = fillFromSpec(feature, rowContext(i, 0, feature.name));
+      }
+      if (!value) continue;
+      if (!std::isfinite(*value)) {
+        reject(TabularErrorCode::NonFiniteValue,
+               "window feature \"" + feature.name + "\" produced a non-finite value",
+               rowContext(i, 0, feature.name));
+      }
+      matrix.set(i, feature.name, *value);
+    }
+  }
+}
+
+std::optional<double> prefixDenominator(schema::ShareAggregate aggregate,
+                                         schema::AggregateMissing policy,
+                                         const PrefixShareState& st) {
+  if (policy == schema::AggregateMissing::Propagate && st.hasMissing) return std::nullopt;
+  if (st.count == 0) return std::nullopt;
+  switch (aggregate) {
+    case schema::ShareAggregate::Sum: return st.sum;
+    case schema::ShareAggregate::Mean: return st.sum / static_cast<double>(st.count);
+    case schema::ShareAggregate::Max: return st.max;
+    case schema::ShareAggregate::Min: return st.min;
+  }
+  return std::nullopt;
+}
+
+void streamingPrefixShare(const schema::TabularSchema& schema, const std::vector<RawRow>& rows,
+                          FeatureMatrix& matrix, StreamState& state) {
+  for (const auto& feature : schema.continuous) {
+    if (feature.op != "share") continue;
+    const auto scope = feature.scope.value_or(schema::ShareScope::Batch);
+    if (scope == schema::ShareScope::Batch) continue;  // rejected at construction
+    const auto& grouping = *feature.grouping;
+    const auto& policy = feature.denominator.value_or(schema::DenominatorPolicy{});
+    const auto missingPolicy = feature.aggregateMissing.value_or(schema::AggregateMissing::Skip);
+    const bool rejectMissingKey = grouping.missingGroupPolicy == "reject";
+    const bool historyAndSelf = scope == schema::ShareScope::HistoryAndSelf;
+
+    auto& groups = state.features[feature.name].prefix;
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+      const auto key = groupKey(grouping, rows[i]);
+      if (!key) {
+        if (rejectMissingKey) {
+          reject(TabularErrorCode::FeatureInvalid,
+                 "share feature \"" + feature.name + "\" has a missing group key (reject policy)",
+                 rowContext(i, 0, feature.name));
+        }
+        continue;
+      }
+      const auto numerator = shareNumerator(feature, rows[i], matrix, i, 0);
+
+      std::optional<double> denom;
+      if (historyAndSelf) {
+        // No history rows are carried on the streaming path: the eligible
+        // participants collapse to the current row (matches the batch path with
+        // an empty history).
+        ShareSamples participants;
+        if (numerator) participants.values.push_back(*numerator);
+        else participants.hasMissing = true;
+        denom = aggregateShareWithPolicy(*feature.denominatorAggregate, missingPolicy, participants);
+      } else {
+        PrefixShareState& st = groups[*key];
+        if (numerator) {
+          st.sum += *numerator;
+          ++st.count;
+          st.max = std::max(st.max, *numerator);
+          st.min = std::min(st.min, *numerator);
+        } else {
+          st.hasMissing = true;
+        }
+        denom = prefixDenominator(*feature.denominatorAggregate, missingPolicy, st);
+      }
+
+      std::optional<double> value;
+      if (numerator && denom) {
+        ErrorContext ctx = rowContext(i, 0, feature.name);
+        if (*denom == 0.0) {
+          if (policy.zero == schema::DenomZero::Reject) {
+            reject(TabularErrorCode::FeatureInvalid,
+                   "share feature \"" + feature.name + "\" has a zero divisor (reject policy)", ctx);
+          }
+        } else if (*denom < 0.0 && policy.negative == schema::DenomNegative::Reject) {
+          reject(TabularErrorCode::FeatureInvalid,
+                 "share feature \"" + feature.name + "\" has a negative divisor (reject policy)", ctx);
+        } else {
+          value = *numerator / *denom;
+        }
+      }
+      if (!value) value = fillFromSpec(feature, rowContext(i, 0, feature.name));
+      if (!value) continue;
+      if (!std::isfinite(*value)) {
+        reject(TabularErrorCode::NonFiniteValue,
+               "share feature \"" + feature.name + "\" produced a non-finite value",
+               rowContext(i, 0, feature.name));
+      }
+      matrix.set(i, feature.name, *value);
+    }
+  }
+}
+
+}  // namespace
+
+void StreamingFeatureEngine::applyStreamingIncremental(const std::vector<RawRow>& rows,
+                                                      FeatureMatrix& matrix) {
+  streamingCumsum(schema_, rows, matrix, state_, tz_);
+  streamingRolling(schema_, rows, matrix, state_);
+  streamingPrefixShare(schema_, rows, matrix, state_);
 }
 
 }  // namespace nitro::onnx::tabular::engine

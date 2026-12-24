@@ -5,6 +5,7 @@
 
 #include "engine/binder.hpp"
 #include "engine/calendar.hpp"
+#include "engine/streaming_state.hpp"
 #include "engine/vocab_lookup.hpp"
 #include "schema/tabular_schema.hpp"
 
@@ -39,6 +40,43 @@ class FeatureEngine {
   // to its column slot in the FeatureMatrix.
   std::vector<std::string> names_;
   std::unordered_map<std::string, std::size_t> index_;
+};
+
+// §16.2 streaming counterpart of `FeatureEngine`. The one-shot `compute` keeps
+// every batch aggregate local; this engine keeps the bounded incremental
+// aggregates (rows-kind rolling, cumsum, prefix share) in a session-held
+// `StreamState` across chunks. Rows arrive in the order they must be processed;
+// the engine does not re-sort across chunks. Schemas that contain a
+// BatchClosure feature are rejected at construction (see `classifyStreaming`).
+class StreamingFeatureEngine {
+ public:
+  StreamingFeatureEngine(const schema::TabularSchema& schema,
+                         const std::unordered_map<std::string, engine::VocabLookup>& vocabs,
+                         const engine::ITimezoneProvider* tz = nullptr,
+                         [[maybe_unused]] bool usesFutureRows = false);
+
+  // Feeds one chunk in arrival order; returns the feature matrix for this chunk
+  // only. Incremental features read from and write into the carried state.
+  FeatureMatrix processChunk(const std::vector<RawRow>& rows);
+
+  // Drops all carried incremental state; the next chunk starts cold.
+  void resetStream();
+
+  const StreamState& state() const { return state_; }
+
+ private:
+  const schema::TabularSchema& schema_;
+  const std::unordered_map<std::string, engine::VocabLookup>& vocabs_;
+  const engine::ITimezoneProvider& tz_;
+  std::vector<std::string> names_;
+  std::unordered_map<std::string, std::size_t> index_;
+  StreamState state_;
+  // Resolves the stateless single-row operators and categorical encoding for one
+  // chunk; batch-level features are skipped here and handled by the incremental pass.
+  void resolveChunkRows(const std::vector<RawRow>& rows, FeatureMatrix& matrix);
+  // Incremental pass over the chunk in arrival order, reading from and writing
+  // the carried state_.
+  void applyStreamingIncremental(const std::vector<RawRow>& rows, FeatureMatrix& matrix);
 };
 
 }  // namespace nitro::onnx::tabular::engine
