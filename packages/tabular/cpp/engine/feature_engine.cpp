@@ -48,10 +48,10 @@ const UtcTimezoneProvider& defaultUtcProvider() {
 // §6.4.2 ordering helpers (defined below): row date resolution, secondary-cell
 // comparison, feature-level stable order, and the time-ordered classification.
 std::optional<CalendarDate> rowDate(const schema::TabularSchema&, const RawRow&,
-                                    const ITimezoneProvider&);
+                                    const ITimezoneProvider&, ErrorContext);
 int compareSortCell(const CellValue&, const CellValue&);
 std::vector<size_t> featureOrder(const schema::TabularSchema&, const std::vector<RawRow>&,
-                                 bool, const ITimezoneProvider&);
+                                 bool, const ITimezoneProvider&, size_t);
 bool featureTimeOrdered(const schema::ContinuousFeature&);
 long long durationLeftOrdinal(const CalendarDate&, double, const std::string&);
 bool withinDuration(long long, long long, long long, const std::string&);
@@ -172,7 +172,7 @@ double dateComponentValue(const schema::TimeComponent& comp, const CalendarDate&
     case schema::TimeComponent::DaysSince: {
       CalendarDate base;
       static const UtcTimezoneProvider utc;
-      if (!parseCalendarCell(CellValue(*baseDate), nullptr, utc, base)) {
+      if (!parseCalendarCell(CellValue(*baseDate), nullptr, utc, base, context)) {
         reject(TabularErrorCode::InvalidTime, "baseDate is not a valid ISO date",
                std::move(context));
       }
@@ -319,7 +319,7 @@ void applyShareFeatures(const schema::TabularSchema& schema, const std::vector<R
     const bool rejectMissingKey = grouping.missingGroupPolicy == "reject";
 
     const bool ordered = featureTimeOrdered(feature);
-    const auto order = featureOrder(schema, rows, ordered, tz);
+    const auto order = featureOrder(schema, rows, ordered, tz, historySize);
     rank.resize(rows.size());
     for (size_t p = 0; p < order.size(); ++p) rank[order[p]] = p;
 
@@ -372,7 +372,7 @@ void applyShareFeatures(const schema::TabularSchema& schema, const std::vector<R
           const auto it = rowKey[i] ? groups.find(*rowKey[i]) : groups.end();
           if (it != groups.end()) {
             ShareSamples participants;
-            const auto di = rowDate(schema, rows[i], tz);
+            const auto di = rowDate(schema, rows[i], tz, rowContext(i, historySize, ""));
             for (size_t j : it->second) {
               bool include;
               if (scope == schema::ShareScope::Prefix) {
@@ -381,7 +381,7 @@ void applyShareFeatures(const schema::TabularSchema& schema, const std::vector<R
                 include = j < historySize || j == i;
                 if (include && j < historySize) {
                   // §6.4.3: a history candidate later than the target row is excluded.
-                  const auto dj = rowDate(schema, rows[j], tz);
+                  const auto dj = rowDate(schema, rows[j], tz, rowContext(j, historySize, ""));
                   if (dj && di &&
                       civilOrdinal(dj->year, dj->month, dj->day) >
                           civilOrdinal(di->year, di->month, di->day)) {
@@ -641,7 +641,7 @@ void applyWindowFeatures(const schema::TabularSchema& schema, const std::vector<
     const bool rejectMissingKey = grouping.missingGroupPolicy == "reject";
 
     const bool timeOrdered = featureTimeOrdered(feature);
-    const auto order = featureOrder(schema, rows, timeOrdered, tz);
+    const auto order = featureOrder(schema, rows, timeOrdered, tz, historySize);
     rank.resize(rows.size());
     for (size_t p = 0; p < order.size(); ++p) rank[order[p]] = p;
 
@@ -681,7 +681,7 @@ void applyWindowFeatures(const schema::TabularSchema& schema, const std::vector<
         for (size_t k = 0; k < indices.size(); ++k) {
           const size_t i = indices[k];
           if (resetPeriod) {
-            if (const auto td = rowDate(schema, rows[i], tz)) {
+            if (const auto td = rowDate(schema, rows[i], tz, rowContext(i, historySize, ""))) {
               const long long key =
                   cumsumPeriodKey(*td, *feature.resetPeriod,
                                   schema.calendar ? &*schema.calendar : nullptr);
@@ -727,7 +727,7 @@ void applyWindowFeatures(const schema::TabularSchema& schema, const std::vector<
       std::optional<CalendarDate> baseDate;
       if (timeAxis) {
         for (size_t gi : indices) {
-          if (auto bd = rowDate(schema, rows[gi], tz)) { baseDate = bd; break; }
+          if (auto bd = rowDate(schema, rows[gi], tz, rowContext(gi, historySize, ""))) { baseDate = bd; break; }
         }
       }
       SlidingWindow win;
@@ -737,7 +737,7 @@ void applyWindowFeatures(const schema::TabularSchema& schema, const std::vector<
 
         std::optional<double> value;
         if (duration) {
-          const auto td = rowDate(schema, rows[i], tz);
+          const auto td = rowDate(schema, rows[i], tz, rowContext(i, historySize, ""));
           if (td) {
             const long long targetOrd = civilOrdinal(td->year, td->month, td->day);
             const long long leftOrd = durationLeftOrdinal(*td, feature.window->value, feature.window->unit);
@@ -746,7 +746,7 @@ void applyWindowFeatures(const schema::TabularSchema& schema, const std::vector<
             for (size_t gj : indices) {
               if (!feature.window->includeCurrent && gj == i) continue;
               if (!source[gj]) continue;
-              const auto gjd = rowDate(schema, rows[gj], tz);
+              const auto gjd = rowDate(schema, rows[gj], tz, rowContext(gj, historySize, ""));
               if (!gjd) continue;
               const long long gjOrd = civilOrdinal(gjd->year, gjd->month, gjd->day);
               if (!withinDuration(gjOrd, leftOrd, targetOrd, feature.window->closed)) continue;
@@ -769,7 +769,7 @@ void applyWindowFeatures(const schema::TabularSchema& schema, const std::vector<
             if (!source[gi]) continue;
             double x = static_cast<double>(j);
             if (timeAxis) {
-              const auto dd = rowDate(schema, rows[gi], tz);
+              const auto dd = rowDate(schema, rows[gi], tz, rowContext(gi, historySize, ""));
               if (!dd || !baseDate) continue;
               x = trendTimeX(*baseDate, *dd, *feature.timeUnit);
             }
@@ -806,13 +806,14 @@ void applyWindowFeatures(const schema::TabularSchema& schema, const std::vector<
 // Resolves the schema time column for one row. Missing cell → nullopt; an
 // unresolvable cell throws InvalidTime (same contract as time_component).
 std::optional<CalendarDate> rowDate(const schema::TabularSchema& schema,
-                                    const RawRow& row, const ITimezoneProvider& tz) {
+                                    const RawRow& row, const ITimezoneProvider& tz,
+                                    ErrorContext context = {}) {
   if (!schema.timeColumn) return std::nullopt;
   const auto it = row.find(*schema.timeColumn);
   if (it == row.end()) return std::nullopt;
   CalendarDate date;
   const auto* cal = schema.calendar ? &*schema.calendar : nullptr;
-  if (!parseCalendarCell(it->second, cal, tz, date)) return std::nullopt;
+  if (!parseCalendarCell(it->second, cal, tz, date, std::move(context))) return std::nullopt;
   return date;
 }
 
@@ -847,7 +848,8 @@ int compareSortCell(const CellValue& a, const CellValue& b) {
 // original input order (history then rows, unchanged).
 std::vector<size_t> featureOrder(const schema::TabularSchema& schema,
                                  const std::vector<RawRow>& rows,
-                                 bool timeOrdered, const ITimezoneProvider& tz) {
+                                 bool timeOrdered, const ITimezoneProvider& tz,
+                                 size_t historySize) {
   const size_t n = rows.size();
   std::vector<size_t> order(n);
   std::iota(order.begin(), order.end(), size_t{0});
@@ -855,7 +857,7 @@ std::vector<size_t> featureOrder(const schema::TabularSchema& schema,
 
   std::vector<std::optional<long long>> ord(n);
   for (size_t i = 0; i < n; ++i) {
-    if (const auto d = rowDate(schema, rows[i], tz)) {
+    if (const auto d = rowDate(schema, rows[i], tz, rowContext(i, historySize, ""))) {
       ord[i] = civilOrdinal(d->year, d->month, d->day);
     }
   }
@@ -1045,7 +1047,7 @@ void applyPeriodFeatures(const schema::TabularSchema& schema, const std::vector<
         continue;
       }
       key[i] = *group;
-      date[i] = rowDate(schema, rows[i], tz);
+      date[i] = rowDate(schema, rows[i], tz, rowContext(i, historySize, ""));
       if (!date[i]) {
         rowMissing[i] = true;
         continue;
@@ -1259,7 +1261,7 @@ FeatureMatrix FeatureEngine::compute(const std::vector<RawRow>& rows,
         if (resolveDateCell(feature, row, dateCell)) {
           CalendarDate date;
           const auto* cal = schema_.calendar ? &*schema_.calendar : nullptr;
-          if (parseCalendarCell(dateCell, cal, tz_, date)) {
+          if (parseCalendarCell(dateCell, cal, tz_, date, ctx)) {
             value = dateComponentValue(*feature.timeComponent, date, feature.baseDate, ctx);
           }
         }

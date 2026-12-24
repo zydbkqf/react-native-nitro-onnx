@@ -3,6 +3,7 @@
 #include <memory>
 #include <string>
 
+#include "TabularErrors.hpp"
 #include "base/zonefile.hpp"
 #include "engine/cell.hpp"
 #include "schema/tabular_schema.hpp"
@@ -108,7 +109,8 @@ struct ParsedDateTime {
 // template, or numeric epoch timestamp. Returns false when the cell is missing;
 // throws InvalidTime when it cannot be resolved to a calendar date.
 bool parseDateInput(const CellValue& cell, const schema::CalendarSpec* cal,
-                    const ITimezoneProvider& tz, ParsedDateTime& out);
+                    const ITimezoneProvider& tz, ParsedDateTime& out,
+                    ErrorContext context = {});
 
 // Parses a date cell under the configured calendar context (§5.6). A plain
 // `YYYY-MM-DD` string is a civil date and skips timezone conversion; an epoch
@@ -118,7 +120,8 @@ bool parseDateInput(const CellValue& cell, const schema::CalendarSpec* cal,
 // Returns false when the cell is missing; throws InvalidTime when it cannot be
 // resolved to a calendar date.
 bool parseCalendarCell(const CellValue& cell, const schema::CalendarSpec* cal,
-                      const ITimezoneProvider& tz, CalendarDate& out);
+                      const ITimezoneProvider& tz, CalendarDate& out,
+                      ErrorContext context = {});
 
 // Week identity under the configured week-start (§6.8 reset key). The Monday
 // result matches the ISO calendar; Sunday weeks anchor to the Wednesday of the

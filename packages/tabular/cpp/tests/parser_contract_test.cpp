@@ -3483,6 +3483,29 @@ static void envelopeContractChecks() {
   }
 }
 
+static void invalidTimeContextChecks() {
+  engine::UtcTimezoneProvider utc;
+  auto expectCtx = [&](const ErrorContext& expected, const std::string& label) {
+    engine::CalendarDate date;
+    ++checks;
+    try {
+      engine::parseCalendarCell(engine::CellValue(std::string("not-a-date")), nullptr, utc,
+                                date, expected);
+      recordFailure(label, "did not reject");
+    } catch (const TabularException& e) {
+      checkCode(e, TabularErrorCode::InvalidTime, label);
+      ++checks;
+      const auto& ctx = e.context();
+      if (ctx.rowIndex != expected.rowIndex || ctx.source != expected.source ||
+          ctx.feature != expected.feature) {
+        recordFailure(label, "structured context did not round-trip");
+      }
+    }
+  };
+  expectCtx(ErrorContext{7, "", RowSource::Rows}, "invalid time rows context");
+  expectCtx(ErrorContext{std::nullopt, "", RowSource::History}, "invalid time history context");
+}
+
 static void processMemoryChecks() {
   const auto memory = platform::readProcessMemory();
 
@@ -3562,6 +3585,7 @@ int main() {
   materializedDirChecks();
   stateMachineChecks();
   envelopeContractChecks();
+  invalidTimeContextChecks();
   processMemoryChecks();
 
   std::printf("parser/contract tests: %d checks, %d failures\n", checks, failures);

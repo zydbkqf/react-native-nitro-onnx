@@ -17,8 +17,8 @@ namespace nitro::onnx::tabular::engine {
 
 namespace {
 
-[[noreturn]] void rejectTime(const std::string& message) {
-  throw TabularException(TabularErrorCode::InvalidTime, message);
+[[noreturn]] void rejectTime(const std::string& message, ErrorContext context = {}) {
+  throw TabularException(TabularErrorCode::InvalidTime, message, std::move(context));
 }
 
 bool isLeap(int year) {
@@ -208,7 +208,7 @@ bool extractIsoDateTime(const std::string& text, CivilDateTime& local,
 // policy; a unique candidate reduces to its local civil date. The provider
 // result is checked for resolution/count consistency before reading a slot.
 void resolveLocalCivil(const CivilDateTime& local, const ITimezoneProvider& tz,
-                       CalendarDate& out) {
+                       CalendarDate& out, ErrorContext context = {}) {
   const LocalTimeCandidates candidates = tz.resolveLocalTime(local);
   switch (candidates.resolution) {
     case LocalTimeResolution::Unique:
@@ -220,12 +220,14 @@ void resolveLocalCivil(const CivilDateTime& local, const ITimezoneProvider& tz,
       if (candidates.count != 2) {
         rejectTime("timezone provider reported an ambiguous time without two candidates");
       }
-      rejectTime("local time is ambiguous across a DST transition (reject policy)");
+      rejectTime("local time is ambiguous across a DST transition (reject policy)",
+                 std::move(context));
     case LocalTimeResolution::Nonexistent:
       if (candidates.count != 0) {
         rejectTime("timezone provider reported a nonexistent time with candidates");
       }
-      rejectTime("local time does not exist across a DST transition (reject policy)");
+      rejectTime("local time does not exist across a DST transition (reject policy)",
+                 std::move(context));
   }
   const LocalCivil civil = tz.toLocalCivil(candidates.epochSeconds[0]);
   out.year = civil.year;
@@ -238,7 +240,7 @@ void resolveLocalCivil(const CivilDateTime& local, const ITimezoneProvider& tz,
 // provider reverse lookup; a template with a time group goes through the zone.
 bool parseTemplateInput(const std::string& text, const schema::CalendarSpec* cal,
                         const ITimezoneProvider& tz, CalendarDate& out,
-                        bool& hasTime) {
+                        bool& hasTime, ErrorContext context = {}) {
   if (cal == nullptr) return false;
   const auto compiled = base::compileDateFormat(cal->dateFormat);
   if (!compiled) return false;
@@ -256,7 +258,7 @@ bool parseTemplateInput(const std::string& text, const schema::CalendarSpec* cal
 
   hasTime = compiled->hasHour;  // minute/second travel in lockstep (§5.6 rule 4)
   if (hasTime) {
-    resolveLocalCivil(local, tz, out);
+    resolveLocalCivil(local, tz, out, std::move(context));
   } else {
     out.year = local.year;
     out.month = local.month;
@@ -378,7 +380,8 @@ std::shared_ptr<ITimezoneProvider> makeTzdbProvider(const std::string& ianaId) {
 }
 
 bool parseDateInput(const CellValue& cell, const schema::CalendarSpec* cal,
-                    const ITimezoneProvider& tz, ParsedDateTime& out) {
+                    const ITimezoneProvider& tz, ParsedDateTime& out,
+                    ErrorContext context) {
   if (std::holds_alternative<std::monostate>(cell)) return false;
 
   if (const auto* text = std::get_if<std::string>(&cell)) {
@@ -416,28 +419,29 @@ bool parseDateInput(const CellValue& cell, const schema::CalendarSpec* cal,
         out.date.day = civil.day;
         out.kind = ParsedKind::EpochInstant;
       } else {
-        resolveLocalCivil(local, tz, out.date);
+        resolveLocalCivil(local, tz, out.date, context);
         out.kind = ParsedKind::LocalDateTime;
       }
       fillDerived(out.date);
       return true;
     }
     if (looksIsoDateTime) {
-      rejectTime("date cell is not a valid ISO datetime");
+      rejectTime("date cell is not a valid ISO datetime", std::move(context));
     }
 
     bool tplHasTime = false;
-    if (parseTemplateInput(trimmed, cal, tz, out.date, tplHasTime)) {
+    if (parseTemplateInput(trimmed, cal, tz, out.date, tplHasTime, context)) {
       out.kind = tplHasTime ? ParsedKind::LocalDateTime : ParsedKind::CivilDate;
       fillDerived(out.date);
       return true;
     }
 
-    rejectTime("date cell is not a valid ISO date/datetime or dateFormat value");
+    rejectTime("date cell is not a valid ISO date/datetime or dateFormat value",
+               std::move(context));
   }
 
   if (const auto* number = std::get_if<double>(&cell)) {
-    if (!std::isfinite(*number)) rejectTime("date timestamp is not finite");
+    if (!std::isfinite(*number)) rejectTime("date timestamp is not finite", context);
     const bool milliseconds =
         cal == nullptr || cal->timestampUnit == schema::TimestampUnit::Millisecond;
     const double seconds = milliseconds ? *number / 1000.0 : *number;
@@ -451,13 +455,14 @@ bool parseDateInput(const CellValue& cell, const schema::CalendarSpec* cal,
     return true;
   }
 
-  rejectTime("date cell has a non-calendar type");
+  rejectTime("date cell has a non-calendar type", std::move(context));
 }
 
 bool parseCalendarCell(const CellValue& cell, const schema::CalendarSpec* cal,
-                       const ITimezoneProvider& tz, CalendarDate& out) {
+                       const ITimezoneProvider& tz, CalendarDate& out,
+                       ErrorContext context) {
   ParsedDateTime parsed;
-  if (!parseDateInput(cell, cal, tz, parsed)) return false;
+  if (!parseDateInput(cell, cal, tz, parsed, std::move(context))) return false;
   out = parsed.date;
   return true;
 }
