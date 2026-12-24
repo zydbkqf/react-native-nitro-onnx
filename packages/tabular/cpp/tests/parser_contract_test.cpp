@@ -28,6 +28,7 @@
 #include "engine/batch_limit.hpp"
 #include "engine/contract.hpp"
 #include "engine/feature_engine.hpp"
+#include "engine/streaming_policy.hpp"
 #include "engine/quant_codec.hpp"
 #include "engine/output_reader.hpp"
 #include "engine/tabular_engine.hpp"
@@ -3672,6 +3673,109 @@ static void invalidTimeContextChecks() {
   expectCtx(ErrorContext{std::nullopt, "", RowSource::History}, "invalid time history context");
 }
 
+static void streamingPolicyChecks() {
+  auto withOp = [](const std::string& name, const std::string& op) {
+    schema::ContinuousFeature f;
+    f.name = name;
+    f.op = op;
+    f.inputs = {{schema::RefKind::Column, "x"}};
+    return f;
+  };
+  auto findEntry = [](const engine::StreamingPolicy& p, const std::string& name)
+      -> const engine::StreamingFeature* {
+    for (const auto& e : p.features) {
+      if (e.name == name) return &e;
+    }
+    return nullptr;
+  };
+  auto run = [](const std::vector<schema::ContinuousFeature>& fs) {
+    schema::TabularSchema schema;
+    schema.continuous = fs;
+    return engine::classifyStreaming(schema);
+  };
+
+  // Stateless only: raw/arithmetic/time_component and history_and_self share.
+  {
+    std::vector<schema::ContinuousFeature> fs;
+    fs.push_back(withOp("raw", "raw"));
+    fs.push_back(withOp("diff", "difference"));
+    fs.push_back(withOp("comp", "time_component"));
+    auto self = withOp("self", "share");
+    self.scope = schema::ShareScope::HistoryAndSelf;
+    fs.push_back(self);
+    const auto p = run(fs);
+    ++checks;
+    if (!p.chunkDirectlyRunable || p.hasIncrementalState || p.hasBatchClosure) {
+      recordFailure("stateless schema", "expected chunk-directly runnable");
+    }
+    for (const auto& e : p.features) {
+      ++checks;
+      if (e.kind != engine::StreamingKind::Stateless) recordFailure(e.name, "expected stateless");
+    }
+  }
+
+  // Incremental state: rows rolling, cumsum, prefix share, index-axis slope.
+  {
+    std::vector<schema::ContinuousFeature> fs;
+    auto win = withOp("win", "rolling_mean");
+    win.window = schema::WindowSpec{};
+    win.window->kind = schema::WindowKind::Rows;
+    win.window->size = 3;
+    fs.push_back(win);
+    fs.push_back(withOp("cum", "cumsum"));
+    auto pref = withOp("pref", "share");
+    pref.scope = schema::ShareScope::Prefix;
+    fs.push_back(pref);
+    auto idx = withOp("idx", "trend_slope");
+    idx.slopeAxis = schema::SlopeAxis::Index;
+    fs.push_back(idx);
+    const auto p = run(fs);
+    ++checks;
+    if (p.chunkDirectlyRunable || !p.hasIncrementalState || p.hasBatchClosure) {
+      recordFailure("incremental schema", "expected incremental-only");
+    }
+    const std::vector<std::pair<std::string, std::string>> expected = {
+        {"win", "rolling_window"}, {"cum", "cumsum"}, {"pref", "share_prefix"},
+        {"idx", "index_slope"}};
+    for (const auto& [name, reason] : expected) {
+      const auto* e = findEntry(p, name);
+      ++checks;
+      if (!e || e->kind != engine::StreamingKind::IncrementalState || e->reason != reason) {
+        recordFailure(name, e ? e->reason : "missing");
+      }
+    }
+  }
+
+  // Batch closure: batch share, period alignment, duration window, time-axis slope.
+  {
+    std::vector<schema::ContinuousFeature> fs;
+    auto batch = withOp("bs", "share");
+    batch.scope = schema::ShareScope::Batch;
+    fs.push_back(batch);
+    fs.push_back(withOp("yoy", "yoy"));
+    auto dur = withOp("dur", "rolling_mean");
+    dur.window = schema::WindowSpec{};
+    dur.window->kind = schema::WindowKind::Duration;
+    fs.push_back(dur);
+    auto ts = withOp("ts", "trend_slope");
+    ts.slopeAxis = schema::SlopeAxis::Time;
+    fs.push_back(ts);
+    const auto p = run(fs);
+    ++checks;
+    if (!p.hasBatchClosure || p.chunkDirectlyRunable) recordFailure("closure schema", "expected batch closure");
+    const std::vector<std::pair<std::string, std::string>> expected = {
+        {"bs", "share_batch"}, {"yoy", "period_align"}, {"dur", "duration_window"},
+        {"ts", "time_axis_slope"}};
+    for (const auto& [name, reason] : expected) {
+      const auto* e = findEntry(p, name);
+      ++checks;
+      if (!e || e->kind != engine::StreamingKind::BatchClosure || e->reason != reason) {
+        recordFailure(name, e ? e->reason : "missing");
+      }
+    }
+  }
+}
+
 static void processMemoryChecks() {
   const auto memory = platform::readProcessMemory();
 
@@ -3754,6 +3858,7 @@ int main() {
   stateMachineChecks();
   envelopeContractChecks();
   invalidTimeContextChecks();
+  streamingPolicyChecks();
   processMemoryChecks();
 
   std::printf("parser/contract tests: %d checks, %d failures\n", checks, failures);

@@ -1724,8 +1724,8 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 **建议落地顺序**：
 
 1. **先 chunked（小批流式），不做逐行**：读取侧行游标攒到 chunk（如 64/256 行）→ 复用现有整批 `predict(chunk)` → 释放。ORT 动态 batch 轴 `-1` 已现成；主要压 JS 对象数组与 Native 行数组内存，tensor 按 chunk 释放。逐行 N 次 `Run` 有 session 调度 overhead，故取 chunk 而非逐行。
-2. **流式白名单**：schema 含 `batch` share / 组内聚合 / 批内对齐算子时退回整批或直接拒绝；只放行行内算子走 chunk 管线。
-3. **增量状态机后置**：窗口 / cumsum / prefix 跨 chunk 的状态保存与边界回放作为后续重构；需全体聚合的算子不进纯流式。
+2. **流式白名单（加载期闸门，已落地）**：`engine/streaming_policy.hpp` 的 `classifyStreaming(schema)` 逐特征静态分类，host 纯逻辑单测覆盖三类——`Stateless`（raw/difference/ratio/unit_price/time_component/transform 训练期常量/词表 lookup/history_and_self share，可 chunk 直放）、`IncrementalState`（rows-kind rolling、cumsum、prefix share、index 轴 trend_slope，需跨 chunk 保留滑动/累计/前缀状态，归增量状态机范畴）、`BatchClosure`（batch share、yoy/mom 周期对齐、duration 窗口、time 轴 trend_slope，需全体/组闭合，纯 chunk 不可满足）。判定结果给出 `chunkDirectlyRunable` / `hasIncrementalState` / `hasBatchClosure` 与逐特征 reason；schema 命中 `BatchClosure` 时退回整批或拒绝。
+3. **增量状态机（挂账，结构性重构）**：窗口 / cumsum / prefix 跨 chunk 的状态保留与边界回放尚未实现。现有 `FeatureEngine::compute` 是 const 无状态、一次性吃 rows+history；落地状态机需要：把 SlidingWindow / cumsum running+prevKey / prefix 分子分母累计抽成可持久化状态对象，跨 chunk 保留队尾 w 个样本与分组映射；新增 chunk 迭代器/回调 API（现有契约是一次性 `TabularRow[]`，不是加参数）；排序序须在到达时即保证（chunk 间不重排）。需全体聚合的算子不进纯流式。
 
 **约束**：现有契约是一次性 `TabularRow[]`；流式需新 API（chunk 迭代器或回调）并把 `FeatureEngine` 拆成增量状态机，属结构性重构，不是加参数。`history` 是外部一次性传入集合，不随游标增长。
 
