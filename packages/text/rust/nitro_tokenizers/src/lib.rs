@@ -121,13 +121,15 @@ fn set_truncation(t: *mut NtTokenizer, max_length: usize, strategy: TruncationSt
 
 /// Loose pre-check for the BPE merge build that upstream panics on instead of
 /// erroring: the merge buffer is sized to the longest vocab key, and the
-/// `continuing_subword_prefix` is stripped from the right token. A merge whose
-/// pair concatenates beyond that length slices out of bounds before the
-/// out-of-vocabulary check; a right token shorter than the prefix underflows
-/// that subtraction. The length and underflow guards run before any
-/// vocab-member decision, so an out-of-vocabulary merge cannot skip the
-/// memory-safety check. Anything we cannot parse clearly is left to the
-/// upstream decoder, which rejects it with an ordinary error.
+/// `continuing_subword_prefix` length is stripped from the right token. A
+/// merge whose pair concatenates beyond that length slices out of bounds
+/// before the out-of-vocabulary check; a right token shorter than the prefix
+/// underflows that subtraction, and a split inside a multi-byte character
+/// feeds an invalid UTF-8 slice to the unsafe from_utf8 call. The length,
+/// underflow and boundary guards run before any vocab-member decision. We do
+/// not verify the prefix content matches the token; that is left to upstream.
+/// Anything we cannot parse clearly is left to the upstream decoder, which
+/// rejects it with an ordinary error.
 fn bpe_merge_layout_safe(bytes: &[u8]) -> bool {
     let Ok(value) = serde_json::from_slice::<serde_json::Value>(bytes) else {
         return true;
@@ -142,11 +144,11 @@ fn bpe_merge_layout_safe(bytes: &[u8]) -> bool {
         return true;
     };
     let max_len = vocab.keys().map(|k| k.len()).max().unwrap_or(0);
-    let prefix = model
+    let prefix_len = model
         .get("continuing_subword_prefix")
         .and_then(|p| p.as_str())
-        .unwrap_or("");
-    let prefix_len = prefix.len();
+        .map(|p| p.len())
+        .unwrap_or(0);
     let Some(merges) = model.get("merges").and_then(|m| m.as_array()) else {
         return true;
     };
@@ -167,12 +169,9 @@ fn bpe_merge_layout_safe(bytes: &[u8]) -> bool {
             _ => None,
         };
         let Some((a, b)) = pair else { continue };
-        // The right token must actually carry the prefix; otherwise the
-        // upstream slice at prefix_len can cut through a multi-byte char.
-        if !b.starts_with(prefix) {
-            return false;
-        }
-        if b.len() < prefix_len {
+        // The upstream slice at prefix_len must not underflow and must land on
+        // a UTF-8 char boundary; we do not verify the prefix content matches.
+        if b.len() < prefix_len || !b.is_char_boundary(prefix_len) {
             return false;
         }
         let b_len = b.len() - prefix_len;
@@ -1055,14 +1054,17 @@ mod tests {
         assert!(!check(r#"{"model":{"type":"BPE","continuing_subword_prefix":"__","vocab":{"__a":0,"b":1},"merges":[["__a","b"]]}}"#));
         // Prefix present, right token carries it and is long enough.
         assert!(check(r#"{"model":{"type":"BPE","continuing_subword_prefix":"__","vocab":{"a":0,"__b":1,"a__b":2},"merges":[["a","__b"]]}}"#));
-        // Prefix must actually match the right token's start, not just its length.
-        assert!(check(r###"{"model":{"type":"BPE","continuing_subword_prefix":"##","vocab":{"##word":0},"merges":[["w","##word"]]}}"###));
-        assert!(!check(r###"{"model":{"type":"BPE","continuing_subword_prefix":"##","vocab":{"a":0},"merges":[["a","word"]]}}"###));
-        // Non-ASCII prefix: combined é matches, a plain token does not.
+        // The prefix content is not checked: an ASCII right token that does
+        // not carry the prefix still slices at a valid boundary, so it is
+        // left to the upstream deserializer.
+        assert!(check(r###"{"model":{"type":"BPE","continuing_subword_prefix":"##","vocab":{"word":0},"merges":[["a","word"]]}}"###));
+        // prefix_len cutting through a multi-byte char (é is 2 bytes) is
+        // rejected: index 1 is not a char boundary.
+        assert!(!check(r#"{"model":{"type":"BPE","continuing_subword_prefix":"x","vocab":{"éabc":0},"merges":[["x","éabc"]]}}"#));
+        // prefix_len lands on a boundary after the precomposed é: safe.
         assert!(check(r#"{"model":{"type":"BPE","continuing_subword_prefix":"é","vocab":{"éabc":0},"merges":[["x","éabc"]]}}"#));
-        assert!(!check(r#"{"model":{"type":"BPE","continuing_subword_prefix":"é","vocab":{"a":0},"merges":[["a","abc"]]}}"#));
-        // Decomposed é (e + combining acute) is a different byte sequence, so it
-        // must not match the precomposed prefix.
+        // Decomposed é (e + combining acute): index 2 falls inside the
+        // combining mark, not a boundary, so the slice is rejected.
         assert!(!check(r#"{"model":{"type":"BPE","continuing_subword_prefix":"é","vocab":{"e\u0301abc":0},"merges":[["x","e\u0301abc"]]}}"#));
         // Non-ASCII tokens count by UTF-8 bytes, not chars: ã is 2 bytes each,
         // so the merge length 4 exceeds the 2-byte longest key.
