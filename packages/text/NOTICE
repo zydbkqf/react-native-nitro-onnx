@@ -89,7 +89,7 @@ License texts pinned at that tag (SHA-256):
 ## 2. Precompiled Rust tokenizer libraries
 
 `ios/NitroTextTokenizers.xcframework` and `android/rust/<abi>/libnitro_tokenizers.a`
-are built from `rust/nitro_tokenizers` (crate `tokenizers 0.21.4`) by
+are built from `rust/nitro_tokenizers` (crate `tokenizers 0.23.2`) by
 `scripts/build-rust-libs.sh`. The lockfile is the authoritative dependency list;
 `cargo metadata --locked` reports the license of every crate that ends up in the
 archive.
@@ -99,8 +99,9 @@ exceptions worth naming:
 
 | Component | Version | License | Notice file |
 |---|---|---|---|
-| tokenizers | 0.21.4 | Apache-2.0 | `thirdparty/rust-licenses/tokenizers-0.21.4-LICENSE` |
-| fancy-regex | 0.14.0 | MIT | `thirdparty/rust-licenses/fancy-regex-0.14.0-LICENSE` |
+| tokenizers | 0.23.2 | Apache-2.0 | `thirdparty/rust-licenses/tokenizers-0.23.2-LICENSE` |
+| fancy-regex | 0.17.0 | MIT | `thirdparty/rust-licenses/fancy-regex-0.17.0-LICENSE` |
+| daachorse | 3.0.3 | MIT OR Apache-2.0 | `thirdparty/rust-licenses/daachorse-3.0.3-LICENSE-{MIT,APACHE}` |
 | regex | 1.13.2 | MIT OR Apache-2.0 | `thirdparty/rust-licenses/regex-1.13.2-LICENSE-{MIT,APACHE}` |
 | regex-automata | 0.4.19 | MIT OR Apache-2.0 | `thirdparty/rust-licenses/regex-automata-0.4.19-LICENSE-{MIT,APACHE}` |
 | regex-syntax | 0.8.12 | MIT OR Apache-2.0 | `thirdparty/rust-licenses/regex-syntax-0.8.12-LICENSE-{MIT,APACHE}` |

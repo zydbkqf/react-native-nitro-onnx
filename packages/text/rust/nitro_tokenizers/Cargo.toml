@@ -12,7 +12,7 @@ crate-type = ["staticlib"]
 # regex engine here parses patterns out of caller-supplied tokenizer.json, so a
 # frozen C parser is the wrong thing to hand untrusted input to. fancy-regex is
 # pure Rust and bounded. See dev/P2-gaps.md.
-tokenizers = { version = "0.21", default-features = false, features = ["fancy-regex"] }
+tokenizers = { version = "0.23", default-features = false, features = ["fancy-regex"] }
 
 [profile.release]
 # unwind, not abort: every extern "C" entry wraps its body in catch_unwind, so a
