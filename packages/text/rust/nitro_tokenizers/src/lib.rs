@@ -154,21 +154,19 @@ fn bpe_merge_layout_safe(bytes: &[u8]) -> bool {
         let pair: Option<(&str, &str)> = match m {
             serde_json::Value::Array(t) if t.len() == 2 => match (t[0].as_str(), t[1].as_str()) {
                 (Some(a), Some(b)) => Some((a, b)),
-                _ => return true,
+                _ => None,
             },
             serde_json::Value::String(s) => {
                 let parts: Vec<&str> = s.split(' ').collect();
                 if parts.len() == 2 {
                     Some((parts[0], parts[1]))
                 } else {
-                    return true;
+                    None
                 }
             }
-            _ => return true,
+            _ => None,
         };
-        let Some((a, b)) = pair else {
-            return true;
-        };
+        let Some((a, b)) = pair else { continue };
         // Memory-safety guard first, independent of vocab membership.
         if b.len() < prefix_len {
             return false;
@@ -180,9 +178,10 @@ fn bpe_merge_layout_safe(bytes: &[u8]) -> bool {
         if a.len() > max_len || merge_len > max_len {
             return false;
         }
-        // Out-of-vocabulary members are left to the upstream deserializer.
+        // Out-of-vocabulary members are left to the upstream deserializer;
+        // skip this pair but keep scanning the rest of the merges.
         if !vocab.contains_key(a) || !vocab.contains_key(b) {
-            return true;
+            continue;
         }
     }
     true
@@ -1055,5 +1054,11 @@ mod tests {
         // Non-ASCII tokens count by UTF-8 bytes, not chars: ã is 2 bytes each,
         // so the merge length 4 exceeds the 2-byte longest key.
         assert!(!check(r#"{"model":{"type":"BPE","vocab":{"ã":0},"merges":[["ã","ã"]]}}"#));
+        // A safe OOV first pair must not short-circuit the scan: the second
+        // OOV pair still overflows and the whole pre-check must reject.
+        assert!(!check(r#"{"model":{"type":"BPE","vocab":{"ab":0},"merges":[["a","b"],["a","zzzz"]]}}"#));
+        // An unparseable first pair likewise must not skip the overflowing
+        // pair that follows it.
+        assert!(!check(r#"{"model":{"type":"BPE","vocab":{"a":0},"merges":[[1],["a","zzzz"]]}}"#));
     }
 }
