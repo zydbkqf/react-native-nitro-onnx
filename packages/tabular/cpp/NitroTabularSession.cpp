@@ -172,7 +172,8 @@ NitroTabularSession::predict(
             if (::nitro::onnx::tabular::isBatchValidationCause(e.code())) {
               throw ::nitro::onnx::tabular::TabularException(
                   ::nitro::onnx::tabular::TabularErrorCode::BatchValidationFailed,
-                  ::nitro::onnx::tabular::batchValidationEnvelope(e.code(), e.detail()));
+                  ::nitro::onnx::tabular::batchValidationEnvelope(e.code(), e.context(), e.detail()),
+                  e.context());
             }
             throw;
           }

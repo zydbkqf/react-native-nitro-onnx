@@ -5,6 +5,7 @@
 
 #include "assets/json.hpp"
 #include "engine/cell.hpp"
+#include "TabularErrors.hpp"
 
 namespace nitro::onnx::tabular::engine {
 
@@ -25,7 +26,7 @@ class VocabLookup {
   // string routes to `missingId`; a known string routes to its index; an
   // unknown string routes to `unknownId`. A boolean or number is a type
   // mismatch (never coerced).
-  int lookup(const CellValue& cell, int unknownId, int missingId) const;
+  int lookup(const CellValue& cell, int unknownId, int missingId, ErrorContext context = {}) const;
 
   std::size_t size() const { return index_.size(); }
 

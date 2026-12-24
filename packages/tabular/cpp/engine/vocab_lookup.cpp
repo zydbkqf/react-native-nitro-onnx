@@ -8,8 +8,8 @@ namespace nitro::onnx::tabular::engine {
 
 namespace {
 
-[[noreturn]] void reject(TabularErrorCode code, const std::string& message) {
-  throw TabularException(code, message);
+[[noreturn]] void reject(TabularErrorCode code, const std::string& message, ErrorContext context = {}) {
+  throw TabularException(code, message, std::move(context));
 }
 
 // Upper bound on category ids per vocab, so a malformed package cannot drive an
@@ -47,14 +47,16 @@ VocabLookup VocabLookup::parse(const assets::JsonValue& root) {
   return vocab;
 }
 
-int VocabLookup::lookup(const CellValue& cell, int unknownId, int missingId) const {
+int VocabLookup::lookup(const CellValue& cell, int unknownId, int missingId, ErrorContext context) const {
   switch (cell.index()) {
     case 0:  // null
       return missingId;
     case 3:  // boolean
-      reject(TabularErrorCode::SchemaTypeMismatch, "categorical cell must be a string");
+      reject(TabularErrorCode::SchemaTypeMismatch, "categorical cell must be a string",
+             std::move(context));
     case 1:  // number
-      reject(TabularErrorCode::SchemaTypeMismatch, "categorical cell must be a string");
+      reject(TabularErrorCode::SchemaTypeMismatch, "categorical cell must be a string",
+             std::move(context));
     case 2: {  // string
       const std::string& text = std::get<std::string>(cell);
       if (text.empty() || isBlankString(text)) return missingId;
@@ -62,7 +64,8 @@ int VocabLookup::lookup(const CellValue& cell, int unknownId, int missingId) con
       return it == index_.end() ? unknownId : it->second;
     }
   }
-  reject(TabularErrorCode::SchemaTypeMismatch, "categorical cell has an unknown type");
+  reject(TabularErrorCode::SchemaTypeMismatch, "categorical cell has an unknown type",
+         std::move(context));
 }
 
 }  // namespace nitro::onnx::tabular::engine

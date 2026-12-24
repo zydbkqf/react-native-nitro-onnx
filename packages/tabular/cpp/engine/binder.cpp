@@ -20,8 +20,8 @@ namespace core = ::nitro_onnx::core;
 // (batch_limit.hpp); this per-binding check stays as a self-contained guard.
 constexpr std::size_t kMaxInputElements = std::size_t(1) << 28;
 
-[[noreturn]] void reject(TabularErrorCode code, const std::string& message) {
-  throw TabularException(code, message);
+[[noreturn]] void reject(TabularErrorCode code, const std::string& message, ErrorContext context = {}) {
+  throw TabularException(code, message, std::move(context));
 }
 
 const float* asFloat32(const core::Tensor& tensor) {
@@ -57,15 +57,21 @@ std::vector<core::TensorView> buildInputs(const schema::TabularSchema& schema,
       for (std::size_t col = 0; col < featureCount; ++col) {
         const auto& feature = binding.columns[col];
         const double value = rows.at(row, feature);
+        ErrorContext ctx;
+        ctx.rowIndex = row;
+        ctx.feature = feature;
+        ctx.source = RowSource::Rows;
         if (std::isnan(value)) {
           reject(TabularErrorCode::FeatureInvalid,
-                 "feature \"" + feature + "\" has no resolved value for row " + std::to_string(row));
+                 "feature \"" + feature + "\" has no resolved value for row " + std::to_string(row),
+                 ctx);
         }
         float converted = 0.0f;
         if (!tryConvertFloat32(value, converted)) {
           reject(TabularErrorCode::NonFiniteValue,
                  "feature \"" + feature + "\" is not finite in float32 for row " +
-                     std::to_string(row));
+                     std::to_string(row),
+                 ctx);
         }
         buffer[row * featureCount + col] = converted;
       }

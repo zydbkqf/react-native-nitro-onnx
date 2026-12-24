@@ -3400,6 +3400,8 @@ static void tzdbRealRuleChecks() {
 
 using nitro::onnx::tabular::isBatchValidationCause;
 using nitro::onnx::tabular::batchValidationEnvelope;
+using nitro::onnx::tabular::ErrorContext;
+using nitro::onnx::tabular::RowSource;
 
 static void envelopeContractChecks() {
   // Codes that ride the BATCH_VALIDATION_FAILED envelope (design §9.4, scheme B).
@@ -3439,7 +3441,7 @@ static void envelopeContractChecks() {
   ++checks;
   const TabularException wrapped(
       TabularErrorCode::BatchValidationFailed,
-      batchValidationEnvelope(TabularErrorCode::FeatureInvalid, "feature \"revenue\" row 3"));
+      batchValidationEnvelope(TabularErrorCode::FeatureInvalid, {}, "feature \"revenue\" row 3"));
   const std::string expected = "BATCH_VALIDATION_FAILED: cause=FEATURE_INVALID; feature \"revenue\" row 3";
   if (wrapped.what() != expected) {
     recordFailure("envelope message form", wrapped.what());
@@ -3448,11 +3450,36 @@ static void envelopeContractChecks() {
   if (wrapped.detail() != "cause=FEATURE_INVALID; feature \"revenue\" row 3") {
     recordFailure("envelope detail accessor", wrapped.detail());
   }
-  // A plain exception keeps its raw detail.
+
+  // Structured context packs rowIndex / feature / source ahead of the detail.
+  ++checks;
+  const ErrorContext sampleCtx{3, "revenue", RowSource::Rows};
+  const TabularException ctxWrapped(
+      TabularErrorCode::BatchValidationFailed,
+      batchValidationEnvelope(TabularErrorCode::FeatureInvalid, sampleCtx,
+                              "feature \"revenue\" row 3"),
+      sampleCtx);
+  const std::string ctxExpected =
+      "BATCH_VALIDATION_FAILED: cause=FEATURE_INVALID rowIndex=3 feature=revenue source=rows; feature \"revenue\" row 3";
+  if (ctxWrapped.what() != ctxExpected) {
+    recordFailure("envelope structured context", ctxWrapped.what());
+  }
+  ++checks;
+  if (ctxWrapped.context().rowIndex != 3 || ctxWrapped.context().feature != "revenue" ||
+      ctxWrapped.context().source != RowSource::Rows) {
+    recordFailure("envelope context accessor", "structured context did not round-trip");
+  }
+
+  // A plain exception keeps its raw detail and empty context.
   ++checks;
   const TabularException plain(TabularErrorCode::FeatureInvalid, "zero divisor");
   if (plain.detail() != "zero divisor") {
     recordFailure("plain detail accessor", plain.detail());
+  }
+  ++checks;
+  if (plain.context().rowIndex.has_value() || !plain.context().feature.empty() ||
+      plain.context().source.has_value()) {
+    recordFailure("plain context default", "plain exception should carry an empty context");
   }
 }
 

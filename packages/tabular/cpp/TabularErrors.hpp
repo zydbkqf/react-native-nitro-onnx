@@ -1,8 +1,10 @@
 #pragma once
 
 #include <iterator>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace nitro::onnx::tabular {
 
@@ -33,6 +35,23 @@ inline const char* tabularErrorCodeName(TabularErrorCode code) {
   return index < kTabularErrorCodeCount ? kTabularErrorCodeNames[index] : "INTERNAL";
 }
 
+// Which input segment a rejected row came from (§9.4 envelope context).
+enum class RowSource { Rows, History };
+
+// Structured per-row context carried alongside a batch-validation rejection.
+// Empty fields are omitted from the envelope; the human-readable detail stays in
+// the exception's detail string. `rowIndex` is the original rows index (not the
+// merged history+rows internal index) and is unset for a history segment row.
+struct ErrorContext {
+  std::optional<std::size_t> rowIndex;
+  std::string feature;
+  std::optional<RowSource> source;
+};
+
+inline const char* rowSourceName(RowSource source) noexcept {
+  return source == RowSource::Rows ? "rows" : "history";
+}
+
 // Codes carried by the BATCH_VALIDATION_FAILED envelope (design §9.4, scheme B).
 // Input-parsing and feature-computation rejects on this list are re-packaged at
 // the predict boundary; load-time, run-time and output-validation codes are not.
@@ -51,12 +70,25 @@ inline bool isBatchValidationCause(TabularErrorCode code) {
   }
 }
 
-// Packs a cause into the envelope detail: `cause=<CAUSE>; <detail>`. The
-// `BATCH_VALIDATION_FAILED:` top-level prefix is added by the exception
-// constructor. Row/feature/source context a raising site recorded in `detail`
-// stays there; the JS side parses whichever fields the regex can recover.
-inline std::string batchValidationEnvelope(TabularErrorCode cause, const std::string& detail) {
-  return std::string("cause=") + tabularErrorCodeName(cause) + "; " + detail;
+// Packs a cause and its structured context into the envelope detail:
+// `cause=<CAUSE> [rowIndex=<n>] [feature=<name>] [source=<rows|history>]; <detail>`.
+// The `BATCH_VALIDATION_FAILED:` top-level prefix is added by the exception
+// constructor.
+inline std::string batchValidationEnvelope(TabularErrorCode cause, const ErrorContext& context,
+                                           const std::string& detail) {
+  std::string out = std::string("cause=") + tabularErrorCodeName(cause);
+  if (context.rowIndex.has_value()) {
+    out += " rowIndex=" + std::to_string(*context.rowIndex);
+  }
+  if (!context.feature.empty()) {
+    out += " feature=" + context.feature;
+  }
+  if (context.source.has_value()) {
+    out += " source=";
+    out += rowSourceName(*context.source);
+  }
+  out += "; " + detail;
+  return out;
 }
 
 // Thrown by the native layer and caught by the JS wrapper. `detail` stays
@@ -68,17 +100,21 @@ inline std::string batchValidationEnvelope(TabularErrorCode cause, const std::st
 // feature / source.
 class TabularException final : public std::runtime_error {
  public:
-  explicit TabularException(TabularErrorCode code, const std::string& detail)
+  explicit TabularException(TabularErrorCode code, const std::string& detail,
+                            ErrorContext context = {})
       : std::runtime_error(std::string(tabularErrorCodeName(code)) + ": " + detail),
-        code_(code), detail_(detail) {}
+        code_(code), detail_(detail), context_(std::move(context)) {}
 
   TabularErrorCode code() const { return code_; }
 
   const std::string& detail() const { return detail_; }
 
+  const ErrorContext& context() const { return context_; }
+
  private:
   TabularErrorCode code_;
   std::string detail_;
+  ErrorContext context_;
 };
 
 }  // namespace nitro::onnx::tabular

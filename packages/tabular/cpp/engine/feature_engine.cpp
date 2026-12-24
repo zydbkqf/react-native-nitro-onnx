@@ -18,8 +18,22 @@ namespace nitro::onnx::tabular::engine {
 
 namespace {
 
-[[noreturn]] void reject(TabularErrorCode code, const std::string& message) {
-  throw TabularException(code, message);
+[[noreturn]] void reject(TabularErrorCode code, const std::string& message, ErrorContext context = {}) {
+  throw TabularException(code, message, std::move(context));
+}
+
+// Maps a combined (history+rows) row index to structured envelope context:
+// history rows carry no original rows index; rows rows carry their trailing index.
+ErrorContext rowContext(size_t combinedIdx, size_t historySize, const std::string& feature) {
+  ErrorContext ctx;
+  ctx.feature = feature;
+  if (combinedIdx < historySize) {
+    ctx.source = RowSource::History;
+  } else {
+    ctx.source = RowSource::Rows;
+    ctx.rowIndex = combinedIdx - historySize;
+  }
+  return ctx;
 }
 
 // Default UTC provider for host / headless construction without a configured
@@ -47,7 +61,7 @@ long long cumsumPeriodKey(const CalendarDate&, schema::ResetPeriod,
 // Resolves one source cell for a numeric feature. Returns true with `out` set
 // when present; false when the cell is missing; throws on a type mismatch.
 bool resolveSource(const RawRow& row, const std::string& feature, const std::string& source,
-                   double& out) {
+                   double& out, ErrorContext context = {}) {
   const auto it = row.find(source);
   if (it == row.end()) return false;
   double parsed = 0.0;
@@ -58,19 +72,21 @@ bool resolveSource(const RawRow& row, const std::string& feature, const std::str
   }
   if (result == CellParseResult::Missing) return false;
   reject(TabularErrorCode::SchemaTypeMismatch,
-         "feature \"" + feature + "\" source \"" + source + "\" has a non-numeric value");
+         "feature \"" + feature + "\" source \"" + source + "\" has a non-numeric value",
+         std::move(context));
 }
 
 // Feature-level fill (§5.9): applied once after the operator produced a missing
 // value, and again after a transform produced a missing value. Without a spec the
 // feature stays absent and the binder rejects the row at binding time.
-std::optional<double> fillFromSpec(const schema::ContinuousFeature& feature) {
+std::optional<double> fillFromSpec(const schema::ContinuousFeature& feature, ErrorContext context = {}) {
   if (!feature.missing) return std::nullopt;
   const auto& spec = *feature.missing;
   const double value = spec.kind == schema::MissingKind::Fixed ? spec.value : spec.trainingMean;
   if (!std::isfinite(value)) {
     reject(TabularErrorCode::NonFiniteValue,
-           "feature \"" + feature.name + "\" missing fill value is not finite");
+           "feature \"" + feature.name + "\" missing fill value is not finite",
+           std::move(context));
   }
   return value;
 }
@@ -78,12 +94,14 @@ std::optional<double> fillFromSpec(const schema::ContinuousFeature& feature) {
 // Applies one ordered transform entry. Returns the transformed value, or
 // std::nullopt when the transform produced a missing value (log1p onInvalid:
 // missing); a reject-policy violation throws FeatureInvalid.
-std::optional<double> applyTransform(const schema::TransformSpec& transform, double value) {
+std::optional<double> applyTransform(const schema::TransformSpec& transform, double value,
+                                     ErrorContext context = {}) {
   switch (transform.kind) {
     case schema::TransformKind::Log1p:
       if (value <= -1.0) {
         if (transform.onInvalid == schema::InvalidPolicy::Missing) return std::nullopt;
-        reject(TabularErrorCode::FeatureInvalid, "log1p domain requires x > -1");
+        reject(TabularErrorCode::FeatureInvalid, "log1p domain requires x > -1",
+               std::move(context));
       }
       return std::log1p(value);
     case schema::TransformKind::Clip:
@@ -115,14 +133,14 @@ std::vector<schema::FeatureRef> featureRefs(const schema::ContinuousFeature& fea
 // nullopt when the dependency is absent (missing); throws on a type mismatch.
 std::optional<double> resolveDependency(const schema::FeatureRef& ref, const RawRow& row,
                                         const FeatureMatrix& matrix, size_t rowIdx,
-                                        const std::string& featureName) {
+                                        const std::string& featureName, ErrorContext context = {}) {
   if (ref.kind == schema::RefKind::Feature) {
     const double value = matrix.at(rowIdx, ref.name);
     if (std::isnan(value)) return std::nullopt;
     return value;
   }
   double out = 0.0;
-  if (!resolveSource(row, featureName, ref.name, out)) return std::nullopt;
+  if (!resolveSource(row, featureName, ref.name, out, std::move(context))) return std::nullopt;
   return out;
 }
 
@@ -142,7 +160,7 @@ bool resolveDateCell(const schema::ContinuousFeature& feature, const RawRow& row
 }
 
 double dateComponentValue(const schema::TimeComponent& comp, const CalendarDate& date,
-                          const std::optional<std::string>& baseDate) {
+                          const std::optional<std::string>& baseDate, ErrorContext context = {}) {
   switch (comp) {
     case schema::TimeComponent::Year: return date.year;
     case schema::TimeComponent::Month: return date.month;
@@ -155,7 +173,8 @@ double dateComponentValue(const schema::TimeComponent& comp, const CalendarDate&
       CalendarDate base;
       static const UtcTimezoneProvider utc;
       if (!parseCalendarCell(CellValue(*baseDate), nullptr, utc, base)) {
-        reject(TabularErrorCode::InvalidTime, "baseDate is not a valid ISO date");
+        reject(TabularErrorCode::InvalidTime, "baseDate is not a valid ISO date",
+               std::move(context));
       }
       return static_cast<double>(civilOrdinal(date.year, date.month, date.day) -
                                  civilOrdinal(base.year, base.month, base.day));
@@ -206,17 +225,24 @@ void validateRowKeys(const std::vector<RawRow>& history, const std::vector<RawRo
     const auto key = rowKeyValue(history[i], rowKeyColumn);
     if (!key) continue;
     if (!seen.insert(*key).second) {
+      ErrorContext ctx;
+      ctx.source = RowSource::History;
       reject(TabularErrorCode::DuplicateRowKey,
-             "duplicate rowKey in history; rowIndex=" + std::to_string(i) + " source=history");
+             "duplicate rowKey in history; rowIndex=" + std::to_string(i) + " source=history",
+             std::move(ctx));
     }
   }
   for (size_t i = 0; i < rows.size(); ++i) {
     const auto key = rowKeyValue(rows[i], rowKeyColumn);
     if (!key) continue;
     if (seen.count(*key)) {
+      ErrorContext ctx;
+      ctx.source = RowSource::Rows;
+      ctx.rowIndex = i;
       reject(TabularErrorCode::DuplicateRowKey,
              "rowKey duplicated between history and rows; rowIndex=" + std::to_string(i) +
-                 " source=rows");
+                 " source=rows",
+             std::move(ctx));
     }
   }
 }
@@ -263,9 +289,10 @@ std::optional<double> aggregateShareWithPolicy(schema::ShareAggregate aggregate,
 }
 
 std::optional<double> shareNumerator(const schema::ContinuousFeature& feature, const RawRow& row,
-                                     const FeatureMatrix& matrix, size_t rowIdx) {
+                                     const FeatureMatrix& matrix, size_t rowIdx, size_t historySize) {
   const auto refs = featureRefs(feature);
-  return resolveDependency(refs[0], row, matrix, rowIdx, feature.name);
+  ErrorContext ctx = rowContext(rowIdx, historySize, feature.name);
+  return resolveDependency(refs[0], row, matrix, rowIdx, feature.name, std::move(ctx));
 }
 
 // Share pass: group by `groupBy`, aggregate the scope participants' numerator
@@ -305,7 +332,8 @@ void applyShareFeatures(const schema::TabularSchema& schema, const std::vector<R
       if (!key) {
         if (rejectMissingKey) {
           reject(TabularErrorCode::FeatureInvalid,
-                 "share feature \"" + feature.name + "\" has a missing group key (reject policy)");
+                 "share feature \"" + feature.name + "\" has a missing group key (reject policy)",
+                 rowContext(i, historySize, feature.name));
         }
         rowMissing[i] = true;
         continue;
@@ -319,7 +347,7 @@ void applyShareFeatures(const schema::TabularSchema& schema, const std::vector<R
       for (const auto& [key, members] : groups) {
         ShareSamples samples;
         for (size_t j : members) {
-          if (const auto n = shareNumerator(feature, rows[j], featureRows, j)) {
+          if (const auto n = shareNumerator(feature, rows[j], featureRows, j, historySize)) {
             samples.values.push_back(*n);
           } else {
             samples.hasMissing = true;
@@ -335,7 +363,7 @@ void applyShareFeatures(const schema::TabularSchema& schema, const std::vector<R
     for (size_t i = 0; i < rows.size(); ++i) {
       std::optional<double> value;
       if (!rowMissing[i]) {
-        const auto numerator = shareNumerator(feature, rows[i], featureRows, i);
+        const auto numerator = shareNumerator(feature, rows[i], featureRows, i, historySize);
         std::optional<double> denom;
         if (scope == schema::ShareScope::Batch) {
           const auto it = rowKey[i] ? batchDenom.find(*rowKey[i]) : batchDenom.end();
@@ -362,7 +390,7 @@ void applyShareFeatures(const schema::TabularSchema& schema, const std::vector<R
                 }
               }
               if (include) {
-                if (const auto n = shareNumerator(feature, rows[j], featureRows, j)) {
+                if (const auto n = shareNumerator(feature, rows[j], featureRows, j, historySize)) {
                   participants.values.push_back(*n);
                 } else {
                   participants.hasMissing = true;
@@ -376,24 +404,28 @@ void applyShareFeatures(const schema::TabularSchema& schema, const std::vector<R
           }
         }
         if (numerator && denom) {
+          const ErrorContext ctx = rowContext(i, historySize, feature.name);
           if (*denom == 0.0) {
             if (policy.zero == schema::DenomZero::Reject) {
               reject(TabularErrorCode::FeatureInvalid,
-                     "share feature \"" + feature.name + "\" has a zero divisor (reject policy)");
+                     "share feature \"" + feature.name + "\" has a zero divisor (reject policy)",
+                     ctx);
             }
           } else if (*denom < 0.0 && policy.negative == schema::DenomNegative::Reject) {
             reject(TabularErrorCode::FeatureInvalid,
-                   "share feature \"" + feature.name + "\" has a negative divisor (reject policy)");
+                   "share feature \"" + feature.name + "\" has a negative divisor (reject policy)",
+                   ctx);
           } else {
             value = *numerator / *denom;
           }
         }
       }
-      if (!value) value = fillFromSpec(feature);
+      if (!value) value = fillFromSpec(feature, rowContext(i, historySize, feature.name));
       if (!value) continue;
       if (!std::isfinite(*value)) {
         reject(TabularErrorCode::NonFiniteValue,
-               "share feature \"" + feature.name + "\" produced a non-finite value");
+               "share feature \"" + feature.name + "\" produced a non-finite value",
+               rowContext(i, historySize, feature.name));
       }
       featureRows.set(i, feature.name, *value);
     }
@@ -591,7 +623,8 @@ std::optional<double> indexSlope(const std::vector<std::pair<double, double>>& p
 // input order for pure-rows windows (§6.4.2); period alignment and history
 // context arrive with the period slice.
 void applyWindowFeatures(const schema::TabularSchema& schema, const std::vector<RawRow>& rows,
-                         FeatureMatrix& featureRows, const ITimezoneProvider& tz) {
+                         FeatureMatrix& featureRows, size_t historySize,
+                         const ITimezoneProvider& tz) {
   // Reused across window / cumsum / trend features; each pass resets the slots.
   std::vector<size_t> rank;
   std::vector<std::optional<double>> source;
@@ -621,13 +654,15 @@ void applyWindowFeatures(const schema::TabularSchema& schema, const std::vector<
       if (!key) {
         if (rejectMissingKey) {
           reject(TabularErrorCode::FeatureInvalid,
-                 "window feature \"" + feature.name + "\" has a missing group key (reject policy)");
+                 "window feature \"" + feature.name + "\" has a missing group key (reject policy)",
+                 rowContext(i, historySize, feature.name));
         }
         rowMissing[i] = true;
         continue;
       }
       const auto dep = featureRefs(feature)[0];
-      source[i] = resolveDependency(dep, rows[i], featureRows, i, feature.name);
+      source[i] = resolveDependency(dep, rows[i], featureRows, i, feature.name,
+                                    rowContext(i, historySize, feature.name));
       if (source[i] && !std::isfinite(*source[i])) source[i] = std::nullopt;
       groups[*key].push_back(i);
     }
@@ -672,11 +707,12 @@ void applyWindowFeatures(const schema::TabularSchema& schema, const std::vector<
           } else {
             value = std::nullopt;  // propagate_missing: current row routes to missing
           }
-          if (!value) value = fillFromSpec(feature);
+          if (!value) value = fillFromSpec(feature, rowContext(i, historySize, feature.name));
           if (!value) continue;
           if (!std::isfinite(*value)) {
             reject(TabularErrorCode::NonFiniteValue,
-                   "cumsum feature \"" + feature.name + "\" produced a non-finite value");
+                   "cumsum feature \"" + feature.name + "\" produced a non-finite value",
+                   rowContext(i, historySize, feature.name));
           }
           featureRows.set(i, feature.name, *value);
         }
@@ -753,12 +789,13 @@ void applyWindowFeatures(const schema::TabularSchema& schema, const std::vector<
             reject(TabularErrorCode::WindowSpecInvalid,
                    "window feature \"" + feature.name + "\" has fewer than minPeriods samples");
           }
-          value = fillFromSpec(feature);
+          value = fillFromSpec(feature, rowContext(i, historySize, feature.name));
         }
         if (!value) continue;
         if (!std::isfinite(*value)) {
           reject(TabularErrorCode::NonFiniteValue,
-                 "window feature \"" + feature.name + "\" produced a non-finite value");
+                 "window feature \"" + feature.name + "\" produced a non-finite value",
+                 rowContext(i, historySize, feature.name));
         }
         featureRows.set(i, feature.name, *value);
       }
@@ -974,7 +1011,7 @@ std::optional<double> periodAggregate(schema::PeriodAggregate aggregate, const s
 // reference (§6.9). History rows are eligible candidates, but per §6.4.3 a
 // target row only uses records no later than its own date.
 void applyPeriodFeatures(const schema::TabularSchema& schema, const std::vector<RawRow>& rows,
-                         FeatureMatrix& featureRows, const ITimezoneProvider& tz,
+                         FeatureMatrix& featureRows, size_t historySize, const ITimezoneProvider& tz,
                          bool usesFutureRows) {
   // Reused across yoy / mom features; each pass resets the slots.
   std::vector<std::optional<std::string>> key;
@@ -1001,7 +1038,8 @@ void applyPeriodFeatures(const schema::TabularSchema& schema, const std::vector<
       if (!group) {
         if (rejectMissingKey) {
           reject(TabularErrorCode::FeatureInvalid,
-                 "period feature \"" + feature.name + "\" has a missing group key (reject policy)");
+                 "period feature \"" + feature.name + "\" has a missing group key (reject policy)",
+                 rowContext(i, historySize, feature.name));
         }
         rowMissing[i] = true;
         continue;
@@ -1013,7 +1051,8 @@ void applyPeriodFeatures(const schema::TabularSchema& schema, const std::vector<
         continue;
       }
       const auto dep = featureRefs(feature)[0];
-      source[i] = resolveDependency(dep, rows[i], featureRows, i, feature.name);
+      source[i] = resolveDependency(dep, rows[i], featureRows, i, feature.name,
+                                    rowContext(i, historySize, feature.name));
       if (source[i] && !std::isfinite(*source[i])) source[i] = std::nullopt;
     }
 
@@ -1064,7 +1103,8 @@ void applyPeriodFeatures(const schema::TabularSchema& schema, const std::vector<
         }
         if (match.onMultiple == "reject" && candidates.size() > 1) {
           reject(TabularErrorCode::MatchMultipleCandidates,
-                 "period feature \"" + feature.name + "\" matched multiple same-period candidates");
+                 "period feature \"" + feature.name + "\" matched multiple same-period candidates",
+                 rowContext(i, historySize, feature.name));
         }
         std::optional<double> reference;
         if (missingPolicy == schema::AggregateMissing::Propagate && hasMissing) {
@@ -1078,28 +1118,33 @@ void applyPeriodFeatures(const schema::TabularSchema& schema, const std::vector<
           // pollution) routes to missing rather than a hard reject.
           if (!matched && feature.missingPeriod == schema::MissingPeriod::Reject) {
             reject(TabularErrorCode::FeatureInvalid,
-                   "period feature \"" + feature.name + "\" has no reference for the period");
+                   "period feature \"" + feature.name + "\" has no reference for the period",
+                   rowContext(i, historySize, feature.name));
           }
           value = std::nullopt;
         } else {
+          const ErrorContext ctx = rowContext(i, historySize, feature.name);
           if (*reference == 0.0) {
             if (policy.zero == schema::DenomZero::Reject) {
               reject(TabularErrorCode::FeatureInvalid,
-                     "period feature \"" + feature.name + "\" has a zero reference (reject policy)");
+                     "period feature \"" + feature.name + "\" has a zero reference (reject policy)",
+                     ctx);
             }
           } else if (*reference < 0.0 && policy.negative == schema::DenomNegative::Reject) {
             reject(TabularErrorCode::FeatureInvalid,
-                   "period feature \"" + feature.name + "\" has a negative reference (reject policy)");
+                   "period feature \"" + feature.name + "\" has a negative reference (reject policy)",
+                   ctx);
           } else {
             value = (*source[i] - *reference) / *reference;
           }
         }
       }
-      if (!value) value = fillFromSpec(feature);
+      if (!value) value = fillFromSpec(feature, rowContext(i, historySize, feature.name));
       if (!value) continue;
       if (!std::isfinite(*value)) {
         reject(TabularErrorCode::NonFiniteValue,
-               "period feature \"" + feature.name + "\" produced a non-finite value");
+               "period feature \"" + feature.name + "\" produced a non-finite value",
+               rowContext(i, historySize, feature.name));
       }
       featureRows.set(i, feature.name, *value);
     }
@@ -1109,7 +1154,7 @@ void applyPeriodFeatures(const schema::TabularSchema& schema, const std::vector<
 // Computes the operator result from already-resolved input values. std::nullopt
 // means the operator produced a missing value; a reject-policy violation throws.
 std::optional<double> computeOperator(const schema::ContinuousFeature& feature,
-                                      const std::vector<double>& inputs) {
+                                      const std::vector<double>& inputs, ErrorContext context = {}) {
   if (feature.op == "raw") {
     return inputs[0];
   }
@@ -1125,11 +1170,13 @@ std::optional<double> computeOperator(const schema::ContinuousFeature& feature,
     if (divisor == 0.0) {
       if (policy.zero == schema::DenomZero::Missing) return std::nullopt;
       reject(TabularErrorCode::FeatureInvalid,
-             "feature \"" + feature.name + "\" has a zero divisor (reject policy)");
+             "feature \"" + feature.name + "\" has a zero divisor (reject policy)",
+             std::move(context));
     }
     if (divisor < 0.0 && policy.negative == schema::DenomNegative::Reject) {
       reject(TabularErrorCode::FeatureInvalid,
-             "feature \"" + feature.name + "\" has a negative divisor (reject policy)");
+             "feature \"" + feature.name + "\" has a negative divisor (reject policy)",
+             std::move(context));
     }
     return numerator / divisor;
   }
@@ -1206,38 +1253,39 @@ FeatureMatrix FeatureEngine::compute(const std::vector<RawRow>& rows,
       if (batchLevel) continue;
 
       std::optional<double> value;
+      const ErrorContext ctx = rowContext(rowIdx, hist.size(), feature.name);
       if (feature.op == "time_component") {
         CellValue dateCell = std::monostate{};
         if (resolveDateCell(feature, row, dateCell)) {
           CalendarDate date;
           const auto* cal = schema_.calendar ? &*schema_.calendar : nullptr;
           if (parseCalendarCell(dateCell, cal, tz_, date)) {
-            value = dateComponentValue(*feature.timeComponent, date, feature.baseDate);
+            value = dateComponentValue(*feature.timeComponent, date, feature.baseDate, ctx);
           }
         }
       } else {
         std::vector<double> inputs;
         bool missing = false;
         for (const auto& ref : featureRefs(feature)) {
-          const auto dependency = resolveDependency(ref, row, matrix, rowIdx, feature.name);
+          const auto dependency = resolveDependency(ref, row, matrix, rowIdx, feature.name, ctx);
           if (!dependency) {
             missing = true;
             break;
           }
           inputs.push_back(*dependency);
         }
-        if (!missing) value = computeOperator(feature, inputs);
+        if (!missing) value = computeOperator(feature, inputs, ctx);
       }
 
       // §5.8 order: operator -> first MissingSpec fill -> transform pipeline ->
       // one more MissingSpec pass for transform-produced missing -> binding.
-      if (!value) value = fillFromSpec(feature);
+      if (!value) value = fillFromSpec(feature, ctx);
       if (!value) continue;
 
       for (const auto& transform : feature.transform) {
-        auto next = applyTransform(transform, *value);
+        auto next = applyTransform(transform, *value, ctx);
         if (!next) {
-          value = fillFromSpec(feature);  // second pass, same MissingSpec
+          value = fillFromSpec(feature, ctx);  // second pass, same MissingSpec
           break;
         }
         value = next;
@@ -1245,20 +1293,21 @@ FeatureMatrix FeatureEngine::compute(const std::vector<RawRow>& rows,
       if (!value) continue;
       if (!std::isfinite(*value)) {
         reject(TabularErrorCode::NonFiniteValue,
-               "feature \"" + feature.name + "\" produced a non-finite value");
+               "feature \"" + feature.name + "\" produced a non-finite value", ctx);
       }
       matrix.set(rowIdx, feature.name, *value);
     }
 
     for (const auto& feature : schema_.categorical) {
+      const ErrorContext catCtx = rowContext(rowIdx, hist.size(), feature.name);
       const auto vocab = vocabs_.find(feature.name);
       if (vocab == vocabs_.end()) {
         reject(TabularErrorCode::FeatureInvalid,
-               "categorical feature \"" + feature.name + "\" has no loaded vocabulary");
+               "categorical feature \"" + feature.name + "\" has no loaded vocabulary", catCtx);
       }
       CellValue cell = std::monostate{};
       if (const auto it = row.find(feature.source); it != row.end()) cell = it->second;
-      const int id = vocab->second.lookup(cell, feature.unknownId, feature.missingId);
+      const int id = vocab->second.lookup(cell, feature.unknownId, feature.missingId, catCtx);
       // The matrix slot key is the feature name only; the raw source column is a
       // read-only input cell and must not be written back as an output key.
       matrix.set(rowIdx, feature.name, static_cast<double>(id));
@@ -1270,9 +1319,9 @@ FeatureMatrix FeatureEngine::compute(const std::vector<RawRow>& rows,
   applyShareFeatures(schema_, combined, matrix, hist.size(), tz_);
   // Rolling / cumsum / trend_slope windows run after share so a numerator may
   // read an earlier computed node in the DAG.
-  applyWindowFeatures(schema_, combined, matrix, tz_);
+  applyWindowFeatures(schema_, combined, matrix, hist.size(), tz_);
   // yoy / mom period matching runs after the window pass.
-  applyPeriodFeatures(schema_, combined, matrix, tz_, usesFutureRows_);
+  applyPeriodFeatures(schema_, combined, matrix, hist.size(), tz_, usesFutureRows_);
 
   // Feature rows for the trailing `rows` segment only (§6.7); history rows are
   // context and are not returned.

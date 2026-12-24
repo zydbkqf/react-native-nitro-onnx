@@ -89,7 +89,8 @@ await session.unload();
   A separate observation-only fixed-slot upper bound (`estimateFixedFeatureBytes`)
   does not enforce admission. Feature/contract failures return
   a `BATCH_VALIDATION_FAILED` envelope with a `cause` reused from the top-level
-  code set.
+  code set, plus optional `rowIndex` (original rows index), `feature` and
+  `source` (`rows`/`history`) parsed from the packed prefix.
 - **Provider outlets**: `factory.listProviders()` probes the current device /
   runtime and returns the canonical ORT names of providers reported available;
   `session.activeProviders()` returns the loaded model's IO-endpoint attribution

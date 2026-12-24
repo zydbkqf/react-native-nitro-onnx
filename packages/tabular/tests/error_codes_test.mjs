@@ -100,6 +100,18 @@ test("envelope parses cause, rowIndex, feature and source", () => {
   assert.equal(parsed.message, 'feature "revenue" row 3');
 });
 
+test("envelope carries a history-row source without a row index", () => {
+  const parsed = toTabularError(
+    new Error("BATCH_VALIDATION_FAILED: cause=DUPLICATE_ROW_KEY feature=region source=history; duplicate rowKey in history"),
+  );
+  assert.ok(parsed instanceof TabularError);
+  assert.equal(parsed.cause, "DUPLICATE_ROW_KEY");
+  assert.equal(parsed.rowIndex, undefined);
+  assert.equal(parsed.feature, "region");
+  assert.equal(parsed.source, "history");
+  assert.equal(parsed.message, "duplicate rowKey in history");
+});
+
 test("envelope with only a cause keeps the rest undefined", () => {
   const parsed = toTabularError(new Error("BATCH_VALIDATION_FAILED: cause=INVALID_TIME; bad date"));
   assert.ok(parsed instanceof TabularError);
