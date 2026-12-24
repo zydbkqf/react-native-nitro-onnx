@@ -111,15 +111,43 @@ void testBuiltinAbbreviations() {
   // "etc." before lowercase is already SB8; the table must not change that.
   expectSpans(Expected{"He said etc. and left.", {"He said etc. and left."}}, __LINE__, options);
   // Dot-less spellings are listed as well as the dotted forms.
+  // Lowercase after the period already stays joined by SB8, so these only
+  // guard the table from changing that Unicode baseline.
   expectSpans(Expected{"She has a PhD. then left.", {"She has a PhD. then left."}}, __LINE__, options);
   expectSpans(Expected{"She holds a BA. in arts.", {"She holds a BA. in arts."}}, __LINE__, options);
   expectSpans(Expected{"He is an MD. at the clinic.", {"He is an MD. at the clinic."}}, __LINE__, options);
   expectSpans(Expected{"The UK. economy grew.", {"The UK. economy grew."}}, __LINE__, options);
 
+  // Uppercase after the period is the discriminating case: without the table
+  // SB11 would break after the abbreviation period, so a joined single span
+  // only holds if the abbreviation entry actually suppresses the break.
+  expectSpans(Expected{"She has a PhD. Then she left.", {"She has a PhD. Then she left."}},
+              __LINE__, options);
+  expectSpans(Expected{"She holds a BA. In arts.", {"She holds a BA. In arts."}},
+              __LINE__, options);
+  expectSpans(Expected{"He is an MD. At the clinic.", {"He is an MD. At the clinic."}},
+              __LINE__, options);
+  expectSpans(Expected{"The UK. Economy grew.", {"The UK. Economy grew."}},
+              __LINE__, options);
+
   // Off must stay byte-for-byte identical to P0 v7.3.
   SentenceBreakOptions off;
   expectSpans(Expected{"Dr. Smith arrived. He left.",
                        {"Dr.", "Smith arrived.", "He left."}},
+              __LINE__, off);
+  // Without the entries the uppercase abbreviations still break at their
+  // period; the joined on-table cases above therefore depend on the table.
+  expectSpans(Expected{"She has a PhD. Then she left.",
+                       {"She has a PhD.", "Then she left."}},
+              __LINE__, off);
+  expectSpans(Expected{"She holds a BA. In arts.",
+                       {"She holds a BA.", "In arts."}},
+              __LINE__, off);
+  expectSpans(Expected{"He is an MD. At the clinic.",
+                       {"He is an MD.", "At the clinic."}},
+              __LINE__, off);
+  expectSpans(Expected{"The UK. Economy grew.",
+                       {"The UK.", "Economy grew."}},
               __LINE__, off);
 }
 
