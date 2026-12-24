@@ -14,7 +14,7 @@
 6. **两层契约**：语义特征层与模型绑定层分离。FeatureEngine 产出「特征名 → 值」语义特征表；InputBinding / OutputBinding 再按 schema 与 ONNX metadata 映射到实际模型输入输出。
 7. **历史上下文：显式历史输入模式**：P0 不做跨调用有状态流式；`predict(rows, { history })` 由调用方显式传入历史行，只返回 `rows` 的结果。
 8. **模型包是契约唯一事实来源**：schema、词表、绑定、calendar policy 随模型包下发；JS 只传模型包路径与运行配置。
-9. **batch 维度（v0.6 拍板，本轮收口）**：静态 batch `>1` 拒绝；静态 batch `=1` 逐行兼容已落地（加载期配对静态输出 `1`，运行期校验行数 `== fixedBatch`），真机 ORT 静态 batch 行为留待跟验；多输入 batch 维统一检查，动静混斥。
+9. **batch 维度（v0.6 拍板，本轮收口）**：静态 batch `>1` 拒绝；静态 batch `=1` 逐行兼容已落地（加载期配对静态输出 `1`，运行期校验行数 `== fixedBatch`），静态 batch=1 的 ORT 行为已在 iOS 模拟器 + Android 真机对拍（static_reg / static_clf，单行通过、两行拒绝）；多输入 batch 维统一检查，动静混斥。
 10. **非有限数值默认拒绝**：原始输入、中间计算、Tensor 构造三层出现 NaN/Infinity 均前置拒绝。
 11. **Schema 只指定来源，不支持内容覆盖（v0.5 拍板，v0.6 收口）**：P0 不提供 schema 内容覆盖能力；`schemaSource` 仅指定 schema **文件路径**（字节 buffer 输入形式留后续），Native 按原始字节校验 hash。真正的 schema 改写需另一套可信 revision/hash 授权机制，留后续。
 12. **P0 输入限定二维 `[N, F]`**：一个 `columns` 项对应一个标量特征位置；one-hot/embedding 展开在 ONNX 图内完成，绑定层不猜测展开。
@@ -54,7 +54,7 @@ Tabular 是面向 React Native 端侧的结构化数据预测能力包，不是�
 
 - Time Series Forecasting（滑窗序列、多步 horizon）：P2，独立契约。
 - 有状态流式增量预测（跨调用保存窗口状态）：P2。
-- 静态 batch>1 分批调度：后续兼容。静态 batch=1 逐行推理已落地（加载期配对静态输出 `1`，运行期行数 guard），真机 ORT 静态 batch 行为留待跟验。
+- 静态 batch>1 分批调度：后续兼容。静态 batch=1 逐行推理已落地（加载期配对静态输出 `1`，运行期行数 guard），静态 batch=1 的 ORT 行为已在 iOS 模拟器 + Android 真机对拍（static_reg / static_clf，单行通过、两行拒绝）。
 - 高维/序列输入（one-hot 展开、embedding 向量作为独立输入）：由 ONNX 图内部完成，绑定层不扩展。
 - Schema 内容覆盖 / 可信授权改写：后续。
 - TabTransformer / FT-Transformer / TabNet：P1 备选评估。
@@ -806,7 +806,7 @@ type CastSpec =
 
 #### 8.1.3 Batch 维度检查（多输入统一）
 
-- P0 限定 `batchAxis = 0`；接受动态轴 `-1` 或静态 extent `1`（逐行）；其余静态 extent（`>1`、`0`、小于 `-1`）加载期拒绝 → `STATIC_BATCH_UNSUPPORTED`。静态 `=1` 配对静态输出 `1`，运行期校验实际行数 `== fixedBatch`；真机 ORT 静态 batch 行为留待跟验。
+- P0 限定 `batchAxis = 0`；接受动态轴 `-1` 或静态 extent `1`（逐行）；其余静态 extent（`>1`、`0`、小于 `-1`）加载期拒绝 → `STATIC_BATCH_UNSUPPORTED`。静态 `=1` 配对静态输出 `1`，运行期校验实际行数 `== fixedBatch`；静态 batch=1 的 ORT 行为已在 iOS 模拟器 + Android 真机对拍（static_reg / static_clf，单行通过、两行拒绝）。
 - **加载期对所有 InputBinding 一起检查**：不允许一个输入动态 batch、另一个静态 batch。
 - 运行时所有输入实际 batch 大小必须相同。
 - 输出 batch 轴必须与已解析的输入 batch 契约一致：动态输入配动态输出（`-1`）；不一致 → `MODEL_CONTRACT_MISMATCH`。
