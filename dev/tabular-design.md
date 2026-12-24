@@ -1348,7 +1348,7 @@ M0 保留以下原始数据，供后续 C++ golden fixtures 生成，不只依�
 | **M2-B rows 窗口** | rows 窗口、分组、history、cumsum | 已落地：`rows` 窗口（`includeCurrent`/`minPeriods`/`insufficient`）、groupBy 分组、显式 history 拼接与 rowKey 重复校验、`cumsum`；增量和 + 单调队列、两栈 Welford 滑动方差、稳定 OLS 斜率。host 契约/数值单测覆盖；mean/min/max/variance/std（population + sample 模式）、分组 rolling mean 与 cumsum(none) 已端侧 Identity fixture 两端贯通 |
 | **M2-C duration 与周期** | duration 窗口、yoy/mom 对齐、稳定统计 | 已落地：`duration` 日历区间窗口（`closed` right/left/both）、`yoy`/`mom` 周期对齐（calendar_period / same_calendar_position / nearest 容差）、重复与同距离候选处理。host 单测覆盖；duration 窗口与 mom/yoy/nearest/same_position（含分组 yoy/mom 与分组 nearest 容差对齐）已端侧 Identity fixture 两端贯通 |
 | **M2-D 时间序依赖** | 特征级排序、share scope、time 轴、周期重置 | 已落地：timeColumn→sortBy→稳定序号排序底座、history 按目标行时间过滤、share `prefix`/`history_and_self`、`trend_slope` time 轴、`cumsum` day/month/quarter/year/week/fiscal_year 重置；`nearest` 默认仅过去候选，`usesFutureRows: true` 放开双向；DAG 依赖形态加载期校验（batch 输出不可被引用、跨类型拒绝）。host 单测覆盖；share `prefix`/`history_and_self`、time/index 轴 trend、cumsum month/week/fiscal_year 重置（含分组累计）已端侧 Identity fixture 两端贯通 |
-| **M3 闭环** | xlsx 端到端 | 已落地：输出解析抽离为纯逻辑 TU `output_reader`（rank/batch 对齐、dtype、有限、`[0,1]`、概率和、argmax+label 映射，host 单测覆盖正向与拒绝路径）；概率和容差定值 `1e-2`；harness 接入真实模型 clf / clf_multi（双 binding）/ reg / reg_mlp / wide_reg 的 8 行批量逐行对拍、batch 顺序对齐，iOS 模拟器 + Android 真机两端实跑通过；xlsx 读表→推理→回写编排两端贯通；批量安全阀 part ① 输入总量闸 + part ④ 结果上界闸（占位阈值，见 §16）；两端规模基线（§15.1.1，4 列 / 32 列两宽度，多轮 median/p90 + JS 堆 + Android Native 内存 + native 四段计时 `lastRunTiming`）；工厂 `listProviders()` 设备探测与会话 `activeProviders()` IO 端点归因出口，非 CPU provider 两端探测与透传实跑（§16）；量化可行性评估与复核（§16.1）。**仍差**：批量生产阈值定值（part ② 分组 map/字符串与 part ③ ORT scratch 未建模，宽列大头尚未纳入预算）、长稳 p99（21/11 轮样本、单台最低机型 Android 真机 + iOS 模拟器；扩展复测见 §15.1.1 增补）、框架级 marshaling 与 Native 峰值内存的端内埋点、节点级 EP 落位判定（端点归因已通，缺 profiling / EP 日志级证据）；中间宽度档 / 更多机型 / 长稳多轮次回归仍缺，扩展模型族与 16+16 双 binding 已在新机型复测（§15.1.1 增补）；流式小批路径见 §16.2 |
+| **M3 闭环** | xlsx 端到端 | 已落地：输出解析抽离为纯逻辑 TU `output_reader`（rank/batch 对齐、dtype、有限、`[0,1]`、概率和、argmax+label 映射，host 单测覆盖正向与拒绝路径）；概率和容差定值 `1e-2`；harness 接入真实模型 clf / clf_multi（双 binding）/ reg / reg_mlp / wide_reg 的 8 行批量逐行对拍、batch 顺序对齐，iOS 模拟器 + Android 真机两端实跑通过；xlsx 读表→推理→回写编排两端贯通；批量安全阀 part ① 输入总量闸 + part ④ 结果上界闸（占位阈值，见 §16）；两端规模基线（§15.1.1，4 列 / 32 列两宽度，多轮 median/p90 + JS 堆 + Android Native 内存 + native 四段计时 `lastRunTiming`）；工厂 `listProviders()` 设备探测与会话 `activeProviders()` IO 端点归因出口，非 CPU provider 两端探测与透传实跑（§16）；量化可行性评估与复核（§16.1）。**仍差**：批量生产阈值定值（part ② 分组 map/字符串与 part ③ ORT scratch 未建模，宽列大头尚未纳入预算）、长稳 p99（21/11 轮样本；扩展复测见 §15.1.1 增补）、框架级 marshaling 与 Native 峰值内存的端内埋点、节点级 EP 落位判定（端点归因已通，缺 profiling / EP 日志级证据）；中间宽度档 / 长稳多轮次回归仍缺，扩展模型族与 16+16 双 binding 已在 k62v1（最低配）与 2607DRA18C（高内存）两台真机复测（§15.1.1 增补）；流式小批路径见 §16.2 |
 | **P1** | 深度模型评估 | TabTransformer/FT-Transformer/TabNet 体积、算子、真机 p99；schema 可信覆盖授权 |
 | **P2** | 时序预测 / 有状态流式 | 滑窗切片、多步 horizon；跨调用窗口状态生命周期与恢复语义 |
 
@@ -1448,7 +1448,7 @@ iOS 模拟器 host RSS：563 MB → 稳态 ~367 MB。模拟器 RSS 含共享框�
 
 **增长模型证据强度**：4 列 fixture 下 100k→500k（5× 行）内存表现为明显的规模相关增长（Native Pss 222→775、HeapAlloc 202→661、JS 堆 31→112MB）；本轮补了 4 列 vs 32 列的宽度对照（100k 宽列 HeapAlloc 654–814MB），但仍仅两档宽度、单机型、单模型族、三五个档位，不足以确定不同输入宽度下的内存增长模型或复杂度规律，不在此推导严格线性 / 超线性系数。
 
-**生产阈值仍不定值**：part ② 定长槽已出观测上界，但分组 map/字符串与 part ③ ORT 临时分配尚未纳入预算估算，当前 part ①+④ 上界仍不能覆盖宽列实测大头（100k×32 的 Native 峰值主要落在未建模的中间数据段）；旧基线时点仅单机型、两档宽度、单模型族（树 / MLP 分类 / 回归 / 多分类 / 宽列）、5 轮样本，多 binding 仅 clf_multi 一条（后续 Android 真机复验 OK）。扩展模型族 / 双 binding / 新机型复测见上方 §15.1.1 增补；旧缺口里的中间宽度档、其他机型、长稳 p99 仍未覆盖。安全阀保持 fail-closed，阈值需在 part ②③ 建模后，结合目标机型稳态水位、峰值内存余量与特征宽度定值。当前 1M 占位不会误拦已测档位；基线不构成容量或延迟承诺。
+**生产阈值仍不定值**：part ② 定长槽已出观测上界，但分组 map/字符串与 part ③ ORT 临时分配尚未纳入预算估算，当前 part ①+④ 上界仍不能覆盖宽列实测大头（100k×32 的 Native 峰值主要落在未建模的中间数据段）；旧基线时点仅单机型、两档宽度、单模型族（树 / MLP 分类 / 回归 / 多分类 / 宽列）、5 轮样本，多 binding 仅 clf_multi 一条（后续 Android 真机复验 OK）。扩展模型族 / 双 binding / 双机型复测见上方 §15.1.1 增补；旧缺口里的中间宽度档、长稳 p99 仍未覆盖。安全阀保持 fail-closed，阈值需在 part ②③ 建模后，结合目标机型稳态水位、峰值内存余量与特征宽度定值。当前 1M 占位不会误拦已测档位；基线不构成容量或延迟承诺。
 
 #### 15.1.1 增补：扩展模型族 / 双 binding / 新机型复测（harness 真机）
 
@@ -1509,6 +1509,48 @@ iOS 模拟器 host RSS：563 MB → 稳态 ~367 MB。模拟器 RSS 含共享框�
 - 内存采样间隔 2s，峰值为采样点上界，非逐轮细粒度；仅 12GB 高内存机型，宽列 100k 峰值不能外推到最低机型。
 - 宽度覆盖仍为 4 列 / 32 列单 binding + 32 列双 binding（16+16），未补 8 列 / 64 列等中间档；`gbm_clf`（无内部概率张量可重绑）、tree_clf（RF，与 MLP 同族重复）本轮未补。
 - 新族模型为 sklearn 导出的小模型，规模与真实生产模型族的分布差距不在本轮覆盖范围。
+
+#### 15.1.1 增补：最低配 k62v1 复测（扩展族 / 双 binding / p99）
+
+> 在上方 2607DRA18C 复测后，又在最低配机型 k62v1 上复跑同一套扩展用例与 bench，验证低内存边界。与上方高内存机型数据分开记录。
+
+**机型**：`k62v1_6c`（product `k62v1_64_bsp`），Android 10，arm64-v8a，MemTotal 3.96GB（**当前最低配目标机型**，与 §15.1.1 旧基线同一台）。
+
+**延迟（`predict` 端到端，ms；harness JS 侧计时，合成确定性行）**
+
+窄列 4 列（21 轮）：
+
+| 档位 | median | p90 | p99 | max | JS 堆 |
+|---|---|---|---|---|---|
+| 1,000 | 30.0 | 68.0 | 78.0 | 78.0 | 15.6 MB |
+| 10,000 | 423.0 | 468.0 | 1477.0 | 1477.0 | 14.0 MB |
+| 100,000 | 2489.0 | 2590.0 | 3457.0 | 3457.0 | 34.7 MB |
+
+宽列 32 列（11 轮）：
+
+| 档位 | median | p90 | p99 | max | JS 堆 |
+|---|---|---|---|---|---|
+| 1,000 | 239.0 | 309.0 | 311.0 | 311.0 | 45.2 MB |
+| 10,000 | 1708.0 | 1814.0 | 1865.0 | 1865.0 | 28.6 MB |
+| 100,000 | 14390.0 | 14636.0 | 14938.0 | 14938.0 | 149.4 MB |
+
+宽列 100k 末轮 native 分段（ms）：boundary 1760.48 / feature 6192.51 / tensor 359.38 / run 33.44 / total 8345.81；大头仍在 feature 与 boundary，run（ORT 推理）占比小，与两端既有归因一致。
+
+**内存（`dumpsys meminfo`，采样间隔 2s，采样点上界）**
+
+| 阶段 | Total PSS | Native Pss | Native HeapAlloc |
+|---|---|---|---|
+| 窄列阶段峰值（100k，4 列） | 390.4 MB | 211.8 MB | 90.7 MB |
+| 宽列阶段峰值（100k，32 列） | 1078.5 MB | 783.7 MB | 173.3 MB |
+| 结束态稳态（宽列 100k 跑完回收后） | 487.1 MB | 139.0 MB | 11.8 MB |
+
+宽列 100k 过程中 Total Pss / Native Pss 随多轮分配-回收在 470MB ↔ 1078MB 间震荡；全程**未被 LMK 杀死、无 OOM、无原生崩溃**，进程始终存活。结束态 HeapAlloc 回落到 11.8MB，Native Pss 常驻 139MB（含未归还 OS 的堆块与共享映射）。
+
+**结果与边界**：
+
+- 扩展族 9 个（lin_reg / knn_reg / gbm_reg / svr / log_reg / knn_clf / gnb / svc / wide_multi）在 k62v1 全部对拍 OK；既有 clf / clf_multi / xgb / sig / reg / reg_mlp / lgb / wide_reg / static（单行 + 两行拒绝）/ xlsx / EP 不退化。
+- 与旧 k62v1 基线量级吻合：窄列 100k median 2489ms（旧 2453–2501ms）；宽列 100k median 14390ms（旧 16787ms）、JS 堆 149.4MB（旧 148.3MB）。
+- 宽列 100k 在 3.8GB 机型 Total Pss 峰值 1.08GB，余量已有限；与旧结论一致——500k 勉强、1M 不安全。本轮仍未在最低配机型上验证 250k / 500k 宽列，也未验证 8 / 64 列中间宽度档。
 
 ### 15.2 M1 测试分层
 
