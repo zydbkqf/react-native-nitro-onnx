@@ -1603,6 +1603,14 @@ iOS 模拟器 host RSS：563 MB → 稳态 ~367 MB。模拟器 RSS 含共享框�
 
 **8 / 64 列中间宽度对拍**：`wide8_reg`（8 特征）、`wide64_reg`（64 特征）在两台 Android 真机与 iOS 模拟器均 8 行批量对拍 OK（label / 回归值与 reference 一致）。两者仅走对拍链路，**未纳入 synthBench 规模档位**，8 / 64 列的延迟 / 内存规模基线仍缺。
 
+**扩展模型族三端对拍（本轮新增 7 族）**：本机 `skl2onnx` 导出的小模型，经既有输出重绑 / host 参考值 / 有限性与 `[0,1]` / 概率和校验后入 harness，在 k62v1（Android 10，3.96GB）、iolite（Android 16，11.67GB）、iPhone 18 Pro 模拟器三台 8 行批量对拍全部 OK，既有族不退化：
+
+- 回归：`histgbm_reg`（HistGradientBoostingRegressor）、`et_reg`（ExtraTreesRegressor）、`ridge`（Ridge）、`elastic_net`（ElasticNet）。
+- 分类：`histgbm_clf`（HistGradientBoostingClassifier）、`et_clf`（ExtraTreesClassifier）、`bern_nb`（BernoulliNB）。
+- 断言口径：回归值 `|pred − want| ≤ 1e-2·max(1,|want|)`；分类 `classIndex` 全等 + 概率逐元素 1e-2 容差 + 多列概率和 ≈ 1（1e-2）。
+- 暂缓两族见 §16.3：`GradientBoostingClassifier`（概率张量名 `proba_output`，重绑链路缺）、`MultinomialNB`（非负输入约束与合成 fixture 语义不匹配）。
+- 口径限制：均为 sklearn 导出的小模型，规模与真实生产模型族分布的差距不在本轮覆盖范围；仅 8 行对拍，未进规模 bench，不代表量产延迟 / 内存水位。
+
 **EP 归因复测**：Android 探测到 CPU / XNNPACK / NNAPI（无 QNN），iOS 模拟器探测到 CPU / XNNPACK / CoreML（无 NNAPI）；XNNPACK / NNAPI / CoreML 偏好加载后 8 行回归预测 OK，`activeProviders()` 端点归因均回落 `CPUExecutionProvider`，与既有"端点归因 ≠ 节点落位"口径一致。
 
 **样本量与口径限制**：bench 21 轮（窄列）/ 11 轮（宽列），此样本量下 p99 贴近 max，长稳 p99（多会话、长轮次、跨机型）仍属后续独立任务；内存峰值为 2s 间隔采样点上界，非逐轮细粒度；仅覆盖当前 spike 模型族与两档宽度（4 / 32 列）+ 8 / 64 列对拍，多 binding 除 `wide_multi`（16+16）外覆盖有限；量化（INT8 / FP16）真机验证未开放。
@@ -1650,7 +1658,7 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 
 **复核记录（本轮）**：逐条对照代码与上述五层，现状与本节一致、无漂移——`parseDtype` 仅认 `float32`；输入 scratch 为 `vector<vector<float>>`、TensorView 标 Float32、经 `tryConvertFloat32`；`asFloat32` 非 FP32 直接拒绝；core `DType`/`elementSize` 已覆盖 Float16/Int8/UInt8 不构成阻塞。本轮不开放量化（无资产、未真机验证），契约层无可独立落地而不破坏现有 FP32 契约的项，保留挂账。
 
-### 16.3 Hugging Face 取模普查与可补模型族（本轮调研，未新增端侧 fixture）
+### 16.3 Hugging Face 取模普查与可补模型族（调研 + 本机导出族三端对拍）
 
 **通道口径**：本机直连 `huggingface.co` 超时（8s 无响应，`000`）；经 `hf-mirror.com` 镜像可达（首页/API/resolve 均 200，约 1s）。镜像对低流量仓的 `tree` / `siblings` 元数据常返回空，需逐个 `resolve/<file>` 探测真实权重类型；`tags=` 交集过滤在镜像上不生效，返回的是同一批高下载 LLM/GGUF。
 
@@ -1666,8 +1674,8 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 
 **本机可补模型族（`skl2onnx` 探针已验证可转 ONNX；仅证明可导出，不等于已过 harness 输出重绑 / 概率 / 有限性契约）**：
 
-- 已覆盖：RF clf/reg/sig、GBM reg、XGB clf、LGB reg、MLP clf/reg/wide8/wide64/multi、KNN clf/reg、lin_reg、log_reg、gnb、svc、svr。
-- 探针可转 ONNX、尚未入 harness：HistGradientBoosting clf/reg、ExtraTrees clf/reg、GradientBoostingClassifier、BernoulliNB、MultinomialNB、Ridge、ElasticNet。
+- 已覆盖：RF clf/reg/sig、GBM reg、XGB clf、LGB reg、MLP clf/reg/wide8/wide64/multi、KNN clf/reg、lin_reg、log_reg、gnb、svc、svr；本轮补入 HistGradientBoosting clf/reg、ExtraTrees clf/reg、Ridge、ElasticNet、BernoulliNB（三端 8 行批量对拍 OK，见 §15.1.1 本轮增补）。
+- 暂缓入 harness：`GradientBoostingClassifier`（内部概率张量名是 `proba_output` 而非 `probabilities`，既有输出重绑找不到；改节点输出名还需同步下游 ZipMap 输入，TreeEnsembleClassifier 域已被 RF/XGB clf 覆盖，边际价值低）；`MultinomialNB`（要求非负输入，属词袋计数语义，当前合成特征与端侧 fixture 含负值，喂负特征会退化预测）。
 - 补入 harness 时仍须走既有链路：输出重绑（分类概率列 / 单正类列）、host 参考值提取、有限性与 `[0,1]` / 概率和校验、8 行批量对拍；本机 `onnxruntime.quantization` 动态量化与 `onnxmltools` xgb/lgb 转换器可用，`torch` 缺失（训练期半精度导出路径不可用）。
 
 ### 16.2 流式读取 / 小批推理（备选路径，未开放）
