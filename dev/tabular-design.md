@@ -1650,13 +1650,13 @@ Host 测试落盘在 `packages/tabular/cpp/tests/`，不进 npm 包（`files` �
 
 core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 校验字节数、经 `dtypeToOrt` 建 ORT 张量；输出经 `dtypeFromOrt` 回映射、`copyTo` 按原始字节 memcpy。`DType` 枚举与 `elementSize` 已覆盖 Float16 / Int8 / UInt8 等，core 不构成非 FP32 阻塞。当前把链路钉死在 FP32 的是 tabular 绑定层，开放 INT8/FP16 需逐层补齐：
 
-1. **导出侧**：现有 spike 导出 `X` 全部 `np.float32`，`verify_contract.py` 强制输入/输出 `tensor(float)`。FP16 需半精度转换（或训练期半精度导出）；INT8 需 `onnxruntime.quantization` 动态/静态量化。TreeEnsemble（XGB/LGB）在 ORT ML 域的 INT8 量化支持需单独实测，不假设可量化。
+1. **导出侧**：现有 spike 导出 `X` 全部 `np.float32`，`verify_contract.py` 强制输入/输出 `tensor(float)`。**host 探查（本轮）**：现有族以 `ai.onnx.ml` 域算子为主（`LinearRegressor` / `LinearClassifier` / `TreeEnsembleClassifier` / `Regressor`），不在 `onnxruntime.quantization` 的 core MatMul/Gemm 量化覆盖范围；改手工 core Gemm 线性模型后，INT8 动态量化为 weight-only（权重压 int8、激活与图边界仍 `tensor(float)`），host ORT CPU 跑通、相对差 0；Cast 包裹 FP16（`Cast→Gemm(half)→Cast`，图边界仍 float）host ORT CPU 跑通、回归相对差 2.15e-3、有限。`torch` 缺失，训练期半精度导出路径不可用；TreeEnsemble（XGB/LGB/HistGBM/ExtraTrees）在 ORT ML 域的 INT8 量化支持未见 int8 权重实例化，不假设可量化。
 2. **schema / contract 校验**：`parseDtype` 目前只认 `float32`，其余 dtype 加载期 `DtypeCastRejected`；开放时扩白名单映射并与模型 metadata dtype 比对（比对链路已就位）。
-3. **binder 输入构造**：`scratch` 为 `vector<vector<float>>`，`TensorView` 标 `Float32`，值经 `tryConvertFloat32`。喂非 FP32 模型需按目标 dtype 编码：FP16 写 half 位模式；INT8 按 scale / zero-point 量化（量化参数来自模型或 schema）。最轻量路径是模型保留 FP32 输入、仅权重/激活量化，此时输入绑定层无需改 dtype。
-4. **binder 输出解码**：`asFloat32` 遇非 FP32 直接拒绝，`readOutputsBinding` 在 float buffer 上做有限 / `[0,1]` / 概率和校验；非 FP32 输出需先解码到 float（FP16→float；INT8 反量化），再复用同一套校验。
-5. **端侧运行时与数值**：需确认编入的 ORT 包带 FP16/INT8 kernel 与对应 EP（CPU / XNNPACK）；量化模型的分类概率在 `1e-2` 容差内是否稳定，需真机核对，不在 host 纯逻辑层断言。
+3. **binder 输入构造**：`scratch` 为 `vector<vector<float>>`，`TensorView` 标 `Float32`，值经 `tryConvertFloat32`。喂非 FP32 模型需按目标 dtype 编码：FP16 写 half 位模式；INT8 按 scale / zero-point 量化（量化参数来自模型或 schema）。最轻量路径是模型保留 FP32 输入、仅权重量化（weight-only INT8）或图内 Cast 包裹 half——边界 dtype 仍是 float，此时输入绑定层无需改 dtype（本轮 host 探查的两类图均属此路径）。需要 binder 改 dtype 的是整图静态量化（int8 输入 / int8 输出），须传 scale / zero-point 并做编码。
+4. **binder 输出解码**：`asFloat32` 遇非 FP32 直接拒绝，`readOutputsBinding` 在 float buffer 上做有限 / `[0,1]` / 概率和校验；边界保持 float 的 weight-only / Cast-half 图可复用现有解码；真正非 FP32 输出需先解码到 float（FP16→float；INT8 反量化），再复用同一套校验。
+5. **端侧运行时与数值**：编入 harness 的 Android `libonnxruntime.so` 与 iOS `onnxruntime.framework` 经 strings 核对，core int8 路径 `MatMulInteger` / `MatMulIntegerToFloat` / `QLinearMatMul` 两端在位；FP16 主 Gemm/MatMul kernel 为 float，half 经 Cast 节点（CPU 侧 half 原生 kernel 不在主路径）；TreeEnsemble ML 域未见 int8 权重实例化。weight-only INT8 与 Cast-half 图能否在端侧 CPU/XNNPACK 跑通、量化分类概率在 `1e-2` 容差内是否稳定，仍需真机核对，不在 host 纯逻辑层断言。
 
-**复核记录（本轮）**：逐条对照代码与上述五层，现状与本节一致、无漂移——`parseDtype` 仅认 `float32`；输入 scratch 为 `vector<vector<float>>`、TensorView 标 Float32、经 `tryConvertFloat32`；`asFloat32` 非 FP32 直接拒绝；core `DType`/`elementSize` 已覆盖 Float16/Int8/UInt8 不构成阻塞。本轮不开放量化（无资产、未真机验证），契约层无可独立落地而不破坏现有 FP32 契约的项，保留挂账。
+**复核记录（本轮）**：逐条对照代码与上述五层，现状与本节一致、无漂移——`parseDtype` 仅认 `float32`；输入 scratch 为 `vector<vector<float>>`、TensorView 标 Float32、经 `tryConvertFloat32`；`asFloat32` 非 FP32 直接拒绝；core `DType`/`elementSize` 已覆盖 Float16/Int8/UInt8 不构成阻塞。本轮 host 探查进一步细化：weight-only INT8 与 Cast 包裹 FP16 的图边界保持 `tensor(float)`，binder 输入/输出层无需改 dtype 即可复用现有链路；端侧 strings 核对 core int8 kernel 在位、half 主 kernel 为 float。真正需要动绑定层的是整图静态量化（int8 输入/输出 + scale/zero-point），属独立结构性特性。本轮仍不开放量化：无可直接入 harness 的量化 fixture、端侧 half/int8 图未实跑验证；契约层无可独立落地而不破坏现有 FP32 契约的项，保留挂账。
 
 ### 16.3 Hugging Face 取模普查与可补模型族（调研 + 本机导出族三端对拍）
 
