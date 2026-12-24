@@ -24,6 +24,16 @@ struct StageNanos {
   std::int64_t run = 0;
 };
 
+// Observation-only process-wide RSS delta (bytes) for the three engine stages.
+// A delta is `rssAfter - rssBefore`; it may be negative (the OS returns pages
+// or another thread releases memory), and it is a process-wide net change, not a
+// per-stage allocation. When the platform cannot read RSS, all deltas are 0.
+struct StageRssDelta {
+  std::int64_t feature = 0;
+  std::int64_t tensor = 0;
+  std::int64_t run = 0;
+};
+
 // The orchestration half of one loaded session: it owns the core session, the
 // verified schema/manifest and the resolved contract, and turns resolved feature
 // rows into predictions. State machine / admission lives in the Nitro object
@@ -63,6 +73,10 @@ class TabularEngine {
   // run. Read under the session-layer mutex by the session getter.
   const StageNanos& lastStageTiming() const noexcept { return lastStage_; }
 
+  // Stage RSS deltas recorded by the most recent predict; zero before the first
+  // run. Read under the session-layer mutex by the session getter.
+  const StageRssDelta& lastRssDelta() const noexcept { return lastRss_; }
+
   // Observation-only fixed-width feature slots estimated for the most recent
   // batch; not an admission cap. See estimateFixedFeatureBytes for the scope.
   const FeatureFixedEstimate& lastFixedEstimate() const noexcept { return lastFixed_; }
@@ -75,6 +89,7 @@ class TabularEngine {
   std::unordered_map<std::string, engine::VocabLookup> vocabs_;
   std::shared_ptr<engine::ITimezoneProvider> tzProvider_;
   mutable StageNanos lastStage_;
+  mutable StageRssDelta lastRss_{};
   mutable FeatureFixedEstimate lastFixed_{};
 };
 

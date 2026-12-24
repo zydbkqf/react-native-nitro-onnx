@@ -146,6 +146,7 @@ NitroTabularSession::predict(
         RunGuard guard{self->inFlight_};
         std::vector<engine::Prediction> outcome;
         engine::StageNanos stage;
+        engine::StageRssDelta rss;
         {
           std::unique_lock lock(self->mutex_);
           self->assertLoadedUnderLock();
@@ -160,6 +161,7 @@ NitroTabularSession::predict(
             throw;
           }
           stage = self->engine_.lastStageTiming();
+          rss = self->engine_.lastRssDelta();
         }
 
         std::vector<std::variant<ClassificationPrediction, RegressionPrediction>> results;
@@ -183,11 +185,15 @@ NitroTabularSession::predict(
         const auto toMs = [](std::int64_t nanos) {
           return static_cast<double>(nanos) / 1'000'000.0;
         };
+        const auto toBytes = [](std::int64_t bytes) {
+          return static_cast<double>(bytes);
+        };
         const std::int64_t totalNanos = boundaryNanos + stage.feature + stage.tensor + stage.run;
         {
           std::unique_lock lock(self->mutex_);
           self->lastTiming_ = RunTiming(toMs(boundaryNanos), toMs(stage.feature),
-                                         toMs(stage.tensor), toMs(stage.run), toMs(totalNanos));
+                                         toMs(stage.tensor), toMs(stage.run), toMs(totalNanos),
+                                         toBytes(rss.feature), toBytes(rss.tensor), toBytes(rss.run));
         }
         return results;
       });

@@ -44,10 +44,13 @@ namespace margelo::nitro::onnx::tabular {
     double tensorMs     SWIFT_PRIVATE;
     double runMs     SWIFT_PRIVATE;
     double totalMs     SWIFT_PRIVATE;
+    double featureRssBytes     SWIFT_PRIVATE;
+    double tensorRssBytes     SWIFT_PRIVATE;
+    double runRssBytes     SWIFT_PRIVATE;
 
   public:
     RunTiming() = default;
-    explicit RunTiming(double boundaryMs, double featureMs, double tensorMs, double runMs, double totalMs): boundaryMs(boundaryMs), featureMs(featureMs), tensorMs(tensorMs), runMs(runMs), totalMs(totalMs) {}
+    explicit RunTiming(double boundaryMs, double featureMs, double tensorMs, double runMs, double totalMs, double featureRssBytes, double tensorRssBytes, double runRssBytes): boundaryMs(boundaryMs), featureMs(featureMs), tensorMs(tensorMs), runMs(runMs), totalMs(totalMs), featureRssBytes(featureRssBytes), tensorRssBytes(tensorRssBytes), runRssBytes(runRssBytes) {}
 
   public:
     friend bool operator==(const RunTiming& lhs, const RunTiming& rhs) = default;
@@ -67,7 +70,10 @@ namespace margelo::nitro {
         JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "featureMs"))),
         JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "tensorMs"))),
         JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "runMs"))),
-        JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "totalMs")))
+        JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "totalMs"))),
+        JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "featureRssBytes"))),
+        JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "tensorRssBytes"))),
+        JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "runRssBytes")))
       );
     }
     static inline jsi::Value toJSI(jsi::Runtime& runtime, const margelo::nitro::onnx::tabular::RunTiming& arg) {
@@ -77,6 +83,9 @@ namespace margelo::nitro {
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "tensorMs"), JSIConverter<double>::toJSI(runtime, arg.tensorMs));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "runMs"), JSIConverter<double>::toJSI(runtime, arg.runMs));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "totalMs"), JSIConverter<double>::toJSI(runtime, arg.totalMs));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "featureRssBytes"), JSIConverter<double>::toJSI(runtime, arg.featureRssBytes));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "tensorRssBytes"), JSIConverter<double>::toJSI(runtime, arg.tensorRssBytes));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "runRssBytes"), JSIConverter<double>::toJSI(runtime, arg.runRssBytes));
       return obj;
     }
     static inline bool canConvert(jsi::Runtime& runtime, const jsi::Value& value) {
@@ -92,6 +101,9 @@ namespace margelo::nitro {
       if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "tensorMs")))) return false;
       if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "runMs")))) return false;
       if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "totalMs")))) return false;
+      if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "featureRssBytes")))) return false;
+      if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "tensorRssBytes")))) return false;
+      if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "runRssBytes")))) return false;
       return true;
     }
   };

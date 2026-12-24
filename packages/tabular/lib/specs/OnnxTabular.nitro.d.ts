@@ -297,6 +297,12 @@ export interface PredictOptions {
  * profiler: `boundaryMs` covers the native row conversion after the Nitro
  * boundary unpacks the JS array; framework-level argument marshaling itself is
  * not measured.
+ *
+ * The `*RssBytes` fields are observation-only process-wide RSS deltas
+ * (`rssAfter - rssBefore`) per engine stage. They may be negative, are a
+ * process-wide net change rather than a per-stage allocation, and are a
+ * different unit from the external `dumpsys meminfo` PSS / HeapAlloc baseline.
+ * They are zero when the platform cannot read RSS.
  */
 export interface RunTiming {
     /** Native row conversion after the Nitro boundary unpacks the JS array. */
@@ -309,6 +315,12 @@ export interface RunTiming {
     runMs: number;
     /** Wall-clock total of the predict body. */
     totalMs: number;
+    /** RSS net delta over the feature stage, bytes. */
+    featureRssBytes: number;
+    /** RSS net delta over the tensor stage, bytes. */
+    tensorRssBytes: number;
+    /** RSS net delta over the run stage, bytes. */
+    runRssBytes: number;
 }
 /**
  * On-device process memory snapshot, observation-only. This is a process-wide

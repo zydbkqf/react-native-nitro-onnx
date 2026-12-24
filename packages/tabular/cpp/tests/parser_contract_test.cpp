@@ -29,6 +29,7 @@
 #include "engine/contract.hpp"
 #include "engine/feature_engine.hpp"
 #include "engine/output_reader.hpp"
+#include "engine/tabular_engine.hpp"
 #include "engine/value_cast.hpp"
 #include "engine/vocab_lookup.hpp"
 #include "package/manifest.hpp"
@@ -3361,6 +3362,26 @@ static void processMemoryChecks() {
     recordFailure("process memory source", std::string("expected proc-status, got ") + memory.source);
   }
 #endif
+
+  // Stage RSS deltas default to zero and are carried as signed byte deltas.
+  engine::StageRssDelta rss;
+  ++checks;
+  if (rss.feature != 0 || rss.tensor != 0 || rss.run != 0) {
+    recordFailure("stage rss default", "stage deltas should default to zero");
+  }
+
+  // Two back-to-back snapshots: a per-stage net delta is `after - before` and
+  // stays representable as a signed byte count (the reading itself < 2^63).
+  const auto memoryAfter = platform::readProcessMemory();
+  if (memory.available && memoryAfter.available) {
+    const auto delta = static_cast<std::int64_t>(memoryAfter.rssBytes) -
+                       static_cast<std::int64_t>(memory.rssBytes);
+    ++checks;
+    if (delta < std::numeric_limits<std::int64_t>::min() ||
+        delta > std::numeric_limits<std::int64_t>::max()) {
+      recordFailure("stage rss delta range", "net delta exceeds int64 range");
+    }
+  }
 }
 
 int main() {

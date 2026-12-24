@@ -103,6 +103,12 @@ await session.unload();
   `/proc/self/status` VmRSS, and unavailable sources report `available=false`.
   This is an instantaneous RSS reading, a separate unit from the external
   `dumpsys meminfo` PSS / HeapAlloc baseline; the two are not mixed.
+- **Stage RSS deltas**: `lastRunTiming()` also carries `featureRssBytes`,
+  `tensorRssBytes`, `runRssBytes` — the process-wide RSS net change
+  (`after - before`) over the feature / tensor / run stages. Observation-only,
+  may be negative, a process-wide net change rather than a per-stage allocation,
+  and a separate unit from the external `dumpsys meminfo` baseline. All three
+  are zero when RSS cannot be read; the boundary stage has no RSS delta.
 - **Table IO boundary**: this package does not open, read, or write spreadsheet
   files. `predict` consumes `TabularRow[]` (`Record<string, CellValue>`, where
   `CellValue = string | number | boolean | null`) and returns

@@ -8,6 +8,7 @@
 #include "engine/error_mapping.hpp"
 #include "engine/feature_engine.hpp"
 #include "nitro_onnx/core/native_result.hpp"
+#include "platform/process_memory.hpp"
 
 namespace nitro::onnx::tabular::engine {
 
@@ -67,18 +68,22 @@ std::vector<Prediction> TabularEngine::predict(const std::vector<RawRow>& rows,
   }
 
   const auto featureStart = std::chrono::steady_clock::now();
+  const auto memBeforeFeature = platform::readProcessMemory();
   const FeatureEngine features(schema_, vocabs_,
                                tzProvider_ ? tzProvider_.get() : nullptr,
                                manifest_.usesFutureRows);
   const FeatureMatrix featureRows = features.compute(rows, history);
   const auto tensorStart = std::chrono::steady_clock::now();
+  const auto memAfterFeature = platform::readProcessMemory();
 
   std::vector<std::vector<float>> scratch;
   auto views = buildInputs(schema_, featureRows, scratch);
   const auto runStart = std::chrono::steady_clock::now();
+  const auto memAfterTensor = platform::readProcessMemory();
 
   const auto result = model_.session->run(contract_.inputNames, views, {contract_.outputName});
   const auto runEnd = std::chrono::steady_clock::now();
+  const auto memAfterRun = platform::readProcessMemory();
   if (const auto* error = std::get_if<core::NativeError>(&result)) {
     throw TabularException(tabularCodeForCoreError(error->code, ErrorStage::Run), error->message);
   }
@@ -91,6 +96,19 @@ std::vector<Prediction> TabularEngine::predict(const std::vector<RawRow>& rows,
   lastStage_.feature = std::chrono::duration_cast<std::chrono::nanoseconds>(tensorStart - featureStart).count();
   lastStage_.tensor = std::chrono::duration_cast<std::chrono::nanoseconds>(runStart - tensorStart).count();
   lastStage_.run = std::chrono::duration_cast<std::chrono::nanoseconds>(runEnd - runStart).count();
+
+  const bool memOk = memBeforeFeature.available && memAfterFeature.available &&
+                     memAfterTensor.available && memAfterRun.available;
+  if (memOk) {
+    lastRss_.feature = static_cast<std::int64_t>(memAfterFeature.rssBytes) -
+                      static_cast<std::int64_t>(memBeforeFeature.rssBytes);
+    lastRss_.tensor = static_cast<std::int64_t>(memAfterTensor.rssBytes) -
+                      static_cast<std::int64_t>(memAfterFeature.rssBytes);
+    lastRss_.run = static_cast<std::int64_t>(memAfterRun.rssBytes) -
+                   static_cast<std::int64_t>(memAfterTensor.rssBytes);
+  } else {
+    lastRss_ = StageRssDelta{};
+  }
   lastFixed_ = estimateFixedFeatureBytes(rows.size(), schema_);
 
   return readOutputs(schema_.output, tensors.front(), rows.size());
