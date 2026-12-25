@@ -39,8 +39,11 @@ export type {
   TabularTask,
   TabularSchema,
   TabularConfig,
+  ClassificationPrediction,
+  RegressionPrediction,
   TabularPrediction,
   PredictOptions,
+  RunTiming,
   TabularSession,
   OnnxTabular,
 } from "./specs/OnnxTabular.nitro.js";
