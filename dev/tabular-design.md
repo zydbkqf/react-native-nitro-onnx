@@ -1743,17 +1743,17 @@ predict 路径上同一批单元格被表示为以下几份，生命周期叠加
 - **编组层 codegen（已解除）**：`npm install` 装好 devDependencies，nitrogen 0.37.2 基线 `npm run specs` 2/2 生成成功。实证：列式 `Record<string, CellValue[]>` 必须**内联**写在方法参数 / history 类型上；走 `type X = Record<...>` 别名会被 nitrogen 判成空 StructType，报 `Empty structs are not supported`，别名是死路。
 - **engine 访问层（已落地，host 闭环）**：`RawTable` 列式结构（`rowCount` + `columns: map<string, vector<CellValue>>` + `find(row,col)`）替换 `vector<RawRow>` 贯穿 `FeatureEngine::compute` / `StreamingFeatureEngine` / 批量算子；20 个单行/批量辅助签名收敛到 `(const RawTable&, row, ...)`。`RawTable` 保留从 `vector<RawRow>` / `initializer_list<RawRow>` 的兼容构造，host 测试 history 局部改 `RawTable` 后 709 checks 全绿。
 - **编排层（C++ 已落地）**：`TabularEngine::predict / processChunk` 入参改 `RawTable`；session `rowsFromSpec` 直接构造 `RawTable`，**逐行 `RawRow` 过渡载体已删除**，不再在边界重建 `vector<RawRow>`。
-- **真机链路（部分解除）**：iOS 隔离 `.so`（49MB 真二进制）就位，已用于模拟器编译兜底——`NitroOnnxTabular` scheme `BUILD SUCCEEDED`，全新 derivedDataPath 全量编译，session TU 静态链接入产物（349 个 session 符号），session cpp/hpp 与 generated / engine 接口对齐通过。Android 四架构 onnxruntime `.so` 仍是 LFS 指针，端侧兜底需先从 Mac mini 取真二进制。
+- **真机链路（已解除）**：iOS 隔离 `.so`（49MB 真二进制）就位，已用于模拟器编译兜底——`NitroOnnxTabular` scheme `BUILD SUCCEEDED`，全新 derivedDataPath 全量编译，session TU 静态链接入产物（349 个 session 符号），session cpp/hpp 与 generated / engine 接口对齐通过。Android arm64-v8a onnxruntime 真二进制（21.9MB，ELF aarch64 stripped）经中转服务器自 Mac mini 归位，iolite 真机构建安装、列式端侧全量回归 + 宽列 / 长稳通过；其余 ABI（armeabi-v7a / x86 / x86_64）本机 `.so` 仍是 LFS 指针，本轮未打包。
 
 **落地切片与进度**
 
 1. engine 纯逻辑层：`RawTable` 列式结构贯穿 `FeatureEngine` / `StreamingFeatureEngine` / 批量算子。**已落地**，host 709 回归绿。
 2. 编排层：`TabularEngine` 入参改 `RawTable`，session 直接填 `RawTable`。**已落地**，iOS 模拟器编译兜底通过（session 静态链接入产物）。
 3. 编组层：spec 内联列式，nitrogen 重生成 generated，lib d.ts 同步，typecheck 绿。**已落地。**
-4. 调用方：harness `App.tsx`、xlsx 适配层按列组装；Android 真机基线复测。**未做**（harness 不进主仓；Android 端侧待真二进制）。
+4. 调用方：harness `App.tsx`、xlsx 适配层按列组装。**已复测**：harness 本地 `toColumns` 折叠按列组装（本地验收改动，不进主仓），iolite Android 真机列式端侧全量回归 + 宽列 / 长稳通过（§15.1.1 末轮增补）。
 5. 收口：`RawRow` 兼容构造仅留作 host 测试 / 过渡入口，engine 内部不再持有逐行 map；§16 备选行口径已更新。**完成。**
 
-> B 份逐行 map 冗余已在 engine 生命周期内消除：边界只落列式 `RawTable`，不再先物化一份 `vector<RawRow>` map 再贯穿 predict。session cpp/hpp 经 iOS 模拟器编译 + 静态链接兜底通过；harness 按列组装仍挂账（本地验收改动，不进主仓）。
+> B 份逐行 map 冗余已在 engine 生命周期内消除：边界只落列式 `RawTable`，不再先物化一份 `vector<RawRow>` map 再贯穿 predict。session cpp/hpp 经 iOS 模拟器编译 + 静态链接兜底通过；harness 按列组装已在 iolite Android 真机复测通过（本地验收改动，不进主仓；§15.1.1 末轮增补）。
 
 **待确认**：静态梳理不能判定 `std::bad_alloc` 具体崩在 C 拷贝 / D matrix 分配 / E buffer / ORT run 哪一段。需真机分段快照（compute、buildInputs、session.run 各段 catch `std::bad_alloc` 落 VmRSS / HeapAlloc）后再定优化点；现有三段 RSS 增量出口仅成功档可取，失败档取不到。
 
@@ -1763,6 +1763,41 @@ predict 路径上同一批单元格被表示为以下几份，生命周期叠加
 - 5 次会话 create / load / predict / unload 循环：首轮 median 58.0ms、末轮 59.0ms，首末持平，未见跨会话延迟爬升；结束态堆 9.2MB。
 - 长稳段外部内存：Total PSS 峰值 251MB、Native Pss 83MB、HeapAlloc 90MB；HeapAlloc 首 92.5MB → 末 92.4MB，无爬升。
 - 口径限制：长稳仅 10k 小批量、单机型、50 轮 + 5 会话，p99 不代表量产长尾延迟；跨机型 / 更长轮次 / 更大批量的长稳基线仍属后续独立任务。
+
+#### 15.1.1 增补：#293 列式输入 API Android 真机复测（iolite 12GB）
+
+> 本轮为列式输入 API（#293，`Record<string, CellValue[]>`，原生 `unordered_map<string, vector<variant>>`，逐行 `RawRow` 过渡载体已删除）在 Android 真机的端侧复测。harness 本地按列组装（`toColumns` 折叠，本地验收改动，不进主仓）；机型 `2607DRA18C`（product iolite，Android 16，arm64-v8a，MemTotal 11.67GB，**高内存机型**，峰值余量不外推最低配 k62v1）。与上方历史基线分开记录。
+
+**全量回归**：derived 28 算子、dst unique / reject-nonexistent / reject-ambiguous、tzUnsupported、28 个真实模型族 + 6 个量化 fixture（INT8/FP16/FP32 基准）、static 单批 / 两批 `MODEL_CONTRACT_MISMATCH` 拒绝、xlsx clf/reg、providers（CPU / XNNPACK / NNAPI，`activeProviders` 归因回落 `CPUExecutionProvider`）、量化 `no-coreml`，全部 OK；全程无 `bad_alloc`、无 native 崩溃 / `SIGSEGV` / `SIGABRT`，进程始终存活。
+
+**延迟（`predict` 端到端，ms；harness JS 侧计时，确定性合成行；窄列 21 轮，宽列 11 轮，250k/500k 降为短轮次）**
+
+| 宽度 | 档位 | median | p90 | p99 | max | JS 堆 |
+|---|---|---|---|---|---|---|
+| 4 列 | 1,000 | 10.0 | 13.0 | 31.0 | 31.0 | 15.2 MB |
+| 4 列 | 10,000 | 33.0 | 49.0 | 457.0 | 457.0 | 15.7 MB |
+| 4 列 | 100,000 | 286.0 | 294.0 | 633.0 | 633.0 | 32.7 MB |
+| 4 列 | 250,000 | 714.0 | 988.0 | 988.0 | 988.0 | 91.7 MB |
+| 4 列 | 500,000 | 1489.0 | 1551.0 | 1551.0 | 1551.0 | 135.4 MB |
+| 8 列 | 1,000 | 7.0 | 25.0 | 25.0 | 25.0 | 138.2 MB |
+| 8 列 | 10,000 | 54.0 | 62.0 | 463.0 | 463.0 | 188.1 MB |
+| 8 列 | 100,000 | 548.0 | 557.0 | 835.0 | 835.0 | 78.1 MB |
+| 8 列 | 250,000 | 1465.0 | 1487.0 | 1487.0 | 1487.0 | 133.4 MB |
+| 8 列 | 500,000 | 3029.0 | 3035.0 | 3035.0 | 3035.0 | 358.8 MB |
+| 32 列 | 1,000 | 22.0 | 24.0 | 27.0 | 27.0 | 371.7 MB |
+| 32 列 | 10,000 | 199.0 | 208.0 | 568.0 | 568.0 | 175.2 MB |
+| 32 列 | 100,000 | 2196.0 | 2218.0 | 2238.0 | 2238.0 | 149.6 MB |
+| 32 列 | 250,000 | 5535.0 | 5568.0 | 5568.0 | 5568.0 | 358.4 MB |
+| 64 列 | 1,000 | 42.0 | 46.0 | 57.0 | 57.0 | 381.7 MB |
+| 64 列 | 10,000 | 402.0 | 408.0 | 694.0 | 694.0 | 244.8 MB |
+| 64 列 | 100,000 | 4384.0 | 4403.0 | 4474.0 | 4474.0 | 287.7 MB |
+| 64 列 | 250,000 | 11080.5 | 11279.0 | 11279.0 | 11279.0 | 685.0 MB |
+
+**列式化后宽列高档变化**：列式化前的探界中，32×250k、64×250k 在本机均 `FAIL std::bad_alloc`（见上方 iolite 探界表）；本轮列式 API 后两档均跑通、未触发 `bad_alloc`、未被 LMK 杀死。这印证逐行 map 节点 / 字符串键冗余（旧 A/B 份）在宽列高档是可观大头；但本轮未逐段采样峰值 PSS / HeapAlloc（收尾稳态 `dumpsys meminfo`：Total PSS 1.28GB、Native Heap Pss ~241MB、Dalvik Heap ~11MB），**不回补历史峰值水位结论**，宽列 250k 的段内峰值与 part③ ORT scratch 仍属后续分段快照任务。
+
+**长稳（`run stable`，10k 行小批量）**：单会话 50 轮 median 31.0 / p99 47.0 / max 47.0 ms；5 次会话 create / load / predict / unload 循环首末轮 median 40.0 → 33.0 ms，未见跨会话延迟爬升，结束态堆 41.0MB。
+
+**口径限制**：本轮仅 arm64-v8a 真机（其余 ABI 本机 onnxruntime 仍为 LFS 指针，未打包）；JS 堆为 Hermes `performance.memory` 口径，native 内存另由分段 RSS 增量出口与外部 `dumpsys meminfo` 观测；高内存机水位不外推最低配机型；长稳 p99、跨机型 / 更长轮次 / 更大批量基线仍属后续独立任务。
 
 ### 15.2 M1 测试分层
 
@@ -1789,7 +1824,7 @@ Host 测试落盘在 `packages/tabular/cpp/tests/`，不进 npm 包（`files` �
 | 非 CPU provider | core 支持 CoreML/NNAPI/XNNPACK/QNN。两个只读出口：工厂 `listProviders()`（调 core `listProviders()` 过滤 `available`，设备/运行时能力探测，返回规范 ORT 名）；会话 `activeProviders()`（core `NativeSession` 虚方法透传 `Session::activeProviders()`，经 engine 到 JS，返回已加载模型的 IO 端点归因）。两端实跑：Android k62v1 可用 CPU/XNNPACK/NNAPI（无 QNN），XNNPACK、NNAPI 8 行回归预测 OK；iOS 模拟器可用 CPU/XNNPACK/CoreML（无 NNAPI），XNNPACK、CoreML 8 行 OK。iOS 实测：tiny MLP 经 CoreML/XNNPACK preference 加载后，`activeProviders()` 端点归因返回 `CPUExecutionProvider`，端点不出现该 EP | **口径边界**：`listProviders` 是设备能力探测；`activeProviders` 是 IO 端点归因（`SessionGetEpDeviceForInputs/Outputs`），均不证明模型内部节点落位该 EP——端点出现某 EP 不等于内部跑在其上，中间分区不归因；端点不出现某 EP 也不证明 cpu-only。ORT 1.28 C API 无节点级分区查询接口（已核对 C 头：无 `GetNodeProvider` / 节点归属 API）；节点级证据在 C 层可接的唯一路径是 session options `EnableProfiling` → `SessionEndProfiling` 落盘 profiling JSON（含节点耗时与 provider 归属），或 EP 自身日志，当前均未接入；本轮决定暂不启动 Profiler 接入，维持 `activeProviders` 端点归因与 `AssignmentNotVerified` 分类（Profiler 属 core 层独立改造，trace 也不提供可靠节点 EP 归属）。在接入这类节点级证据前，`classifyExecution` 恒返回 `AssignmentNotVerified`，不输出 ep-only / mixed / cpu-only 判定。Android 侧 `activeProviders` 归因已在 k62v1 与 2607DRA18C 两台真机复验（XNNPACK/NNAPI 端点归因均回落到 CPUExecutionProvider）；QNN 未在当前真机探测到；非 CPU 路径的长稳 / 更宽模型族回归属 EP 事项，P2 最后统一处理（见 §16.1 排期口径） |
 | 量化 | core 层 dtype 中立（`DType` 枚举 / `elementSize` / ORT dtype 双向映射覆盖 Float16/Int8/UInt8 等），不阻塞；tabular 绑定层静态切片已落地：schema 声明 `dtype: float32|float16|int8|uint8` 与可选 `scale`/`zeroPoint`，contract 白名单 + 量化参数校验，binder 按 dtype 编码输入 / 解码输出（half 位模式、int8/uint8 量化往返），host 纯逻辑单测覆盖（见 §16.1） | **本轮 CPU 端侧已实跑**：6 个 weight-only fixture（FP32 基准 q_lr/q_ridge、INT8 q_lr_int8/q_ridge_int8、Cast-FP16 q_lr_fp16/q_ridge_fp16）在 iOS 模拟器与 Android k62v1 CPU 上加载 / 推理 OK，标签一致、输出有限、概率和 1，数值落在量化专用容差（INT8 概率 0.02、FP16 概率 0.06；回归 INT8 绝对 1.0、FP16 0.4）。**CoreML 观察**：4 个量化图经 CoreML preference 加载后推理正常，`activeProviders=[CPUExecutionProvider]`（端点归因，非节点落位证据）；源码闸门归因见 §16.1：DQL/MatMulInteger 无 builder、NN 路径 dtype/Cast 闸拒绝 half 与非 ArgMax-Cast，核心计算节点留在 CPU。**剩余挂账**：XNNPACK/NNAPI/QNN 量化 EP 实跑归 EP 事项，P2 最后统一处理；B 类边界 dtype（half/int8 输入输出）四类图 host CPU 已探查通过，端侧 harness 往返实跑挂账；TreeEnsemble ML 域 INT8 经 host 实证不可实例化（树权重为节点 attribute、quantizer 注册表不含、导出器无选项，见 §16.1），不在绑定层开放；不在 host 纯逻辑层断言端侧数值 |
 | 词表规模与体积 | Native 常驻 `VocabLookup::index_` 为 `unordered_map<string,int>`，每个类别一个变长字符串键 + map 节点。静态可估上界：条目数 V ×（变长键字符长 + int + map 节点/桶），键长变长、不可靠精确静态估；条目数与 asset 字节可在加载期观测。词表属模型包加载期常驻，不随行数增长，不进入批内 part ② 预算闸 | 端侧词表实际驻留内存与加载耗时需真机/模拟器采样；当前不拍常驻内存系数 |
-| 列式输入 API（#293） | **已落地**：对外 `Record<string, CellValue[]>`（逐列 variant 向量，乙方案；甲双载体 ArrayBuffer 已拒绝），原生 `unordered_map<string, vector<variant>>`；engine 内 `RawTable` 列式结构贯穿 FeatureEngine / StreamingFeatureEngine / 批量算子，session 直接填 `RawTable`，逐行 `RawRow` 过渡载体已删除。编组层 codegen 实证：列式 Record 必须内联，走类型别名会被 nitrogen 判空 StructType。host 709 回归 + typecheck 绿，iOS 模拟器编译兜底通过。原基线 100k 档 boundary 段占 native 总时长 18–22%，feature 段仍是大头；框架级 marshaling 未被四段计时覆盖，列式化的端侧收益复测待 Android 真机基线 | 挂账：harness `App.tsx` / xlsx 适配层按列组装（本地验收改动，不进主仓）；Android 端侧待 onnxruntime 真二进制后复测宽列规模/编组收益；`TabularRow` 对外别名命名收口阶段再定 |
+| 列式输入 API（#293） | **已落地**：对外 `Record<string, CellValue[]>`（逐列 variant 向量，乙方案；甲双载体 ArrayBuffer 已拒绝），原生 `unordered_map<string, vector<variant>>`；engine 内 `RawTable` 列式结构贯穿 FeatureEngine / StreamingFeatureEngine / 批量算子，session 直接填 `RawTable`，逐行 `RawRow` 过渡载体已删除。编组层 codegen 实证：列式 Record 必须内联，走类型别名会被 nitrogen 判空 StructType。host 709 回归 + typecheck 绿，iOS 模拟器编译兜底通过；iolite Android arm64 真机列式端侧全量回归 + 宽列 / 长稳复测通过（§15.1.1 末轮增补），列式化前 `bad_alloc` 的 32/64 列 250k 档本轮跑通未触发分配失败。原基线 100k 档 boundary 段占 native 总时长 18–22%，feature 段仍是大头；框架级 marshaling 未被四段计时覆盖 | 挂账：harness `App.tsx` / xlsx 适配层按列组装为本地验收改动（不进主仓）；其余 Android ABI 本机 onnxruntime 仍为 LFS 指针未打包；`TabularRow` 对外别名命名收口阶段再定；宽列 250k 段内峰值 PSS / HeapAlloc 分段快照仍缺 |
 | 概率和容差 | 已定：多分类概率和允许偏差 `1e-2`（1%），硬编码常量，P0 不开放 schema 配置 | — |
 | 只读历史上下文对象 | 备选。history 随单次 `predict` 一次性编组：session 层直接构造列式 `RawTable`（#293 后不再深拷贝逐行 `vector<RawRow>`）后 move 进协程，engine 收只读指针；无会话常驻缓存，历史不跨批保留 | 判据保留：同一历史在多批间重复传输、编组拷贝成为可观成本时，再评估只读引用 / 会话级缓存；当前契约 history 随请求进、随请求出 |
 | 聚合 propagate（share + period） | 已落地：share 分母聚合与 period（yoy/mom）参考聚合均支持 `skip`/`propagate`；`propagate` 下组内任一参与者缺失则该组（scope 槽位 / 参考候选）聚合 `nullopt`，覆盖 `sum/mean/max/min`；share 覆盖 `batch/prefix/history_and_self`，host 正向/拒绝断言已覆盖。与 `cumsum` 的 `skip_continue`/`propagate_missing` 互不重叠 | 无；period `propagate` 污染不触发 `missingPeriod` 拒绝（§6.6），period 段缺省 `skip` 向后兼容 |
