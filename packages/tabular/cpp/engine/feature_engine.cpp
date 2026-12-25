@@ -1219,11 +1219,19 @@ FeatureMatrix FeatureEngine::compute(const std::vector<RawRow>& rows,
   if (schema_.rowKey) validateRowKeys(hist, rows, *schema_.rowKey);
 
   // §6.4.2: history rows precede rows in the combined candidate sequence; the
-  // returned matrix covers rows only.
-  std::vector<RawRow> combined;
-  combined.reserve(hist.size() + rows.size());
-  combined.insert(combined.end(), hist.begin(), hist.end());
-  combined.insert(combined.end(), rows.begin(), rows.end());
+  // returned matrix covers rows only. With no history the sequence is `rows`
+  // itself, so reference it directly instead of deep-copying a second RawRow map.
+  std::vector<RawRow> combinedStorage;
+  const std::vector<RawRow>* combinedPtr;
+  if (hist.empty()) {
+    combinedPtr = &rows;
+  } else {
+    combinedStorage.reserve(hist.size() + rows.size());
+    combinedStorage.insert(combinedStorage.end(), hist.begin(), hist.end());
+    combinedStorage.insert(combinedStorage.end(), rows.begin(), rows.end());
+    combinedPtr = &combinedStorage;
+  }
+  const std::vector<RawRow>& combined = *combinedPtr;
 
   const std::size_t width = names_.size();
   if (width != 0 && combined.size() > std::numeric_limits<std::size_t>::max() / width) {
