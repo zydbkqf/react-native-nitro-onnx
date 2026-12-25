@@ -1728,11 +1728,22 @@ predict 路径上同一批单元格被表示为以下几份，生命周期叠加
 
 实测峰高于可控估算的缺口落在 ORT scratch / 输出 tensor / 分配器 arena 保留与碎片（part③，既有挂账）；静态系数不能代表多列、多 binding 与分配器实际行为。
 
-**已识别的可控冗余与优化方向（未落地）**
+**已识别的可控冗余与优化方向**
 
-1. **消除 C 份重复拷贝**：无 history 时 `compute` 不必构造 `combined`，直接引用入参 `rows`；仅在有 history 时才合并。低风险，省一份 RawRow map。
-2. **A/B 编组双份逐行 map**：根因是 Nitro 编组用逐行 `unordered_map<string, …>`；彻底解法是列式输入 API（§16 备选项，逐列 TypedArray / 向量直传），改动面大，当前不预改造。
+1. **消除 C 份重复拷贝（已落地 `2f6f97e`）**：无 history 时 `compute` 直接引用入参 `rows`，不构造 `combined`；仅 history 非空时才前置合并。host 703 checks 回归通过，history / 无 history 两分支均有用例覆盖。
+2. **A/B 编组双份逐行 map（未落地，列式输入 API）**：根因是 Nitro 编组用逐行 `unordered_map<string, …>`，每格一个 map 节点 + 字符串键。彻底解法是列式输入 API（§16 备选项），改动面大。现状评估与卡点见下小节。
 3. D 用 double、E 转 float：特征聚合需 double 精度，矩阵不宜直接降 float；保持现状。
+
+**列式输入 API（#293）现状评估与卡点**
+
+宽列可控估算里 map 节点是大头，判据实质被触发；但完整落地跨三层，当前环境有卡点：
+
+- **编组层**：spec 入参从 `Record<string, CellValue>[]` 改为列式结构后，`HybridTabularSessionSpec` 由 nitrogen CLI 重新生成。本机无 nitrogen CLI（harness node_modules 亦未装 nitrogen），generated 产物入库、手工改易与 CLI 漂移；需在装好依赖的环境跑 codegen。
+- **engine 访问层**：15 个批量算子吃 `const vector<RawRow>&`，单元格取列集中在 6 处（`resolveSource` / `resolveDateCell` / `groupKey` / `rowKeyValue` / `rowDate` / categorical lookup）。改列式需把批量签名与逐行取数收敛到列式访问器，属中大型重构。
+- **真机链路**：仓内四架构 Android `.so` 为 LFS 指针，端侧重编前需先取真二进制。
+- **混合类型列契约**：ArrayBuffer 只能装裸字节；数值列可走 Float64 `ArrayBuffer`（缺失 NaN），文本 / 类别 / 日期列走 `string[]`，列内类型由 schema 解释。候选两种形态：
+  - **甲（逐列双载体）**：`{ name, numeric?: ArrayBuffer, text?: string[] }[]`，调用方按列分组、数值打包、文本走向量；列名只存一次，行内连续存储，无 per-cell map 节点。
+  - **乙（逐列 variant 向量，仅去行级 map）**：`Record<string, CellValue[]>`，原生 `unordered_map<string, vector<variant>>`；列名 map 仅 E（列数）个条目，行内连续向量，改动最小，但保留逐列 map 与 variant 逐格。
 
 **待确认**：静态梳理不能判定 `std::bad_alloc` 具体崩在 C 拷贝 / D matrix 分配 / E buffer / ORT run 哪一段。需真机分段快照（compute、buildInputs、session.run 各段 catch `std::bad_alloc` 落 VmRSS / HeapAlloc）后再定优化点；现有三段 RSS 增量出口仅成功档可取，失败档取不到。
 
