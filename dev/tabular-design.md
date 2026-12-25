@@ -1706,6 +1706,36 @@ iOS 模拟器 host RSS：563 MB → 稳态 ~367 MB。模拟器 RSS 含共享框�
 - `std::bad_alloc` 为原生堆分配失败，被 JS 桥接捕获记为 FAIL；进程**未被 LMK 杀死、未原生崩溃**，与被系统杀掉不同。输入 tensor buffer 仅数十 MB（32×250k float32 ~32MB、64×250k ~64MB），大头落在 ORT scratch 与中间缓冲（part③，静态不可上界）；是否存在可优化的高估预留留待后续分析。
 - 口径限制：高内存机探界水位**不外推**最低配 k62v1；32 / 64 列在最低配机型的上限只会更低。
 
+**bad_alloc 原生内存链排查（静态，宽列 raw continuous、无 history）**
+
+predict 路径上同一批单元格被表示为以下几份，生命周期叠加：
+
+| 段 | 结构 | 生命周期 | 备注 |
+|---|---|---|---|
+| A | Nitro 边界反序列化 `vector<unordered_map<string,variant>>` | 仅 boundary 同步段 | codegen 生成，`rowsFromSpec` 拷贝后即可析构，不进协程 |
+| B | `rowsFromSpec` 深拷贝 `vector<RawRow>`（`unordered_map<string,CellValue>`） | 贯穿 engine.predict | 逐行 map + 字符串键 |
+| C | `FeatureEngine::compute` 内 `combined` 再深拷贝一份 RawRow | compute 局部 | **无 history 时与 B 完全重复**，属可消除的冗余拷贝 |
+| D | `FeatureMatrix` `vector<double>` N×F | compute → runFeatureMatrix | 内部 double 中间值 |
+| E | `buildInputs` `vector<uint8_t>` N×F×elemBytes | runFeatureMatrix 局部 | float32 时 4B/元素 |
+| F | ORT 输出 tensor + 内部 activation / scratch | session.run | part③，静态不可上界 |
+
+量级估算（N=250k，NDK arm64 保守系数：map 节点 ~72B/格、桶 3×N×64×8B；非精确上界）：
+
+| 档位 | 三份 map 节点 | 桶数组 | D matrix double | E buffer float | 可控合计（估） | 实测 HeapAlloc 峰 |
+|---|---|---|---|---|---|---|
+| 32 列 ×250k | ~1.61 GiB | ~366 MiB | ~64 MiB | ~32 MiB | ~2.06 GiB | ~7.50 GB |
+| 64 列 ×250k | ~3.22 GiB | ~366 MiB | ~128 MiB | ~64 MiB | ~3.76 GiB | ~5.36 GB |
+
+实测峰高于可控估算的缺口落在 ORT scratch / 输出 tensor / 分配器 arena 保留与碎片（part③，既有挂账）；静态系数不能代表多列、多 binding 与分配器实际行为。
+
+**已识别的可控冗余与优化方向（未落地）**
+
+1. **消除 C 份重复拷贝**：无 history 时 `compute` 不必构造 `combined`，直接引用入参 `rows`；仅在有 history 时才合并。低风险，省一份 RawRow map。
+2. **A/B 编组双份逐行 map**：根因是 Nitro 编组用逐行 `unordered_map<string, …>`；彻底解法是列式输入 API（§16 备选项，逐列 TypedArray / 向量直传），改动面大，当前不预改造。
+3. D 用 double、E 转 float：特征聚合需 double 精度，矩阵不宜直接降 float；保持现状。
+
+**待确认**：静态梳理不能判定 `std::bad_alloc` 具体崩在 C 拷贝 / D matrix 分配 / E buffer / ORT run 哪一段。需真机分段快照（compute、buildInputs、session.run 各段 catch `std::bad_alloc` 落 VmRSS / HeapAlloc）后再定优化点；现有三段 RSS 增量出口仅成功档可取，失败档取不到。
+
 **长稳探针（`run stable`，10k 行小批量）**
 
 - 单会话 50 轮：median 57.0 / p99 67.0 / max 67.0 ms，JS 堆 10.0MB。
