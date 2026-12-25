@@ -1743,7 +1743,15 @@ predict 路径上同一批单元格被表示为以下几份，生命周期叠加
 - **真机链路**：仓内四架构 Android `.so` 为 LFS 指针，端侧重编前需先取真二进制。
 - **混合类型列契约**：ArrayBuffer 只能装裸字节；数值列可走 Float64 `ArrayBuffer`（缺失 NaN），文本 / 类别 / 日期列走 `string[]`，列内类型由 schema 解释。候选两种形态：
   - **甲（逐列双载体）**：`{ name, numeric?: ArrayBuffer, text?: string[] }[]`，调用方按列分组、数值打包、文本走向量；列名只存一次，行内连续存储，无 per-cell map 节点。
-  - **乙（逐列 variant 向量，仅去行级 map）**：`Record<string, CellValue[]>`，原生 `unordered_map<string, vector<variant>>`；列名 map 仅 E（列数）个条目，行内连续向量，改动最小，但保留逐列 map 与 variant 逐格。
+  - **乙（逐列 variant 向量，本轮选定）**：`Record<string, CellValue[]>`，原生 `unordered_map<string, vector<variant>>`；列名 map 仅 E（列数）个条目，行内连续向量，改动最小，但保留逐列 map 与 variant 逐格。
+
+**落地切片（待具备 codegen / 真机环境后按序推进）**
+
+1. engine 纯逻辑层：`RawTable` 列式结构（列名 → 连续 CellValue 向量）替换 `vector<RawRow>` 贯穿 `FeatureEngine::compute` / `StreamingFeatureEngine` / 批量算子；host 测试走 `RawTable::fromRows` 过渡适配，纯逻辑层 host 闭环。
+2. 编排层：`TabularEngine::predict / processChunk` 入参改 `RawTable`；session 桥接从边界类型填 `RawTable`，过渡期保留 `RawRow` 构造载体。
+3. 编组层：spec 改 `Record<string, CellValue[]>`，装好依赖后跑 nitrogen 重新生成 `HybridTabularSessionSpec`；核对 Android/iOS 生成产物。
+4. 调用方：harness `App.tsx`、xlsx 适配层按列组装；端侧编译兜底与真机基线复测。
+5. 收口：删除过渡期 `RawRow` 构造载体，更新 §16 备选行口径。
 
 **待确认**：静态梳理不能判定 `std::bad_alloc` 具体崩在 C 拷贝 / D matrix 分配 / E buffer / ORT run 哪一段。需真机分段快照（compute、buildInputs、session.run 各段 catch `std::bad_alloc` 落 VmRSS / HeapAlloc）后再定优化点；现有三段 RSS 增量出口仅成功档可取，失败档取不到。
 
