@@ -430,6 +430,19 @@ export interface ProcessMemoryInfo {
 export interface TabularSession extends HybridObject<TabularPlatforms> {
   load(config: TabularConfig): Promise<void>;
   predict(rows: Record<string, CellValue>[], options?: PredictOptions): Promise<TabularPrediction[]>;
+  /**
+   * §16.2 streaming counterpart of `predict`. Feeds one chunk in arrival order;
+   * the bounded incremental aggregates (rows-kind rolling, cumsum, prefix share)
+   * are carried across chunks in the session. A schema with a batch-closure or
+   * an unported feature rejects on the first chunk.
+   *
+   * The explicit `history` option of the one-shot path does not apply here: the
+   * carried state is the streaming cursor itself. Call `resetStream()` to drop
+   * the carried state and start cold.
+   */
+  processChunk(rows: Record<string, CellValue>[]): Promise<TabularPrediction[]>;
+  /** Drops all carried streaming state; the next chunk starts cold. */
+  resetStream(): Promise<void>;
   unload(): Promise<void>;
   /** Stage timings of the most recent `predict`; null before the first run. */
   lastRunTiming(): RunTiming | null;

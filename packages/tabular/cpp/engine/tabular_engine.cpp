@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <limits>
+#include <memory>
 #include <variant>
 
 #include "TabularErrors.hpp"
@@ -33,6 +34,7 @@ void TabularEngine::unload() {
   // (§5.3: the cache is cleaned on unload, not on process teardown).
   model_.materializedDir.reset();
   model_.metadata = {};
+  streamEngine_.reset();
 }
 
 std::vector<std::string> TabularEngine::activeProviders() const {
@@ -98,11 +100,17 @@ std::vector<Prediction> TabularEngine::predict(const std::vector<RawRow>& rows,
                                tzProvider_ ? tzProvider_.get() : nullptr,
                                manifest_.usesFutureRows);
   const FeatureMatrix featureRows = features.compute(rows, history);
+  return runFeatureMatrix(featureRows, featureStart, memBeforeFeature, combinedRows);
+}
+
+std::vector<Prediction> TabularEngine::runFeatureMatrix(
+    const FeatureMatrix& matrix, const std::chrono::steady_clock::time_point featureStart,
+    const platform::ProcessMemory& memBeforeFeature, std::size_t estimateRows) const {
   const auto tensorStart = std::chrono::steady_clock::now();
   const auto memAfterFeature = platform::readProcessMemory();
 
   std::vector<std::vector<std::uint8_t>> scratch;
-  auto views = buildInputs(schema_, featureRows, scratch);
+  auto views = buildInputs(schema_, matrix, scratch);
   const auto runStart = std::chrono::steady_clock::now();
   const auto memAfterTensor = platform::readProcessMemory();
 
@@ -128,15 +136,58 @@ std::vector<Prediction> TabularEngine::predict(const std::vector<RawRow>& rows,
     lastRss_.feature = static_cast<std::int64_t>(memAfterFeature.rssBytes) -
                       static_cast<std::int64_t>(memBeforeFeature.rssBytes);
     lastRss_.tensor = static_cast<std::int64_t>(memAfterTensor.rssBytes) -
-                      static_cast<std::int64_t>(memAfterFeature.rssBytes);
+                     static_cast<std::int64_t>(memAfterFeature.rssBytes);
     lastRss_.run = static_cast<std::int64_t>(memAfterRun.rssBytes) -
                    static_cast<std::int64_t>(memAfterTensor.rssBytes);
   } else {
     lastRss_ = StageRssDelta{};
   }
-  lastFixed_ = estimateFixedFeatureBytes(combinedRows, schema_);
+  lastFixed_ = estimateFixedFeatureBytes(estimateRows, schema_);
 
-  return readOutputs(schema_.output, tensors.front(), rows.size());
+  return readOutputs(schema_.output, tensors.front(), matrix.rowCount());
+}
+
+std::vector<Prediction> TabularEngine::processChunk(const std::vector<RawRow>& rows) {
+  if (!model_.session) {
+    throw TabularException(TabularErrorCode::NotLoaded, "engine has no loaded session");
+  }
+  if (rows.empty()) {
+    throw TabularException(TabularErrorCode::BatchEmpty, "processChunk received an empty chunk");
+  }
+  // A static-extent model feeds one fixed batch; the streaming chunk path runs on
+  // the dynamic batch axis only.
+  if (!contract_.dynamicBatch && rows.size() != contract_.fixedBatch) {
+    throw TabularException(TabularErrorCode::ModelContractMismatch,
+                           "streaming chunk of " + std::to_string(rows.size()) +
+                               " rows does not match the static batch of " +
+                               std::to_string(contract_.fixedBatch));
+  }
+  if (!batchWithinLimit(rows.size())) {
+    throw TabularException(TabularErrorCode::BatchTooLarge,
+                           "streaming chunk of " + std::to_string(rows.size()) +
+                               " rows exceeds the limit of " +
+                               std::to_string(kMaxBatchRows));
+  }
+  if (!batchWithinBudget(rows.size(), schema_, nullptr)) {
+    throw TabularException(TabularErrorCode::BatchTooLarge,
+                           "streaming chunk exceeds the placeholder total input-size limit");
+  }
+
+  const auto memBeforeFeature = platform::readProcessMemory();
+  const auto featureStart = std::chrono::steady_clock::now();
+  if (!streamEngine_) {
+    streamEngine_ = std::make_unique<StreamingFeatureEngine>(
+        schema_, vocabs_, tzProvider_ ? tzProvider_.get() : nullptr,
+        manifest_.usesFutureRows);
+  }
+  const FeatureMatrix featureRows = streamEngine_->processChunk(rows);
+  return runFeatureMatrix(featureRows, featureStart, memBeforeFeature, rows.size());
+}
+
+void TabularEngine::resetStream() {
+  if (streamEngine_) {
+    streamEngine_->resetStream();
+  }
 }
 
 }  // namespace nitro::onnx::tabular::engine

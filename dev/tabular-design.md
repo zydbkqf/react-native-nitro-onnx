@@ -53,7 +53,7 @@ Tabular 是面向 React Native 端侧的结构化数据预测能力包，不是�
 ### 2.2 不包含（移至后续阶段）
 
 - Time Series Forecasting（滑窗序列、多步 horizon）：P2，独立契约。
-- 有状态流式增量预测（跨调用保存窗口状态）：P2。
+- 有状态流式增量预测（跨调用保存窗口状态）：P2；chunk 编排 / 桥接 / TS API 链路已接入（§16.2），端侧 harness 实跑验收挂账。
 - 静态 batch>1 分批调度：后续兼容。静态 batch=1 逐行推理已落地（加载期配对静态输出 `1`，运行期行数 guard），静态 batch=1 的 ORT 行为已在 iOS 模拟器 + Android 真机对拍（static_reg / static_clf，单行通过、两行拒绝）。
 - 高维/序列输入（one-hot 展开、embedding 向量作为独立输入）：由 ONNX 图内部完成，绑定层不扩展。
 - Schema 内容覆盖 / 可信授权改写：后续。
@@ -1354,7 +1354,7 @@ M0 保留以下原始数据，供后续 C++ golden fixtures 生成，不只依�
 | **M2-D 时间序依赖** | 特征级排序、share scope、time 轴、周期重置 | 已落地：timeColumn→sortBy→稳定序号排序底座、history 按目标行时间过滤、share `prefix`/`history_and_self`、`trend_slope` time 轴、`cumsum` day/month/quarter/year/week/fiscal_year 重置；`nearest` 默认仅过去候选，`usesFutureRows: true` 放开双向；DAG 依赖形态加载期校验（batch 输出不可被引用、跨类型拒绝）。host 单测覆盖；share `prefix`/`history_and_self`、time/index 轴 trend、cumsum month/week/fiscal_year 重置（含分组累计）已端侧 Identity fixture 两端贯通 |
 | **M3 闭环** | xlsx 端到端 | 已落地：输出解析抽离为纯逻辑 TU `output_reader`（rank/batch 对齐、dtype、有限、`[0,1]`、概率和、argmax+label 映射，host 单测覆盖正向与拒绝路径）；概率和容差定值 `1e-2`；harness 接入真实模型 clf / clf_multi（双 binding）/ reg / reg_mlp / wide_reg 的 8 行批量逐行对拍、batch 顺序对齐，iOS 模拟器 + Android 真机两端实跑通过；xlsx 读表→推理→回写编排两端贯通；批量安全阀 part ① 输入总量闸 + part ④ 结果上界闸（占位阈值，见 §16）；两端规模基线（§15.1.1，4 列 / 32 列两宽度，多轮 median/p90 + JS 堆 + Android Native 内存 + native 四段计时 `lastRunTiming`）；工厂 `listProviders()` 设备探测与会话 `activeProviders()` IO 端点归因出口，非 CPU provider 两端探测与透传实跑（§16）；量化可行性评估与复核（§16.1）。**仍差**：批量生产阈值定值（part ② 出参拷贝/分组索引/聚合值已补静态观测，分组字符串仍固定系数高估；part ③ ORT scratch 静态不可上界、未建模，宽列大头尚未纳入预算）、长稳 p99（21/11 轮样本；扩展复测见 §15.1.1 增补）、分段内存峰值增量（`processMemory()` 瞬时快照 + feature/tensor/run 段间 RSS 净增量 `*RssBytes` 已落地；分段峰值与段内瞬时水位仍缺细粒度采样）与框架级 marshaling 占用拆分、节点级 EP 落位判定（端点归因已通，缺 profiling / EP 日志级证据）；8/64 列中间宽度 host fixture 已补、真机宽度基线与长稳多轮次回归仍缺，扩展模型族与 16+16 双 binding 已在 k62v1（最低配）与 2607DRA18C（高内存）两台真机复测（§15.1.1 增补）；流式小批路径见 §16.2 |
 | **P1** | 深度模型评估 | TabTransformer/FT-Transformer/TabNet 体积、算子、真机 p99；schema 可信覆盖授权 |
-| **P2** | 时序预测 / 有状态流式 | 滑窗切片、多步 horizon；跨调用窗口状态生命周期与恢复语义 |
+| **P2** | 时序预测 / 有状态流式 | 滑窗切片、多步 horizon；跨调用窗口状态生命周期与恢复语义（chunk 编排 / 桥接 / API 已接入，端侧实跑挂账） |
 
 M2 各子阶段用独立参考实现生成 golden fixtures 再验证 C++ 结果；窗口覆盖重复时间戳、缺失值、分组交错、周期边界、history/rows 拼接等情况，不只手工写几条断言。
 
@@ -1711,9 +1711,9 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 - 暂缓入 harness：`GradientBoostingClassifier`（内部概率张量名是 `proba_output` 而非 `probabilities`，既有输出重绑找不到；改节点输出名还需同步下游 ZipMap 输入，TreeEnsembleClassifier 域已被 RF/XGB clf 覆盖，边际价值低）；`MultinomialNB`（要求非负输入，属词袋计数语义，当前合成特征与端侧 fixture 含负值，喂负特征会退化预测）。
 - 补入 harness 时仍须走既有链路：输出重绑（分类概率列 / 单正类列）、host 参考值提取、有限性与 `[0,1]` / 概率和校验、8 行批量对拍；本机 `onnxruntime.quantization` 动态量化与 `onnxmltools` xgb/lgb 转换器可用，`torch` 缺失（训练期半精度导出路径不可用）。
 
-### 16.2 流式读取 / 小批推理（备选路径，未开放）
+### 16.2 流式读取 / 小批推理（备选路径，编排已接入，端侧验收挂账）
 
-**现状耦合**：`predict(rows)` 是一条一次性管线——JS `Array<Record>` 整体序列化进 C++ `vector<RawRow>` → `FeatureEngine.compute` 整批算特征 → 整批 `scratch`/tensor → 单次 `session->run` → 整批输出校验。当前契约不暴露游标或增量入口。
+**现状耦合**：`predict(rows)` 是一条一次性管线——JS `Array<Record>` 整体序列化进 C++ `vector<RawRow>` → `FeatureEngine.compute` 整批算特征 → 整批 `scratch`/tensor → 单次 `session->run` → 整批输出校验。一次性契约不暴露游标；跨 chunk 增量入口 `processChunk` / `resetStream` 按本节落地（见第 3 条），端侧 harness 实跑仍挂账。
 
 **IO 侧已具备条件**：xlsx 适配层已有 `getRowCount()` / `getColumnCount()` / `getCellValue(row, col)` 逐格读，可做行游标（表头读一次，逐行拼 `TabularRow`），不必先 `toJSON()` 全量落 JS 数组。
 
@@ -1729,7 +1729,7 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 
 1. **先 chunked（小批流式），不做逐行**：读取侧行游标攒到 chunk（如 64/256 行）→ 复用现有整批 `predict(chunk)` → 释放。ORT 动态 batch 轴 `-1` 已现成；主要压 JS 对象数组与 Native 行数组内存，tensor 按 chunk 释放。逐行 N 次 `Run` 有 session 调度 overhead，故取 chunk 而非逐行。
 2. **流式白名单（加载期闸门，已落地）**：`engine/streaming_policy.hpp` 的 `classifyStreaming(schema)` 逐特征静态分类，host 纯逻辑单测覆盖三类——`Stateless`（raw/difference/ratio/unit_price/time_component/transform 训练期常量/词表 lookup/history_and_self share，可 chunk 直放）、`IncrementalState`（rows-kind rolling、cumsum、prefix share、index 轴 trend_slope，需跨 chunk 保留滑动/累计/前缀状态，归增量状态机范畴）、`BatchClosure`（batch share、yoy/mom 周期对齐、duration 窗口、time 轴 trend_slope，需全体/组闭合，纯 chunk 不可满足）。判定结果给出 `chunkDirectlyRunable` / `hasIncrementalState` / `hasBatchClosure` 与逐特征 reason；schema 命中 `BatchClosure` 时退回整批或拒绝。
-3. **增量状态机（host 层已落地，编排/桥接挂账）**：本轮在 engine 纯逻辑层落地 `StreamingFeatureEngine`（`feature_engine.hpp/.cpp`）与会话级 `StreamState`（`streaming_state.hpp`）——cumsum running/prevKey、rows-kind rolling 队尾样本、prefix share 分子累计（sum/count/max/min/hasMissing）按分组跨 chunk 保留；`processChunk` 按到达序分「行内无状态 pass」+「增量 pass」两段，`resetStream()` 清空状态。覆盖子集：cumsum、rows-kind rolling（mean/min/max/std/variance，含 includeCurrent 两种口径）、prefix share（sum/mean/max/min，skip/propagate）；构造期对 BatchClosure 与未移植算子（index 轴 trend_slope、yoy/mom、duration 窗口）抛 `ConfigInvalid`。host 对等性单测以整批 `compute` 为参考，分 chunk 逐格比对（含分组交错、reset 冷启动）。**仍未落地**：`TabularEngine` chunk 编排方法、Nitro session 桥接、TS spec chunk 迭代器/回调 API 与 codegen 产物；history 在流式路径仍外部一次性传入、不随游标增长；timeOrdered 特征跨 chunk 排序不在本轮范围，到达序即排序序。
+3. **增量状态机（host 层已落地，编排/桥接挂账）**：本轮在 engine 纯逻辑层落地 `StreamingFeatureEngine`（`feature_engine.hpp/.cpp`）与会话级 `StreamState`（`streaming_state.hpp`）——cumsum running/prevKey、rows-kind rolling 队尾样本、prefix share 分子累计（sum/count/max/min/hasMissing）按分组跨 chunk 保留；`processChunk` 按到达序分「行内无状态 pass」+「增量 pass」两段，`resetStream()` 清空状态。覆盖子集：cumsum、rows-kind rolling（mean/min/max/std/variance，含 includeCurrent 两种口径）、prefix share（sum/mean/max/min，skip/propagate）；构造期对 BatchClosure 与未移植算子（index 轴 trend_slope、yoy/mom、duration 窗口）抛 `ConfigInvalid`。host 对等性单测以整批 `compute` 为参考，分 chunk 逐格比对（含分组交错、reset 冷启动）。**编排 / 桥接 / API 已落地**：`TabularEngine::processChunk` 懒建会话级 `StreamingFeatureEngine`，复用整批跑批段（准入闸：空批、静态 batch 模型不接受 chunk、行数与预算闸；feature/tensor/run 三段计时、RSS 增量与固定槽观测同 `predict`），`resetStream()` 清状态；Nitro session 桥接 `processChunk(rows)` / `resetStream()`，复用 admitRun、会话锁与批量校验 envelope 映射；TS spec 暴露同名 chunk 方法，nitrogen codegen 同步生成产物。**仍挂账**：端侧 harness 流式 chunk 实跑（模拟器 / 真机对拍）；history 在流式路径不接入、不随游标增长；timeOrdered 特征跨 chunk 排序不在范围，到达序即排序序。
 
 **约束**：现有契约是一次性 `TabularRow[]`；流式需新 API（chunk 迭代器或回调）并把 `FeatureEngine` 拆成增量状态机，属结构性重构，不是加参数。`history` 是外部一次性传入集合，不随游标增长。
 

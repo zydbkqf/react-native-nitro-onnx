@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <unordered_map>
@@ -9,8 +10,10 @@
 #include "engine/batch_limit.hpp"
 #include "engine/contract.hpp"
 #include "engine/calendar.hpp"
+#include "engine/feature_engine.hpp"
 #include "engine/loaded_model.hpp"
 #include "engine/vocab_lookup.hpp"
+#include "platform/process_memory.hpp"
 #include "schema/tabular_schema.hpp"
 
 namespace nitro::onnx::tabular::engine {
@@ -63,6 +66,21 @@ class TabularEngine {
   std::vector<Prediction> predict(const std::vector<RawRow>& rows,
                                   const std::vector<RawRow>* history = nullptr) const;
 
+  // §16.2 streaming counterpart of `predict`. Feeds one chunk in arrival order;
+  // the bounded incremental aggregates (rows-kind rolling, cumsum, prefix share)
+  // are carried across chunks in a lazily built `StreamingFeatureEngine`. A
+  // schema with a batch-closure or an unported feature is rejected when the
+  // first chunk arrives (ConfigInvalid). `resetStream()` drops the carried state.
+  std::vector<Prediction> processChunk(const std::vector<RawRow>& rows);
+
+  // Drops all carried incremental state; the next chunk starts cold. No-op when
+  // the streaming engine was never built.
+  void resetStream();
+
+  // True once the streaming path has built its state machine (after the first
+  // successful `processChunk`). Observation only; does not gate the one-shot path.
+  bool isStreaming() const noexcept { return static_cast<bool>(streamEngine_); }
+
   const schema::TabularSchema& schema() const { return schema_; }
 
   // IO-endpoint attribution of the loaded session (core NativeSession::activeProviders);
@@ -82,6 +100,13 @@ class TabularEngine {
   const FeatureFixedEstimate& lastFixedEstimate() const noexcept { return lastFixed_; }
 
  private:
+  // Builds dense inputs from `matrix`, runs the core session, parses the output
+  // and records stage timings, RSS deltas and the fixed-slot observation estimate.
+  // Shared by the one-shot `predict` and the streaming `processChunk` paths.
+  std::vector<Prediction> runFeatureMatrix(
+      const FeatureMatrix& matrix, std::chrono::steady_clock::time_point featureStart,
+      const platform::ProcessMemory& memBeforeFeature, std::size_t estimateRows) const;
+
   LoadedModelSession model_;
   schema::TabularSchema schema_;
   schema::Manifest manifest_;
@@ -91,6 +116,9 @@ class TabularEngine {
   mutable StageNanos lastStage_;
   mutable StageRssDelta lastRss_{};
   mutable FeatureFixedEstimate lastFixed_{};
+  // Streaming state machine, lazily built on the first `processChunk`; released
+  // with the one-shot resources on `unload()`.
+  std::unique_ptr<engine::StreamingFeatureEngine> streamEngine_;
 };
 
 }  // namespace nitro::onnx::tabular::engine

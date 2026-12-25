@@ -216,6 +216,97 @@ NitroTabularSession::predict(
       });
 }
 
+std::shared_ptr<Promise<std::vector<std::variant<ClassificationPrediction, RegressionPrediction>>>>
+NitroTabularSession::processChunk(
+    const std::vector<std::unordered_map<std::string, std::variant<nitro::NullType, bool, std::string, double>>>& rows) {
+  {
+    std::unique_lock lock(mutex_);
+    assertLoadedUnderLock();
+  }
+
+  const auto boundaryStart = std::chrono::steady_clock::now();
+  if (rows.size() > engine::kMaxBatchRows) {
+    throw ::nitro::onnx::tabular::TabularException(
+        ::nitro::onnx::tabular::TabularErrorCode::BatchTooLarge,
+        "streaming chunk of " + std::to_string(rows.size()) + " rows exceeds the limit");
+  }
+  auto features = rowsFromSpec(rows);
+  const auto boundaryNanos =
+      std::chrono::duration_cast<std::chrono::nanoseconds>(
+          std::chrono::steady_clock::now() - boundaryStart)
+          .count();
+
+  state::admitRun(mutex_, state_, inFlight_);
+  state::SyncRunGuard sync(inFlight_);
+
+  return state::spawnAdmitted<
+      Promise<std::vector<std::variant<ClassificationPrediction, RegressionPrediction>>>>(
+      sync, [self = std::dynamic_pointer_cast<NitroTabularSession>(shared_from_this()),
+             features = std::move(features), boundaryNanos]() {
+        RunGuard guard{self->inFlight_};
+        std::vector<engine::Prediction> outcome;
+        engine::StageNanos stage;
+        engine::StageRssDelta rss;
+        {
+          std::unique_lock lock(self->mutex_);
+          self->assertLoadedUnderLock();
+          try {
+            outcome = self->engine_.processChunk(features);
+          } catch (const ::nitro::onnx::tabular::TabularException& e) {
+            if (::nitro::onnx::tabular::isBatchValidationCause(e.code())) {
+              throw ::nitro::onnx::tabular::TabularException(
+                  ::nitro::onnx::tabular::TabularErrorCode::BatchValidationFailed,
+                  ::nitro::onnx::tabular::batchValidationEnvelope(e.code(), e.context(), e.detail()),
+                  e.context());
+            }
+            throw;
+          }
+          stage = self->engine_.lastStageTiming();
+          rss = self->engine_.lastRssDelta();
+        }
+
+        std::vector<std::variant<ClassificationPrediction, RegressionPrediction>> results;
+        results.reserve(outcome.size());
+        for (const auto& prediction : outcome) {
+          if (prediction.classification) {
+            ClassificationPrediction classification;
+            classification.task = TabularTask::CLASSIFICATION;
+            classification.label = prediction.label;
+            classification.classIndex = static_cast<double>(prediction.classIndex);
+            classification.probabilities = prediction.probabilities;
+            results.emplace_back(std::move(classification));
+          } else {
+            RegressionPrediction regression;
+            regression.task = TabularTask::REGRESSION;
+            regression.value = prediction.value;
+            results.emplace_back(std::move(regression));
+          }
+        }
+
+        const auto toMs = [](std::int64_t nanos) {
+          return static_cast<double>(nanos) / 1'000'000.0;
+        };
+        const auto toBytes = [](std::int64_t bytes) {
+          return static_cast<double>(bytes);
+        };
+        const std::int64_t totalNanos = boundaryNanos + stage.feature + stage.tensor + stage.run;
+        {
+          std::unique_lock lock(self->mutex_);
+          self->lastTiming_ = RunTiming(toMs(boundaryNanos), toMs(stage.feature),
+                                         toMs(stage.tensor), toMs(stage.run), toMs(totalNanos),
+                                         toBytes(rss.feature), toBytes(rss.tensor), toBytes(rss.run));
+        }
+        return results;
+      });
+}
+
+std::shared_ptr<Promise<void>> NitroTabularSession::resetStream() {
+  std::unique_lock lock(mutex_);
+  assertLoadedUnderLock();
+  engine_.resetStream();
+  return Promise<void>::async([]() {});
+}
+
 std::variant<nitro::NullType, RunTiming> NitroTabularSession::lastRunTiming() {
   std::unique_lock lock(mutex_);
   if (!lastTiming_.has_value()) {
