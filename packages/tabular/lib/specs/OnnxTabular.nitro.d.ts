@@ -9,7 +9,7 @@ export type CellValue = string | number | boolean | null;
 /** Columnar input batch: keys are raw source-column names, each mapping to its
  *  cell vector ordered by row. The engine still materializes per-row maps this
  *  slice; the columnar layout removes the per-row map on the JS boundary. */
-export type TabularRow = Record<string, CellValue[]>;
+export type TabularBatch = Record<string, CellValue[]>;
 export type ModelPathBase = "resource" | "bundle" | "asset" | "absolute";
 /**
  * Where a model-package asset lives. `materialize` is a performance hint only:

@@ -111,7 +111,8 @@ await session.unload();
   and a separate unit from the external `dumpsys meminfo` baseline. All three
   are zero when RSS cannot be read; the boundary stage has no RSS delta.
 - **Table IO boundary**: this package does not open, read, or write spreadsheet
-  files. `predict` consumes `TabularRow[]` (`Record<string, CellValue>`, where
+  files. `predict` consumes a `TabularBatch` (`Record<string, CellValue[]>`,
+  keys are source-column names, each mapping to its row-ordered cell vector;
   `CellValue = string | number | boolean | null`) and returns
   `TabularPrediction[]` in input-row order — classification carries
   `label` / `classIndex` / `probabilities`, regression carries `value`. A

@@ -929,7 +929,7 @@ import type { HybridObject } from "react-native-nitro-modules";
 
 export type TabularTask = "classification" | "regression";
 export type CellValue = string | number | boolean | null;
-export type TabularRow = Record<string, CellValue>;
+export type TabularBatch = Record<string, CellValue[]>;
 
 export interface ModelPath {
   path: string;
@@ -1107,12 +1107,12 @@ export type TabularPrediction =
   | { task: "regression"; value: number };
 
 export interface PredictOptions {
-  history?: TabularRow[];
+  history?: TabularBatch;
 }
 
 export interface TabularSession extends HybridObject<{ ios: "c++"; android: "c++" }> {
   load(config: TabularConfig): Promise<void>;
-  predict(rows: TabularRow[], options?: PredictOptions): Promise<TabularPrediction[]>;
+  predict(rows: TabularBatch, options?: PredictOptions): Promise<TabularPrediction[]>;
   unload(): Promise<void>;
 }
 
@@ -1472,7 +1472,7 @@ iOS 模拟器 host RSS：563 MB → 稳态 ~367 MB。模拟器 RSS 含共享框�
 
 - JS 侧可观测：JS 构造输入对象、`predict` 端到端（含 Nitro 传参 → Native 解析特征 → Tensor 构造 → ORT Run → 输出回传）、JS 堆。
 - **已落地**：Native 侧 boundary / feature / tensor / run 四段计时经 `lastRunTiming()` 出口（见上表）；轻量时钟出口，不构成 profiler。端内进程级 RSS 观测出口 `session.processMemory()` 返回 `ProcessMemoryInfo { rssBytes, source, available }`：Apple 读 `mach_task_basic_info` `resident_size`，Linux/Android 读 `/proc/self/status` VmRSS；该接口为 `noexcept`，Linux 分支的 ifstream/string 分配在内存紧张时若抛 `std::bad_alloc` 等异常，内部捕获后回落 `available=false`、`source="unavailable"`，不终止进程。平台读不到时同样返回不可用。该读数是进程级瞬时 RSS，观测-only，**口径独立于外部 `dumpsys meminfo` PSS / HeapAlloc**，两套口径不并入同一张基线表。
-- **仍缺口**：① Nitro 框架级 marshaling（JS 对象 ↔ Native 编组）成本不在 boundary 口径内，属框架行为，端内无法单独拆分；② 分段 RSS 净增量已落地：`lastRunTiming()` 带 `featureRssBytes`/`tensorRssBytes`/`runRssBytes`，在 feature/tensor/run 段前后各读一次进程 RSS 取 `after - before`，观测-only、可负、为进程级净变化而非段内分配，平台读不到时三段归零；boundary 段在 session 编组层、engine 不可达，不挂 RSS 增量；分段**峰值**（非净增量）与段内瞬时水位仍需细粒度采样，当前只有段间两点；③ 分段计时只覆盖当前线性 predict，不含长稳 / p99。端内 PSS/RSS 口径与外部 `dumpsys meminfo` 不一致，两套口径并存会混基线，故分段增量与成熟 profiler 留作独立观测任务。这些作为后续独立性能任务，不在 M3 闭环内仓促引入一套成熟 profiler。
+- **仍缺口**：① Nitro 框架级 marshaling（JS 对象 ↔ Native 编组）成本不在 boundary 口径内，属框架行为，端内无法单独拆分；② 分段 RSS 净增量已落地：`lastRunTiming()` 带 `featureRssBytes`/`tensorRssBytes`/`runRssBytes`，在 feature/tensor/run 段前后各读一次进程 RSS 取 `after - before`，观测-only、可负、为进程级净变化而非段内分配，平台读不到时三段归零；boundary 段在 session 编组层、engine 不可达，不挂 RSS 增量；分段**峰值**（非净增量）与段内瞬时水位仍需细粒度采样，当前只有段间两点。端内三段为同步执行、段内无回调钩子，`run` 段是 ORT 黑盒，无法在段内反复取峰；PSS 与 native HeapAlloc 跨平台端内不可齐（Linux 可由 smaps 取 PSS，Apple 无对应接口；HeapAlloc 仅外部 `dumpsys meminfo` 口径），故段内分段峰值 / PSS / HeapAlloc 归外部 harness 整批轮询采样，端内不补段内插桩、不把进程级读数当分段峰值；③ 分段计时只覆盖当前线性 predict，不含长稳 / p99。端内 PSS/RSS 口径与外部 `dumpsys meminfo` 不一致，两套口径并存会混基线，故分段增量与成熟 profiler 留作独立观测任务。这些作为后续独立性能任务，不在 M3 闭环内仓促引入一套成熟 profiler。
 
 **阈值评估（A1）**：最低机型（k62v1，3.8GB RAM）实测峰值随档位：4 列 100k Total PSS 394MB / Native HeapAlloc 202MB；250k 633MB / 403MB；500k 928MB / 661MB。**宽列 32 列 100k** Native HeapAlloc 过程采样 654–814MB（回收后 ~157MB）——同一 100k 行，宽度从 4 列升到 32 列，Native 峰值放大数倍，证实行数闸单独不足以约束内存。500k 勉强跑通但余量已小；粗估外推 1M 行（4 列）Total PSS 接近或超过 1.7GB、Native HeapAlloc 超 1.1GB，超出端侧宽松可行范围，占位 1M 行不是内存安全上限。
 
@@ -1743,7 +1743,7 @@ predict 路径上同一批单元格被表示为以下几份，生命周期叠加
 - **编组层 codegen（已解除）**：`npm install` 装好 devDependencies，nitrogen 0.37.2 基线 `npm run specs` 2/2 生成成功。实证：列式 `Record<string, CellValue[]>` 必须**内联**写在方法参数 / history 类型上；走 `type X = Record<...>` 别名会被 nitrogen 判成空 StructType，报 `Empty structs are not supported`，别名是死路。
 - **engine 访问层（已落地，host 闭环）**：`RawTable` 列式结构（`rowCount` + `columns: map<string, vector<CellValue>>` + `find(row,col)`）替换 `vector<RawRow>` 贯穿 `FeatureEngine::compute` / `StreamingFeatureEngine` / 批量算子；20 个单行/批量辅助签名收敛到 `(const RawTable&, row, ...)`。`RawTable` 保留从 `vector<RawRow>` / `initializer_list<RawRow>` 的兼容构造，host 测试 history 局部改 `RawTable` 后 709 checks 全绿。
 - **编排层（C++ 已落地）**：`TabularEngine::predict / processChunk` 入参改 `RawTable`；session `rowsFromSpec` 直接构造 `RawTable`，**逐行 `RawRow` 过渡载体已删除**，不再在边界重建 `vector<RawRow>`。
-- **真机链路（已解除）**：iOS 隔离 `.so`（49MB 真二进制）就位，已用于模拟器编译兜底——`NitroOnnxTabular` scheme `BUILD SUCCEEDED`，全新 derivedDataPath 全量编译，session TU 静态链接入产物（349 个 session 符号），session cpp/hpp 与 generated / engine 接口对齐通过。Android arm64-v8a onnxruntime 真二进制（21.9MB，ELF aarch64 stripped）经中转服务器自 Mac mini 归位，iolite 真机构建安装、列式端侧全量回归 + 宽列 / 长稳通过；其余 ABI（armeabi-v7a / x86 / x86_64）本机 `.so` 仍是 LFS 指针，本轮未打包。
+- **真机链路（已解除）**：iOS 隔离 `.so`（49MB 真二进制）就位，已用于模拟器编译兜底——`NitroOnnxTabular` scheme `BUILD SUCCEEDED`，全新 derivedDataPath 全量编译，session TU 静态链接入产物（349 个 session 符号），session cpp/hpp 与 generated / engine 接口对齐通过。Android arm64-v8a onnxruntime 真二进制（21.9MB，ELF aarch64 stripped）经中转服务器自 Mac mini 归位，iolite 真机构建安装、列式端侧全量回归 + 宽列 / 长稳通过；其余 ABI（armeabi-v7a / x86 / x86_64）本机 `.so` 已由 Mac mini 经中转服务器归位为真二进制（大小 / sha256 与 LFS oid 逐位核对一致），本轮未在对应架构打包实跑。
 
 **落地切片与进度**
 
@@ -1797,7 +1797,7 @@ predict 路径上同一批单元格被表示为以下几份，生命周期叠加
 
 **长稳（`run stable`，10k 行小批量）**：单会话 50 轮 median 31.0 / p99 47.0 / max 47.0 ms；5 次会话 create / load / predict / unload 循环首末轮 median 40.0 → 33.0 ms，未见跨会话延迟爬升，结束态堆 41.0MB。
 
-**口径限制**：本轮仅 arm64-v8a 真机（其余 ABI 本机 onnxruntime 仍为 LFS 指针，未打包）；JS 堆为 Hermes `performance.memory` 口径，native 内存另由分段 RSS 增量出口与外部 `dumpsys meminfo` 观测；高内存机水位不外推最低配机型；长稳 p99、跨机型 / 更长轮次 / 更大批量基线仍属后续独立任务。
+**口径限制**：本轮仅 arm64-v8a 真机（其余 ABI 真二进制已就位，未在对应架构打包实跑）；JS 堆为 Hermes `performance.memory` 口径，native 内存另由分段 RSS 增量出口与外部 `dumpsys meminfo` 观测；高内存机水位不外推最低配机型；长稳 p99、跨机型 / 更长轮次 / 更大批量基线仍属后续独立任务。
 
 ### 15.2 M1 测试分层
 
@@ -1824,7 +1824,7 @@ Host 测试落盘在 `packages/tabular/cpp/tests/`，不进 npm 包（`files` �
 | 非 CPU provider | core 支持 CoreML/NNAPI/XNNPACK/QNN。两个只读出口：工厂 `listProviders()`（调 core `listProviders()` 过滤 `available`，设备/运行时能力探测，返回规范 ORT 名）；会话 `activeProviders()`（core `NativeSession` 虚方法透传 `Session::activeProviders()`，经 engine 到 JS，返回已加载模型的 IO 端点归因）。两端实跑：Android k62v1 可用 CPU/XNNPACK/NNAPI（无 QNN），XNNPACK、NNAPI 8 行回归预测 OK；iOS 模拟器可用 CPU/XNNPACK/CoreML（无 NNAPI），XNNPACK、CoreML 8 行 OK。iOS 实测：tiny MLP 经 CoreML/XNNPACK preference 加载后，`activeProviders()` 端点归因返回 `CPUExecutionProvider`，端点不出现该 EP | **口径边界**：`listProviders` 是设备能力探测；`activeProviders` 是 IO 端点归因（`SessionGetEpDeviceForInputs/Outputs`），均不证明模型内部节点落位该 EP——端点出现某 EP 不等于内部跑在其上，中间分区不归因；端点不出现某 EP 也不证明 cpu-only。ORT 1.28 C API 无节点级分区查询接口（已核对 C 头：无 `GetNodeProvider` / 节点归属 API）；节点级证据在 C 层可接的唯一路径是 session options `EnableProfiling` → `SessionEndProfiling` 落盘 profiling JSON（含节点耗时与 provider 归属），或 EP 自身日志，当前均未接入；本轮决定暂不启动 Profiler 接入，维持 `activeProviders` 端点归因与 `AssignmentNotVerified` 分类（Profiler 属 core 层独立改造，trace 也不提供可靠节点 EP 归属）。在接入这类节点级证据前，`classifyExecution` 恒返回 `AssignmentNotVerified`，不输出 ep-only / mixed / cpu-only 判定。Android 侧 `activeProviders` 归因已在 k62v1 与 2607DRA18C 两台真机复验（XNNPACK/NNAPI 端点归因均回落到 CPUExecutionProvider）；QNN 未在当前真机探测到；非 CPU 路径的长稳 / 更宽模型族回归属 EP 事项，P2 最后统一处理（见 §16.1 排期口径） |
 | 量化 | core 层 dtype 中立（`DType` 枚举 / `elementSize` / ORT dtype 双向映射覆盖 Float16/Int8/UInt8 等），不阻塞；tabular 绑定层静态切片已落地：schema 声明 `dtype: float32|float16|int8|uint8` 与可选 `scale`/`zeroPoint`，contract 白名单 + 量化参数校验，binder 按 dtype 编码输入 / 解码输出（half 位模式、int8/uint8 量化往返），host 纯逻辑单测覆盖（见 §16.1） | **本轮 CPU 端侧已实跑**：6 个 weight-only fixture（FP32 基准 q_lr/q_ridge、INT8 q_lr_int8/q_ridge_int8、Cast-FP16 q_lr_fp16/q_ridge_fp16）在 iOS 模拟器与 Android k62v1 CPU 上加载 / 推理 OK，标签一致、输出有限、概率和 1，数值落在量化专用容差（INT8 概率 0.02、FP16 概率 0.06；回归 INT8 绝对 1.0、FP16 0.4）。**CoreML 观察**：4 个量化图经 CoreML preference 加载后推理正常，`activeProviders=[CPUExecutionProvider]`（端点归因，非节点落位证据）；源码闸门归因见 §16.1：DQL/MatMulInteger 无 builder、NN 路径 dtype/Cast 闸拒绝 half 与非 ArgMax-Cast，核心计算节点留在 CPU。**剩余挂账**：XNNPACK/NNAPI/QNN 量化 EP 实跑归 EP 事项，P2 最后统一处理；B 类边界 dtype（half/int8 输入输出）四类图 host CPU 已探查通过，端侧 harness 往返实跑挂账；TreeEnsemble ML 域 INT8 经 host 实证不可实例化（树权重为节点 attribute、quantizer 注册表不含、导出器无选项，见 §16.1），不在绑定层开放；不在 host 纯逻辑层断言端侧数值 |
 | 词表规模与体积 | Native 常驻 `VocabLookup::index_` 为 `unordered_map<string,int>`，每个类别一个变长字符串键 + map 节点。静态可估上界：条目数 V ×（变长键字符长 + int + map 节点/桶），键长变长、不可靠精确静态估；条目数与 asset 字节可在加载期观测。词表属模型包加载期常驻，不随行数增长，不进入批内 part ② 预算闸 | 端侧词表实际驻留内存与加载耗时需真机/模拟器采样；当前不拍常驻内存系数 |
-| 列式输入 API（#293） | **已落地**：对外 `Record<string, CellValue[]>`（逐列 variant 向量，乙方案；甲双载体 ArrayBuffer 已拒绝），原生 `unordered_map<string, vector<variant>>`；engine 内 `RawTable` 列式结构贯穿 FeatureEngine / StreamingFeatureEngine / 批量算子，session 直接填 `RawTable`，逐行 `RawRow` 过渡载体已删除。编组层 codegen 实证：列式 Record 必须内联，走类型别名会被 nitrogen 判空 StructType。host 709 回归 + typecheck 绿，iOS 模拟器编译兜底通过；iolite Android arm64 真机列式端侧全量回归 + 宽列 / 长稳复测通过（§15.1.1 末轮增补），列式化前 `bad_alloc` 的 32/64 列 250k 档本轮跑通未触发分配失败。原基线 100k 档 boundary 段占 native 总时长 18–22%，feature 段仍是大头；框架级 marshaling 未被四段计时覆盖 | 挂账：harness `App.tsx` / xlsx 适配层按列组装为本地验收改动（不进主仓）；其余 Android ABI 本机 onnxruntime 仍为 LFS 指针未打包；`TabularRow` 对外别名命名收口阶段再定；宽列 250k 段内峰值 PSS / HeapAlloc 分段快照仍缺 |
+| 列式输入 API（#293） | **已落地**：对外 `Record<string, CellValue[]>`（逐列 variant 向量，乙方案；甲双载体 ArrayBuffer 已拒绝），原生 `unordered_map<string, vector<variant>>`；engine 内 `RawTable` 列式结构贯穿 FeatureEngine / StreamingFeatureEngine / 批量算子，session 直接填 `RawTable`，逐行 `RawRow` 过渡载体已删除。编组层 codegen 实证：列式 Record 必须内联，走类型别名会被 nitrogen 判空 StructType。host 709 回归 + typecheck 绿，iOS 模拟器编译兜底通过；iolite Android arm64 真机列式端侧全量回归 + 宽列 / 长稳复测通过（§15.1.1 末轮增补），列式化前 `bad_alloc` 的 32/64 列 250k 档本轮跑通未触发分配失败。原基线 100k 档 boundary 段占 native 总时长 18–22%，feature 段仍是大头；框架级 marshaling 未被四段计时覆盖 | 挂账：harness `App.tsx` / xlsx 适配层按列组装为本地验收改动（不进主仓）；其余 Android ABI 真二进制已就位（未在对应架构打包实跑）；对外列式批量别名已由 `TabularRow` 改名收口为 `TabularBatch`；宽列 250k 段内峰值 PSS / HeapAlloc 分段快照：端内段内插桩不可行、PSS/HeapAlloc 跨平台端内不可齐，归外部 harness 整批轮询采样（P2 容量基线） |
 | 概率和容差 | 已定：多分类概率和允许偏差 `1e-2`（1%），硬编码常量，P0 不开放 schema 配置 | — |
 | 只读历史上下文对象 | 备选。history 随单次 `predict` 一次性编组：session 层直接构造列式 `RawTable`（#293 后不再深拷贝逐行 `vector<RawRow>`）后 move 进协程，engine 收只读指针；无会话常驻缓存，历史不跨批保留 | 判据保留：同一历史在多批间重复传输、编组拷贝成为可观成本时，再评估只读引用 / 会话级缓存；当前契约 history 随请求进、随请求出 |
 | 聚合 propagate（share + period） | 已落地：share 分母聚合与 period（yoy/mom）参考聚合均支持 `skip`/`propagate`；`propagate` 下组内任一参与者缺失则该组（scope 槽位 / 参考候选）聚合 `nullopt`，覆盖 `sum/mean/max/min`；share 覆盖 `batch/prefix/history_and_self`，host 正向/拒绝断言已覆盖。与 `cumsum` 的 `skip_continue`/`propagate_missing` 互不重叠 | 无；period `propagate` 污染不触发 `missingPeriod` 拒绝（§6.6），period 段缺省 `skip` 向后兼容 |
@@ -1892,7 +1892,7 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 
 **现状耦合**：`predict(rows)` 是一条一次性管线——JS `Array<Record>` 整体序列化进 C++ `vector<RawRow>` → `FeatureEngine.compute` 整批算特征 → 整批 `scratch`/tensor → 单次 `session->run` → 整批输出校验。一次性契约不暴露游标；跨 chunk 增量入口 `processChunk` / `resetStream` 按本节落地（见第 3 条），端侧 harness 实跑仍挂账。
 
-**IO 侧已具备条件**：xlsx 适配层已有 `getRowCount()` / `getColumnCount()` / `getCellValue(row, col)` 逐格读，可做行游标（表头读一次，逐行拼 `TabularRow`），不必先 `toJSON()` 全量落 JS 数组。
+**IO 侧已具备条件**：xlsx 适配层已有 `getRowCount()` / `getColumnCount()` / `getCellValue(row, col)` 逐格读，可做行游标（表头读一次，逐行拼 `TabularBatch`），不必先 `toJSON()` 全量落 JS 数组。
 
 **算子对流式的约束分类**：
 
@@ -1908,5 +1908,5 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 2. **流式白名单（加载期闸门，已落地）**：`engine/streaming_policy.hpp` 的 `classifyStreaming(schema)` 逐特征静态分类，host 纯逻辑单测覆盖三类——`Stateless`（raw/difference/ratio/unit_price/time_component/transform 训练期常量/词表 lookup/history_and_self share，可 chunk 直放）、`IncrementalState`（rows-kind rolling、cumsum、prefix share、index 轴 trend_slope，需跨 chunk 保留滑动/累计/前缀状态，归增量状态机范畴）、`BatchClosure`（batch share、yoy/mom 周期对齐、duration 窗口、time 轴 trend_slope，需全体/组闭合，纯 chunk 不可满足）。判定结果给出 `chunkDirectlyRunable` / `hasIncrementalState` / `hasBatchClosure` 与逐特征 reason；schema 命中 `BatchClosure` 时退回整批或拒绝。
 3. **增量状态机（host 层已落地，编排/桥接挂账）**：本轮在 engine 纯逻辑层落地 `StreamingFeatureEngine`（`feature_engine.hpp/.cpp`）与会话级 `StreamState`（`streaming_state.hpp`）——cumsum running/prevKey、rows-kind rolling 队尾样本、prefix share 分子累计（sum/count/max/min/hasMissing）按分组跨 chunk 保留；`processChunk` 按到达序分「行内无状态 pass」+「增量 pass」两段，`resetStream()` 清空状态。覆盖子集：cumsum、rows-kind rolling（mean/min/max/std/variance，含 includeCurrent 两种口径）、prefix share（sum/mean/max/min，skip/propagate）；构造期对 BatchClosure 与未移植算子（index 轴 trend_slope、yoy/mom、duration 窗口）抛 `ConfigInvalid`。host 对等性单测以整批 `compute` 为参考，分 chunk 逐格比对（含分组交错、reset 冷启动）。**编排 / 桥接 / API 已落地**：`TabularEngine::processChunk` 懒建会话级 `StreamingFeatureEngine`，复用整批跑批段（准入闸：空批、静态 batch 模型不接受 chunk、行数与预算闸；feature/tensor/run 三段计时、RSS 增量与固定槽观测同 `predict`），`resetStream()` 清状态；Nitro session 桥接 `processChunk(rows)` / `resetStream()`，复用 admitRun、会话锁与批量校验 envelope 映射；TS spec 暴露同名 chunk 方法，nitrogen codegen 同步生成产物。**仍挂账**：端侧 harness 流式 chunk 实跑（模拟器 / 真机对拍）；history 在流式路径不接入、不随游标增长；timeOrdered 特征跨 chunk 排序不在范围，到达序即排序序。
 
-**约束**：现有契约是一次性 `TabularRow[]`；流式需新 API（chunk 迭代器或回调）并把 `FeatureEngine` 拆成增量状态机，属结构性重构，不是加参数。`history` 是外部一次性传入集合，不随游标增长。
+**约束**：现有契约是一次性 `TabularBatch`；流式需新 API（chunk 迭代器或回调）并把 `FeatureEngine` 拆成增量状态机，属结构性重构，不是加参数。`history` 是外部一次性传入集合，不随游标增长。
 

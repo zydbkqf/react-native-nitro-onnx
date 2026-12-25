@@ -16,7 +16,7 @@ export { TabularError } from "./internal/errors.js";
 export type {
   TabularPlatforms,
   CellValue,
-  TabularRow,
+  TabularBatch,
   ModelPathBase,
   ModelPath,
   InsufficientPolicy,
