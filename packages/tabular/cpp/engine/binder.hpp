@@ -4,6 +4,7 @@
 #include <limits>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "engine/cell.hpp"
@@ -63,8 +64,76 @@ struct FeatureMatrix {
   }
 };
 
-// One raw boundary row before feature resolution: source column -> cell.
+// One raw boundary row before feature resolution: source column -> cell. Kept
+// only as the compatibility bridge for host tests and the current session layer;
+// the engine consumes the columnar RawTable below, not a per-row map vector.
 using RawRow = std::unordered_map<std::string, CellValue>;
+
+// Columnar raw batch before feature resolution: source column -> cell vector
+// ordered by row. Column names live once per batch; each column is a contiguous
+// vector, so there is no per-row map node and no per-cell string key on the
+// internal access path. A missing cell is held as `monostate` (missing).
+struct RawTable {
+  std::size_t rowCount = 0;
+  std::unordered_map<std::string, std::vector<CellValue>> columns;
+
+  RawTable() = default;
+
+  // Compatibility bridges: callers still building per-row RawRows (host tests,
+  // the current session bridge) materialize the columnar vectors once here.
+  RawTable(const std::vector<RawRow>& rows) { assign(rows); }
+  RawTable(std::initializer_list<RawRow> rows) { assign(std::vector<RawRow>(rows)); }
+
+  std::size_t size() const noexcept { return rowCount; }
+  bool empty() const noexcept { return rowCount == 0; }
+
+  // Returns the cell at `row`/`column`, or nullptr when absent (missing).
+  const CellValue* find(std::size_t row, const std::string& column) const {
+    const auto it = columns.find(column);
+    if (it == columns.end() || row >= it->second.size()) return nullptr;
+    return &it->second[row];
+  }
+
+  void assign(const std::vector<RawRow>& rows) {
+    rowCount = rows.size();
+    columns.clear();
+    for (const auto& row : rows) {
+      for (const auto& kv : row) columns.emplace(kv.first, std::vector<CellValue>{});
+    }
+    for (auto& kv : columns) kv.second.resize(rowCount);
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+      for (auto& kv : columns) {
+        const auto it = rows[i].find(kv.first);
+        kv.second[i] = (it == rows[i].end()) ? CellValue(std::monostate{}) : it->second;
+      }
+    }
+  }
+
+  // Concatenate `head` then `tail` into one columnar table; columns are the
+  // union, missing cells filled with monostate.
+  static RawTable concat(const RawTable& head, const RawTable& tail) {
+    RawTable out;
+    out.rowCount = head.rowCount + tail.rowCount;
+    const CellValue missing{std::monostate{}};
+    std::unordered_set<std::string> names;
+    for (const auto& kv : head.columns) names.insert(kv.first);
+    for (const auto& kv : tail.columns) names.insert(kv.first);
+    for (const auto& name : names) {
+      std::vector<CellValue> vec;
+      vec.reserve(out.rowCount);
+      const auto h = head.columns.find(name);
+      const auto t = tail.columns.find(name);
+      for (std::size_t i = 0; i < head.rowCount; ++i) {
+        vec.push_back(h == head.columns.end() ? missing : h->second[i]);
+      }
+      for (std::size_t i = 0; i < tail.rowCount; ++i) {
+        vec.push_back(t == tail.columns.end() ? missing : t->second[i]);
+      }
+      out.columns.emplace(name, std::move(vec));
+    }
+    return out;
+  }
+};
 
 // Assembles one dense [N, F] input view per declared InputBinding. The scratch
 // buffers hold the borrowed bytes the TensorView references, so they must stay

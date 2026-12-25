@@ -26,8 +26,8 @@ class FeatureEngine {
   // Resolves features for `rows`. Optional `history` rows are prepended to the
   // batch for window / period / share candidate matching (§6.7, §6.4.2);
   // feature rows are returned for `rows` only.
-  FeatureMatrix compute(const std::vector<RawRow>& rows,
-                        const std::vector<RawRow>* history = nullptr) const;
+  FeatureMatrix compute(const RawTable& rows,
+                        const RawTable* history = nullptr) const;
 
  private:
   const schema::TabularSchema& schema_;
@@ -57,7 +57,7 @@ class StreamingFeatureEngine {
 
   // Feeds one chunk in arrival order; returns the feature matrix for this chunk
   // only. Incremental features read from and write into the carried state.
-  FeatureMatrix processChunk(const std::vector<RawRow>& rows);
+  FeatureMatrix processChunk(const RawTable& rows);
 
   // Drops all carried incremental state; the next chunk starts cold.
   void resetStream();
@@ -73,10 +73,10 @@ class StreamingFeatureEngine {
   StreamState state_;
   // Resolves the stateless single-row operators and categorical encoding for one
   // chunk; batch-level features are skipped here and handled by the incremental pass.
-  void resolveChunkRows(const std::vector<RawRow>& rows, FeatureMatrix& matrix);
+  void resolveChunkRows(const RawTable& rows, FeatureMatrix& matrix);
   // Incremental pass over the chunk in arrival order, reading from and writing
   // the carried state_.
-  void applyStreamingIncremental(const std::vector<RawRow>& rows, FeatureMatrix& matrix);
+  void applyStreamingIncremental(const RawTable& rows, FeatureMatrix& matrix);
 };
 
 }  // namespace nitro::onnx::tabular::engine

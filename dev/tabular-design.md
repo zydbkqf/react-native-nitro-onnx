@@ -1736,22 +1736,24 @@ predict 路径上同一批单元格被表示为以下几份，生命周期叠加
 
 **列式输入 API（#293）现状评估与卡点**
 
-宽列可控估算里 map 节点是大头，判据实质被触发；但完整落地跨三层，当前环境有卡点：
+宽列可控估算里 map 节点是大头，判据实质被触发；落地分三层。形态选定**乙（逐列 variant 向量）**：`Record<string, CellValue[]>`，原生 `unordered_map<string, vector<variant>>`；列名 map 仅 E（列数）个条目，行内连续向量，改动最小，但保留逐列 map 与 variant 逐格。甲（逐列双载体 `{name, numeric?: ArrayBuffer, text?: string[]}[]`）已拒绝。
 
-- **编组层**：spec 入参从 `Record<string, CellValue>[]` 改为列式结构后，`HybridTabularSessionSpec` 由 nitrogen CLI 重新生成。本机无 nitrogen CLI（harness node_modules 亦未装 nitrogen），generated 产物入库、手工改易与 CLI 漂移；需在装好依赖的环境跑 codegen。
-- **engine 访问层**：15 个批量算子吃 `const vector<RawRow>&`，单元格取列集中在 6 处（`resolveSource` / `resolveDateCell` / `groupKey` / `rowKeyValue` / `rowDate` / categorical lookup）。改列式需把批量签名与逐行取数收敛到列式访问器，属中大型重构。
-- **真机链路**：仓内四架构 Android `.so` 为 LFS 指针，端侧重编前需先取真二进制。
-- **混合类型列契约**：ArrayBuffer 只能装裸字节；数值列可走 Float64 `ArrayBuffer`（缺失 NaN），文本 / 类别 / 日期列走 `string[]`，列内类型由 schema 解释。候选两种形态：
-  - **甲（逐列双载体）**：`{ name, numeric?: ArrayBuffer, text?: string[] }[]`，调用方按列分组、数值打包、文本走向量；列名只存一次，行内连续存储，无 per-cell map 节点。
-  - **乙（逐列 variant 向量，本轮选定）**：`Record<string, CellValue[]>`，原生 `unordered_map<string, vector<variant>>`；列名 map 仅 E（列数）个条目，行内连续向量，改动最小，但保留逐列 map 与 variant 逐格。
+**卡点与状态（本轮更新）**
 
-**落地切片（待具备 codegen / 真机环境后按序推进）**
+- **编组层 codegen（已解除）**：`npm install` 装好 devDependencies，nitrogen 0.37.2 基线 `npm run specs` 2/2 生成成功。实证：列式 `Record<string, CellValue[]>` 必须**内联**写在方法参数 / history 类型上；走 `type X = Record<...>` 别名会被 nitrogen 判成空 StructType，报 `Empty structs are not supported`，别名是死路。
+- **engine 访问层（已落地，host 闭环）**：`RawTable` 列式结构（`rowCount` + `columns: map<string, vector<CellValue>>` + `find(row,col)`）替换 `vector<RawRow>` 贯穿 `FeatureEngine::compute` / `StreamingFeatureEngine` / 批量算子；20 个单行/批量辅助签名收敛到 `(const RawTable&, row, ...)`。`RawTable` 保留从 `vector<RawRow>` / `initializer_list<RawRow>` 的兼容构造，host 测试 history 局部改 `RawTable` 后 709 checks 全绿。
+- **编排层（C++ 已落地）**：`TabularEngine::predict / processChunk` 入参改 `RawTable`；session `rowsFromSpec` 直接构造 `RawTable`，**逐行 `RawRow` 过渡载体已删除**，不再在边界重建 `vector<RawRow>`。
+- **真机链路（部分解除）**：iOS 隔离 `.so`（49MB 真二进制）就位，已用于模拟器编译兜底——`NitroOnnxTabular` scheme `BUILD SUCCEEDED`，全新 derivedDataPath 全量编译，session TU 静态链接入产物（349 个 session 符号），session cpp/hpp 与 generated / engine 接口对齐通过。Android 四架构 onnxruntime `.so` 仍是 LFS 指针，端侧兜底需先从 Mac mini 取真二进制。
 
-1. engine 纯逻辑层：`RawTable` 列式结构（列名 → 连续 CellValue 向量）替换 `vector<RawRow>` 贯穿 `FeatureEngine::compute` / `StreamingFeatureEngine` / 批量算子；host 测试走 `RawTable::fromRows` 过渡适配，纯逻辑层 host 闭环。
-2. 编排层：`TabularEngine::predict / processChunk` 入参改 `RawTable`；session 桥接从边界类型填 `RawTable`，过渡期保留 `RawRow` 构造载体。
-3. 编组层：spec 改 `Record<string, CellValue[]>`，装好依赖后跑 nitrogen 重新生成 `HybridTabularSessionSpec`；核对 Android/iOS 生成产物。
-4. 调用方：harness `App.tsx`、xlsx 适配层按列组装；端侧编译兜底与真机基线复测。
-5. 收口：删除过渡期 `RawRow` 构造载体，更新 §16 备选行口径。
+**落地切片与进度**
+
+1. engine 纯逻辑层：`RawTable` 列式结构贯穿 `FeatureEngine` / `StreamingFeatureEngine` / 批量算子。**已落地**，host 709 回归绿。
+2. 编排层：`TabularEngine` 入参改 `RawTable`，session 直接填 `RawTable`。**已落地**，iOS 模拟器编译兜底通过（session 静态链接入产物）。
+3. 编组层：spec 内联列式，nitrogen 重生成 generated，lib d.ts 同步，typecheck 绿。**已落地。**
+4. 调用方：harness `App.tsx`、xlsx 适配层按列组装；Android 真机基线复测。**未做**（harness 不进主仓；Android 端侧待真二进制）。
+5. 收口：`RawRow` 兼容构造仅留作 host 测试 / 过渡入口，engine 内部不再持有逐行 map；§16 备选行口径已更新。**完成。**
+
+> B 份逐行 map 冗余已在 engine 生命周期内消除：边界只落列式 `RawTable`，不再先物化一份 `vector<RawRow>` map 再贯穿 predict。session cpp/hpp 经 iOS 模拟器编译 + 静态链接兜底通过；harness 按列组装仍挂账（本地验收改动，不进主仓）。
 
 **待确认**：静态梳理不能判定 `std::bad_alloc` 具体崩在 C 拷贝 / D matrix 分配 / E buffer / ORT run 哪一段。需真机分段快照（compute、buildInputs、session.run 各段 catch `std::bad_alloc` 落 VmRSS / HeapAlloc）后再定优化点；现有三段 RSS 增量出口仅成功档可取，失败档取不到。
 
@@ -1787,9 +1789,9 @@ Host 测试落盘在 `packages/tabular/cpp/tests/`，不进 npm 包（`files` �
 | 非 CPU provider | core 支持 CoreML/NNAPI/XNNPACK/QNN。两个只读出口：工厂 `listProviders()`（调 core `listProviders()` 过滤 `available`，设备/运行时能力探测，返回规范 ORT 名）；会话 `activeProviders()`（core `NativeSession` 虚方法透传 `Session::activeProviders()`，经 engine 到 JS，返回已加载模型的 IO 端点归因）。两端实跑：Android k62v1 可用 CPU/XNNPACK/NNAPI（无 QNN），XNNPACK、NNAPI 8 行回归预测 OK；iOS 模拟器可用 CPU/XNNPACK/CoreML（无 NNAPI），XNNPACK、CoreML 8 行 OK。iOS 实测：tiny MLP 经 CoreML/XNNPACK preference 加载后，`activeProviders()` 端点归因返回 `CPUExecutionProvider`，端点不出现该 EP | **口径边界**：`listProviders` 是设备能力探测；`activeProviders` 是 IO 端点归因（`SessionGetEpDeviceForInputs/Outputs`），均不证明模型内部节点落位该 EP——端点出现某 EP 不等于内部跑在其上，中间分区不归因；端点不出现某 EP 也不证明 cpu-only。ORT 1.28 C API 无节点级分区查询接口（已核对 C 头：无 `GetNodeProvider` / 节点归属 API）；节点级证据在 C 层可接的唯一路径是 session options `EnableProfiling` → `SessionEndProfiling` 落盘 profiling JSON（含节点耗时与 provider 归属），或 EP 自身日志，当前均未接入；本轮决定暂不启动 Profiler 接入，维持 `activeProviders` 端点归因与 `AssignmentNotVerified` 分类（Profiler 属 core 层独立改造，trace 也不提供可靠节点 EP 归属）。在接入这类节点级证据前，`classifyExecution` 恒返回 `AssignmentNotVerified`，不输出 ep-only / mixed / cpu-only 判定。Android 侧 `activeProviders` 归因已在 k62v1 与 2607DRA18C 两台真机复验（XNNPACK/NNAPI 端点归因均回落到 CPUExecutionProvider）；QNN 未在当前真机探测到；非 CPU 路径的长稳 / 更宽模型族回归属 EP 事项，P2 最后统一处理（见 §16.1 排期口径） |
 | 量化 | core 层 dtype 中立（`DType` 枚举 / `elementSize` / ORT dtype 双向映射覆盖 Float16/Int8/UInt8 等），不阻塞；tabular 绑定层静态切片已落地：schema 声明 `dtype: float32|float16|int8|uint8` 与可选 `scale`/`zeroPoint`，contract 白名单 + 量化参数校验，binder 按 dtype 编码输入 / 解码输出（half 位模式、int8/uint8 量化往返），host 纯逻辑单测覆盖（见 §16.1） | **本轮 CPU 端侧已实跑**：6 个 weight-only fixture（FP32 基准 q_lr/q_ridge、INT8 q_lr_int8/q_ridge_int8、Cast-FP16 q_lr_fp16/q_ridge_fp16）在 iOS 模拟器与 Android k62v1 CPU 上加载 / 推理 OK，标签一致、输出有限、概率和 1，数值落在量化专用容差（INT8 概率 0.02、FP16 概率 0.06；回归 INT8 绝对 1.0、FP16 0.4）。**CoreML 观察**：4 个量化图经 CoreML preference 加载后推理正常，`activeProviders=[CPUExecutionProvider]`（端点归因，非节点落位证据）；源码闸门归因见 §16.1：DQL/MatMulInteger 无 builder、NN 路径 dtype/Cast 闸拒绝 half 与非 ArgMax-Cast，核心计算节点留在 CPU。**剩余挂账**：XNNPACK/NNAPI/QNN 量化 EP 实跑归 EP 事项，P2 最后统一处理；B 类边界 dtype（half/int8 输入输出）四类图 host CPU 已探查通过，端侧 harness 往返实跑挂账；TreeEnsemble ML 域 INT8 经 host 实证不可实例化（树权重为节点 attribute、quantizer 注册表不含、导出器无选项，见 §16.1），不在绑定层开放；不在 host 纯逻辑层断言端侧数值 |
 | 词表规模与体积 | Native 常驻 `VocabLookup::index_` 为 `unordered_map<string,int>`，每个类别一个变长字符串键 + map 节点。静态可估上界：条目数 V ×（变长键字符长 + int + map 节点/桶），键长变长、不可靠精确静态估；条目数与 asset 字节可在加载期观测。词表属模型包加载期常驻，不随行数增长，不进入批内 part ② 预算闸 | 端侧词表实际驻留内存与加载耗时需真机/模拟器采样；当前不拍常驻内存系数 |
-| 列式输入 API | 备选。现有基线 100k 档 boundary 段（Native Record→variant→RawRow 转换）约占 native 总时长 18–22%（4 列 / 32 列两端一致），feature 段仍是大头；框架级 JS↔Native marshaling 未被四段计时覆盖，列式化（逐列 TypedArray 直传）能省 Record 编组，但其收益无法从现有基线量化 | 判据保留：boundary/编组占比在宽列、多 binding 叠加下持续上升、Record 编组成为瓶颈时，再评估列式 API；当前不预改造 |
+| 列式输入 API（#293） | **已落地**：对外 `Record<string, CellValue[]>`（逐列 variant 向量，乙方案；甲双载体 ArrayBuffer 已拒绝），原生 `unordered_map<string, vector<variant>>`；engine 内 `RawTable` 列式结构贯穿 FeatureEngine / StreamingFeatureEngine / 批量算子，session 直接填 `RawTable`，逐行 `RawRow` 过渡载体已删除。编组层 codegen 实证：列式 Record 必须内联，走类型别名会被 nitrogen 判空 StructType。host 709 回归 + typecheck 绿，iOS 模拟器编译兜底通过。原基线 100k 档 boundary 段占 native 总时长 18–22%，feature 段仍是大头；框架级 marshaling 未被四段计时覆盖，列式化的端侧收益复测待 Android 真机基线 | 挂账：harness `App.tsx` / xlsx 适配层按列组装（本地验收改动，不进主仓）；Android 端侧待 onnxruntime 真二进制后复测宽列规模/编组收益；`TabularRow` 对外别名命名收口阶段再定 |
 | 概率和容差 | 已定：多分类概率和允许偏差 `1e-2`（1%），硬编码常量，P0 不开放 schema 配置 | — |
-| 只读历史上下文对象 | 备选。history 随单次 `predict` 一次性编组：session 层 `rowsFromSpec` 深拷贝为 `vector<RawRow>` 后 move 进协程，engine 收只读指针；无会话常驻缓存，历史不跨批保留 | 判据保留：同一历史在多批间重复传输、编组拷贝成为可观成本时，再评估只读引用 / 会话级缓存；当前契约 history 随请求进、随请求出 |
+| 只读历史上下文对象 | 备选。history 随单次 `predict` 一次性编组：session 层直接构造列式 `RawTable`（#293 后不再深拷贝逐行 `vector<RawRow>`）后 move 进协程，engine 收只读指针；无会话常驻缓存，历史不跨批保留 | 判据保留：同一历史在多批间重复传输、编组拷贝成为可观成本时，再评估只读引用 / 会话级缓存；当前契约 history 随请求进、随请求出 |
 | 聚合 propagate（share + period） | 已落地：share 分母聚合与 period（yoy/mom）参考聚合均支持 `skip`/`propagate`；`propagate` 下组内任一参与者缺失则该组（scope 槽位 / 参考候选）聚合 `nullopt`，覆盖 `sum/mean/max/min`；share 覆盖 `batch/prefix/history_and_self`，host 正向/拒绝断言已覆盖。与 `cumsum` 的 `skip_continue`/`propagate_missing` 互不重叠 | 无；period `propagate` 污染不触发 `missingPeriod` 拒绝（§6.6），period 段缺省 `skip` 向后兼容 |
 | 批次校验 envelope | predict 会话边界按 cause 白名单（`FEATURE_INVALID` / `SCHEMA_TYPE_MISMATCH` / `NON_FINITE_VALUE` / `MISSING_TIME_COLUMN` / `INVALID_TIME` / `DUPLICATE_ROW_KEY` / `MATCH_MULTIPLE_CANDIDATES`）把输入解析与特征计算阶段拒绝重包成 `BATCH_VALIDATION_FAILED` envelope；加载期、运行期、输出校验码原样透传。抛点抛 `ErrorContext{rowIndex, feature, source}`：合并 history+rows 内部索引映射回原始 rows 索引，history 段不填 `rowIndex`；calendar 行级日期解析（timeColumn 读取、ISO/模板/epoch 拒绝、DST ambiguous/nonexistent）沿 `rowDate`/`parseCalendarCell`/`parseDateInput` 链透传上下文，timeColumn 场景无单一特征归属，`feature` 留空；provider 内部不变量（候选计数一致性）抛点保持空 ctx。会话边界把上下文打包进 wire 前缀 `cause=… rowIndex=… feature=… source=…; <detail>`，外层异常对象同时保留结构化上下文，TS 侧按正则解析回 `TabularError` 字段 | 契约字段可选；provider 内部不变量抛点不带行上下文 |
 

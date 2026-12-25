@@ -1571,7 +1571,7 @@ static void timeShareChecks() {
     const auto schema = schema::parseSchema(
         R"({"task":"classification","timeColumn":"t","features":{"continuous":[{"name":"share","op":"share","source":["amt"],"grouping":{"groupBy":["region"],"missingGroupPolicy":"missing"},"denominatorAggregate":"sum","scope":"history_and_self","aggregateMissing":"skip"}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["share"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
         "schema.json");
-    const std::vector<engine::RawRow> history = {
+    const engine::RawTable history = {
       makeRow({{"t", engine::CellValue(std::string("2024-01-01"))}, {"amt", engine::CellValue(100.0)},
                {"region", engine::CellValue(std::string("A"))}})};
     const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute(
@@ -1590,7 +1590,7 @@ static void timeShareChecks() {
     const auto schema = schema::parseSchema(
         R"({"task":"classification","timeColumn":"t","features":{"continuous":[{"name":"share","op":"share","source":["amt"],"grouping":{"groupBy":["region"],"missingGroupPolicy":"missing"},"denominatorAggregate":"sum","scope":"history_and_self","aggregateMissing":"propagate"}]},"inputs":[{"name":"i","dtype":"float32","shape":["N",1],"columns":["share"]}],"output":{"task":"classification","name":"p","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
         "schema.json");
-    const std::vector<engine::RawRow> history = {
+    const engine::RawTable history = {
       makeRow({{"t", engine::CellValue(std::string("2024-01-01"))},
                {"region", engine::CellValue(std::string("A"))}})};  // missing numerator
     const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute(
@@ -2281,7 +2281,7 @@ static void historyChecks() {
   // cumsum continues across history -> rows: history x=10, rows x=20 => 30.
   {
     const auto schema = parseHistorySchema(cumsumSpec);
-    const std::vector<engine::RawRow> history = {
+    const engine::RawTable history = {
       makeRow({{"id", engine::CellValue(std::string("h1"))}, {"x", engine::CellValue(10.0)}})};
     const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute(
         {makeRow({{"id", engine::CellValue(std::string("r1"))}, {"x", engine::CellValue(20.0)}})},
@@ -2305,7 +2305,7 @@ static void historyChecks() {
         R"([{"name":"g","op":"mom","source":["amt"],"period":"month","alignment":{"alignment":"calendar_period"},"match":{"grouping":{"missingGroupPolicy":"missing"},"aggregate":"sum","onMultiple":"aggregate"},"missingPeriod":"missing"}])",
         ",\"timeColumn\":\"t\"",
         "[\"g\"]");
-    const std::vector<engine::RawRow> history = {
+    const engine::RawTable history = {
       makeRow({{"id", engine::CellValue(std::string("h1"))},
                {"t", engine::CellValue(std::string("2024-02-15"))},
                {"amt", engine::CellValue(100.0)}})};
@@ -2320,7 +2320,7 @@ static void historyChecks() {
   // Duplicate rowKey inside history -> reject DUPLICATE_ROW_KEY.
   {
     const auto schema = parseHistorySchema(cumsumSpec);
-    const std::vector<engine::RawRow> history = {
+    const engine::RawTable history = {
       makeRow({{"id", engine::CellValue(std::string("1"))}, {"x", engine::CellValue(10.0)}}),
       makeRow({{"id", engine::CellValue(std::string("1"))}, {"x", engine::CellValue(20.0)}})};
     const std::vector<engine::RawRow> rows = {
@@ -2337,7 +2337,7 @@ static void historyChecks() {
   // Duplicate rowKey between history and rows -> reject DUPLICATE_ROW_KEY.
   {
     const auto schema = parseHistorySchema(cumsumSpec);
-    const std::vector<engine::RawRow> history = {
+    const engine::RawTable history = {
       makeRow({{"id", engine::CellValue(std::string("1"))}, {"x", engine::CellValue(10.0)}})};
     const std::vector<engine::RawRow> rows = {
       makeRow({{"id", engine::CellValue(std::string("1"))}, {"x", engine::CellValue(20.0)}})};

@@ -63,15 +63,15 @@ class TabularEngine {
   // Runs one batch. Throws BATCH_EMPTY on an empty batch, BATCH_TOO_LARGE when
   // the row count exceeds the safeguard limit, and a coded TabularException on
   // a core failure or output validation violation.
-  std::vector<Prediction> predict(const std::vector<RawRow>& rows,
-                                  const std::vector<RawRow>* history = nullptr) const;
+  std::vector<Prediction> predict(const RawTable& rows,
+                                  const RawTable* history = nullptr) const;
 
   // §16.2 streaming counterpart of `predict`. Feeds one chunk in arrival order;
   // the bounded incremental aggregates (rows-kind rolling, cumsum, prefix share)
   // are carried across chunks in a lazily built `StreamingFeatureEngine`. A
   // schema with a batch-closure or an unported feature is rejected when the
   // first chunk arrives (ConfigInvalid). `resetStream()` drops the carried state.
-  std::vector<Prediction> processChunk(const std::vector<RawRow>& rows);
+  std::vector<Prediction> processChunk(const RawTable& rows);
 
   // Drops all carried incremental state; the next chunk starts cold. No-op when
   // the streaming engine was never built.

@@ -48,10 +48,10 @@ const UtcTimezoneProvider& defaultUtcProvider() {
 
 // §6.4.2 ordering helpers (defined below): row date resolution, secondary-cell
 // comparison, feature-level stable order, and the time-ordered classification.
-std::optional<CalendarDate> rowDate(const schema::TabularSchema&, const RawRow&,
-                                    const ITimezoneProvider&, ErrorContext);
+std::optional<CalendarDate> rowDate(const schema::TabularSchema&, const RawTable&,
+                                    std::size_t, const ITimezoneProvider&, ErrorContext);
 int compareSortCell(const CellValue&, const CellValue&);
-std::vector<size_t> featureOrder(const schema::TabularSchema&, const std::vector<RawRow>&,
+std::vector<size_t> featureOrder(const schema::TabularSchema&, const RawTable&,
                                  bool, const ITimezoneProvider&, size_t);
 bool featureTimeOrdered(const schema::ContinuousFeature&);
 long long durationLeftOrdinal(const CalendarDate&, double, const std::string&);
@@ -61,12 +61,12 @@ long long cumsumPeriodKey(const CalendarDate&, schema::ResetPeriod,
 
 // Resolves one source cell for a numeric feature. Returns true with `out` set
 // when present; false when the cell is missing; throws on a type mismatch.
-bool resolveSource(const RawRow& row, const std::string& feature, const std::string& source,
-                   double& out, ErrorContext context = {}) {
-  const auto it = row.find(source);
-  if (it == row.end()) return false;
+bool resolveSource(const RawTable& table, std::size_t row, const std::string& feature,
+                   const std::string& source, double& out, ErrorContext context = {}) {
+  const CellValue* cell = table.find(row, source);
+  if (!cell) return false;
   double parsed = 0.0;
-  const auto result = parseNumericCell(it->second, parsed);
+  const auto result = parseNumericCell(*cell, parsed);
   if (result == CellParseResult::Ok) {
     out = parsed;
     return true;
@@ -132,8 +132,8 @@ std::vector<schema::FeatureRef> featureRefs(const schema::ContinuousFeature& fea
 // Resolves one dependency for the current row. A `column` ref reads the raw row;
 // a `feature` ref reads an already-computed value in the matrix. Returns
 // nullopt when the dependency is absent (missing); throws on a type mismatch.
-std::optional<double> resolveDependency(const schema::FeatureRef& ref, const RawRow& row,
-                                        const FeatureMatrix& matrix, size_t rowIdx,
+std::optional<double> resolveDependency(const schema::FeatureRef& ref, const RawTable& table,
+                                        std::size_t row, const FeatureMatrix& matrix, size_t rowIdx,
                                         const std::string& featureName, ErrorContext context = {}) {
   if (ref.kind == schema::RefKind::Feature) {
     const double value = matrix.at(rowIdx, ref.name);
@@ -141,22 +141,23 @@ std::optional<double> resolveDependency(const schema::FeatureRef& ref, const Raw
     return value;
   }
   double out = 0.0;
-  if (!resolveSource(row, featureName, ref.name, out, std::move(context))) return std::nullopt;
+  if (!resolveSource(table, row, featureName, ref.name, out, std::move(context))) return std::nullopt;
   return out;
 }
 
 // Resolves the raw date cell for a time_component feature. A `feature` reference
 // to a date node is not supported in this slice; the date column is read raw.
-bool resolveDateCell(const schema::ContinuousFeature& feature, const RawRow& row, CellValue& out) {
+bool resolveDateCell(const schema::ContinuousFeature& feature, const RawTable& table,
+                     std::size_t row, CellValue& out) {
   const auto refs = featureRefs(feature);
   const auto& ref = refs[0];
   if (ref.kind == schema::RefKind::Feature) {
     reject(TabularErrorCode::FeatureDependencyUnsupported,
            "feature \"" + feature.name + "\" time_component cannot reference a feature");
   }
-  const auto it = row.find(ref.name);
-  if (it == row.end()) return false;
-  out = it->second;
+  const CellValue* cell = table.find(row, ref.name);
+  if (!cell) return false;
+  out = *cell;
   return true;
 }
 
@@ -196,13 +197,14 @@ std::optional<std::string> groupKeyCell(const CellValue& cell) {
   return std::nullopt;
 }
 
-std::optional<std::string> groupKey(const schema::GroupingSpec& grouping, const RawRow& row) {
+std::optional<std::string> groupKey(const schema::GroupingSpec& grouping, const RawTable& table,
+                                    std::size_t row) {
   if (!grouping.groupBy || grouping.groupBy->empty()) return std::string{};
   std::string key;
   for (const auto& column : *grouping.groupBy) {
-    const auto it = row.find(column);
-    if (it == row.end()) return std::nullopt;
-    const auto part = groupKeyCell(it->second);
+    const CellValue* cell = table.find(row, column);
+    if (!cell) return std::nullopt;
+    const auto part = groupKeyCell(*cell);
     if (!part) return std::nullopt;
     key += *part + '\x1f';
   }
@@ -210,20 +212,21 @@ std::optional<std::string> groupKey(const schema::GroupingSpec& grouping, const 
 }
 
 // RowKey value for one row; a missing / blank cell is not a de-duplicated key.
-std::optional<std::string> rowKeyValue(const RawRow& row, const std::string& column) {
-  const auto it = row.find(column);
-  if (it == row.end()) return std::nullopt;
-  return groupKeyCell(it->second);
+std::optional<std::string> rowKeyValue(const RawTable& table, std::size_t row,
+                                      const std::string& column) {
+  const CellValue* cell = table.find(row, column);
+  if (!cell) return std::nullopt;
+  return groupKeyCell(*cell);
 }
 
 // §6.7 rowKey repeat validation: duplicates inside `history` and duplicates
 // between `history` and `rows` are rejected; repeats inside `rows` are allowed.
 // Without a configured rowKey this check is skipped entirely.
-void validateRowKeys(const std::vector<RawRow>& history, const std::vector<RawRow>& rows,
+void validateRowKeys(const RawTable& history, const RawTable& rows,
                      const std::string& rowKeyColumn) {
   std::unordered_set<std::string> seen;
   for (size_t i = 0; i < history.size(); ++i) {
-    const auto key = rowKeyValue(history[i], rowKeyColumn);
+    const auto key = rowKeyValue(history, i, rowKeyColumn);
     if (!key) continue;
     if (!seen.insert(*key).second) {
       ErrorContext ctx;
@@ -234,7 +237,7 @@ void validateRowKeys(const std::vector<RawRow>& history, const std::vector<RawRo
     }
   }
   for (size_t i = 0; i < rows.size(); ++i) {
-    const auto key = rowKeyValue(rows[i], rowKeyColumn);
+    const auto key = rowKeyValue(rows, i, rowKeyColumn);
     if (!key) continue;
     if (seen.count(*key)) {
       ErrorContext ctx;
@@ -289,11 +292,12 @@ std::optional<double> aggregateShareWithPolicy(schema::ShareAggregate aggregate,
   return aggregateShare(aggregate, samples.values);
 }
 
-std::optional<double> shareNumerator(const schema::ContinuousFeature& feature, const RawRow& row,
-                                     const FeatureMatrix& matrix, size_t rowIdx, size_t historySize) {
+std::optional<double> shareNumerator(const schema::ContinuousFeature& feature, const RawTable& table,
+                                     std::size_t row, const FeatureMatrix& matrix, size_t rowIdx,
+                                     size_t historySize) {
   const auto refs = featureRefs(feature);
   ErrorContext ctx = rowContext(rowIdx, historySize, feature.name);
-  return resolveDependency(refs[0], row, matrix, rowIdx, feature.name, std::move(ctx));
+  return resolveDependency(refs[0], table, row, matrix, rowIdx, feature.name, std::move(ctx));
 }
 
 // Share pass: group by `groupBy`, aggregate the scope participants' numerator
@@ -302,7 +306,7 @@ std::optional<double> shareNumerator(const schema::ContinuousFeature& feature, c
 // the current row's ordered position; `history_and_self` uses all eligible
 // history plus the current row (no other rows from `rows`). Missing group keys
 // and empty groups route through the feature MissingSpec.
-void applyShareFeatures(const schema::TabularSchema& schema, const std::vector<RawRow>& rows,
+void applyShareFeatures(const schema::TabularSchema& schema, const RawTable& rows,
                         FeatureMatrix& featureRows, size_t historySize,
                         const ITimezoneProvider& tz) {
   // Reused across share features; each pass resets the N-sized slots below.
@@ -329,7 +333,7 @@ void applyShareFeatures(const schema::TabularSchema& schema, const std::vector<R
     rowMissing.assign(rows.size(), false);
 
     for (size_t i = 0; i < rows.size(); ++i) {
-      const auto key = groupKey(grouping, rows[i]);
+      const auto key = groupKey(grouping, rows, i);
       if (!key) {
         if (rejectMissingKey) {
           reject(TabularErrorCode::FeatureInvalid,
@@ -348,7 +352,7 @@ void applyShareFeatures(const schema::TabularSchema& schema, const std::vector<R
       for (const auto& [key, members] : groups) {
         ShareSamples samples;
         for (size_t j : members) {
-          if (const auto n = shareNumerator(feature, rows[j], featureRows, j, historySize)) {
+          if (const auto n = shareNumerator(feature, rows, j, featureRows, j, historySize)) {
             samples.values.push_back(*n);
           } else {
             samples.hasMissing = true;
@@ -364,7 +368,7 @@ void applyShareFeatures(const schema::TabularSchema& schema, const std::vector<R
     for (size_t i = 0; i < rows.size(); ++i) {
       std::optional<double> value;
       if (!rowMissing[i]) {
-        const auto numerator = shareNumerator(feature, rows[i], featureRows, i, historySize);
+        const auto numerator = shareNumerator(feature, rows, i, featureRows, i, historySize);
         std::optional<double> denom;
         if (scope == schema::ShareScope::Batch) {
           const auto it = rowKey[i] ? batchDenom.find(*rowKey[i]) : batchDenom.end();
@@ -373,7 +377,7 @@ void applyShareFeatures(const schema::TabularSchema& schema, const std::vector<R
           const auto it = rowKey[i] ? groups.find(*rowKey[i]) : groups.end();
           if (it != groups.end()) {
             ShareSamples participants;
-            const auto di = rowDate(schema, rows[i], tz, rowContext(i, historySize, ""));
+            const auto di = rowDate(schema, rows, i, tz, rowContext(i, historySize, ""));
             for (size_t j : it->second) {
               bool include;
               if (scope == schema::ShareScope::Prefix) {
@@ -382,7 +386,7 @@ void applyShareFeatures(const schema::TabularSchema& schema, const std::vector<R
                 include = j < historySize || j == i;
                 if (include && j < historySize) {
                   // §6.4.3: a history candidate later than the target row is excluded.
-                  const auto dj = rowDate(schema, rows[j], tz, rowContext(j, historySize, ""));
+                  const auto dj = rowDate(schema, rows, j, tz, rowContext(j, historySize, ""));
                   if (dj && di &&
                       civilOrdinal(dj->year, dj->month, dj->day) >
                           civilOrdinal(di->year, di->month, di->day)) {
@@ -391,7 +395,7 @@ void applyShareFeatures(const schema::TabularSchema& schema, const std::vector<R
                 }
               }
               if (include) {
-                if (const auto n = shareNumerator(feature, rows[j], featureRows, j, historySize)) {
+                if (const auto n = shareNumerator(feature, rows, j, featureRows, j, historySize)) {
                   participants.values.push_back(*n);
                 } else {
                   participants.hasMissing = true;
@@ -623,7 +627,7 @@ std::optional<double> indexSlope(const std::vector<std::pair<double, double>>& p
 // Rolling / cumsum / trend_slope batch pass. Windows are ordered by the raw
 // input order for pure-rows windows (§6.4.2); period alignment and history
 // context arrive with the period slice.
-void applyWindowFeatures(const schema::TabularSchema& schema, const std::vector<RawRow>& rows,
+void applyWindowFeatures(const schema::TabularSchema& schema, const RawTable& rows,
                          FeatureMatrix& featureRows, size_t historySize,
                          const ITimezoneProvider& tz) {
   // Reused across window / cumsum / trend features; each pass resets the slots.
@@ -651,7 +655,7 @@ void applyWindowFeatures(const schema::TabularSchema& schema, const std::vector<
     groups.clear();
 
     for (size_t i = 0; i < rows.size(); ++i) {
-      const auto key = groupKey(grouping, rows[i]);
+      const auto key = groupKey(grouping, rows, i);
       if (!key) {
         if (rejectMissingKey) {
           reject(TabularErrorCode::FeatureInvalid,
@@ -662,7 +666,7 @@ void applyWindowFeatures(const schema::TabularSchema& schema, const std::vector<
         continue;
       }
       const auto dep = featureRefs(feature)[0];
-      source[i] = resolveDependency(dep, rows[i], featureRows, i, feature.name,
+      source[i] = resolveDependency(dep, rows, i, featureRows, i, feature.name,
                                     rowContext(i, historySize, feature.name));
       if (source[i] && !std::isfinite(*source[i])) source[i] = std::nullopt;
       groups[*key].push_back(i);
@@ -682,7 +686,7 @@ void applyWindowFeatures(const schema::TabularSchema& schema, const std::vector<
         for (size_t k = 0; k < indices.size(); ++k) {
           const size_t i = indices[k];
           if (resetPeriod) {
-            if (const auto td = rowDate(schema, rows[i], tz, rowContext(i, historySize, ""))) {
+            if (const auto td = rowDate(schema, rows, i, tz, rowContext(i, historySize, ""))) {
               const long long key =
                   cumsumPeriodKey(*td, *feature.resetPeriod,
                                   schema.calendar ? &*schema.calendar : nullptr);
@@ -728,7 +732,7 @@ void applyWindowFeatures(const schema::TabularSchema& schema, const std::vector<
       std::optional<CalendarDate> baseDate;
       if (timeAxis) {
         for (size_t gi : indices) {
-          if (auto bd = rowDate(schema, rows[gi], tz, rowContext(gi, historySize, ""))) { baseDate = bd; break; }
+          if (auto bd = rowDate(schema, rows, gi, tz, rowContext(gi, historySize, ""))) { baseDate = bd; break; }
         }
       }
       SlidingWindow win;
@@ -738,7 +742,7 @@ void applyWindowFeatures(const schema::TabularSchema& schema, const std::vector<
 
         std::optional<double> value;
         if (duration) {
-          const auto td = rowDate(schema, rows[i], tz, rowContext(i, historySize, ""));
+          const auto td = rowDate(schema, rows, i, tz, rowContext(i, historySize, ""));
           if (td) {
             const long long targetOrd = civilOrdinal(td->year, td->month, td->day);
             const long long leftOrd = durationLeftOrdinal(*td, feature.window->value, feature.window->unit);
@@ -747,7 +751,7 @@ void applyWindowFeatures(const schema::TabularSchema& schema, const std::vector<
             for (size_t gj : indices) {
               if (!feature.window->includeCurrent && gj == i) continue;
               if (!source[gj]) continue;
-              const auto gjd = rowDate(schema, rows[gj], tz, rowContext(gj, historySize, ""));
+              const auto gjd = rowDate(schema, rows, gj, tz, rowContext(gj, historySize, ""));
               if (!gjd) continue;
               const long long gjOrd = civilOrdinal(gjd->year, gjd->month, gjd->day);
               if (!withinDuration(gjOrd, leftOrd, targetOrd, feature.window->closed)) continue;
@@ -770,7 +774,7 @@ void applyWindowFeatures(const schema::TabularSchema& schema, const std::vector<
             if (!source[gi]) continue;
             double x = static_cast<double>(j);
             if (timeAxis) {
-              const auto dd = rowDate(schema, rows[gi], tz, rowContext(gi, historySize, ""));
+              const auto dd = rowDate(schema, rows, gi, tz, rowContext(gi, historySize, ""));
               if (!dd || !baseDate) continue;
               x = trendTimeX(*baseDate, *dd, *feature.timeUnit);
             }
@@ -807,14 +811,15 @@ void applyWindowFeatures(const schema::TabularSchema& schema, const std::vector<
 // Resolves the schema time column for one row. Missing cell → nullopt; an
 // unresolvable cell throws InvalidTime (same contract as time_component).
 std::optional<CalendarDate> rowDate(const schema::TabularSchema& schema,
-                                    const RawRow& row, const ITimezoneProvider& tz,
+                                    const RawTable& table, std::size_t row,
+                                    const ITimezoneProvider& tz,
                                     ErrorContext context = {}) {
   if (!schema.timeColumn) return std::nullopt;
-  const auto it = row.find(*schema.timeColumn);
-  if (it == row.end()) return std::nullopt;
+  const CellValue* cell = table.find(row, *schema.timeColumn);
+  if (!cell) return std::nullopt;
   CalendarDate date;
   const auto* cal = schema.calendar ? &*schema.calendar : nullptr;
-  if (!parseCalendarCell(it->second, cal, tz, date, std::move(context))) return std::nullopt;
+  if (!parseCalendarCell(*cell, cal, tz, date, std::move(context))) return std::nullopt;
   return date;
 }
 
@@ -848,7 +853,7 @@ int compareSortCell(const CellValue& a, const CellValue& b) {
 // rows without a resolvable date sort last. Non-time-ordered features keep the
 // original input order (history then rows, unchanged).
 std::vector<size_t> featureOrder(const schema::TabularSchema& schema,
-                                 const std::vector<RawRow>& rows,
+                                 const RawTable& rows,
                                  bool timeOrdered, const ITimezoneProvider& tz,
                                  size_t historySize) {
   const size_t n = rows.size();
@@ -858,7 +863,7 @@ std::vector<size_t> featureOrder(const schema::TabularSchema& schema,
 
   std::vector<std::optional<long long>> ord(n);
   for (size_t i = 0; i < n; ++i) {
-    if (const auto d = rowDate(schema, rows[i], tz, rowContext(i, historySize, ""))) {
+    if (const auto d = rowDate(schema, rows, i, tz, rowContext(i, historySize, ""))) {
       ord[i] = civilOrdinal(d->year, d->month, d->day);
     }
   }
@@ -871,8 +876,10 @@ std::vector<size_t> featureOrder(const schema::TabularSchema& schema,
       return oa.has_value();  // unresolved date sorts last
     }
     for (const auto& col : schema.sortBy) {
-      const auto ca = rows[a].count(col) ? rows[a].at(col) : CellValue{};
-      const auto cb = rows[b].count(col) ? rows[b].at(col) : CellValue{};
+      const CellValue* caCell = rows.find(a, col);
+      const CellValue* cbCell = rows.find(b, col);
+      const CellValue ca = caCell ? *caCell : CellValue{};
+      const CellValue cb = cbCell ? *cbCell : CellValue{};
       const int c = compareSortCell(ca, cb);
       if (c != 0) return c < 0;
     }
@@ -1013,7 +1020,7 @@ std::optional<double> periodAggregate(schema::PeriodAggregate aggregate, const s
 // aggregate them as the reference, and compute (current - reference) /
 // reference (§6.9). History rows are eligible candidates, but per §6.4.3 a
 // target row only uses records no later than its own date.
-void applyPeriodFeatures(const schema::TabularSchema& schema, const std::vector<RawRow>& rows,
+void applyPeriodFeatures(const schema::TabularSchema& schema, const RawTable& rows,
                          FeatureMatrix& featureRows, size_t historySize, const ITimezoneProvider& tz,
                          bool usesFutureRows) {
   // Reused across yoy / mom features; each pass resets the slots.
@@ -1037,7 +1044,7 @@ void applyPeriodFeatures(const schema::TabularSchema& schema, const std::vector<
     rowMissing.assign(rows.size(), false);
 
     for (size_t i = 0; i < rows.size(); ++i) {
-      const auto group = groupKey(grouping, rows[i]);
+      const auto group = groupKey(grouping, rows, i);
       if (!group) {
         if (rejectMissingKey) {
           reject(TabularErrorCode::FeatureInvalid,
@@ -1048,13 +1055,13 @@ void applyPeriodFeatures(const schema::TabularSchema& schema, const std::vector<
         continue;
       }
       key[i] = *group;
-      date[i] = rowDate(schema, rows[i], tz, rowContext(i, historySize, ""));
+      date[i] = rowDate(schema, rows, i, tz, rowContext(i, historySize, ""));
       if (!date[i]) {
         rowMissing[i] = true;
         continue;
       }
       const auto dep = featureRefs(feature)[0];
-      source[i] = resolveDependency(dep, rows[i], featureRows, i, feature.name,
+      source[i] = resolveDependency(dep, rows, i, featureRows, i, feature.name,
                                     rowContext(i, historySize, feature.name));
       if (source[i] && !std::isfinite(*source[i])) source[i] = std::nullopt;
     }
@@ -1209,29 +1216,27 @@ FeatureEngine::FeatureEngine(
   }
 }
 
-FeatureMatrix FeatureEngine::compute(const std::vector<RawRow>& rows,
-                                     const std::vector<RawRow>* history) const {
+FeatureMatrix FeatureEngine::compute(const RawTable& rows,
+                                     const RawTable* history) const {
   std::unordered_map<std::string, const schema::ContinuousFeature*> byName;
   for (const auto& feature : schema_.continuous) byName.emplace(feature.name, &feature);
 
-  const std::vector<RawRow> emptyHistory;
-  const std::vector<RawRow>& hist = history ? *history : emptyHistory;
+  const RawTable emptyHistory;
+  const RawTable& hist = history ? *history : emptyHistory;
   if (schema_.rowKey) validateRowKeys(hist, rows, *schema_.rowKey);
 
   // §6.4.2: history rows precede rows in the combined candidate sequence; the
   // returned matrix covers rows only. With no history the sequence is `rows`
-  // itself, so reference it directly instead of deep-copying a second RawRow map.
-  std::vector<RawRow> combinedStorage;
-  const std::vector<RawRow>* combinedPtr;
+  // itself, so reference it directly instead of rebuilding a second table.
+  RawTable combinedStorage;
+  const RawTable* combinedPtr;
   if (hist.empty()) {
     combinedPtr = &rows;
   } else {
-    combinedStorage.reserve(hist.size() + rows.size());
-    combinedStorage.insert(combinedStorage.end(), hist.begin(), hist.end());
-    combinedStorage.insert(combinedStorage.end(), rows.begin(), rows.end());
+    combinedStorage = RawTable::concat(hist, rows);
     combinedPtr = &combinedStorage;
   }
-  const std::vector<RawRow>& combined = *combinedPtr;
+  const RawTable& combined = *combinedPtr;
 
   const std::size_t width = names_.size();
   if (width != 0 && combined.size() > std::numeric_limits<std::size_t>::max() / width) {
@@ -1244,8 +1249,6 @@ FeatureMatrix FeatureEngine::compute(const std::vector<RawRow>& rows,
   matrix.data.assign(combined.size() * width, std::numeric_limits<double>::quiet_NaN());
 
   for (std::size_t rowIdx = 0; rowIdx < combined.size(); ++rowIdx) {
-    const auto& row = combined[rowIdx];
-
     // Walk the topological order (§5.10); fall back to declaration order if the
     // order is absent. A `feature` dependency reads a value already placed in the
     // matrix by an earlier node.
@@ -1267,7 +1270,7 @@ FeatureMatrix FeatureEngine::compute(const std::vector<RawRow>& rows,
       const ErrorContext ctx = rowContext(rowIdx, hist.size(), feature.name);
       if (feature.op == "time_component") {
         CellValue dateCell = std::monostate{};
-        if (resolveDateCell(feature, row, dateCell)) {
+        if (resolveDateCell(feature, combined, rowIdx, dateCell)) {
           CalendarDate date;
           const auto* cal = schema_.calendar ? &*schema_.calendar : nullptr;
           if (parseCalendarCell(dateCell, cal, tz_, date, ctx)) {
@@ -1278,7 +1281,7 @@ FeatureMatrix FeatureEngine::compute(const std::vector<RawRow>& rows,
         std::vector<double> inputs;
         bool missing = false;
         for (const auto& ref : featureRefs(feature)) {
-          const auto dependency = resolveDependency(ref, row, matrix, rowIdx, feature.name, ctx);
+          const auto dependency = resolveDependency(ref, combined, rowIdx, matrix, rowIdx, feature.name, ctx);
           if (!dependency) {
             missing = true;
             break;
@@ -1317,7 +1320,7 @@ FeatureMatrix FeatureEngine::compute(const std::vector<RawRow>& rows,
                "categorical feature \"" + feature.name + "\" has no loaded vocabulary", catCtx);
       }
       CellValue cell = std::monostate{};
-      if (const auto it = row.find(feature.source); it != row.end()) cell = it->second;
+      if (const CellValue* cellPtr = combined.find(rowIdx, feature.source)) cell = *cellPtr;
       const int id = vocab->second.lookup(cell, feature.unknownId, feature.missingId, catCtx);
       // The matrix slot key is the feature name only; the raw source column is a
       // read-only input cell and must not be written back as an output key.
@@ -1406,7 +1409,7 @@ void StreamingFeatureEngine::resetStream() {
   state_ = StreamState{};
 }
 
-FeatureMatrix StreamingFeatureEngine::processChunk(const std::vector<RawRow>& rows) {
+FeatureMatrix StreamingFeatureEngine::processChunk(const RawTable& rows) {
   const std::size_t width = names_.size();
   FeatureMatrix matrix;
   matrix.names = names_;
@@ -1419,13 +1422,12 @@ FeatureMatrix StreamingFeatureEngine::processChunk(const std::vector<RawRow>& ro
   return matrix;
 }
 
-void StreamingFeatureEngine::resolveChunkRows(const std::vector<RawRow>& rows,
+void StreamingFeatureEngine::resolveChunkRows(const RawTable& rows,
                                               FeatureMatrix& matrix) {
   std::unordered_map<std::string, const schema::ContinuousFeature*> byName;
   for (const auto& feature : schema_.continuous) byName.emplace(feature.name, &feature);
 
   for (std::size_t rowIdx = 0; rowIdx < rows.size(); ++rowIdx) {
-    const auto& row = rows[rowIdx];
     const std::vector<std::string>& order = schema_.executionOrder;
     for (const auto& name : order) {
       const auto found = byName.find(name);
@@ -1445,7 +1447,7 @@ void StreamingFeatureEngine::resolveChunkRows(const std::vector<RawRow>& rows,
       std::optional<double> value;
       if (feature.op == "time_component") {
         CellValue dateCell = std::monostate{};
-        if (resolveDateCell(feature, row, dateCell)) {
+        if (resolveDateCell(feature, rows, rowIdx, dateCell)) {
           CalendarDate date;
           const auto* cal = schema_.calendar ? &*schema_.calendar : nullptr;
           if (parseCalendarCell(dateCell, cal, tz_, date, ctx)) {
@@ -1457,7 +1459,7 @@ void StreamingFeatureEngine::resolveChunkRows(const std::vector<RawRow>& rows,
         bool missing = false;
         for (const auto& ref : featureRefs(feature)) {
           const auto dependency =
-              resolveDependency(ref, row, matrix, rowIdx, feature.name, ctx);
+              resolveDependency(ref, rows, rowIdx, matrix, rowIdx, feature.name, ctx);
           if (!dependency) {
             missing = true;
             break;
@@ -1497,7 +1499,7 @@ void StreamingFeatureEngine::resolveChunkRows(const std::vector<RawRow>& rows,
                "categorical feature \"" + feature.name + "\" has no loaded vocabulary", catCtx);
       }
       CellValue cell = std::monostate{};
-      if (const auto it = row.find(feature.source); it != row.end()) cell = it->second;
+      if (const CellValue* cellPtr = rows.find(rowIdx, feature.source)) cell = *cellPtr;
       const int id = vocab->second.lookup(cell, feature.unknownId, feature.missingId, catCtx);
       matrix.set(rowIdx, feature.name, static_cast<double>(id));
     }
@@ -1506,7 +1508,7 @@ void StreamingFeatureEngine::resolveChunkRows(const std::vector<RawRow>& rows,
 
 namespace {
 
-void streamingCumsum(const schema::TabularSchema& schema, const std::vector<RawRow>& rows,
+void streamingCumsum(const schema::TabularSchema& schema, const RawTable& rows,
                       FeatureMatrix& matrix, StreamState& state, const ITimezoneProvider& tz) {
   for (const auto& feature : schema.continuous) {
     if (feature.op != "cumsum") continue;
@@ -1517,7 +1519,7 @@ void streamingCumsum(const schema::TabularSchema& schema, const std::vector<RawR
 
     auto& groups = state.features[feature.name].cumsum;
     for (std::size_t i = 0; i < rows.size(); ++i) {
-      const auto key = groupKey(grouping, rows[i]);
+      const auto key = groupKey(grouping, rows, i);
       if (!key) {
         if (rejectMissingKey) {
           reject(TabularErrorCode::FeatureInvalid,
@@ -1528,12 +1530,12 @@ void streamingCumsum(const schema::TabularSchema& schema, const std::vector<RawR
       }
       const auto dep = featureRefs(feature)[0];
       std::optional<double> source =
-          resolveDependency(dep, rows[i], matrix, i, feature.name, rowContext(i, 0, feature.name));
+          resolveDependency(dep, rows, i, matrix, i, feature.name, rowContext(i, 0, feature.name));
       if (source && !std::isfinite(*source)) source = std::nullopt;
 
       CumSumState& st = groups[*key];
       if (resetPeriod) {
-        if (const auto td = rowDate(schema, rows[i], tz, rowContext(i, 0, ""))) {
+        if (const auto td = rowDate(schema, rows, i, tz, rowContext(i, 0, ""))) {
           const long long pk = cumsumPeriodKey(*td, *feature.resetPeriod, cal);
           if (st.prevKey && pk != *st.prevKey) {
             st.running = 0.0;
@@ -1594,7 +1596,7 @@ std::optional<double> rollingAggregateState(const schema::ContinuousFeature& fea
   return feature.op == "rolling_variance" ? variance : std::sqrt(variance);
 }
 
-void streamingRolling(const schema::TabularSchema& schema, const std::vector<RawRow>& rows,
+void streamingRolling(const schema::TabularSchema& schema, const RawTable& rows,
                       FeatureMatrix& matrix, StreamState& state) {
   for (const auto& feature : schema.continuous) {
     if (feature.op.rfind("rolling_", 0) != 0) continue;
@@ -1607,7 +1609,7 @@ void streamingRolling(const schema::TabularSchema& schema, const std::vector<Raw
 
     auto& groups = state.features[feature.name].rolling;
     for (std::size_t i = 0; i < rows.size(); ++i) {
-      const auto key = groupKey(grouping, rows[i]);
+      const auto key = groupKey(grouping, rows, i);
       if (!key) {
         if (rejectMissingKey) {
           reject(TabularErrorCode::FeatureInvalid,
@@ -1618,7 +1620,7 @@ void streamingRolling(const schema::TabularSchema& schema, const std::vector<Raw
       }
       const auto dep = featureRefs(feature)[0];
       std::optional<double> source =
-          resolveDependency(dep, rows[i], matrix, i, feature.name, rowContext(i, 0, feature.name));
+          resolveDependency(dep, rows, i, matrix, i, feature.name, rowContext(i, 0, feature.name));
       if (source && !std::isfinite(*source)) source = std::nullopt;
 
       RollingState& st = groups[*key];
@@ -1674,7 +1676,7 @@ std::optional<double> prefixDenominator(schema::ShareAggregate aggregate,
   return std::nullopt;
 }
 
-void streamingPrefixShare(const schema::TabularSchema& schema, const std::vector<RawRow>& rows,
+void streamingPrefixShare(const schema::TabularSchema& schema, const RawTable& rows,
                           FeatureMatrix& matrix, StreamState& state) {
   for (const auto& feature : schema.continuous) {
     if (feature.op != "share") continue;
@@ -1688,7 +1690,7 @@ void streamingPrefixShare(const schema::TabularSchema& schema, const std::vector
 
     auto& groups = state.features[feature.name].prefix;
     for (std::size_t i = 0; i < rows.size(); ++i) {
-      const auto key = groupKey(grouping, rows[i]);
+      const auto key = groupKey(grouping, rows, i);
       if (!key) {
         if (rejectMissingKey) {
           reject(TabularErrorCode::FeatureInvalid,
@@ -1697,7 +1699,7 @@ void streamingPrefixShare(const schema::TabularSchema& schema, const std::vector
         }
         continue;
       }
-      const auto numerator = shareNumerator(feature, rows[i], matrix, i, 0);
+      const auto numerator = shareNumerator(feature, rows, i, matrix, i, 0);
 
       std::optional<double> denom;
       if (historyAndSelf) {
@@ -1750,7 +1752,7 @@ void streamingPrefixShare(const schema::TabularSchema& schema, const std::vector
 
 }  // namespace
 
-void StreamingFeatureEngine::applyStreamingIncremental(const std::vector<RawRow>& rows,
+void StreamingFeatureEngine::applyStreamingIncremental(const RawTable& rows,
                                                       FeatureMatrix& matrix) {
   streamingCumsum(schema_, rows, matrix, state_, tz_);
   streamingRolling(schema_, rows, matrix, state_);

@@ -44,8 +44,8 @@ std::vector<std::string> TabularEngine::activeProviders() const {
   return model_.session->activeProviders();
 }
 
-std::vector<Prediction> TabularEngine::predict(const std::vector<RawRow>& rows,
-                                               const std::vector<RawRow>* history) const {
+std::vector<Prediction> TabularEngine::predict(const RawTable& rows,
+                                               const RawTable* history) const {
   if (!model_.session) {
     throw TabularException(TabularErrorCode::NotLoaded, "engine has no loaded session");
   }
@@ -147,7 +147,7 @@ std::vector<Prediction> TabularEngine::runFeatureMatrix(
   return readOutputs(schema_.output, tensors.front(), matrix.rowCount());
 }
 
-std::vector<Prediction> TabularEngine::processChunk(const std::vector<RawRow>& rows) {
+std::vector<Prediction> TabularEngine::processChunk(const RawTable& rows) {
   if (!model_.session) {
     throw TabularException(TabularErrorCode::NotLoaded, "engine has no loaded session");
   }

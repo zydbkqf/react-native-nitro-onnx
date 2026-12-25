@@ -1,6 +1,7 @@
 #include "NitroTabularSession.hpp"
 
 #include <atomic>
+#include <algorithm>
 #include <chrono>
 #include <exception>
 #include <utility>
@@ -54,16 +55,31 @@ engine::CellValue toEngineCell(
   return engine::CellValue(std::monostate{});
 }
 
-std::vector<engine::RawRow> rowsFromSpec(
-    const std::vector<std::unordered_map<std::string, std::variant<nitro::NullType, bool, std::string, double>>>& rows) {
-  std::vector<engine::RawRow> out;
-  out.reserve(rows.size());
-  for (const auto& row : rows) {
-    engine::RawRow rawRow;
-    for (const auto& [key, cell] : row) {
-      rawRow.emplace(key, toEngineCell(cell));
+// Columnar boundary payload: source column -> cell vector across rows. The
+// session materializes the engine's RawTable directly; no per-row RawRow map
+// survives on this path.
+using BoundaryColumns =
+    std::unordered_map<std::string, std::vector<std::variant<nitro::NullType, bool, std::string, double>>>;
+
+std::size_t boundaryRowCount(const BoundaryColumns& rows) {
+  std::size_t rowCount = 0;
+  for (const auto& [column, cells] : rows) {
+    rowCount = std::max(rowCount, cells.size());
+  }
+  return rowCount;
+}
+
+engine::RawTable rowsFromSpec(const BoundaryColumns& rows) {
+  const std::size_t rowCount = boundaryRowCount(rows);
+  engine::RawTable out;
+  out.rowCount = rowCount;
+  for (const auto& [column, cells] : rows) {
+    std::vector<engine::CellValue> vec;
+    vec.reserve(rowCount);
+    for (std::size_t i = 0; i < rowCount; ++i) {
+      vec.push_back(i < cells.size() ? toEngineCell(cells[i]) : engine::CellValue(std::monostate{}));
     }
-    out.push_back(std::move(rawRow));
+    out.columns.emplace(column, std::move(vec));
   }
   return out;
 }
@@ -119,7 +135,7 @@ std::shared_ptr<Promise<void>> NitroTabularSession::load(const TabularConfig& co
 
 std::shared_ptr<Promise<std::vector<std::variant<ClassificationPrediction, RegressionPrediction>>>>
 NitroTabularSession::predict(
-    const std::vector<std::unordered_map<std::string, std::variant<nitro::NullType, bool, std::string, double>>>& rows,
+    const BoundaryColumns& rows,
     const std::optional<PredictOptions>& options) {
   {
     std::unique_lock lock(mutex_);
@@ -127,23 +143,25 @@ NitroTabularSession::predict(
   }
 
   const auto boundaryStart = std::chrono::steady_clock::now();
-  // Lightweight row guard before the rows are materialized into RawRow maps;
+  // Lightweight row guard before the rows are materialized into the RawTable;
   // the engine repeats the combined rows + history admission as a fail-closed
   // backstop.
-  if (rows.size() > engine::kMaxBatchRows) {
+  const std::size_t rowCount = boundaryRowCount(rows);
+  if (rowCount > engine::kMaxBatchRows) {
     throw ::nitro::onnx::tabular::TabularException(
         ::nitro::onnx::tabular::TabularErrorCode::BatchTooLarge,
-        "predict batch of " + std::to_string(rows.size()) + " rows exceeds the limit");
+        "predict batch of " + std::to_string(rowCount) + " rows exceeds the limit");
   }
   const std::size_t incomingHistory =
-      (options.has_value() && options->history.has_value()) ? options->history->size() : 0;
+      (options.has_value() && options->history.has_value())
+          ? boundaryRowCount(*options->history) : 0;
   if (incomingHistory > engine::kMaxHistoryRows) {
     throw ::nitro::onnx::tabular::TabularException(
         ::nitro::onnx::tabular::TabularErrorCode::BatchTooLarge,
         "history of " + std::to_string(incomingHistory) + " rows exceeds the limit");
   }
   auto features = rowsFromSpec(rows);
-  std::optional<std::vector<engine::RawRow>> history;
+  std::optional<engine::RawTable> history;
   if (options.has_value() && options->history.has_value()) {
     history = rowsFromSpec(*options->history);
   }
@@ -218,17 +236,18 @@ NitroTabularSession::predict(
 
 std::shared_ptr<Promise<std::vector<std::variant<ClassificationPrediction, RegressionPrediction>>>>
 NitroTabularSession::processChunk(
-    const std::vector<std::unordered_map<std::string, std::variant<nitro::NullType, bool, std::string, double>>>& rows) {
+    const BoundaryColumns& rows) {
   {
     std::unique_lock lock(mutex_);
     assertLoadedUnderLock();
   }
 
   const auto boundaryStart = std::chrono::steady_clock::now();
-  if (rows.size() > engine::kMaxBatchRows) {
+  const std::size_t rowCount = boundaryRowCount(rows);
+  if (rowCount > engine::kMaxBatchRows) {
     throw ::nitro::onnx::tabular::TabularException(
         ::nitro::onnx::tabular::TabularErrorCode::BatchTooLarge,
-        "streaming chunk of " + std::to_string(rows.size()) + " rows exceeds the limit");
+        "streaming chunk of " + std::to_string(rowCount) + " rows exceeds the limit");
   }
   auto features = rowsFromSpec(rows);
   const auto boundaryNanos =

@@ -31,8 +31,10 @@ export type TabularPlatforms = { ios: "c++"; android: "c++" };
 /** A cell carried across the boundary. `number` is an IEEE-754 double. */
 export type CellValue = string | number | boolean | null;
 
-/** One input record. Keys are the raw source-column names the features read from. */
-export type TabularRow = Record<string, CellValue>;
+/** Columnar input batch: keys are raw source-column names, each mapping to its
+ *  cell vector ordered by row. The engine still materializes per-row maps this
+ *  slice; the columnar layout removes the per-row map on the JS boundary. */
+export type TabularRow = Record<string, CellValue[]>;
 
 // ------------------------------------------------------------------------------
 // Resource paths (design §5.3)
@@ -371,7 +373,7 @@ export type TabularPrediction = ClassificationPrediction | RegressionPrediction;
 
 export interface PredictOptions {
   /** 显式历史行；P0 keeps no cross-call state. */
-  history?: Record<string, CellValue>[];
+  history?: Record<string, CellValue[]>;
 }
 
 /**
@@ -429,7 +431,7 @@ export interface ProcessMemoryInfo {
  */
 export interface TabularSession extends HybridObject<TabularPlatforms> {
   load(config: TabularConfig): Promise<void>;
-  predict(rows: Record<string, CellValue>[], options?: PredictOptions): Promise<TabularPrediction[]>;
+  predict(rows: Record<string, CellValue[]>, options?: PredictOptions): Promise<TabularPrediction[]>;
   /**
    * §16.2 streaming counterpart of `predict`. Feeds one chunk in arrival order;
    * the bounded incremental aggregates (rows-kind rolling, cumsum, prefix share)
@@ -440,7 +442,7 @@ export interface TabularSession extends HybridObject<TabularPlatforms> {
    * carried state is the streaming cursor itself. Call `resetStream()` to drop
    * the carried state and start cold.
    */
-  processChunk(rows: Record<string, CellValue>[]): Promise<TabularPrediction[]>;
+  processChunk(rows: Record<string, CellValue[]>): Promise<TabularPrediction[]>;
   /** Drops all carried streaming state; the next chunk starts cold. */
   resetStream(): Promise<void>;
   unload(): Promise<void>;

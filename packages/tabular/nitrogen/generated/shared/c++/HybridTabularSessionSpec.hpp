@@ -72,8 +72,8 @@ namespace margelo::nitro::onnx::tabular {
     public:
       // Methods
       virtual std::shared_ptr<Promise<void>> load(const TabularConfig& config) = 0;
-      virtual std::shared_ptr<Promise<std::vector<std::variant<ClassificationPrediction, RegressionPrediction>>>> predict(const std::vector<std::unordered_map<std::string, std::variant<nitro::NullType, bool, std::string, double>>>& rows, const std::optional<PredictOptions>& options) = 0;
-      virtual std::shared_ptr<Promise<std::vector<std::variant<ClassificationPrediction, RegressionPrediction>>>> processChunk(const std::vector<std::unordered_map<std::string, std::variant<nitro::NullType, bool, std::string, double>>>& rows) = 0;
+      virtual std::shared_ptr<Promise<std::vector<std::variant<ClassificationPrediction, RegressionPrediction>>>> predict(const std::unordered_map<std::string, std::vector<std::variant<nitro::NullType, bool, std::string, double>>>& rows, const std::optional<PredictOptions>& options) = 0;
+      virtual std::shared_ptr<Promise<std::vector<std::variant<ClassificationPrediction, RegressionPrediction>>>> processChunk(const std::unordered_map<std::string, std::vector<std::variant<nitro::NullType, bool, std::string, double>>>& rows) = 0;
       virtual std::shared_ptr<Promise<void>> resetStream() = 0;
       virtual std::shared_ptr<Promise<void>> unload() = 0;
       virtual std::variant<nitro::NullType, RunTiming> lastRunTiming() = 0;

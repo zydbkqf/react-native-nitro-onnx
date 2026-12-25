@@ -33,8 +33,8 @@
 #include <string>
 #include <NitroModules/Null.hpp>
 #include <variant>
-#include <unordered_map>
 #include <vector>
+#include <unordered_map>
 #include <optional>
 
 namespace margelo::nitro::onnx::tabular {
@@ -44,11 +44,11 @@ namespace margelo::nitro::onnx::tabular {
    */
   struct PredictOptions final {
   public:
-    std::optional<std::vector<std::unordered_map<std::string, std::variant<nitro::NullType, bool, std::string, double>>>> history     SWIFT_PRIVATE;
+    std::optional<std::unordered_map<std::string, std::vector<std::variant<nitro::NullType, bool, std::string, double>>>> history     SWIFT_PRIVATE;
 
   public:
     PredictOptions() = default;
-    explicit PredictOptions(std::optional<std::vector<std::unordered_map<std::string, std::variant<nitro::NullType, bool, std::string, double>>>> history): history(history) {}
+    explicit PredictOptions(std::optional<std::unordered_map<std::string, std::vector<std::variant<nitro::NullType, bool, std::string, double>>>> history): history(history) {}
 
   public:
     friend bool operator==(const PredictOptions& lhs, const PredictOptions& rhs) = default;
@@ -64,12 +64,12 @@ namespace margelo::nitro {
     static inline margelo::nitro::onnx::tabular::PredictOptions fromJSI(jsi::Runtime& runtime, const jsi::Value& arg) {
       jsi::Object obj = arg.asObject(runtime);
       return margelo::nitro::onnx::tabular::PredictOptions(
-        JSIConverter<std::optional<std::vector<std::unordered_map<std::string, std::variant<nitro::NullType, bool, std::string, double>>>>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "history")))
+        JSIConverter<std::optional<std::unordered_map<std::string, std::vector<std::variant<nitro::NullType, bool, std::string, double>>>>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "history")))
       );
     }
     static inline jsi::Value toJSI(jsi::Runtime& runtime, const margelo::nitro::onnx::tabular::PredictOptions& arg) {
       jsi::Object obj(runtime);
-      obj.setProperty(runtime, PropNameIDCache::get(runtime, "history"), JSIConverter<std::optional<std::vector<std::unordered_map<std::string, std::variant<nitro::NullType, bool, std::string, double>>>>>::toJSI(runtime, arg.history));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "history"), JSIConverter<std::optional<std::unordered_map<std::string, std::vector<std::variant<nitro::NullType, bool, std::string, double>>>>>::toJSI(runtime, arg.history));
       return obj;
     }
     static inline bool canConvert(jsi::Runtime& runtime, const jsi::Value& value) {
@@ -80,7 +80,7 @@ namespace margelo::nitro {
       if (!nitro::isPlainObject(runtime, obj)) {
         return false;
       }
-      if (!JSIConverter<std::optional<std::vector<std::unordered_map<std::string, std::variant<nitro::NullType, bool, std::string, double>>>>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "history")))) return false;
+      if (!JSIConverter<std::optional<std::unordered_map<std::string, std::vector<std::variant<nitro::NullType, bool, std::string, double>>>>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "history")))) return false;
       return true;
     }
   };
