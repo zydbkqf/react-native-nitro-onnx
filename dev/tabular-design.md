@@ -24,6 +24,7 @@
 16. **批次校验 envelope（v0.6 拍板）**：输入与特征计算阶段的逐行校验失败走统一 `BATCH_VALIDATION_FAILED` envelope，`cause` 复用顶层错误码集合；模型加载错误、模型输出错误不走该 envelope。
 17. **周期匹配候选只取过去（v0.6 拍板）**：P0 `nearest` 仅允许匹配目标时间**之前**的记录；双向最近匹配需显式 `usesFutureRows`。
 18. **materialize 是性能提示，不可关闭安全物化（v0.6 拍板）**：`ModelPath.materialize` 仅作偏好；平台要求物化才能访问 ORT 时，Native 必须自动物化，不能由调用方关闭可访问性或 TOCTOU 防护。
+19. **模型族定位：特征层族无关通用，绑定层首发收口族内通用（v0.6 拍板）**：FeatureEngine 算子/派生/编码层 schema 驱动、不随模型族改变；模型绑定/执行层首发收口到已实测的 GBDT 树模型族与小 MLP/线性头，族内做通用（列名映射、词表、transform 常量、绑定列序、标签由族内配置描述），模型权重由下游提供、SDK 不内置模型。全通用（任意第三方 ONNX 表格模型 + 下游配完整 schema）的四条硬缺口（算子覆盖不可控、输入形态契约窄、输出形态契约窄、通用 schema 注入链未建）未闭合，作为路线 A 预留 P2，不在首发范围。
 
 ## 1. 定位与原则
 
@@ -56,7 +57,7 @@ Tabular 是面向 React Native 端侧的结构化数据预测能力包，不是�
 - 有状态流式增量预测（跨调用保存窗口状态）：P2；chunk 编排 / 桥接 / TS API 链路已接入（§16.2），端侧 harness 实跑验收挂账。
 - 静态 batch>1 分批调度：后续兼容。静态 batch=1 逐行推理已落地（加载期配对静态输出 `1`，运行期行数 guard），静态 batch=1 的 ORT 行为已在 iOS 模拟器 + Android 真机对拍（static_reg / static_clf，单行通过、两行拒绝）。
 - 高维/序列输入（one-hot 展开、embedding 向量作为独立输入）：由 ONNX 图内部完成，绑定层不扩展。
-- Schema 内容覆盖 / 可信授权改写：后续。
+- Schema 内容覆盖 / 可信授权改写：后续（路线 A，见 §3.0 硬缺口；首发族内配置不开放结构性改写）。
 - TabTransformer / FT-Transformer / TabNet：P1 备选评估。
 - 表格预训练 / 零样本迁移、schema 自动对齐、跨数据集泛化：不在范围。
 - 模型训练、特征选择、超参搜索：训练侧离线完成。
@@ -71,6 +72,33 @@ Tabular 是面向 React Native 端侧的结构化数据预测能力包，不是�
 | H2O / Spark MLlib / libsvm 转换器 | 转换链路或算子在端侧无收益。 |
 
 ## 3. 模型选型与导出契约
+
+### 3.0 通用边界与族定位（v0.6 拍板）
+
+**两层解耦**：语义特征层与模型绑定层分离（§4.1），两层的通用性分开评估。
+
+| 层 | 通用性 | 现状 |
+|---|---|---|
+| 特征工程层（行 → 语义特征矩阵） | **族无关通用**：算子 DAG、transform、窗口、分组、周期、词表编码均由 schema 驱动，不绑定具体模型 | 已落地 |
+| 模型绑定/执行层（矩阵 → 模型张量 → 输出解析） | **族内通用**：首发收口已实测族；族内差异由族内配置描述，结构性契约按族封死 | 见 §3.1 |
+
+**首发形态**：
+
+- 支持族：GBDT 树模型族（XGBoost / LightGBM / CatBoost / RF / HistGB / ExtraTrees）+ 小 MLP / 线性头，均已两端实跑对拍；
+- 模型权重由下游训练并提供，SDK 不内置、不携带模型；模型文件可外置下载，不随包分发；
+- 族内配置开放：列名映射、类别词表、transform 训练期常量、绑定列序、标签映射；结构性字段（算子允许集、张量绑定形态、输出形态）按族固定，下游不局部改写；
+- 接入新模型族需 SDK 适配发版（补导出契约、算子白名单、绑定/输出校验与真机基线），不由下游配 schema 直接跑通。
+
+**全通用路线 A（任意第三方 ONNX 表格模型 + 下游配完整 schema）未闭合的硬缺口**：
+
+| 缺口 | 现状 | 说明 |
+|---|---|---|
+| 算子覆盖不可控 | 实测仅树算子（ML 域）+ 基础 core ops（Gemm/Relu/Sigmoid/Softmax） | 下游模型带注意力、嵌入查找、序列归一化等未裁剪算子时端侧加载/Run 失败；加载期只能白名单拒收，无法穷举保证任意算子可跑 |
+| 输入形态契约窄 | 仅二维 `[N,F]` 标量特征位置（§8.1.1） | embedding 向量、one-hot 展开、序列/高维输入、异构多输入不在绑定层 |
+| 输出形态契约窄 | 仅分类概率 / 回归值（§8.2） | 多任务输出、排序打分、序列/稀疏输出不支持 |
+| 通用 schema 注入链未建 | 现状 schema 随模型包、字节 hash 绑定（§5.2） | 运行时 schema 注入、canonical JSON、模型-schema 配对校验、不可控分发下的背书钩子均未做；属路线 A 专属工作量 |
+
+深度族（TabTransformer / FT-Transformer / TabNet）体积、算力、算子与 p99 见 §3.2，未取得真机数据前不作为通用假设。路线 A 待上述缺口与深度族可行性有数据后再评估，预留 P2。
 
 ### 3.1 P0 可用模型
 
@@ -1353,8 +1381,8 @@ M0 保留以下原始数据，供后续 C++ golden fixtures 生成，不只依�
 | **M2-C duration 与周期** | duration 窗口、yoy/mom 对齐、稳定统计 | 已落地：`duration` 日历区间窗口（`closed` right/left/both）、`yoy`/`mom` 周期对齐（calendar_period / same_calendar_position / nearest 容差）、重复与同距离候选处理。host 单测覆盖；duration 窗口与 mom/yoy/nearest/same_position（含分组 yoy/mom 与分组 nearest 容差对齐）已端侧 Identity fixture 两端贯通 |
 | **M2-D 时间序依赖** | 特征级排序、share scope、time 轴、周期重置 | 已落地：timeColumn→sortBy→稳定序号排序底座、history 按目标行时间过滤、share `prefix`/`history_and_self`、`trend_slope` time 轴、`cumsum` day/month/quarter/year/week/fiscal_year 重置；`nearest` 默认仅过去候选，`usesFutureRows: true` 放开双向；DAG 依赖形态加载期校验（batch 输出不可被引用、跨类型拒绝）。host 单测覆盖；share `prefix`/`history_and_self`、time/index 轴 trend、cumsum month/week/fiscal_year 重置（含分组累计）已端侧 Identity fixture 两端贯通 |
 | **M3 闭环** | xlsx 端到端 | 已落地：输出解析抽离为纯逻辑 TU `output_reader`（rank/batch 对齐、dtype、有限、`[0,1]`、概率和、argmax+label 映射，host 单测覆盖正向与拒绝路径）；概率和容差定值 `1e-2`；harness 接入真实模型 clf / clf_multi（双 binding）/ reg / reg_mlp / wide_reg 的 8 行批量逐行对拍、batch 顺序对齐，iOS 模拟器 + Android 真机两端实跑通过；xlsx 读表→推理→回写编排两端贯通；批量安全阀 part ① 输入总量闸 + part ④ 结果上界闸（占位阈值，见 §16）；两端规模基线（§15.1.1，4 列 / 32 列两宽度，多轮 median/p90 + JS 堆 + Android Native 内存 + native 四段计时 `lastRunTiming`）；工厂 `listProviders()` 设备探测与会话 `activeProviders()` IO 端点归因出口，非 CPU provider 两端探测与透传实跑（§16）；量化可行性评估与复核（§16.1）。**仍差**：批量生产阈值定值（part ② 出参拷贝/分组索引/聚合值已补静态观测，分组字符串仍固定系数高估；part ③ ORT scratch 静态不可上界、未建模，宽列大头尚未纳入预算）、长稳 p99（21/11 轮样本；扩展复测见 §15.1.1 增补）、分段内存峰值增量（`processMemory()` 瞬时快照 + feature/tensor/run 段间 RSS 净增量 `*RssBytes` 已落地；分段峰值与段内瞬时水位仍缺细粒度采样）与框架级 marshaling 占用拆分、节点级 EP 落位判定（端点归因已通，缺 profiling / EP 日志级证据）；8/64 列中间宽度 host fixture 已补、真机宽度基线与长稳多轮次回归仍缺，扩展模型族与 16+16 双 binding 已在 k62v1（最低配）与 2607DRA18C（高内存）两台真机复测（§15.1.1 增补）；流式小批路径见 §16.2 |
-| **P1** | 深度模型评估 | TabTransformer/FT-Transformer/TabNet 体积、算子、真机 p99；schema 可信覆盖授权 |
-| **P2** | 时序预测 / 有状态流式 | 滑窗切片、多步 horizon；跨调用窗口状态生命周期与恢复语义（chunk 编排 / 桥接 / API 已接入，端侧实跑挂账） |
+| **P1** | 深度模型评估 | TabTransformer/FT-Transformer/TabNet 体积、算子、真机 p99 |
+| **P2** | 时序预测 / 有状态流式 / 路线 A | 滑窗切片、多步 horizon；跨调用窗口状态生命周期与恢复语义（chunk 编排 / 桥接 / API 已接入，端侧实跑挂账）；路线 A 全通用（任意第三方 ONNX + 下游配 schema）待 §3.0 硬缺口与深度族可行性有数据后再评估 |
 
 M2 各子阶段用独立参考实现生成 golden fixtures 再验证 C++ 结果；窗口覆盖重复时间戳、缺失值、分组交错、周期边界、history/rows 拼接等情况，不只手工写几条断言。
 
