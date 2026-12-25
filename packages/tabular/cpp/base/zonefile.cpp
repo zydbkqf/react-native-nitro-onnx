@@ -73,6 +73,42 @@ int nthWeekdayDate(int y, int m, int week, int weekday) {
   return day;
 }
 
+// 1-based day-of-year for a civil date.
+int civilToDoy(int y, int m, int day) {
+  int doy = day;
+  for (int mm = 1; mm < m; ++mm) doy += daysInMonth(y, mm);
+  return doy;
+}
+
+// Resolve a 1-based day-of-year to a civil date. `julian` counts the leap day
+// out (Jn form, fixed February length 28); otherwise the leap day counts.
+void doyToCivil(int y, int doy1, bool julian, int& m, int& day) {
+  static constexpr int dim[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+  const int feb = (julian || !isLeapYear(y)) ? 28 : 29;
+  int rem = doy1;
+  for (int mm = 1; mm <= 12; ++mm) {
+    const int dmax = (mm == 2) ? feb : dim[mm - 1];
+    if (rem <= dmax) {
+      m = mm;
+      day = rem;
+      return;
+    }
+    rem -= dmax;
+  }
+  m = 12;
+  day = 31;
+}
+
+// 1-based day-of-year for one footer rule end, in the given year's calendar order.
+int ruleDoy(ZoneRule::FooterRule::RuleType type, int y, int month, int week,
+            int weekday, int dayOfYear) {
+  if (type == ZoneRule::FooterRule::RuleType::MonthWeekday) {
+    return civilToDoy(y, month, nthWeekdayDate(y, month, week, weekday));
+  }
+  if (type == ZoneRule::FooterRule::RuleType::Julian) return dayOfYear;
+  return dayOfYear + 1;  // bare n is zero-based
+}
+
 // Parse a POSIX-style signed offset into seconds east of UTC. POSIX expresses
 // offsets as local-minus-UTC with west positive, so the sign is reversed here.
 // Returns false on a malformed token. `text` is advanced past the token.
@@ -92,6 +128,7 @@ bool parsePosixOffset(std::string_view& text, int32_t& eastSeconds) {
     text.remove_prefix(1);
   }
   int minutes = 0;
+  int seconds = 0;
   if (!text.empty() && text[0] == ':') {
     text.remove_prefix(1);
     if (text.size() < 2 || !std::isdigit(static_cast<unsigned char>(text[0])) ||
@@ -100,10 +137,18 @@ bool parsePosixOffset(std::string_view& text, int32_t& eastSeconds) {
     }
     minutes = (text[0] - '0') * 10 + (text[1] - '0');
     text.remove_prefix(2);
-    if (!text.empty() && text[0] == ':') return false;  // seconds not supported
+    if (!text.empty() && text[0] == ':') {
+      text.remove_prefix(1);
+      if (text.size() < 2 || !std::isdigit(static_cast<unsigned char>(text[0])) ||
+          !std::isdigit(static_cast<unsigned char>(text[1]))) {
+        return false;
+      }
+      seconds = (text[0] - '0') * 10 + (text[1] - '0');
+      text.remove_prefix(2);
+    }
   }
-  if (hours > 23 || minutes > 59) return false;
-  eastSeconds = -sign * (hours * 3600 + minutes * 60);
+  if (hours > 23 || minutes > 59 || seconds > 59) return false;
+  eastSeconds = -sign * (hours * 3600 + minutes * 60 + seconds);
   return true;
 }
 
@@ -116,11 +161,13 @@ bool readAbbrev(std::string_view& text) {
   return true;
 }
 
-// Parse one Mm.w.d[/hh[:mm]] transition rule; advances `text` past it.
-bool parseRule(std::string_view& text, int16_t& month, int16_t& week,
-               int16_t& weekday, int32_t& atSeconds) {
-  if (text.empty() || text[0] != 'M') return false;
-  text.remove_prefix(1);
+// Parse one transition rule: Mm.w.d (nth weekday), Jn (Julian day, leap day
+// excluded), or bare n (day of year, zero-based). Optional /hh[:mm[:ss]] sets
+// the transition local time. Advances `text` past the rule.
+bool parseRule(std::string_view& text, ZoneRule::FooterRule::RuleType& type,
+               int16_t& month, int16_t& week, int16_t& weekday,
+               int16_t& dayOfYear, int32_t& atSeconds) {
+  if (text.empty()) return false;
   auto readInt = [&](int& out) -> bool {
     if (text.empty() || !std::isdigit(static_cast<unsigned char>(text[0]))) return false;
     out = 0;
@@ -130,27 +177,49 @@ bool parseRule(std::string_view& text, int16_t& month, int16_t& week,
     }
     return true;
   };
-  int m, w, d;
-  if (!readInt(m) || text.empty() || text[0] != '.' || (text.remove_prefix(1), !readInt(w)) ||
-      text.empty() || text[0] != '.' || (text.remove_prefix(1), !readInt(d))) {
+
+  if (text[0] == 'M') {
+    type = ZoneRule::FooterRule::RuleType::MonthWeekday;
+    text.remove_prefix(1);
+    int m, w, d;
+    if (!readInt(m) || text.empty() || text[0] != '.' || (text.remove_prefix(1), !readInt(w)) ||
+        text.empty() || text[0] != '.' || (text.remove_prefix(1), !readInt(d))) {
+      return false;
+    }
+    if (m < 1 || m > 12 || w < 1 || w > 5 || d < 0 || d > 6) return false;
+    month = static_cast<int16_t>(m);
+    week = static_cast<int16_t>(w);
+    weekday = static_cast<int16_t>(d);
+  } else if (text[0] == 'J') {
+    type = ZoneRule::FooterRule::RuleType::Julian;
+    text.remove_prefix(1);
+    int n;
+    if (!readInt(n) || n < 1 || n > 365) return false;
+    dayOfYear = static_cast<int16_t>(n);
+  } else if (std::isdigit(static_cast<unsigned char>(text[0]))) {
+    type = ZoneRule::FooterRule::RuleType::DayOfYear;
+    int n;
+    if (!readInt(n) || n < 0 || n > 365) return false;
+    dayOfYear = static_cast<int16_t>(n);
+  } else {
     return false;
   }
-  if (m < 1 || m > 12 || w < 1 || w > 5 || d < 0 || d > 6) return false;
-  month = static_cast<int16_t>(m);
-  week = static_cast<int16_t>(w);
-  weekday = static_cast<int16_t>(d);
 
   atSeconds = 2 * 3600;
   if (!text.empty() && text[0] == '/') {
     text.remove_prefix(1);
-    int h, mi = 0;
+    int h, mi = 0, ss = 0;
     if (!readInt(h)) return false;
     if (!text.empty() && text[0] == ':') {
       text.remove_prefix(1);
       if (!readInt(mi)) return false;
     }
-    if (h > 23 || mi > 59) return false;
-    atSeconds = h * 3600 + mi * 60;
+    if (!text.empty() && text[0] == ':') {
+      text.remove_prefix(1);
+      if (!readInt(ss)) return false;
+    }
+    if (h > 23 || mi > 59 || ss > 59) return false;
+    atSeconds = h * 3600 + mi * 60 + ss;
   }
   return true;
 }
@@ -176,12 +245,14 @@ bool parseFooter(std::string_view footer, ZoneRule::FooterRule& f) {
     }
     if (t.empty() || t[0] != ',') return false;
     t.remove_prefix(1);
-    if (!parseRule(t, f.startMonth, f.startWeek, f.startWeekday, f.startAtSeconds)) {
+    if (!parseRule(t, f.startType, f.startMonth, f.startWeek, f.startWeekday,
+                   f.startDayOfYear, f.startAtSeconds)) {
       return false;
     }
     if (t.empty() || t[0] != ',') return false;
     t.remove_prefix(1);
-    if (!parseRule(t, f.endMonth, f.endWeek, f.endWeekday, f.endAtSeconds)) {
+    if (!parseRule(t, f.endType, f.endMonth, f.endWeek, f.endWeekday,
+                   f.endDayOfYear, f.endAtSeconds)) {
       return false;
     }
     f.active = true;
@@ -199,12 +270,17 @@ void footerTransitionEpochs(const ZoneRule::FooterRule& f, int y, int64_t& start
                             int64_t& endEpoch) {
   if (y < kFooterMinYear) y = kFooterMinYear;
   if (y > kFooterMaxYear) y = kFooterMaxYear;
-  const int startDay = nthWeekdayDate(y, f.startMonth, f.startWeek, f.startWeekday);
-  const int endDay = nthWeekdayDate(y, f.endMonth, f.endWeek, f.endWeekday);
+  const int startDoy = ruleDoy(f.startType, y, f.startMonth, f.startWeek, f.startWeekday,
+                               f.startDayOfYear);
+  const int endDoy = ruleDoy(f.endType, y, f.endMonth, f.endWeek, f.endWeekday,
+                             f.endDayOfYear);
+  int sm, sd, em, ed;
+  doyToCivil(y, startDoy, f.startType == ZoneRule::FooterRule::RuleType::Julian, sm, sd);
+  doyToCivil(y, endDoy, f.endType == ZoneRule::FooterRule::RuleType::Julian, em, ed);
   startEpoch =
-      civilToDays(y, f.startMonth, startDay) * 86400 + f.startAtSeconds - f.stdOffsetSeconds;
+      civilToDays(y, sm, sd) * 86400 + f.startAtSeconds - f.stdOffsetSeconds;
   endEpoch =
-      civilToDays(y, f.endMonth, endDay) * 86400 + f.endAtSeconds - f.dstOffsetSeconds;
+      civilToDays(y, em, ed) * 86400 + f.endAtSeconds - f.dstOffsetSeconds;
 }
 
 // Seconds east of UTC for an epoch past the last explicit transition, using
@@ -216,7 +292,11 @@ int32_t footerOffsetAtImpl(const ZoneRule::FooterRule& f, int64_t epoch) {
   int64_t startEpoch, endEpoch;
   footerTransitionEpochs(f, y, startEpoch, endEpoch);
 
-  const bool northern = f.startMonth < f.endMonth;
+  const int startDoy = ruleDoy(f.startType, y, f.startMonth, f.startWeek, f.startWeekday,
+                               f.startDayOfYear);
+  const int endDoy = ruleDoy(f.endType, y, f.endMonth, f.endWeek, f.endWeekday,
+                             f.endDayOfYear);
+  const bool northern = startDoy < endDoy;
   const bool inDst = northern ? (epoch >= startEpoch && epoch < endEpoch)
                               : (epoch >= startEpoch || epoch < endEpoch);
   return inDst ? f.dstOffsetSeconds : f.stdOffsetSeconds;

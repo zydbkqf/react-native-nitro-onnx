@@ -2731,6 +2731,29 @@ static void templateDateOnlyChecks() {
                    "datetime template uses provider");
 }
 
+// A datetime template may carry a trailing Z / ±HH:mm[:ss]; that tail is an
+// absolute instant converted through the provider. A date-only template rejects
+// an offset tail.
+static void templateOffsetChecks() {
+  engine::UtcTimezoneProvider utc;
+  schema::CalendarSpec dateTime;
+  dateTime.dateFormat = "YYYY-MM-DD HH:mm:ss";
+
+  expectDate(engine::CellValue(std::string("2026-12-23 13:05:08Z")), &dateTime, utc, 2026, 12, 23,
+             "datetime template Z offset");
+  // +08:00 wall time 01:05 maps to the previous day 17:05 UTC.
+  expectDate(engine::CellValue(std::string("2026-12-23 01:05:08+08:00")), &dateTime, utc,
+             2026, 12, 22, "datetime template +08 crosses back to UTC date");
+  // Second-level offset parses and converts the same way.
+  expectDate(engine::CellValue(std::string("2026-12-23 01:05:08+08:00:30")), &dateTime, utc,
+             2026, 12, 22, "datetime template second-level offset");
+
+  schema::CalendarSpec dateOnly;
+  dateOnly.dateFormat = "DD/MM/YYYY";
+  expectRejectTime(engine::CellValue(std::string("23/12/2026+08:00")), &dateOnly, utc,
+                   "date-only template rejects offset tail");
+}
+
 // Before the first listed transition the initial type (ttinfo[0], RFC 8536)
 // applies; past the last explicit transition the POSIX footer's recurring rule
 // decides the offset. Reverse-lookup epochs are calibrated against system
@@ -2791,9 +2814,10 @@ static void zonefileHistoryAndFooterChecks() {
   }
 }
 
-// A present footer this subset cannot model (Jn / day-of-year) or a corrupted
-// token must reject the blob instead of silently retaining the last recorded
-// offset for future dates.
+// A footer token this subset cannot model (corrupted rule) must reject the blob
+// instead of silently retaining the last recorded offset for future dates. The
+// Jn Julian-day and bare-n day-of-year forms are now modeled; second-level
+// offsets are accepted by the parser.
 static void footerFailClosedChecks() {
   const base::EmbeddedZone& ny = base::kEmbeddedZones[0];
   std::string blob(reinterpret_cast<const char*>(ny.data), ny.len);
@@ -2801,15 +2825,23 @@ static void footerFailClosedChecks() {
   const size_t prevNl = blob.rfind('\n', lastNl == std::string::npos ? 0 : lastNl - 1);
   const size_t start = prevNl == std::string::npos ? 0 : prevNl + 1;
 
-  // Jn day-of-year form is outside the supported subset.
+  // Jn Julian day form parses instead of fail-closed.
   std::string jn = blob;
-  jn.replace(start, lastNl - start, "EST5EDT,J365/24,M11.1.0");
+  jn.replace(start, lastNl - start, "EST5EDT,J365/2,M11.1.0");
   ++checks;
-  if (base::parseZoneFile(std::string_view(jn))) {
-    recordFailure("footer unsupported Jn form", "accepted silently");
+  if (!base::parseZoneFile(std::string_view(jn))) {
+    recordFailure("footer Jn form", "rejected silently");
   }
 
-  // Corrupted transition token after the daylight abbreviation.
+  // Bare-n day-of-year form parses; std offset carries seconds.
+  std::string bare = blob;
+  bare.replace(start, lastNl - start, "EST5:00:30EDT,365,M11.1.0/02:00:15");
+  ++checks;
+  if (!base::parseZoneFile(std::string_view(bare))) {
+    recordFailure("footer day-of-year form", "rejected silently");
+  }
+
+  // Corrupted transition token after the daylight abbreviation still rejects.
   std::string corrupted = blob;
   corrupted.replace(start, lastNl - start, "EST5EDT,XX");
   ++checks;
@@ -3997,6 +4029,7 @@ int main() {
   isoDateTimeEdgeChecks();
   isoStrictChecks();
   templateDateOnlyChecks();
+  templateOffsetChecks();
   providerConsistencyChecks();
   outputReaderChecks();
   batchLimitChecks();

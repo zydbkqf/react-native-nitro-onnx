@@ -161,14 +161,17 @@ bool extractOffset(const std::string& timePart, std::string& body,
   }
   const char sign = timePart[signPos];
   const std::string off = timePart.substr(signPos + 1);
-  if (off.size() != 5 || off[2] != ':' ||
-      !allDigits(off, 0, 2) || !allDigits(off, 3, 5)) {
+  const bool hasSeconds = off.size() == 8;
+  if ((off.size() != 5 && !hasSeconds) || off[2] != ':' ||
+      (hasSeconds && off[5] != ':') || !allDigits(off, 0, 2) ||
+      !allDigits(off, 3, 5) || (hasSeconds && !allDigits(off, 6, 8))) {
     return false;
   }
   const int oh = std::atoi(off.substr(0, 2).c_str());
   const int om = std::atoi(off.substr(3, 2).c_str());
-  if (oh > 23 || om > 59) return false;
-  offsetSec = (oh * 3600LL + om * 60LL) * (sign == '-' ? -1 : 1);
+  const int os = hasSeconds ? std::atoi(off.substr(6, 2).c_str()) : 0;
+  if (oh > 23 || om > 59 || os > 59) return false;
+  offsetSec = (oh * 3600LL + om * 60LL + os) * (sign == '-' ? -1 : 1);
   body = timePart.substr(0, signPos);
   return true;
 }
@@ -240,14 +243,22 @@ void resolveLocalCivil(const CivilDateTime& local, const ITimezoneProvider& tz,
 // provider reverse lookup; a template with a time group goes through the zone.
 bool parseTemplateInput(const std::string& text, const schema::CalendarSpec* cal,
                         const ITimezoneProvider& tz, CalendarDate& out,
-                        bool& hasTime, ErrorContext context = {}) {
+                        bool& hasTime, bool& hasOffset, ErrorContext context = {}) {
   if (cal == nullptr) return false;
   const auto compiled = base::compileDateFormat(cal->dateFormat);
   if (!compiled) return false;
 
+  // Peel a trailing Z / ±HH:mm[:ss] before matching the template body. A
+  // template carrying a time group treats the offset as an absolute instant;
+  // a date-only template rejects any offset tail.
+  std::string body;
+  long long offsetSec = 0;
+  const bool offsetPresent = extractOffset(text, body, offsetSec);
+  const std::string& matchTarget = offsetPresent ? body : text;
+
   CivilDateTime local;
   int millis = 0;
-  if (!base::matchDateFormat(*compiled, text, local.year, local.month, local.day,
+  if (!base::matchDateFormat(*compiled, matchTarget, local.year, local.month, local.day,
                              local.hour, local.minute, local.second, millis)) {
     return false;
   }
@@ -257,7 +268,18 @@ bool parseTemplateInput(const std::string& text, const schema::CalendarSpec* cal
   if (local.hour > 23 || local.minute > 59 || local.second > 59) return false;
 
   hasTime = compiled->hasHour;  // minute/second travel in lockstep (§5.6 rule 4)
-  if (hasTime) {
+  hasOffset = offsetPresent;
+  if (offsetPresent && !hasTime) return false;
+
+  if (offsetPresent) {
+    const long long midnight = daysFromCivil(local.year, local.month, local.day) * 86400LL;
+    const long long epoch = midnight + local.hour * 3600LL + local.minute * 60LL +
+                            local.second - offsetSec;
+    const LocalCivil civil = tz.toLocalCivil(epoch);
+    out.year = civil.year;
+    out.month = civil.month;
+    out.day = civil.day;
+  } else if (hasTime) {
     resolveLocalCivil(local, tz, out, std::move(context));
   } else {
     out.year = local.year;
@@ -430,8 +452,10 @@ bool parseDateInput(const CellValue& cell, const schema::CalendarSpec* cal,
     }
 
     bool tplHasTime = false;
-    if (parseTemplateInput(trimmed, cal, tz, out.date, tplHasTime, context)) {
-      out.kind = tplHasTime ? ParsedKind::LocalDateTime : ParsedKind::CivilDate;
+    bool tplHasOffset = false;
+    if (parseTemplateInput(trimmed, cal, tz, out.date, tplHasTime, tplHasOffset, context)) {
+      out.kind = tplHasOffset ? ParsedKind::EpochInstant
+                              : (tplHasTime ? ParsedKind::LocalDateTime : ParsedKind::CivilDate);
       fillDerived(out.date);
       return true;
     }

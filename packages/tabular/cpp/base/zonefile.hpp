@@ -23,21 +23,27 @@ struct ZoneRule {
   bool initialDst = false;
 
   // Future-rule subset decoded from the POSIX TZ footer (RFC 8536 §3.3).
-  // `active` is true only for an Mm.w.d DST rule; a footer with no DST keeps a
-  // fixed standard offset. Forms this layer cannot model (Jn / day-of-year,
-  // second-level offsets, unknown tokens) reject the blob at parse time rather
+  // `active` is true only for a modeled DST rule; a footer with no DST keeps a
+  // fixed standard offset. Unknown tokens reject the blob at parse time rather
   // than leaving `active` false and retaining the last recorded offset.
   struct FooterRule {
+    // Transition rule form: Mm.w.d (nth weekday), Jn (Julian day, leap day
+    // excluded), or bare n (day of year, zero-based, leap day counted).
+    enum class RuleType : uint8_t { MonthWeekday, Julian, DayOfYear };
     bool active = false;
     int32_t stdOffsetSeconds = 0;  // east of UTC, standard time
     int32_t dstOffsetSeconds = 0;  // east of UTC, daylight time
+    RuleType startType = RuleType::MonthWeekday;
     int16_t startMonth = 0;
     int16_t startWeek = 0;
     int16_t startWeekday = 0;
+    int16_t startDayOfYear = 0;  // Julian / DayOfYear form only
     int32_t startAtSeconds = 2 * 3600;
+    RuleType endType = RuleType::MonthWeekday;
     int16_t endMonth = 0;
     int16_t endWeek = 0;
     int16_t endWeekday = 0;
+    int16_t endDayOfYear = 0;
     int32_t endAtSeconds = 2 * 3600;
   };
   FooterRule footer;
