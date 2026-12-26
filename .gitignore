@@ -97,6 +97,7 @@ packages/*/build-*/
 .pnp.*
 yarn.lock
 package.lock
+package-lock.json
 
 /.*code*/
 
