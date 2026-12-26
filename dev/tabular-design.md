@@ -1731,8 +1731,9 @@ predict 路径上同一批单元格被表示为以下几份，生命周期叠加
 **已识别的可控冗余与优化方向**
 
 1. **消除 C 份重复拷贝（已落地 `2f6f97e`）**：无 history 时 `compute` 直接引用入参 `rows`，不构造 `combined`；仅 history 非空时才前置合并。host 703 checks 回归通过，history / 无 history 两分支均有用例覆盖。
-2. **A/B 编组双份逐行 map（未落地，列式输入 API）**：根因是 Nitro 编组用逐行 `unordered_map<string, …>`，每格一个 map 节点 + 字符串键。彻底解法是列式输入 API（§16 备选项），改动面大。现状评估与卡点见下小节。
+2. **A/B 编组逐行 map（已落地 #293 列式输入）**：编组层不再逐行 `unordered_map<string, …>`，改为列式 `RawTable`（列名 map 仅 F 个条目，行内连续 `CellValue` 向量），每格 map 节点与字符串键在内部访问路径上消除；边界反序列化的 variant 向量仍由 codegen 生成。
 3. D 用 double、E 转 float：特征聚合需 double 精度，矩阵不宜直接降 float；保持现状。
+4. **消除无 history 矩阵二次拷贝（本轮）**：`compute` 装配完 `matrix` 后，无 history 时它已只覆盖 `rows`，原先仍另建 `result` 逐行 copy 一份等大 N×F double；改为直接 move `matrix` 返回，history 场景保留尾段裁剪拷贝。host 709 checks 回归通过。
 
 **列式输入 API（#293）现状评估与卡点**
 

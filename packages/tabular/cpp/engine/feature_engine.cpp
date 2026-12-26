@@ -1338,7 +1338,11 @@ FeatureMatrix FeatureEngine::compute(const RawTable& rows,
   applyPeriodFeatures(schema_, combined, matrix, hist.size(), tz_, usesFutureRows_);
 
   // Feature rows for the trailing `rows` segment only (§6.7); history rows are
-  // context and are not returned.
+  // context and are not returned. With no history the matrix already covers
+  // `rows` only, so move it out directly instead of copying an equal N×F block.
+  if (hist.empty()) {
+    return matrix;
+  }
   FeatureMatrix result;
   result.names = names_;
   result.index = index_;
