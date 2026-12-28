@@ -1,9 +1,15 @@
 #include "jieba/jieba_adapter.hpp"
 
+#include <cstdlib>
+#include <cmath>
 #include <fstream>
 #include <optional>
+#include <stdexcept>
+#include <string>
 #include <utility>
+#include <vector>
 
+#include "base/utf8_offset.hpp"
 #include "cppjieba/DictTrie.hpp"
 #include "cppjieba/HMMModel.hpp"
 #include "cppjieba/MixSegment.hpp"
@@ -11,13 +17,92 @@
 namespace nitro::onnx::text {
 namespace {
 
-// cppjieba speaks std::string and throws nothing: an unreadable dictionary is
-// fatal inside the library (limonp XCHECK exits the process), so every path is
-// checked here before the loader ever sees it.
 bool readable(const std::string& path) {
   if (path.empty()) return false;
   std::ifstream probe(path, std::ios::binary);
   return probe.good();
+}
+
+std::vector<std::string> splitOn(const std::string& src, const char* sep) {
+  std::vector<std::string> out;
+  size_t start = 0;
+  while (true) {
+    size_t end = src.find_first_of(sep, start);
+    if (end == std::string::npos) {
+      out.push_back(src.substr(start));
+      break;
+    }
+    out.push_back(src.substr(start, end - start));
+    start = end + 1;
+  }
+  return out;
+}
+
+std::string trimLine(const std::string& line) {
+  size_t b = line.find_first_not_of(" \t\r");
+  if (b == std::string::npos) return {};
+  size_t e = line.find_last_not_of(" \t\r");
+  return line.substr(b, e - b + 1);
+}
+
+bool decodeableWord(const std::string& word) {
+  if (word.empty()) return false;
+  return validateUtf8(word) == OffsetMapStatus::Ok;
+}
+
+// Main dictionary: every non-empty line is `word freq tag` (three space columns),
+// matching cppjieba's LoadDict XCHECKs. Reject empty and column-mismatched files
+// before they reach the library's fatal check.
+bool mainDictLooksValid(const std::string& path) {
+  std::ifstream ifs(path, std::ios::binary);
+  if (!ifs.good()) return false;
+  std::string line;
+  size_t entries = 0;
+  while (std::getline(ifs, line)) {
+    const std::string trimmed = trimLine(line);
+    if (trimmed.empty()) continue;
+    const std::vector<std::string> cols = splitOn(trimmed, " ");
+    if (cols.size() != 3) return false;
+    if (!decodeableWord(cols[0])) return false;
+    char* end = nullptr;
+    const double freq = std::strtod(cols[1].c_str(), &end);
+    if (end == cols[1].c_str() || !std::isfinite(freq)) return false;
+    ++entries;
+  }
+  return entries > 0;
+}
+
+// User dictionary: one/two/three columns are accepted by cppjieba; only the
+// leading word has to be decodable UTF-8.
+bool userDictLooksValid(const std::string& path) {
+  std::ifstream ifs(path, std::ios::binary);
+  if (!ifs.good()) return false;
+  std::string line;
+  while (std::getline(ifs, line)) {
+    const std::string trimmed = trimLine(line);
+    if (trimmed.empty()) continue;
+    const std::vector<std::string> cols = splitOn(trimmed, " ");
+    if (cols.size() < 1 || cols.size() > 3) return false;
+    if (!decodeableWord(cols[0])) return false;
+  }
+  return true;
+}
+
+// HMM model: start-probability row plus four transition rows, each four space
+// columns; the four emission maps are comma separated and left to the library.
+bool hmmLooksValid(const std::string& path) {
+  std::ifstream ifs(path, std::ios::binary);
+  if (!ifs.good()) return false;
+  std::string line;
+  size_t headerRows = 0;
+  while (headerRows < 5 && std::getline(ifs, line)) {
+    const std::string trimmed = trimLine(line);
+    if (trimmed.empty() || trimmed[0] == '#') continue;
+    const std::vector<std::string> cols = splitOn(trimmed, " ");
+    if (cols.size() != 4) return false;
+    ++headerRows;
+  }
+  return headerRows == 5;
 }
 
 }  // namespace
@@ -41,22 +126,35 @@ JiebaResult JiebaSegmenter::load(const std::string& dictPath,
   impl_->model.reset();
   impl_->dict.reset();
 
-  if (!readable(dictPath)) {
+  if (!readable(dictPath) || !mainDictLooksValid(dictPath)) {
     result.status = JiebaStatus::DictLoadFailed;
     return result;
   }
-  if (!readable(hmmPath)) {
+  if (!readable(hmmPath) || !hmmLooksValid(hmmPath)) {
     result.status = JiebaStatus::HmmLoadFailed;
     return result;
   }
-  if (!userDictPath.empty() && !readable(userDictPath)) {
-    result.status = JiebaStatus::UserDictLoadFailed;
-    return result;
+  if (!userDictPath.empty()) {
+    for (const std::string& userPath : splitOn(userDictPath, "|;")) {
+      if (userPath.empty()) continue;
+      if (!readable(userPath) || !userDictLooksValid(userPath)) {
+        result.status = JiebaStatus::UserDictLoadFailed;
+        return result;
+      }
+    }
   }
 
-  impl_->dict.emplace(dictPath, userDictPath);
-  impl_->model.emplace(hmmPath);
-  impl_->segmenter.emplace(&*impl_->dict, &*impl_->model);
+  try {
+    impl_->dict.emplace(dictPath, userDictPath);
+    impl_->model.emplace(hmmPath);
+    impl_->segmenter.emplace(&*impl_->dict, &*impl_->model);
+  } catch (const std::exception&) {
+    impl_->segmenter.reset();
+    impl_->model.reset();
+    impl_->dict.reset();
+    result.status = JiebaStatus::DictLoadFailed;
+    return result;
+  }
   return result;
 }
 

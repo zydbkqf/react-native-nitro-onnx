@@ -6,6 +6,7 @@
 #include <NitroModules/Promise.hpp>
 
 #include "TextErrors.hpp"
+#include "model/ScalarConfig.hpp"
 #include "base/utf8_offset.hpp"
 #include "summarize/TextRankEngine.hpp"
 
@@ -18,22 +19,16 @@ NitroTextSummarizer::NitroTextSummarizer() : HybridObject(TAG) {}
 NitroTextSummarizer::~NitroTextSummarizer() = default;
 
 std::shared_ptr<Promise<void>> NitroTextSummarizer::load(const SummarizerConfig& config) {
-  size_t maxSentences = 3;
+  std::size_t maxSentences = 3;
   if (config.maxSentences.has_value()) {
-    const double value = config.maxSentences.value();
-    if (!(value >= 1.0) || value != static_cast<double>(static_cast<size_t>(value))) {
-      throw TextException(TextErrorCode::ConfigInvalid, "maxSentences must be a positive integer");
-    }
-    maxSentences = static_cast<size_t>(value);
+    maxSentences = ::nitro::onnx::text::requireCount(config.maxSentences.value(), "maxSentences", true,
+                                                     TextErrorCode::ConfigInvalid);
   }
 
-  size_t maxLength = 0;
+  std::size_t maxLength = 0;
   if (config.maxLength.has_value()) {
-    const double value = config.maxLength.value();
-    if (value < 0.0 || value != static_cast<double>(static_cast<size_t>(value))) {
-      throw TextException(TextErrorCode::ConfigInvalid, "maxLength must be a non-negative integer");
-    }
-    maxLength = static_cast<size_t>(value);
+    maxLength = ::nitro::onnx::text::requireCount(config.maxLength.value(), "maxLength", false,
+                                                  TextErrorCode::ConfigInvalid);
   }
 
   // The one text object with no Loading phase: summarize() reads nothing, so the
@@ -87,10 +82,12 @@ std::shared_ptr<Promise<SummaryResult>> NitroTextSummarizer::summarize(
     }
     if (options.has_value()) {
       if (options->maxSentences.has_value()) {
-        maxSentences = static_cast<size_t>(options->maxSentences.value());
+        maxSentences = ::nitro::onnx::text::requireCount(options->maxSentences.value(), "maxSentences", true,
+                                                        TextErrorCode::InvalidInput);
       }
       if (options->maxLength.has_value()) {
-        maxLength = static_cast<size_t>(options->maxLength.value());
+        maxLength = ::nitro::onnx::text::requireCount(options->maxLength.value(), "maxLength", false,
+                                                      TextErrorCode::InvalidInput);
       }
     }
 

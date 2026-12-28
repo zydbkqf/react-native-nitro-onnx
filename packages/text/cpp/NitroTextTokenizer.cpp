@@ -12,6 +12,7 @@
 #include <NitroModules/Promise.hpp>
 
 #include "TextErrors.hpp"
+#include "model/ScalarConfig.hpp"
 #include "platform/ModelBytes.hpp"
 #include "tokenizer/tokenizer_adapter.hpp"
 
@@ -184,14 +185,18 @@ std::shared_ptr<Promise<void>> NitroTextTokenizer::load(const TextTokenizerConfi
   const bool truncate = config.truncation.has_value() && config.truncation.value() == Truncation::LONGEST;
   // `maxTokenLength` caps this tokenizer's own encode(); the model's limit is a
   // separate concept and never reaches here (design §6.2.1).
-  const std::optional<double> maxTokenLength = config.maxTokenLength;
-  if (maxTokenLength.has_value() && (!std::isfinite(maxTokenLength.value()) || maxTokenLength.value() <= 0)) {
-    // The claim rolls the state back to Idle; this call never reached the pool.
-    throw TextException(TextErrorCode::ConfigInvalid, "maxTokenLength must be a positive integer");
-  }
-  const std::optional<int32_t> padTokenId =
-      config.padding.tokenId.has_value() ? std::optional<int32_t>(static_cast<int32_t>(config.padding.tokenId.value()))
-                                         : std::nullopt;
+  const std::optional<std::size_t> maxTokenLength =
+      config.maxTokenLength.has_value()
+          ? std::optional<std::size_t>(
+                ::nitro::onnx::text::requireCount(config.maxTokenLength.value(), "maxTokenLength", true,
+                                                  TextErrorCode::ConfigInvalid))
+          : std::nullopt;
+  const std::optional<std::int32_t> padTokenId =
+      config.padding.tokenId.has_value()
+          ? std::optional<std::int32_t>(
+                ::nitro::onnx::text::requireNonNegTokenId(config.padding.tokenId.value(), "padding.tokenId",
+                                                          TextErrorCode::ConfigInvalid))
+          : std::nullopt;
 
   auto task = Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextTokenizer>(shared_from_this()),
                                    path = config.tokenizer, addSpecialTokens, emitTypeIds, truncate, maxTokenLength,
@@ -203,7 +208,7 @@ std::shared_ptr<Promise<void>> NitroTextTokenizer::load(const TextTokenizerConfi
         throw TextException(TextErrorCode::ModelLoadFailed, "tokenizer.json could not be parsed");
       }
       if (truncate && maxTokenLength.has_value()) {
-        const size_t limit = static_cast<size_t>(maxTokenLength.value());
+        const std::size_t limit = maxTokenLength.value();
         const TokenizerError error = adapter->setTruncation(limit);
         if (error != TokenizerError::None) {
           throw TextException(mapTokenizerError(error), "truncation could not be configured");
@@ -221,7 +226,7 @@ std::shared_ptr<Promise<void>> NitroTextTokenizer::load(const TextTokenizerConfi
     self->emitTypeIds_ = emitTypeIds;
     self->padTokenId_ = padTokenId;
     self->rejectOverlong_ = !truncate && maxTokenLength.has_value();
-    self->truncateLimit_ = (truncate && maxTokenLength.has_value()) ? static_cast<size_t>(maxTokenLength.value()) : 0;
+    self->truncateLimit_ = (truncate && maxTokenLength.has_value()) ? maxTokenLength.value() : 0;
     self->jiebaConfig_ = std::move(jiebaConfig);
     self->jieba_.reset();
     self->state_ = State::Loaded;

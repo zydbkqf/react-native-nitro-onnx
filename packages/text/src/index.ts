@@ -1203,7 +1203,7 @@ class TokenizerHandle implements TextTokenizer {
     this.#validateConfig(config);
     // `side` never crosses the boundary: P0 has exactly one legal value, so
     // checking it here is the whole contract and C++ only needs the pad id.
-    const { tokenizer, truncation, maxTokenLength, padding, typeIds, jieba } = config;
+    const { tokenizer, truncation, maxTokenLength, padding, typeIds, jieba, pairTruncation } = config;
     const addSpecialTokens = config.addSpecialTokens ?? true;
     try {
       await this.#native.load({
@@ -1214,6 +1214,7 @@ class TokenizerHandle implements TextTokenizer {
         jieba,
         addSpecialTokens,
         typeIds,
+        pairTruncation,
       });
     } catch (error) {
       throw toTextError(error);
@@ -1293,7 +1294,7 @@ class TokenizerHandle implements TextTokenizer {
     if (config.truncation != null && config.truncation !== "none" && config.truncation !== "longest") {
       throw new TextError("CONFIG_INVALID", `unknown truncation: ${String(config.truncation)}`);
     }
-    if (config.typeIds != null && config.typeIds !== "none" && config.typeIds !== "zeros") {
+    if (config.typeIds != null && config.typeIds !== "none" && config.typeIds !== "zeros" && config.typeIds !== "auto") {
       throw new TextError("CONFIG_INVALID", `unknown typeIds mode: ${String(config.typeIds)}`);
     }
     if (config.jieba != null) {
@@ -3048,8 +3049,9 @@ class GrammarCheckerHandle implements TextGrammarChecker {
 
   async load(config: TextModelConfig): Promise<void> {
     assertNotLoaded(this.#native);
+    assertModelConfig(config);
     try {
-      await this.#native.load(config as TextModelConfigSpec);
+      await this.#native.load(toSpecModelConfig(config));
     } catch (error) {
       throw toTextError(error);
     }

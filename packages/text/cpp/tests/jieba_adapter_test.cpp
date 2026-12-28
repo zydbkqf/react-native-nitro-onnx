@@ -1,4 +1,6 @@
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -97,6 +99,35 @@ int main() {
   JiebaResult missingHmm =
       seg.load(gDictDir + "/jieba.dict.utf8", gDictDir + "/nope.utf8");
   CHECK(missingHmm.status == JiebaStatus::HmmLoadFailed);
+
+  // Malformed-but-readable files must be rejected by the adapter's pre-flight
+  // check instead of reaching cppjieba's fatal XCHECK (which aborts the host).
+  const std::filesystem::path malformedRoot =
+      std::filesystem::path(NITRO_ONNX_TEXT_TEST_TMP) / "jieba_malformed";
+  std::filesystem::remove_all(malformedRoot);
+  std::filesystem::create_directories(malformedRoot);
+  auto writeFile = [&](const std::string& name, const std::string& bytes) {
+    std::ofstream out(malformedRoot / name, std::ios::binary | std::ios::trunc);
+    out << bytes;
+  };
+
+  writeFile("bad-cols.dict", "AT&T 3\n");
+  JiebaResult badDict = seg.load((malformedRoot / "bad-cols.dict").string(), gDictDir + "/hmm_model.utf8");
+  CHECK(badDict.status == JiebaStatus::DictLoadFailed);
+  CHECK(!seg.loaded());
+
+  writeFile("empty.dict", "");
+  JiebaResult emptyDict = seg.load((malformedRoot / "empty.dict").string(), gDictDir + "/hmm_model.utf8");
+  CHECK(emptyDict.status == JiebaStatus::DictLoadFailed);
+
+  writeFile("bad.hmm", "a b c\n");
+  JiebaResult badHmm = seg.load(gDictDir + "/jieba.dict.utf8", (malformedRoot / "bad.hmm").string());
+  CHECK(badHmm.status == JiebaStatus::HmmLoadFailed);
+
+  writeFile("bad-user.dict", "词 9 n extra\n");
+  JiebaResult badUser = seg.load(gDictDir + "/jieba.dict.utf8", gDictDir + "/hmm_model.utf8",
+                                 (malformedRoot / "bad-user.dict").string());
+  CHECK(badUser.status == JiebaStatus::UserDictLoadFailed);
 
   JiebaResult load = seg.load(gDictDir + "/jieba.dict.utf8", gDictDir + "/hmm_model.utf8");
   CHECK(load.status == JiebaStatus::Ok);

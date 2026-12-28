@@ -6,6 +6,7 @@
 #include <cassert>
 #include <cstdlib>
 #include <ctime>
+#include <stdexcept>
 
 #ifdef XLOG
 #error "XLOG has been defined already"
@@ -74,7 +75,11 @@ class Logger {
 #endif
     std::cerr << stream_.str() << std::endl;
     if (level_ == LL_FATAL) {
-      abort();
+      // Local containment patch: upstream aborts, killing the whole host
+      // process. Route FATAL into a C++ exception instead so the adapter can
+      // map a failed dictionary/model to a recoverable JiebaStatus. Only the
+      // cppjieba load path is covered; no other caller relies on abort().
+      throw std::runtime_error(stream_.str());
     }
   }
 

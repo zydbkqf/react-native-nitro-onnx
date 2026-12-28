@@ -11,6 +11,7 @@
 #include "TextErrors.hpp"
 #include "model/ModelContract.hpp"
 #include "model/ConfigConversion.hpp"
+#include "model/ScalarConfig.hpp"
 #include "model/Seq2SeqEngine.hpp"
 #include "platform/ModelBytes.hpp"
 #include "rewrite/RewriteProfile.hpp"
@@ -33,14 +34,12 @@ using ::nitro::onnx::text::platform::readModelBytes;
 // missing id reports CONFIG_INVALID instead of MODEL_LOAD_FAILED for a 1.2 GB
 // read that was never going to work.
 void validateConfig(const RewriteConfig& config) {
-  if (config.maxLength <= 0) {
-    throw TextException(TextErrorCode::ConfigInvalid, "maxLength must be a positive token count");
-  }
-  if (config.maxNewTokens <= 0) {
-    throw TextException(TextErrorCode::ConfigInvalid, "maxNewTokens must be at least 1");
-  }
-  if (config.vocabSize <= 0) {
-    throw TextException(TextErrorCode::ConfigInvalid, "vocabSize must be the artifact's declared vocabulary");
+  ::nitro::onnx::text::requireCount(config.vocabSize, "vocabSize", true, TextErrorCode::ConfigInvalid);
+  ::nitro::onnx::text::requireCount(config.maxLength, "maxLength", true, TextErrorCode::ConfigInvalid);
+  ::nitro::onnx::text::requireCount(config.maxNewTokens, "maxNewTokens", true, TextErrorCode::ConfigInvalid);
+  if (config.memoryBudgetBytes.has_value()) {
+    ::nitro::onnx::text::requireCount(config.memoryBudgetBytes.value(), "memoryBudgetBytes", false,
+                                      TextErrorCode::ConfigInvalid);
   }
   const auto& ids = config.specialTokens;
   // Token ids are integer vocabulary indices: reject non-finite values and
