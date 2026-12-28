@@ -22,6 +22,10 @@ use tokenizers::{Tokenizer, TruncationParams, TruncationStrategy};
 /// failure; the rule is that a panic never unwinds across the FFI.
 const PANIC_TRUNCATION: i32 = 2;
 const PANIC_ENCODE: i32 = 4;
+/// The encoder's output arrays disagree with each other on length: an internal
+/// layout/contract mismatch, not caller input. Kept separate from the range code
+/// so the C side does not report it as "input too long".
+const LAYOUT_MISMATCH: i32 = 6;
 
 /// Must stay in sync with `NITRO_TOKENIZER_ABI_EXPECTED` in
 /// `cpp/tokenizer/nitro_tokenizers_abi.h`.
@@ -334,6 +338,15 @@ pub extern "C" fn nt_tokenizer_encode(
             offsets.push(*s as u32);
             offsets.push(*e as u32);
         }
+        // Per-token offset bounds: a normal token must stay inside its own
+        // input, mirroring the pair path's side check.
+        for i in 0..n {
+            let start = offsets[i * 2] as usize;
+            let end = offsets[i * 2 + 1] as usize;
+            if start > end || end > len {
+                return 4;
+            }
+        }
         let word_ids: Vec<i32> = (0..n)
             .map(|i| encoding.get_word_ids().get(i).copied().flatten().map_or(-1, |w| w as i32))
             .collect();
@@ -350,7 +363,7 @@ pub extern "C" fn nt_tokenizer_encode(
         if ids.len() != n || offsets.len() != 2 * n || word_ids.len() != n ||
             type_ids.len() != n || special_mask.len() != n || token_offsets.len() != n + 1
         {
-            return 5;
+            return LAYOUT_MISMATCH;
         }
 
         out.len = n;
@@ -553,7 +566,7 @@ pub extern "C" fn nt_tokenizer_encode_pair(
     if ids.len() != n || offsets.len() != 2 * n || word_ids.len() != n || type_ids.len() != n ||
         sequence_ids.len() != n || special_mask.len() != n || token_offsets.len() != n + 1
     {
-        return 5;
+        return LAYOUT_MISMATCH;
     }
     out.len = n;
     out.ids = leak(ids).0;

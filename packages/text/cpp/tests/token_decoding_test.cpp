@@ -79,8 +79,24 @@ void testBioes() {
 }
 
 void testPlainLabels() {
-  // A model without prefixes behaves like every tag beginning an entity.
-  const auto decoded = decodeEntities(words("甲 乙", {{"甲", "TAG"}, {"乙", "TAG"}}), "甲 乙", NerLabelScheme::Bio);
+  // BMP characters: one UTF-16 unit each, so the unit offsets are 甲[0,1], 乙[2,3].
+  const std::string input = "甲 乙";
+  std::vector<WordPrediction> out;
+  WordPrediction first;
+  first.start = 0;
+  first.end = 1;
+  first.text = "甲";
+  first.label = "TAG";
+  first.score = 0.5f;
+  out.push_back(first);
+  WordPrediction second;
+  second.start = 2;
+  second.end = 3;
+  second.text = "乙";
+  second.label = "TAG";
+  second.score = 0.5f;
+  out.push_back(second);
+  const auto decoded = decodeEntities(out, input, NerLabelScheme::Bio);
   check(decoded.size() == 2 && decoded[0].label == "TAG", "plain labels decode as single tags");
 }
 

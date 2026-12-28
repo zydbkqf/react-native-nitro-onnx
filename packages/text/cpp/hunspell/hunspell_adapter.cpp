@@ -13,6 +13,11 @@ namespace nitro::onnx::text {
 
 namespace {
 
+// The API is word-level: a token beyond this many code points is treated as a
+// malformed non-word, so the O(n·m) distance matrix cannot be sized for a
+// paragraph-length query.
+constexpr size_t kMaxQueryCodePoints = 128;
+
 // Decodes UTF-8 into code points; the caller has already validated the input,
 // so a malformed sequence is treated as one opaque unit rather than an error.
 std::vector<char32_t> decodeCodePoints(const std::string& text) {
@@ -129,7 +134,7 @@ std::vector<SpellHit> HunspellAdapter::suggest(const std::string& word, size_t l
   }
 
   const std::vector<char32_t> input = decodeCodePoints(word);
-  if (input.empty()) {
+  if (input.empty() || input.size() > kMaxQueryCodePoints) {
     return {};
   }
 
@@ -152,6 +157,9 @@ std::vector<SpellHit> HunspellAdapter::suggest(const std::string& word, size_t l
       continue;
     }
     const std::vector<char32_t> target = decodeCodePoints(candidate);
+    if (target.size() > kMaxQueryCodePoints) {
+      continue;
+    }
     SpellHit hit;
     hit.word = candidate;
     hit.distance = editDistance(input, target);

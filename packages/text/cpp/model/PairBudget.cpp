@@ -79,7 +79,11 @@ std::optional<PairBudget> allocatePair(const PairTruncationPolicy policy,
     case PairTruncationPolicy::TruncateLongest:
       return allocateTruncateLongest(referenceTokens, answerTokens, contentBudget);
     case PairTruncationPolicy::Error:
-      if (referenceTokens + answerTokens > contentBudget) return std::nullopt;
+      // Guard the sum the same way the other policies do: adding two unsigned
+      // counts can wrap past the budget and bypass this check.
+      if (referenceTokens > contentBudget || answerTokens > contentBudget - referenceTokens) {
+        return std::nullopt;
+      }
       return keepAll(referenceTokens, answerTokens);
   }
   return std::nullopt;

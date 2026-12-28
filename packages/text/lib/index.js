@@ -123,7 +123,7 @@ class TokenizerHandle {
                 tokenizer,
                 truncation,
                 maxTokenLength,
-                padding: { tokenId: padding.tokenId },
+                padding: { tokenId: padding?.tokenId },
                 jieba,
                 addSpecialTokens,
                 typeIds,
@@ -1418,7 +1418,12 @@ class RewriterHandle {
         };
     }
     cancel() {
-        this.#native.cancel();
+        try {
+            this.#native.cancel();
+        }
+        catch (error) {
+            throw toTextError(error);
+        }
     }
     async unload() {
         try {

@@ -67,7 +67,10 @@ class Logger {
       << " " << LOG_LEVEL_ARRAY[level_] 
       << " ";
   }
-  ~Logger() {
+  // C++11 declares destructors implicitly noexcept(true); a throw inside would
+  // std::terminate instead of reaching the adapter's catch. noexcept(false) keeps
+  // the FATAL route recoverable.
+  ~Logger() noexcept(false) {
 #ifdef LOGGING_LEVEL
      if (level_ < LOGGING_LEVEL) {
        return;

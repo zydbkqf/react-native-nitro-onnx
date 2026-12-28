@@ -20,6 +20,30 @@ function assertRectangle(rows: unknown, width: number, where: string): number[][
   return rows as number[][];
 }
 
+function assertIntegerCells(rows: number[][], where: string, allowNegative: boolean): void {
+  for (const row of rows) {
+    for (const value of row) {
+      const belowFloor = allowNegative ? value < -1 : value < 0;
+      if (typeof value !== "number" || !Number.isInteger(value) || belowFloor) {
+        throw new TextError(
+          "INVALID_INPUT",
+          `batch.${where} must hold integers${allowNegative ? " (≥ -1)" : " (≥ 0)"}`,
+        );
+      }
+    }
+  }
+}
+
+function assertMaskCells(rows: number[][]): void {
+  for (const row of rows) {
+    for (const value of row) {
+      if (value !== 0 && value !== 1) {
+        throw new TextError("INVALID_INPUT", "batch.attentionMask must hold only 0 or 1");
+      }
+    }
+  }
+}
+
 /**
  * Checks the shared rectangle and, when `requiresSpans` is set, the fields the
  * ner / pos ids path cannot work without: `texts` (results are slices of it),
@@ -35,8 +59,12 @@ export function assertIdBatch(batch: TokenIdBatch, requiresSpans: boolean): void
   const width = Array.isArray(ids[0]) ? ids[0].length : 0;
   if (width === 0) throw new TextError("INVALID_INPUT", "batch.ids rows must not be empty");
   const rows = assertRectangle(ids, width, "ids");
+  assertIntegerCells(rows, "ids", false);
 
-  if (batch.attentionMask != null) assertRectangle(batch.attentionMask, width, "attentionMask");
+  if (batch.attentionMask != null) {
+    const mask = assertRectangle(batch.attentionMask, width, "attentionMask");
+    assertMaskCells(mask);
+  }
 
   if (!requiresSpans) return;
 
@@ -49,7 +77,8 @@ export function assertIdBatch(batch: TokenIdBatch, requiresSpans: boolean): void
   if (batch.wordIds == null) {
     throw new TextError("INVALID_INPUT", "batch.wordIds is required: ner / pos aggregate per word");
   }
-  assertRectangle(batch.wordIds, width, "wordIds");
+  const wordIds = assertRectangle(batch.wordIds, width, "wordIds");
+  assertIntegerCells(wordIds, "wordIds", true);
   if (batch.offsets == null) {
     throw new TextError("INVALID_INPUT", "batch.offsets is required: ner / pos return UTF-16 spans");
   }

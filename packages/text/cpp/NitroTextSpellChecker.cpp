@@ -12,6 +12,7 @@
 #include "assets/bundled_assets.hpp"
 #include "base/utf8_offset.hpp"
 #include "hunspell/hunspell_adapter.hpp"
+#include "model/ScalarConfig.hpp"
 #include "platform/ModelBytes.hpp"
 
 namespace margelo::nitro::onnx::text {
@@ -65,11 +66,8 @@ std::shared_ptr<Promise<void>> NitroTextSpellChecker::load(const SpellCheckerCon
                         "dictionaries was passed but is empty; omit it to use the packaged en_US pair");
   }
   if (config.maxCandidates.has_value()) {
-    const double value = config.maxCandidates.value();
-    if (!std::isfinite(value) || value < 1 || value != static_cast<double>(static_cast<size_t>(value))) {
-      throw TextException(TextErrorCode::ConfigInvalid, "maxCandidates must be a positive integer");
-    }
-    maxCandidates = static_cast<size_t>(value);
+    maxCandidates = ::nitro::onnx::text::requireCount(
+        config.maxCandidates.value(), "maxCandidates", true, TextErrorCode::ConfigInvalid);
   }
 
   // Resolve before the async hop: path resolution is cheap, and a bad base is a
@@ -125,11 +123,8 @@ std::shared_ptr<Promise<std::vector<SpellCandidate>>> NitroTextSpellChecker::che
     assertLoaded();
     limit = maxCandidates_;
     if (options.has_value() && options->maxCandidates.has_value()) {
-      const double value = options->maxCandidates.value();
-      if (!std::isfinite(value) || value < 1 || value != static_cast<double>(static_cast<size_t>(value))) {
-        throw TextException(TextErrorCode::ConfigInvalid, "maxCandidates must be a positive integer");
-      }
-      limit = static_cast<size_t>(value);
+      limit = ::nitro::onnx::text::requireCount(
+          options->maxCandidates.value(), "maxCandidates", true, TextErrorCode::ConfigInvalid);
     }
   }
 

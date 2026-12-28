@@ -122,12 +122,15 @@ bool decodeUtf8(std::string_view text, std::vector<Char>& out, size_t& errorByte
     c.isLf = cp == 0x000A;
     c.cls = classify(cp);
     c.utf16Start = utf16Pos;
-    utf16Pos += (cp > 0xFFFF) ? 2 : 1;
-    c.utf16End = utf16Pos;
-    if (utf16Pos < 0) {
+    const int32_t unitWidth = (cp > 0xFFFF) ? 2 : 1;
+    // Guard before the add: a multi-gigabyte input would otherwise wrap the
+    // signed counter negative and only be caught after the overflow.
+    if (utf16Pos > std::numeric_limits<int32_t>::max() - unitWidth) {
       errorByte = i;
       return false;
     }
+    utf16Pos += unitWidth;
+    c.utf16End = utf16Pos;
     out.push_back(c);
     i += len;
   }
@@ -185,22 +188,31 @@ bool breakBetween(const std::vector<Char>& cps, const std::vector<size_t>& sig, 
     }
     if (isSat(cps[sig[j]].cls)) return false;
   }
-  // SB10: SATerm Close* Sp* x (Sp | ParaSep)
+  // SB10: SATerm Close* Sp* x (Sp | ParaSep). Right-to-left the gap is Sp* then
+  // Close*, walked as ordered phases like SB8a rather than an arbitrary mix.
   if (cur == Cls::Sp || cur == Cls::ParaSep) {
     size_t j = k - 1;
-    while (cps[sig[j]].cls == Cls::Close || cps[sig[j]].cls == Cls::Sp) {
+    while (cps[sig[j]].cls == Cls::Sp) {
+      if (j == 0) break;
+      --j;
+    }
+    while (cps[sig[j]].cls == Cls::Close) {
       if (j == 0) break;
       --j;
     }
     if (isSat(cps[sig[j]].cls)) return false;
   }
-  // SB11: SATerm Close* Sp* ParaSep? divide
+  // SB11: SATerm Close* Sp* ParaSep? divide.
   size_t j = k - 1;
   while (cps[sig[j]].cls == Cls::ParaSep) {
     if (j == 0) break;
     --j;
   }
-  while (cps[sig[j]].cls == Cls::Close || cps[sig[j]].cls == Cls::Sp) {
+  while (cps[sig[j]].cls == Cls::Sp) {
+    if (j == 0) break;
+    --j;
+  }
+  while (cps[sig[j]].cls == Cls::Close) {
     if (j == 0) break;
     --j;
   }

@@ -18,6 +18,25 @@ function assertRectangle(rows, width, where) {
     }
     return rows;
 }
+function assertIntegerCells(rows, where, allowNegative) {
+    for (const row of rows) {
+        for (const value of row) {
+            const belowFloor = allowNegative ? value < -1 : value < 0;
+            if (typeof value !== "number" || !Number.isInteger(value) || belowFloor) {
+                throw new TextError("INVALID_INPUT", `batch.${where} must hold integers${allowNegative ? " (≥ -1)" : " (≥ 0)"}`);
+            }
+        }
+    }
+}
+function assertMaskCells(rows) {
+    for (const row of rows) {
+        for (const value of row) {
+            if (value !== 0 && value !== 1) {
+                throw new TextError("INVALID_INPUT", "batch.attentionMask must hold only 0 or 1");
+            }
+        }
+    }
+}
 /**
  * Checks the shared rectangle and, when `requiresSpans` is set, the fields the
  * ner / pos ids path cannot work without: `texts` (results are slices of it),
@@ -34,8 +53,11 @@ export function assertIdBatch(batch, requiresSpans) {
     if (width === 0)
         throw new TextError("INVALID_INPUT", "batch.ids rows must not be empty");
     const rows = assertRectangle(ids, width, "ids");
-    if (batch.attentionMask != null)
-        assertRectangle(batch.attentionMask, width, "attentionMask");
+    assertIntegerCells(rows, "ids", false);
+    if (batch.attentionMask != null) {
+        const mask = assertRectangle(batch.attentionMask, width, "attentionMask");
+        assertMaskCells(mask);
+    }
     if (!requiresSpans)
         return;
     if (batch.texts == null) {
@@ -47,7 +69,8 @@ export function assertIdBatch(batch, requiresSpans) {
     if (batch.wordIds == null) {
         throw new TextError("INVALID_INPUT", "batch.wordIds is required: ner / pos aggregate per word");
     }
-    assertRectangle(batch.wordIds, width, "wordIds");
+    const wordIds = assertRectangle(batch.wordIds, width, "wordIds");
+    assertIntegerCells(wordIds, "wordIds", true);
     if (batch.offsets == null) {
         throw new TextError("INVALID_INPUT", "batch.offsets is required: ner / pos return UTF-16 spans");
     }

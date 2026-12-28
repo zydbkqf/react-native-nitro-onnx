@@ -37,6 +37,8 @@ TokenizerError mapEncodeFailure(int32_t rc) {
     case 3: return TokenizerError::InvalidUtf8Input;
     case 4: return TokenizerError::EncodeFailed;
     case 5: return TokenizerError::InputTooLong;
+    // 6: encoder output layout drift — an internal mismatch, not caller range.
+    case 6: return TokenizerError::EncodeFailed;
     default: return TokenizerError::EncodeFailed;
   }
 }
@@ -91,7 +93,7 @@ TokenizerError TokenizerAdapter::setTruncation(size_t maxLength) {
   pairStrategy_ = PairTruncationStrategy::LongestFirst;
   activeStrategy_ = PairTruncationStrategy::LongestFirst;
   return nt_tokenizer_set_truncation(handle_, maxLength) == 0 ? TokenizerError::None
-                                                             : TokenizerError::InvalidJson;
+                                                             : TokenizerError::EncodeFailed;
 }
 
 TokenizerError TokenizerAdapter::setTruncation(size_t maxLength, PairTruncationStrategy strategy) {
@@ -103,7 +105,7 @@ TokenizerError TokenizerAdapter::setTruncation(size_t maxLength, PairTruncationS
   activeStrategy_ = strategy;
   const int32_t rc =
       nt_tokenizer_set_truncation_v2(handle_, maxLength, static_cast<int32_t>(strategy));
-  return rc == 0 ? TokenizerError::None : TokenizerError::InvalidJson;
+  return rc == 0 ? TokenizerError::None : TokenizerError::EncodeFailed;
 }
 
 TokenizerError TokenizerAdapter::applyStrategy(bool forPair) const {
@@ -114,8 +116,9 @@ TokenizerError TokenizerAdapter::applyStrategy(bool forPair) const {
       nt_tokenizer_set_truncation_v2(handle_, maxLength_, static_cast<int32_t>(wanted));
   if (rc != 0) {
     // Keep the installed strategy when the switch fails; do not claim the wanted
-    // side, or the next pair could truncate the wrong half.
-    return TokenizerError::InvalidJson;
+    // side, or the next pair could truncate the wrong half. This is a backend
+    // truncation failure, not a deserialization JSON error.
+    return TokenizerError::EncodeFailed;
   }
   activeStrategy_ = wanted;
   return TokenizerError::None;

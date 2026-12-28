@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <exception>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -296,13 +297,24 @@ std::shared_ptr<Promise<std::vector<CjkSuggestion>>> NitroTextCjkSpellChecker::c
         }
         const size_t effective = hasOverride ? overrideValue : maxCandidates;
 
+        ::nitro::onnx::text::CjkSpellOptions spellOptions;
+        spellOptions.unknownCharacterCandidates = proposeUnknownCharacters;
+
         SpellNgramScorer scorer;
         const SpellNgramScorer* scorerPtr = nullptr;
+        // A tokenize failure must not degrade to an empty-context ranking:
+        // capture it so the check fails loud instead of scoring silently.
+        auto tokenizeStatus = std::make_shared<NgramStatus>(NgramStatus::Ok);
+        auto tokenizeError = std::make_shared<std::string>();
         if (tokenizer != nullptr && ngram != nullptr) {
-          scorer.tokenize = [tokenizer](std::string_view input) {
+          scorer.tokenize = [tokenizer, tokenizeStatus, tokenizeError](std::string_view input) {
             std::vector<std::string> tokens;
             std::string error;
-            if (tokenizer->tokenize(input, tokens, &error) != NgramStatus::Ok) return std::vector<std::string>{};
+            if (tokenizer->tokenize(input, tokens, &error) != NgramStatus::Ok) {
+                *tokenizeStatus = NgramStatus::InvalidInput;
+                *tokenizeError = std::move(error);
+                return std::vector<std::string>{};
+            }
             return tokens;
           };
           scorer.score = [ngram](const std::vector<std::string>& history,
@@ -313,10 +325,12 @@ std::shared_ptr<Promise<std::vector<CjkSuggestion>>> NitroTextCjkSpellChecker::c
           scorerPtr = &scorer;
         }
 
-        ::nitro::onnx::text::CjkSpellOptions spellOptions;
-        spellOptions.unknownCharacterCandidates = proposeUnknownCharacters;
         const auto result = ::nitro::onnx::text::checkCjkSpell(
             *lexicon, *confusion, pinyin.get(), text, effective, scorerPtr, spellOptions);
+        if (*tokenizeStatus != NgramStatus::Ok) {
+          throw TextException(::nitro::onnx::text::ngramErrorCode(*tokenizeStatus),
+                              "ngram tokenizer failed: " + *tokenizeError);
+        }
         if (result.status == SpellStatus::InvalidUtf8) {
           throw TextException(TextErrorCode::InvalidUnicodeInput, "text is not well-formed UTF-8");
         }

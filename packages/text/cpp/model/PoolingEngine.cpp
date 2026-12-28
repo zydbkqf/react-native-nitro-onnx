@@ -12,6 +12,7 @@ std::vector<float> activate(const float* logits, size_t count, Activation kind) 
     case Activation::None:
       return std::vector<float>(logits, logits + count);
     case Activation::Softmax: {
+      if (count == 0) return {};
       // max-subtraction first: a logit of 1000 would otherwise overflow expf.
       const float peak = *std::max_element(logits, logits + count);
       std::vector<float> out(count);

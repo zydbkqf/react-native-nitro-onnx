@@ -40,7 +40,7 @@
     "!rust/**/target",
     "!rust/**/Cargo.lock.bak",
     "ios",
-    "!ios/.rust-build",
+    "!.rust-build",
     "android",
     "!android/build",
     "!android/.cxx",

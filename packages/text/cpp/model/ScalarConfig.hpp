@@ -9,6 +9,11 @@
 
 namespace nitro::onnx::text {
 
+// Largest integer a double can represent exactly; above this a count cannot be
+// cast to `size_t` without rounding or wrap. Aligns the bound used by the other
+// object guards (Reranker / KeywordExtractor / DependencyParser).
+inline constexpr double kMaxSafeInteger = 9007199254740991.0;
+
 // Cast guard for configuration scalars that arrive as doubles. Reject NaN,
 // infinity, fractions and overflow before the bounded integer cast, so a
 // degenerate number cannot truncate on the C++ side and slip past an upper
@@ -21,8 +26,7 @@ inline std::size_t requireCount(double value, const char* name, bool positive,
     throw TextException(code, std::string(name) + " must be a finite number");
   }
   const double lo = positive ? 1.0 : 0.0;
-  if (value < lo || value != std::trunc(value) ||
-      value > static_cast<double>(std::numeric_limits<std::size_t>::max())) {
+  if (value < lo || value != std::trunc(value) || value > kMaxSafeInteger) {
     throw TextException(code, std::string(name) + (positive
                                                       ? " must be a positive integer"
                                                       : " must be a non-negative integer within range"));

@@ -45,6 +45,47 @@ test("rejects a mask row whose width disagrees with ids", () => {
   );
 });
 
+test("rejects a non-integer or negative id", () => {
+  assert.throws(
+    () => assertIdBatch({ ids: [[1.5]] }, false),
+    (e) => e instanceof TextError && e.code === "INVALID_INPUT",
+  );
+  assert.throws(
+    () => assertIdBatch({ ids: [[-1]] }, false),
+    (e) => e instanceof TextError && e.code === "INVALID_INPUT",
+  );
+});
+
+test("rejects a mask value that is not 0 or 1", () => {
+  assert.throws(
+    () => assertIdBatch({ ids: [[1]], attentionMask: [[2]] }, false),
+    (e) => e instanceof TextError && e.code === "INVALID_INPUT",
+  );
+});
+
+test("wordIds allow the -1 non-word sentinel", () => {
+  const batch = {
+    ids: [[1, 2]],
+    texts: ["hi"],
+    wordIds: [[-1, 0]],
+    offsets: offsetsBuffer(1, 2),
+  };
+  assert.doesNotThrow(() => assertIdBatch(batch, true));
+});
+
+test("wordIds reject a value below -1", () => {
+  assert.throws(
+    () =>
+      assertIdBatch({
+        ids: [[1, 2]],
+        texts: ["hi"],
+        wordIds: [[-2, 0]],
+        offsets: offsetsBuffer(1, 2),
+      }, true),
+    (e) => e instanceof TextError && e.code === "INVALID_INPUT",
+  );
+});
+
 test("span batch requires texts", () => {
   const batch = { ids: [[1, 2]], wordIds: [[-1, 0]], offsets: offsetsBuffer(1, 2) };
   assert.throws(

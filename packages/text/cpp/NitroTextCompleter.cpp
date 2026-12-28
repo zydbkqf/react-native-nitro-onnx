@@ -12,6 +12,7 @@
 #include "TextErrors.hpp"
 #include "base/utf8_offset.hpp"
 #include "completion/trie_completer.hpp"
+#include "model/ScalarConfig.hpp"
 #include "ngram/NgramScoringEngine.hpp"
 #include "ngram/NgramTokenizer.hpp"
 #include "platform/ModelBytes.hpp"
@@ -36,14 +37,6 @@ using ::nitro::onnx::text::TextException;
 using ::nitro::onnx::text::TrieCompleter;
 using ::nitro::onnx::text::platform::readModelBytes;
 using ::nitro::onnx::text::platform::resolveModelPath;
-
-bool isPositiveInteger(double value) {
-  return std::isfinite(value) && value >= 1 && value == static_cast<double>(static_cast<size_t>(value));
-}
-
-bool isNonNegativeInteger(double value) {
-  return std::isfinite(value) && value >= 0 && value == static_cast<double>(static_cast<size_t>(value));
-}
 
 void throwIfNgramFailed(NgramStatus status, const std::string& detail) {
   if (status == NgramStatus::Ok) return;
@@ -71,18 +64,12 @@ std::shared_ptr<Promise<void>> NitroTextCompleter::load(const CompleterConfig& c
   size_t contextWindow = 0;
   const bool wantsNgram = config.scorer.has_value() && config.scorer.value() == CompleterScorer::NGRAM;
   if (config.maxCandidates.has_value()) {
-    const double value = config.maxCandidates.value();
-    if (!isPositiveInteger(value)) {
-      throw TextException(TextErrorCode::ConfigInvalid, "maxCandidates must be a positive integer");
-    }
-    maxCandidates = static_cast<size_t>(value);
+    maxCandidates = ::nitro::onnx::text::requireCount(
+        config.maxCandidates.value(), "maxCandidates", true, TextErrorCode::ConfigInvalid);
   }
   if (config.contextWindow.has_value()) {
-    const double value = config.contextWindow.value();
-    if (!isNonNegativeInteger(value)) {
-      throw TextException(TextErrorCode::ConfigInvalid, "contextWindow must be a non-negative integer");
-    }
-    contextWindow = static_cast<size_t>(value);
+    contextWindow = ::nitro::onnx::text::requireCount(
+        config.contextWindow.value(), "contextWindow", false, TextErrorCode::ConfigInvalid);
   }
 
   if (wantsNgram) {
@@ -198,11 +185,8 @@ std::shared_ptr<Promise<std::vector<CompletionCandidate>>> NitroTextCompleter::c
     limit = maxCandidates_;
     if (options.has_value()) {
       if (options->limit.has_value()) {
-        const double value = options->limit.value();
-        if (!isNonNegativeInteger(value)) {
-          throw TextException(TextErrorCode::InvalidInput, "limit must be a non-negative integer");
-        }
-        limit = static_cast<size_t>(value);
+        limit = ::nitro::onnx::text::requireCount(
+            options->limit.value(), "limit", false, TextErrorCode::InvalidInput);
       }
       if (options->context.has_value()) {
         if (!ngramScorer_) {

@@ -227,10 +227,14 @@ std::size_t ExtractedAssetCache::purgeObsolete(std::chrono::seconds minAge) {
 
   for (const fs::directory_entry& entry : entries) {
     const std::string name = entry.path().filename().string();
+    // Never follow a directory symlink: removing it (or recursing into it) must
+    // not touch anything outside the cache root.
+    if (entry.is_symlink(ec)) continue;
     if (!entry.is_directory(ec)) continue;
     if (current.count(name) != 0) {
       // Still used, but a previous crash may have left temp files inside it.
       for (const auto& inner : fs::recursive_directory_iterator(entry.path(), ec)) {
+        if (inner.is_symlink(ec)) continue;
         const std::string innerName = inner.path().filename().string();
         if (innerName.rfind(".tmp-", 0) == 0 && olderThan(inner.path(), minAge)) {
           std::error_code removeEc;

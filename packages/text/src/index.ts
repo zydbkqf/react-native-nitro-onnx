@@ -1210,7 +1210,7 @@ class TokenizerHandle implements TextTokenizer {
         tokenizer,
         truncation,
         maxTokenLength,
-        padding: { tokenId: padding.tokenId },
+        padding: { tokenId: padding?.tokenId },
         jieba,
         addSpecialTokens,
         typeIds,
@@ -2596,7 +2596,11 @@ class RewriterHandle implements TextRewriter {
   }
 
   cancel(): void {
-    this.#native.cancel();
+    try {
+      this.#native.cancel();
+    } catch (error) {
+      throw toTextError(error);
+    }
   }
 
   async unload(): Promise<void> {

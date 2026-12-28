@@ -147,7 +147,9 @@ ParadigmTable ParadigmTable::parse(std::string_view bytes, std::string_view what
     if (posByte > 2) corrupt(what, "entry " + std::to_string(index) + ": pos byte " + std::to_string(posByte));
     record.pos = static_cast<MorphPos>(posByte);
     if (record.lemmaLength == 0) corrupt(what, "entry " + std::to_string(index) + ": empty lemma");
-    if (static_cast<std::size_t>(record.lemmaOffset) + record.lemmaLength > poolSize) {
+    // Guard the sum on 32-bit builds: offset + length must not wrap past size_t.
+    if (record.lemmaOffset > poolSize ||
+        record.lemmaLength > poolSize - record.lemmaOffset) {
       corrupt(what, "entry " + std::to_string(index) + ": lemma slice is outside the pool");
     }
     // Only the slots with stored forms are written, so a partial group set is
@@ -187,7 +189,8 @@ ParadigmTable ParadigmTable::parse(std::string_view bytes, std::string_view what
         ref.length = readU16(bytes, cursor + 4);
         cursor += 6;
         if (ref.length == 0) corrupt(where, std::string(morphSlotName(slot)) + " has an empty form");
-        if (static_cast<std::size_t>(ref.offset) + ref.length > poolSize) {
+        // Guard against the 32-bit offset + length wrapping the size_t bound.
+        if (ref.offset > poolSize || ref.length > poolSize - ref.offset) {
           corrupt(where, std::string(morphSlotName(slot)) + " form is outside the pool");
         }
         refs.push_back(ref);

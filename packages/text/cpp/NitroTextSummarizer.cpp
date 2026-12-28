@@ -125,7 +125,9 @@ std::shared_ptr<Promise<void>> NitroTextSummarizer::unload() {
     return Promise<void>::resolved();
   }
   if (inFlight_.load() != 0) {
-    throw TextException(TextErrorCode::UnloadInFlight, "a task is still running");
+    // inFlight_ is the inference task counter (same as the summarize path); an
+    // in-flight run blocks unload, so this is RUN_IN_PROGRESS, not UNLOAD_IN_FLIGHT.
+    throw TextException(TextErrorCode::RunInProgress, "a task is still running");
   }
   maxSentences_ = 3;
   maxLength_ = 0;

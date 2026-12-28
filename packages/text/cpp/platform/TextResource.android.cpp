@@ -140,8 +140,9 @@ ReadResult readAppResource(const std::string& path) {
   result.bytes.resize(static_cast<size_t>(length));
   if (length > 0) {
     const int read = AAsset_read(asset, result.bytes.data(), static_cast<size_t>(length));
-    if (read < 0) {
-      result.error = "asset could not be read: " + path;
+    // A short read must not leave a zero-filled tail reported as ok.
+    if (read < 0 || static_cast<off_t>(read) != length) {
+      result.error = "asset could not be fully read: " + path;
       result.bytes.clear();
       AAsset_close(asset);
       return result;

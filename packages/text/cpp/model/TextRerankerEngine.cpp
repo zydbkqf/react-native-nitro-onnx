@@ -190,6 +190,10 @@ void TextRerankerEngine::runChunk(const std::string& query, const std::vector<st
   if (shape.size() != 2) {
     throw TextException(TextErrorCode::InferenceFailed, "rerank logits are not rank 2");
   }
+  // A negative extent must not wrap through the size_t cast below; reject it first.
+  if (shape[0] < 0 || shape[1] < 0) {
+    throw TextException(TextErrorCode::InferenceFailed, "rerank logits carry a negative shape extent");
+  }
   const size_t rows = static_cast<size_t>(shape[0]);
   const size_t classes = static_cast<size_t>(shape[1]);
   if (logits.byteSize() !=

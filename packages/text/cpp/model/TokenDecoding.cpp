@@ -2,6 +2,7 @@
 
 #include <utility>
 
+#include "TextErrors.hpp"
 #include "base/utf8_offset.hpp"
 
 namespace nitro::onnx::text {
@@ -80,6 +81,10 @@ class EntityBuilder {
 
  private:
   void push(const WordPrediction& word) {
+    const int32_t total = index_.unitCount();
+    if (word.start < 0 || word.end < 0 || word.start > word.end || word.end > total) {
+      throw TextException(TextErrorCode::InvalidInput, "entity span offsets are out of range");
+    }
     if (words_ == 0) firstStart_ = word.start;
     lastEnd_ = word.end;
     ++words_;
