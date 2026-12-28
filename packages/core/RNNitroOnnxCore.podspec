@@ -22,9 +22,9 @@ Pod::Spec.new do |s|
     "include/nitro_onnx/core/*.hpp",
     "include/nitro_onnx/session/*.hpp",
     "cpp/*.{hpp,cpp}",
-    "cpp/common/*.cpp",
+    "cpp/common/*.{hpp,cpp}",
     "cpp/session/*.{hpp,cpp}",
-    "cpp/internal/*.hpp"
+    "cpp/internal/*.{hpp,cpp}"
   ]
   s.public_header_files = [
     "include/nitro_onnx/core/*.hpp",

@@ -11,9 +11,11 @@
 
 namespace nitro_onnx::core {
 
-// A deliberately small JSON reader. Core parses only the ONNX Runtime profiling
+// Internal-only JSON reader. Core parses only the ONNX Runtime profiling
 // trace (an array of trace event objects); pulling a full JSON library in for
-// it would add a dependency to every platform build.
+// it would add a dependency to every platform build. This is not a public API:
+// it has no export annotation and lives under cpp/, so a later shared-library
+// build does not expose these symbols to consumers.
 //
 // Strict where the trace producer is strict:
 //   - duplicate object keys are rejected,

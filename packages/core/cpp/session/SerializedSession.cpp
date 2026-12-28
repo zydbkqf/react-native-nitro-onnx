@@ -17,6 +17,12 @@ class SerializedSession final : public NativeSession {
 
   std::vector<std::string> activeProviders() const override { return inner_->activeProviders(); }
 
+  void finishProfiling() override { inner_->finishProfiling(); }
+
+  std::vector<core::ExecutionEvidence> executionEvidence() const override {
+    return inner_->executionEvidence();
+  }
+
   core::NativeResult<std::vector<core::Tensor>> run(
       const std::vector<std::string>& names, const std::vector<core::TensorView>& views,
       const std::vector<std::string>& outputNames) const override {

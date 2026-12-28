@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "nitro_onnx/core/export.hpp"
+#include "nitro_onnx/core/execution_evidence.hpp"
 #include "nitro_onnx/core/metadata.hpp"
 #include "nitro_onnx/core/session_options.hpp"
 #include "nitro_onnx/core/tensor.hpp"
@@ -45,6 +46,16 @@ public:
   // still list both, and an intermediate partition is not attributed. Empty
   // when ONNX Runtime exposes no device for the session.
   const std::vector<std::string>& activeProviders() const;
+
+  // Explicitly end profiling and read the trace back. Idempotent: a second
+  // call does not reread the trace. No-op when profiling was disabled.
+  void finishProfiling();
+
+  // Node-level execution evidence per requested EP. Call finishProfiling()
+  // first: before that, or when profiling was disabled, each entry reports
+  // NotCollected. A readback/parse failure reports AssignmentNotVerified with
+  // the failure reason in `reason`.
+  std::vector<ExecutionEvidence> executionEvidence() const;
 
   // Synchronous. Validates names, count, dtype, rank and fixed dimensions
   // against metadata before calling ONNX Runtime. An empty outputNames means

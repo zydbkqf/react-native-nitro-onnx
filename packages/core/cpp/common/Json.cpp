@@ -1,4 +1,4 @@
-#include "nitro_onnx/core/json.hpp"
+#include "json.hpp"
 
 #include <algorithm>
 #include <cmath>

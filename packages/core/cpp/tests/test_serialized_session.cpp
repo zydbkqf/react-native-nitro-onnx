@@ -19,6 +19,12 @@ class ProbeSession final : public nitro_onnx::session::NativeSession {
     return {"CPUExecutionProvider", "CoreMLExecutionProvider"};
   }
 
+  void finishProfiling() override {}
+
+  std::vector<nitro_onnx::core::ExecutionEvidence> executionEvidence() const override {
+    return {};
+  }
+
   nitro_onnx::core::NativeResult<std::vector<nitro_onnx::core::Tensor>> run(
       const std::vector<std::string>&, const std::vector<nitro_onnx::core::TensorView>&,
       const std::vector<std::string>&) const override {

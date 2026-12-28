@@ -213,16 +213,27 @@ std::vector<std::string> requestedEpCanonicalNames(const SessionOptions& options
 }
 
 // Ends profiling, reads the trace file back and stores the node partition.
-// Profiling is diagnostic only: every ORT/IO failure is swallowed here so a
-// bad trace cannot break session teardown; the partition simply stays absent.
-void finishProfiling(detail::SessionImpl& impl) noexcept {
-  if (!impl.profilingPrefix.has_value() || impl.session == nullptr) {
+// Profiling is diagnostic only: every ORT/IO/parse failure is recorded in
+// `profilingError` rather than thrown, so a bad trace cannot break session
+// teardown. The partition stays absent when the trace could not be read back.
+// Idempotent: after the first run the trace is not read a second time.
+constexpr std::size_t kMaxProfilingTraceBytes = 16 * 1024 * 1024;
+
+void finishSessionProfiling(detail::SessionImpl& impl) noexcept {
+  const bool profilingEnabled =
+      impl.profilingPrefix.has_value() && !impl.profilingPrefix->empty();
+  if (!profilingEnabled || impl.session == nullptr) {
     return;
   }
+  if (impl.profilingFinished) {
+    return;
+  }
+  impl.profilingFinished = true;
   try {
     OrtAllocator* allocator = nullptr;
     if (detail::api().GetAllocatorWithDefaultOptions(&allocator) != nullptr ||
         allocator == nullptr) {
+      impl.profilingError = "could not obtain the default ORT allocator";
       return;
     }
     char* fileName = nullptr;
@@ -230,6 +241,7 @@ void finishProfiling(detail::SessionImpl& impl) noexcept {
         detail::api().SessionEndProfiling(impl.session.get(), allocator, &fileName);
     if (endStatus != nullptr) {
       detail::api().ReleaseStatus(endStatus);
+      impl.profilingError = "SessionEndProfiling returned an error";
       return;
     }
     std::string tracePath;
@@ -238,16 +250,27 @@ void finishProfiling(detail::SessionImpl& impl) noexcept {
       allocator->Free(allocator, fileName);
     }
     if (tracePath.empty()) {
+      impl.profilingError = "profiling returned no trace file path";
       return;
     }
     std::ifstream in(tracePath, std::ios::binary);
     if (!in) {
+      impl.profilingError = "could not open profiling trace: " + tracePath;
+      return;
+    }
+    in.seekg(0, std::ios::end);
+    const std::streamoff fileSize = in.tellg();
+    in.seekg(0, std::ios::beg);
+    if (fileSize == std::streamoff(-1) ||
+        static_cast<std::size_t>(fileSize) > kMaxProfilingTraceBytes) {
+      impl.profilingError = "profiling trace exceeds the size limit";
       return;
     }
     std::ostringstream ss;
     ss << in.rdbuf();
     const std::string trace = ss.str();
     if (trace.empty()) {
+      impl.profilingError = "profiling trace is empty";
       return;
     }
     impl.profilingPartition = detail::parseNodePartition(trace);
@@ -255,8 +278,10 @@ void finishProfiling(detail::SessionImpl& impl) noexcept {
       impl.executionByNodes.emplace(target,
           detail::classifyExecutionByNodes(*impl.profilingPartition, target));
     }
+  } catch (const std::exception& error) {
+    impl.profilingError = std::string("profiling readback failed: ") + error.what();
   } catch (...) {
-    // Diagnostic path: leave the partition absent rather than failing teardown.
+    impl.profilingError = "profiling readback failed with an unknown error";
   }
 }
 
@@ -394,11 +419,22 @@ Session::Session(const void* modelBytes, size_t modelSize, const SessionOptions&
 
 Session::Session(Session&& other) noexcept = default;
 
-Session& Session::operator=(Session&& other) noexcept = default;
+Session& Session::operator=(Session&& other) noexcept {
+  if (this != &other) {
+    // A moved-over session still owns a live impl; finish its profiling before
+    // the old impl is replaced, otherwise the previous trace is never ended or
+    // read back. The default move assignment would drop the old impl silently.
+    if (impl_) {
+      finishSessionProfiling(*impl_);
+    }
+    impl_ = std::move(other.impl_);
+  }
+  return *this;
+}
 
 Session::~Session() {
   if (impl_) {
-    finishProfiling(*impl_);
+    finishSessionProfiling(*impl_);
   }
 }
 
@@ -435,6 +471,72 @@ const std::vector<std::string>& Session::activeProviders() const {
     throw Error(Error::Code::InvalidArgument, "session was moved from");
   }
   return impl_->activeProviders;
+}
+
+void Session::finishProfiling() {
+  if (impl_ == nullptr) {
+    throw Error(Error::Code::InvalidArgument, "session was moved from");
+  }
+  finishSessionProfiling(*impl_);
+}
+
+std::vector<ExecutionEvidence> Session::executionEvidence() const {
+  if (impl_ == nullptr) {
+    throw Error(Error::Code::InvalidArgument, "session was moved from");
+  }
+  std::vector<ExecutionEvidence> out;
+  out.reserve(impl_->requestedEps.size());
+
+  const bool profilingEnabled =
+      impl_->profilingPrefix.has_value() && !impl_->profilingPrefix->empty();
+  if (!profilingEnabled) {
+    for (const auto& target : impl_->requestedEps) {
+      ExecutionEvidence evidence;
+      evidence.provider = target;
+      evidence.state = EpExecutionState::NotCollected;
+      evidence.reason = "profiling is disabled";
+      out.push_back(std::move(evidence));
+    }
+    return out;
+  }
+
+  if (!impl_->profilingFinished) {
+    for (const auto& target : impl_->requestedEps) {
+      ExecutionEvidence evidence;
+      evidence.provider = target;
+      evidence.state = EpExecutionState::NotCollected;
+      evidence.reason = "profiling has not been finished";
+      out.push_back(std::move(evidence));
+    }
+    return out;
+  }
+
+  if (!impl_->profilingPartition.has_value()) {
+    const std::string reason = impl_->profilingError.empty()
+        ? "profiling trace was not collected" : impl_->profilingError;
+    for (const auto& target : impl_->requestedEps) {
+      ExecutionEvidence evidence;
+      evidence.provider = target;
+      evidence.state = EpExecutionState::AssignmentNotVerified;
+      evidence.reason = reason;
+      out.push_back(std::move(evidence));
+    }
+    return out;
+  }
+
+  const detail::NodePartition& partition = *impl_->profilingPartition;
+  for (const auto& target : impl_->requestedEps) {
+    ExecutionEvidence evidence;
+    evidence.provider = target;
+    evidence.totalNodes = partition.totalNodes();
+    evidence.attributedNodes = partition.totalNodes() - partition.unattributedNodes;
+    const auto classified = impl_->executionByNodes.find(target);
+    evidence.state = (classified != impl_->executionByNodes.end())
+        ? classified->second
+        : EpExecutionState::AssignmentNotVerified;
+    out.push_back(std::move(evidence));
+  }
+  return out;
 }
 
 std::vector<Tensor> Session::run(const std::vector<std::string>& inputNames,

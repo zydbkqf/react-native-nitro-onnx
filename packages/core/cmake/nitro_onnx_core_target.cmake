@@ -44,6 +44,7 @@ add_library(NitroOnnxCore ${NITRO_ONNX_CORE_LIBRARY_TYPE}
   ${_core_dir}/cpp/Metadata.cpp
   ${_core_dir}/cpp/Session.cpp
   ${_core_dir}/cpp/Tensor.cpp
+  ${_core_dir}/cpp/internal/coreml_options.cpp
   # Native session facade for packages that orchestrate inference without JS.
   ${_core_dir}/cpp/session/CoreBackedSession.cpp
   ${_core_dir}/cpp/session/SerializedSession.cpp

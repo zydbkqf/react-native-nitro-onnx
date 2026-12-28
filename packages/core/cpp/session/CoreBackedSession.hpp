@@ -43,6 +43,22 @@ class CoreBackedSession final : public NativeSession {
     }
   }
 
+  void finishProfiling() override {
+    try {
+      session_->finishProfiling();
+    } catch (...) {
+      // Diagnostic path: a profiling failure must not escape the session face.
+    }
+  }
+
+  std::vector<core::ExecutionEvidence> executionEvidence() const override {
+    try {
+      return session_->executionEvidence();
+    } catch (...) {
+      return {};
+    }
+  }
+
   NativeResult<std::vector<Tensor>> run(const std::vector<std::string>& names,
                                         const std::vector<TensorView>& views,
                                         const std::vector<std::string>& outputNames) const override {

@@ -25,6 +25,14 @@ struct SessionImpl {
   std::optional<std::string> profilingPrefix;
   std::optional<NodePartition> profilingPartition;
 
+  // True once the trace has been ended and read back, so an explicit
+  // finishProfiling() and the destructor do not read it twice.
+  bool profilingFinished = false;
+  // Non-empty when the trace could not be ended, read back or parsed. Kept
+  // separate from an empty partition so the evidence path can tell "the trace
+  // has no nodes" apart from "evidence could not be collected".
+  std::string profilingError;
+
   // Requested non-CPU EPs (canonical names), used to classify the read-back
   // node partition. executionByNodes holds the node-level classification per
   // target EP; populated after profiling read-back, absent otherwise.

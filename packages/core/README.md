@@ -29,7 +29,7 @@ Runtime.
 | Execution providers | CPU, XNNPACK, CoreML, NNAPI, QNN with device probing and a single registration path |
 | `Allocator` | Internal only: the default OrtAllocator for names and type info |
 | Async execution | Out of scope. The calling Nitro package wraps `run()` in its own thread |
-| Profiling | Diagnostic only: an optional file prefix enables the ORT trace; on destruction the session reads it back into a node-level partition. No public read-back export yet |
+| Profiling | Diagnostic only: an optional file prefix enables the ORT trace; `finishProfiling()` ends it and reads the trace back, and `executionEvidence()` exposes the per-EP node-level placement |
 
 ## Contracts
 
@@ -70,10 +70,27 @@ devices ONNX Runtime attributes to the model's *inputs and outputs*
 list both, and an intermediate partition is not attributed. An empty list means ONNX
 Runtime exposed no device for the session.
 
+**Node-level evidence needs an explicit `finishProfiling()`.** When a profiling prefix
+was set, call `finishProfiling()` to end the ORT trace and read it back; it is idempotent
+and a no-op when profiling was disabled. `executionEvidence()` then reports one entry per
+requested non-CPU EP:
+- `NotCollected` — profiling was disabled, or it has not been finished yet. Distinct from
+  a trace that exists but could not classify the placement.
+- `AssignmentNotVerified` — a trace existed but the placement cannot be proven: another
+  non-CPU EP shares nodes, some node has no provider, or the trace could not be read back
+  or parsed. The failure reason is in `reason`.
+- `CpuOnly` / `EpOnly` / `Mixed` are reported only when every node is attributed and the
+  partition matches that explicit case. A graph wholly on another accelerator (e.g.
+  XNNPACK) is not reported as `CpuOnly`, and a target EP beside another accelerator is
+  not reported as the target+CPU `Mixed`.
+
+The read-back is diagnostic: a trace above the size limit, or any ORT/parse failure, marks
+the evidence unavailable instead of breaking teardown.
+
 **Moved-from objects throw.** A moved `Tensor` or `Session` may only be destroyed or
 assigned to; `dtype()`, `shape()`, `byteSize()`, `data()`, `metadata()`,
-`activeProviders()` and `run()` throw `InvalidArgument` instead of dereferencing a null
-pimpl.
+`activeProviders()`, `finishProfiling()`, `executionEvidence()` and `run()` throw
+`InvalidArgument` instead of dereferencing a null pimpl.
 
 **The environment is leaked on purpose.** It has to outlive every session, and
 destroying it during static destruction races with other global destructors. Its log

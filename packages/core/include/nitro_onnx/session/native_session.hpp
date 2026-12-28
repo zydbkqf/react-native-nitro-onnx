@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "nitro_onnx/core/execution_evidence.hpp"
 #include "nitro_onnx/core/metadata.hpp"
 #include "nitro_onnx/core/native_result.hpp"
 #include "nitro_onnx/core/tensor.hpp"
@@ -44,6 +45,14 @@ class NativeSession {
   // ran on it, and an intermediate partition is not attributed. Empty when
   // ONNX Runtime exposes no device for the session.
   virtual std::vector<std::string> activeProviders() const = 0;
+
+  // End profiling and read the trace back, then expose node-level evidence.
+  // Idempotent; no-op when profiling was disabled.
+  virtual void finishProfiling() = 0;
+
+  // Node-level execution evidence per requested EP. See core::ExecutionEvidence
+  // for the state semantics; call finishProfiling() before reading this.
+  virtual std::vector<core::ExecutionEvidence> executionEvidence() const = 0;
 
   // Synchronous, on the calling thread, no internal dispatch. `views` are
   // borrowed: their bytes must stay alive and untouched until this returns.

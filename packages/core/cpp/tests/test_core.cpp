@@ -1,6 +1,7 @@
 #include "nitro_onnx/core/core.hpp"
 
 #include "internal/ep_registry.hpp"
+#include "internal/coreml_options.hpp"
 #include "internal/evidence.hpp"
 #include "internal/fallback.hpp"
 
@@ -448,6 +449,36 @@ void testModel(const std::string& modelPath) {
   }
 }
 
+// Profiling evidence lifecycle and move-assignment profiling teardown. Requires
+// a real model; skipped otherwise.
+void testSessionProfilingAndMove(const std::string& modelPath) {
+  SessionOptions profOptions;
+  profOptions.profilingFilePrefix = "/tmp/nitro_onnx_prof_test";
+
+  Session first(modelPath, profOptions);
+
+  // Before finishing, evidence is NotCollected rather than a final verdict.
+  for (const auto& evidence : first.executionEvidence()) {
+    check(evidence.state == EpExecutionState::NotCollected,
+          "evidence is NotCollected before finishProfiling");
+  }
+
+  // finishProfiling is idempotent: a second call must not reread the trace.
+  first.finishProfiling();
+  first.finishProfiling();
+
+  for (const auto& item : first.executionEvidence()) {
+    check(!item.provider.empty(), "evidence names the provider");
+  }
+
+  // Move assignment must finish the overwritten session's profiling before the
+  // old impl is replaced; the default move would drop the old impl and leave its
+  // trace unread back.
+  Session target(modelPath, SessionOptions{});
+  target = std::move(first);
+  check(!target.metadata().inputs.empty(), "moved-over session keeps its metadata");
+}
+
 void testRequiredQnn() {
   std::string modelPath = std::getenv("NITRO_ONNX_TEST_MODEL") != nullptr
                               ? std::getenv("NITRO_ONNX_TEST_MODEL")
@@ -749,6 +780,7 @@ void testNodePartitionClassification() {
   using detail::EpExecutionState;
   const std::string cpu = "CPUExecutionProvider";
   const std::string coreml = "CoreMLExecutionProvider";
+  const std::string xnnpack = "XNNPACKExecutionProvider";
 
   const char* mixed = R"([
     {"cat":"Session","name":"session"},
@@ -779,6 +811,71 @@ void testNodePartitionClassification() {
   check(detail::classifyExecutionByNodes(detail::parseNodePartition("[]"), coreml) ==
             EpExecutionState::AssignmentNotVerified,
         "empty trace stays assignment-not-verified");
+
+  // A graph wholly on another accelerator is not CPU-only: the target EP
+  // being absent does not imply the CPU EP ran the nodes.
+  const char* xnnpackOnly = R"([
+    {"cat":"Node","args":{"provider":"XNNPACKExecutionProvider"}},
+    {"cat":"Node","args":{"provider":"XNNPACKExecutionProvider"}},
+    {"cat":"Node","args":{"provider":"XNNPACKExecutionProvider"}}
+  ])";
+  check(detail::classifyExecutionByNodes(detail::parseNodePartition(xnnpackOnly), coreml) ==
+            EpExecutionState::AssignmentNotVerified,
+        "target absent but another accelerator ran is not cpu-only");
+
+  // Target plus a non-CPU accelerator is not the target+CPU Mixed case.
+  const char* coremlPlusXnnpack = R"([
+    {"cat":"Node","args":{"provider":"CoreMLExecutionProvider"}},
+    {"cat":"Node","args":{"provider":"CoreMLExecutionProvider"}},
+    {"cat":"Node","args":{"provider":"XNNPACKExecutionProvider"}}
+  ])";
+  check(detail::classifyExecutionByNodes(detail::parseNodePartition(coremlPlusXnnpack), coreml) ==
+            EpExecutionState::AssignmentNotVerified,
+        "target plus another accelerator is not mixed-with-cpu");
+
+  // A Node event without a provider cannot be attributed, so 9/10 attributed
+  // to the target must not be reported as ep-only.
+  const char* unattributed = R"([
+    {"cat":"Node","args":{"provider":"CoreMLExecutionProvider"}},
+    {"cat":"Node","args":{"provider":"CoreMLExecutionProvider"}},
+    {"cat":"Node"}
+  ])";
+  detail::NodePartition unattributedPart = detail::parseNodePartition(unattributed);
+  check(unattributedPart.totalNodes() == 3, "unattributed nodes stay in the total");
+  check(unattributedPart.unattributedNodes == 1, "unattributed node is counted");
+  check(detail::classifyExecutionByNodes(unattributedPart, coreml) ==
+            EpExecutionState::AssignmentNotVerified,
+        "one unattributed node keeps the partition unverified");
+}
+
+// The iOS legacy CoreML factory takes a flags integer; ModelFormat is translated
+// to that bit off-device here. The real append path feeds the parsed flags to
+// OrtSessionOptionsAppendExecutionProvider_CoreML on iOS; this covers the
+// translation the probe and append path share.
+void testCoremlLegacyOptions() {
+  // NeuralNetwork is the default format: accepted with no flags bit.
+  auto neuralNet = detail::coremlLegacyFlags({{"ModelFormat", "NeuralNetwork"}});
+  check(neuralNet.ok && neuralNet.flags == 0, "iOS accepts NeuralNetwork with flags 0");
+
+  // MLProgram is accepted and sets only the CREATE_MLPROGRAM bit.
+  auto mlProgram = detail::coremlLegacyFlags({{"ModelFormat", "MLProgram"}});
+  check(mlProgram.ok, "iOS accepts MLProgram");
+  check(mlProgram.flags == detail::kCoremlFlagCreateMlProgram,
+        "MLProgram sets only the CREATE_MLPROGRAM flag");
+
+  // Empty options are valid and map to the default flags.
+  auto empty = detail::coremlLegacyFlags({});
+  check(empty.ok && empty.flags == 0, "empty CoreML options accepted");
+
+  // An unrecognized ModelFormat value is rejected, with the value in reason.
+  auto badValue = detail::coremlLegacyFlags({{"ModelFormat", "Mixed"}});
+  check(!badValue.ok && badValue.unsupported == "ModelFormat=Mixed",
+        "unsupported ModelFormat value is rejected");
+
+  // Any other legacy key is rejected rather than dropped.
+  auto badKey = detail::coremlLegacyFlags({{"MLComputeUnits", "ALL"}});
+  check(!badKey.ok && badKey.unsupported == "MLComputeUnits",
+        "unsupported CoreML key is rejected");
 }
 
 // Runs one session over the fixture inputs and returns per-output (sum, L2)
@@ -968,6 +1065,7 @@ int main(int argc, char** argv) {
     testStrictModeOptions();
     testExecutionClassification();
     testNodePartitionClassification();
+    testCoremlLegacyOptions();
 
     const char* envModel = std::getenv("NITRO_ONNX_TEST_MODEL");
     const std::string modelPath = argc > 1 ? argv[1] : (envModel != nullptr ? envModel : "");
@@ -977,6 +1075,7 @@ int main(int argc, char** argv) {
       std::printf("SKIP: model tests (set NITRO_ONNX_TEST_MODEL or pass a model path)\n");
     } else {
       testModel(modelPath);
+      testSessionProfilingAndMove(modelPath);
       testRequiredQnn();
       testStrictModeSession(modelPath, fixtureDir);
       testXnnpack(modelPath);

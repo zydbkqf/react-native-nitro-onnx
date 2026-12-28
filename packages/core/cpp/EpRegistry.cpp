@@ -26,6 +26,7 @@ extern "C" OrtStatus* OrtSessionOptionsAppendExecutionProvider_CoreML(
 
 #include "cpu_provider_factory.h"
 #include "internal/api.hpp"
+#include "internal/coreml_options.hpp"
 #include "internal/env_internal.hpp"
 
 #if defined(__ANDROID__)
@@ -489,31 +490,9 @@ void recordReason(EpAvailability& availability, std::string reason) {
 }
 
 #if TARGET_OS_IPHONE
-// COREML_FLAG_CREATE_MLPROGRAM bit (coreml_provider_factory.h 0x010).
-constexpr std::uint32_t kCoremlFlagCreateMlProgram = 0x010;
-
-// Maps the CoreML options the legacy iOS factory accepts onto its flags integer.
-// Only ModelFormat is translated; other legacy keys are rejected here instead of
-// being dropped. Returns false on an unsupported key/value; `unsupported` carries
-// the offending entry for the probe reason.
-bool coremlLegacyFlags(const std::vector<ProviderOption>& options,
-                       std::uint32_t& flags, std::string& unsupported) {
-  flags = 0;
-  for (const auto& option : options) {
-    if (option.key == "ModelFormat") {
-      if (option.value == "MLProgram") {
-        flags |= kCoremlFlagCreateMlProgram;
-      } else if (option.value != "NeuralNetwork") {
-        unsupported = option.key + "=" + option.value;
-        return false;
-      }
-    } else {
-      unsupported = option.key;
-      return false;
-    }
-  }
-  return true;
-}
+// The ModelFormat → flags translation lives in internal/coreml_options.hpp so
+// it can be exercised off-device; this file only feeds the parsed flags to the
+// legacy factory on the iOS append path.
 #endif
 
 #if defined(__ANDROID__)
@@ -606,11 +585,10 @@ EpAvailability availabilityFor(const std::string& canonical,
     // dropped. The append path applies the same check, so the standalone probe
     // and real session creation agree on the unsupported configuration.
     {
-      std::uint32_t flags = 0;
-      std::string unsupported;
-      if (!coremlLegacyFlags(options, flags, unsupported)) {
+      const auto parsed = coremlLegacyFlags(options);
+      if (!parsed.ok) {
         a.appendReady = false;
-        recordReason(a, "legacy CoreML factory on iOS does not accept option " + unsupported);
+        recordReason(a, "legacy CoreML factory on iOS does not accept option " + parsed.unsupported);
         return a;
       }
     }
@@ -854,14 +832,13 @@ void appendProvider(const std::string& canonical, const EpPreference& preference
     // option was already rejected by the availabilityFor probe, so re-deriving
     // the flags here keeps the append path self-contained.
     {
-      std::uint32_t flags = 0;
-      std::string unsupported;
-      if (!coremlLegacyFlags(preference.options, flags, unsupported)) {
+      const auto parsed = coremlLegacyFlags(preference.options);
+      if (!parsed.ok) {
         throw Error(Error::Code::InvalidArgument,
-                    "CoreML legacy factory on iOS does not accept option " + unsupported,
+                    "CoreML legacy factory on iOS does not accept option " + parsed.unsupported,
                     preference.name);
       }
-      throwStatus(OrtSessionOptionsAppendExecutionProvider_CoreML(options, flags),
+      throwStatus(OrtSessionOptionsAppendExecutionProvider_CoreML(options, parsed.flags),
                   Error::Code::ProviderInitializationFailed, "append CoreML", preference.name);
     }
 #else

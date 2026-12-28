@@ -1,8 +1,12 @@
 #include "internal/evidence.hpp"
 
-#include "nitro_onnx/core/json.hpp"
+#include "common/json.hpp"
 
 namespace nitro_onnx::core::detail {
+
+namespace {
+constexpr const char* kCpuProvider = "CPUExecutionProvider";
+}  // namespace
 
 const char* toString(EpBuildState state) noexcept {
   switch (state) {
@@ -42,6 +46,8 @@ const char* toString(EpExecutionState state) noexcept {
       return "execution-failed";
     case EpExecutionState::AssignmentNotVerified:
       return "operator-assignment-not-verified";
+    case EpExecutionState::NotCollected:
+      return "not-collected";
   }
   return "unknown";
 }
@@ -76,11 +82,10 @@ NodePartition parseNodePartition(std::string_view traceJson) {
       continue;
     }
     const JsonValue* args = event.find("args");
-    if (args == nullptr || !args->isObject()) {
-      continue;
-    }
-    const JsonValue* provider = args->find("provider");
+    const JsonValue* provider =
+        (args != nullptr && args->isObject()) ? args->find("provider") : nullptr;
     if (provider == nullptr || !provider->isString() || provider->string().empty()) {
+      ++partition.unattributedNodes;
       continue;
     }
     ++partition.nodesByProvider[provider->string()];
@@ -94,16 +99,41 @@ EpExecutionState classifyExecutionByNodes(const NodePartition& partition,
   if (total == 0) {
     return EpExecutionState::AssignmentNotVerified;
   }
-  const auto it = partition.nodesByProvider.find(target);
-  const std::size_t targetNodes =
-      (it == partition.nodesByProvider.end()) ? 0 : it->second;
+  // Nodes without a provider cannot be attributed; do not treat the remaining
+  // attributed subset as the whole graph.
+  if (partition.unattributedNodes > 0) {
+    return EpExecutionState::AssignmentNotVerified;
+  }
+
+  std::size_t targetNodes = 0;
+  std::size_t cpuNodes = 0;
+  std::size_t otherNodes = 0;
+  for (const auto& [provider, count] : partition.nodesByProvider) {
+    if (provider == target) {
+      targetNodes += count;
+    } else if (provider == kCpuProvider) {
+      cpuNodes += count;
+    } else {
+      otherNodes += count;
+    }
+  }
+
+  // A non-CPU accelerator alongside the target is not the target+CPU Mixed
+  // case; leave it unverified rather than guessing.
+  if (otherNodes > 0) {
+    return EpExecutionState::AssignmentNotVerified;
+  }
+
   if (targetNodes == 0) {
-    return EpExecutionState::CpuOnly;
+    return cpuNodes == total ? EpExecutionState::CpuOnly : EpExecutionState::AssignmentNotVerified;
   }
   if (targetNodes == total) {
     return EpExecutionState::EpOnly;
   }
-  return EpExecutionState::Mixed;
+  if (targetNodes > 0 && cpuNodes > 0 && targetNodes + cpuNodes == total) {
+    return EpExecutionState::Mixed;
+  }
+  return EpExecutionState::AssignmentNotVerified;
 }
 
 }  // namespace nitro_onnx::core::detail

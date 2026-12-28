@@ -5,6 +5,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include "nitro_onnx/core/execution_evidence.hpp"
+
 namespace nitro_onnx::core::detail {
 
 // P3 §4.1 splits what a probe can say into four independent dimensions. They
@@ -32,27 +34,10 @@ enum class EpRuntimeState {
   Ready,
 };
 
-// C. Model execution result for one EP on one model. Node-level partition is
-// not exposed by the ORT 1.28 C API, so "ep-only" cannot be asserted from the
-// input/output device attribution alone.
-enum class EpExecutionState {
-  // Session created, no node was taken by the target EP; everything ran on ORT
-  // CPU. Distinct from Unsupported: the model still ran.
-  CpuOnly,
-  // Every relevant compute node was taken by the target EP. Require node-level
-  // evidence; input/output attribution alone must not set this.
-  EpOnly,
-  // Both the target EP and ORT CPU EP actually executed nodes.
-  Mixed,
-  // The target EP cannot satisfy the model and the session was refused or could
-  // not be created. Distinct from CpuOnly: the model did not run.
-  Unsupported,
-  // Session created, but the inference stage failed.
-  ExecutionFailed,
-  // Node/device assignment evidence is not available in this build/runtime.
-  // Recorded instead of guessing EpOnly or Mixed.
-  AssignmentNotVerified,
-};
+// C. Model execution result for one EP on one model. The public enum lives in
+// core/execution_evidence.hpp; the alias keeps the detail:: prefix working
+// internally without a second copy of the values.
+using EpExecutionState = core::EpExecutionState;
 
 const char* toString(EpBuildState state) noexcept;
 const char* toString(EpRuntimeState state) noexcept;
@@ -81,8 +66,13 @@ EpExecutionState classifyExecution(const std::vector<std::string>& active,
 struct NodePartition {
   std::unordered_map<std::string, std::size_t> nodesByProvider;
 
+  // Node events that carry no usable `args.provider`. Their provider is unknown,
+  // so they cannot be attributed to any EP; they are still counted in
+  // totalNodes() so a missing provider does not silently shrink the denominator.
+  std::size_t unattributedNodes = 0;
+
   std::size_t totalNodes() const noexcept {
-    std::size_t total = 0;
+    std::size_t total = unattributedNodes;
     for (const auto& [provider, count] : nodesByProvider) {
       total += count;
     }
@@ -92,12 +82,20 @@ struct NodePartition {
 
 // Parses an ORT profiling trace (Chrome trace event JSON) into a per-provider
 // Node-event partition. Malformed JSON throws Error(InvalidArgument). Events
-// without a usable `cat`/`args.provider` are skipped; a trace with no Node
-// events yields an empty partition.
+// without a usable `cat` are skipped; a Node event without a usable
+// `args.provider` increments unattributedNodes. A trace with no Node events
+// yields an empty partition.
 NodePartition parseNodePartition(std::string_view traceJson);
 
 // Classifies from node-level evidence, as opposed to the io-attribution
 // classifyExecution above. An empty partition stays AssignmentNotVerified.
+//
+// The old "target absent means CPU-only" assumption is wrong: ORT may place
+// the graph on another accelerator (e.g. XNNPACK) rather than CPU. Likewise a
+// target EP alongside a non-CPU accelerator is not the target+CPU Mixed case.
+// CpuOnly / EpOnly / Mixed are reported only when every node is attributed and
+// the partition matches that explicit case; any unattributed node or any other
+// non-CPU EP falls back to AssignmentNotVerified rather than being guessed.
 EpExecutionState classifyExecutionByNodes(const NodePartition& partition,
                                           const std::string& target);
 
