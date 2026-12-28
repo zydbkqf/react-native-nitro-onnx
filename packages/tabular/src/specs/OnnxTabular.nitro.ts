@@ -343,9 +343,17 @@ export interface TabularSchema {
   output: OutputBindingSpec;
 }
 
-/** Where an external schema file lives. P0 file-path only; a byte-buffer source is later. */
+/**
+ * Where an external schema source comes from. `path` and `bytes` are mutually
+ * exclusive; exactly one must be supplied. Either way the bytes still have to
+ * match the manifest's recorded schemaSha256 before use — the source is a
+ * verified copy, not an override (design §5.2 / §14.1).
+ */
 export interface SchemaSource {
-  path: ModelPath;
+  /** Filesystem / bundle schema source. Mutually exclusive with `bytes`. */
+  path?: ModelPath;
+  /** In-memory schema JSON bytes. Mutually exclusive with `path`. */
+  bytes?: ArrayBuffer;
 }
 
 export interface TabularConfig {
@@ -353,7 +361,7 @@ export interface TabularConfig {
   modelPackage: ModelPath;
   /** Shorthand EP preference, forwarded to core; omitted defaults to CPU. */
   provider?: string;
-  /** P0 file-path schema source only; a byte-buffer input is left for later. */
+  /** External schema override; may resolve to a file path or in-memory bytes. */
   schemaSource?: SchemaSource;
 }
 

@@ -81,14 +81,8 @@ std::string readAssetBytes(AAssetManager* manager, const std::string& assetPath,
 
 LoadedPackage loadPackage(const std::string& modelPath, const std::string& modelBase,
                           const std::optional<std::string>& provider,
-                          const std::optional<std::string>& schemaSourcePath) {
+                          const std::optional<package::ExternalSchema>& externalSchema) {
   auto dir = MaterializedDir::create(writableCacheRoot());
-
-  std::optional<package::ExternalSchema> externalSchema;
-  if (schemaSourcePath.has_value() && !schemaSourcePath->empty()) {
-    externalSchema = package::ExternalSchema{
-        readAbsoluteFile(*schemaSourcePath, "schemaSource")};
-  }
 
   if (modelBase == "absolute") {
     std::error_code ec;

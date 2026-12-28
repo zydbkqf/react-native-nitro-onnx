@@ -16,7 +16,7 @@
 8. **模型包是契约唯一事实来源**：schema、词表、绑定、calendar policy 随模型包下发；JS 只传模型包路径与运行配置。
 9. **batch 维度（v0.6 拍板，本轮收口）**：静态 batch `>1` 拒绝；静态 batch `=1` 逐行兼容已落地（加载期配对静态输出 `1`，运行期校验行数 `== fixedBatch`），静态 batch=1 的 ORT 行为已在 iOS 模拟器 + Android 真机对拍（static_reg / static_clf，单行通过、两行拒绝）；多输入 batch 维统一检查，动静混斥。
 10. **非有限数值默认拒绝**：原始输入、中间计算、Tensor 构造三层出现 NaN/Infinity 均前置拒绝。
-11. **Schema 只指定来源，不支持内容覆盖（v0.5 拍板，v0.6 收口）**：P0 不提供 schema 内容覆盖能力；`schemaSource` 仅指定 schema **文件路径**（字节 buffer 输入形式留后续），Native 按原始字节校验 hash。真正的 schema 改写需另一套可信 revision/hash 授权机制，留后续。
+11. **Schema 只指定来源，不支持内容覆盖（v0.5 拍板，v0.6 收口）**：不提供 schema 内容覆盖能力；`schemaSource` 可指定 schema **文件路径**或直接给 **ArrayBuffer 字节**（`path` / `bytes` 互斥，二选一），Native 按原始字节校验 hash。两种来源汇入同一条已验证副本汇编路径，bytes 不绕过校验。真正的 schema 改写仍需另一套可信 revision/hash 授权机制，留后续。
 12. **P0 输入限定二维 `[N, F]`**：一个 `columns` 项对应一个标量特征位置；one-hot/embedding 展开在 ONNX 图内完成，绑定层不猜测展开。
 13. **连续特征公共基类（v0.6 拍板）**：所有连续算子共享 `name / source / transform? / missing? / 分组属性`；`transform` 与 `MissingSpec` 不再由各联合分支各自维护。执行顺序唯一：source parse → 算子计算 → MissingSpec 填充 → transform → transform 产出的 missing 再由同一 MissingSpec 填充一次（不重复循环填充）。
 14. **分组缺失语义（v0.6 拍板）**：`missingGroupPolicy: missing` 时**当前目标特征**产生 missing；**不得**把所有缺失 group key 合并进同一个虚拟分组（避免跨记录污染）。
@@ -221,7 +221,7 @@ model-package/
 
 ### 5.2 Schema 来源与 hash 校验（v0.5 修订）
 
-- **P0 只指定 schema 文件来源，不支持内容覆盖**：`schemaSource: { path }` 传 schema **文件路径**（字节 buffer 输入留后续），Native 读取原始字节并与 `schemaSha256`、`schemaRevision` 校验；校验通过后复制进会话独占缓存（§5.4）。
+- **只指定 schema 来源，不支持内容覆盖**：`schemaSource: { path }` 传 schema **文件路径**，或 `schemaSource: { bytes }` 直接传 schema **ArrayBuffer 字节**（二者互斥，二选一）；Native 取原始字节与 `schemaSha256`、`schemaRevision` 校验；校验通过后复制进会话独占缓存（§5.4）。
 - 由于 hash 必须匹配，该路径下的 schema 与模型包内 schema 是**字节一致的副本**，不能改写内容；字段命名 `schemaSource`（不再叫 `schemaOverride`），避免 API 语义误导。
 - **禁止**对 JS 侧已解析对象 `JSON.stringify` 后算 hash：属性顺序、空白、Unicode 转义、数字格式都会造成字节差异。
 - 真正允许用户修改 schema，需要另一套可信 revision/hash 授权机制，留后续版本；canonical JSON 规范化哈希（方案 B）同样留后续。
@@ -1099,7 +1099,7 @@ export interface TabularSchema {
 export interface TabularConfig {
   modelPackage: ModelPath;
   provider?: string;
-  schemaSource?: { path: ModelPath };   // P0 仅文件路径（字节 buffer 留后续）；原始字节 hash 校验，不支持内容覆盖
+  schemaSource?: { path?: ModelPath; bytes?: ArrayBuffer };  // path / bytes 互斥，二选一；原始字节 hash 校验，不支持内容覆盖
 }
 
 export type TabularPrediction =

@@ -32,6 +32,8 @@
 namespace margelo::nitro::onnx::tabular { struct ModelPath; }
 
 #include "ModelPath.hpp"
+#include <optional>
+#include <NitroModules/ArrayBuffer.hpp>
 
 namespace margelo::nitro::onnx::tabular {
 
@@ -40,11 +42,12 @@ namespace margelo::nitro::onnx::tabular {
    */
   struct SchemaSource final {
   public:
-    ModelPath path     SWIFT_PRIVATE;
+    std::optional<ModelPath> path     SWIFT_PRIVATE;
+    std::optional<std::shared_ptr<ArrayBuffer>> bytes     SWIFT_PRIVATE;
 
   public:
     SchemaSource() = default;
-    explicit SchemaSource(ModelPath path): path(path) {}
+    explicit SchemaSource(std::optional<ModelPath> path, std::optional<std::shared_ptr<ArrayBuffer>> bytes): path(path), bytes(bytes) {}
 
   public:
     friend bool operator==(const SchemaSource& lhs, const SchemaSource& rhs) = default;
@@ -60,12 +63,14 @@ namespace margelo::nitro {
     static inline margelo::nitro::onnx::tabular::SchemaSource fromJSI(jsi::Runtime& runtime, const jsi::Value& arg) {
       jsi::Object obj = arg.asObject(runtime);
       return margelo::nitro::onnx::tabular::SchemaSource(
-        JSIConverter<margelo::nitro::onnx::tabular::ModelPath>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "path")))
+        JSIConverter<std::optional<margelo::nitro::onnx::tabular::ModelPath>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "path"))),
+        JSIConverter<std::optional<std::shared_ptr<ArrayBuffer>>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "bytes")))
       );
     }
     static inline jsi::Value toJSI(jsi::Runtime& runtime, const margelo::nitro::onnx::tabular::SchemaSource& arg) {
       jsi::Object obj(runtime);
-      obj.setProperty(runtime, PropNameIDCache::get(runtime, "path"), JSIConverter<margelo::nitro::onnx::tabular::ModelPath>::toJSI(runtime, arg.path));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "path"), JSIConverter<std::optional<margelo::nitro::onnx::tabular::ModelPath>>::toJSI(runtime, arg.path));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "bytes"), JSIConverter<std::optional<std::shared_ptr<ArrayBuffer>>>::toJSI(runtime, arg.bytes));
       return obj;
     }
     static inline bool canConvert(jsi::Runtime& runtime, const jsi::Value& value) {
@@ -76,7 +81,8 @@ namespace margelo::nitro {
       if (!nitro::isPlainObject(runtime, obj)) {
         return false;
       }
-      if (!JSIConverter<margelo::nitro::onnx::tabular::ModelPath>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "path")))) return false;
+      if (!JSIConverter<std::optional<margelo::nitro::onnx::tabular::ModelPath>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "path")))) return false;
+      if (!JSIConverter<std::optional<std::shared_ptr<ArrayBuffer>>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "bytes")))) return false;
       return true;
     }
   };

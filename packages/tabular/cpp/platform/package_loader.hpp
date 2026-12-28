@@ -40,11 +40,12 @@ inline void attachTimezoneProvider(LoadedPackage& pkg) {
 // ModelPathBase spelling ("absolute" / "bundle" / "asset" / "resource").
 // The platform resolves the root, materializes it to the session-private cache
 // when the runtime cannot open a packaged directory directly, and supplies the
-// package-relative reader. `schemaSourcePath`, when present, is an external
-// schema file whose verified bytes replace the package copy (§5.2). Throws a
-// coded TabularException on any resolution / verification / contract failure.
+// package-relative reader. `externalSchema`, when present, carries the verified
+// schema bytes (from a path read or in-memory bytes); the assembler still gates
+// them against the manifest's recorded schemaSha256 (§5.2). Throws a coded
+// TabularException on any resolution / verification / contract failure.
 LoadedPackage loadPackage(const std::string& modelPath, const std::string& modelBase,
                           const std::optional<std::string>& provider,
-                          const std::optional<std::string>& schemaSourcePath);
+                          const std::optional<package::ExternalSchema>& externalSchema);
 
 }  // namespace nitro::onnx::tabular::platform

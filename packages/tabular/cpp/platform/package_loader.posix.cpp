@@ -56,15 +56,9 @@ std::string resolveRoot(const std::string& base, const std::string& modelPath) {
 
 LoadedPackage loadPackage(const std::string& modelPath, const std::string& modelBase,
                          const std::optional<std::string>& provider,
-                         const std::optional<std::string>& schemaSourcePath) {
+                         const std::optional<package::ExternalSchema>& externalSchema) {
   const std::string root = resolveRoot(modelBase, modelPath);
   auto dir = MaterializedDir::create(writableCacheRoot());
-
-  std::optional<package::ExternalSchema> externalSchema;
-  if (schemaSourcePath.has_value() && !schemaSourcePath->empty()) {
-    externalSchema = package::ExternalSchema{
-        readAbsoluteFile(*schemaSourcePath, "schemaSource")};
-  }
 
   // Absolute packages sit in a writable directory: each asset is staged into the
   // session-private immutable copy before verification (§5.4 TOCTOU). The reader

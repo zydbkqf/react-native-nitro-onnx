@@ -79,7 +79,7 @@ std::string readFileBytes(const std::string& absPath, const std::string& what) {
 
 LoadedPackage loadPackage(const std::string& modelPath, const std::string& modelBase,
                           const std::optional<std::string>& provider,
-                          const std::optional<std::string>& schemaSourcePath) {
+                          const std::optional<package::ExternalSchema>& externalSchema) {
   std::string root;
   bool materialize = false;
   if (modelBase == "absolute") {
@@ -103,12 +103,6 @@ LoadedPackage loadPackage(const std::string& modelPath, const std::string& model
   }
 
   auto dir = MaterializedDir::create(writableCacheRoot());
-
-  std::optional<package::ExternalSchema> externalSchema;
-  if (schemaSourcePath.has_value() && !schemaSourcePath->empty()) {
-    externalSchema = package::ExternalSchema{
-        readAbsoluteFile(*schemaSourcePath, "schemaSource")};
-  }
 
   package::PackageReader reader = [root, dir, materialize](const std::string& relPath) {
     package::requireSafePackagePath(relPath);

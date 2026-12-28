@@ -10,6 +10,7 @@
 
 #include "TabularErrors.hpp"
 #include "engine/batch_limit.hpp"
+#include "platform/absolute_file.hpp"
 #include "platform/package_loader.hpp"
 #include "platform/process_memory.hpp"
 
@@ -19,6 +20,8 @@ namespace {
 
 namespace engine = ::nitro::onnx::tabular::engine;
 namespace state = ::nitro::onnx::tabular;
+namespace package = ::nitro::onnx::tabular::package;
+namespace platform = ::nitro::onnx::tabular::platform;
 
 // Worker-side reservation: the outer SyncRunGuard hands the in-flight slot to
 // the async task; this guard releases it when the task finishes, whether it
@@ -104,16 +107,41 @@ void NitroTabularSession::assertLoadedUnderLock() {
 std::shared_ptr<Promise<void>> NitroTabularSession::load(const TabularConfig& config) {
   state::LoadClaim claim(mutex_, state_);
 
-  const std::string schemaSourcePath =
-      config.schemaSource.has_value() ? config.schemaSource->path.path : std::string();
+  // Resolve the external schema source up front: `path` and `bytes` are mutually
+  // exclusive. The resolved bytes are handed to the assembler, which still gates
+  // them against the manifest's recorded schemaSha256 (verified copy, not override).
+  std::optional<package::ExternalSchema> externalSchema;
+  if (config.schemaSource.has_value()) {
+    const auto& source = *config.schemaSource;
+    const bool hasPath = source.path.has_value();
+    const bool hasBytes = source.bytes.has_value();
+    if (hasPath && hasBytes) {
+      throw ::nitro::onnx::tabular::TabularException(
+          ::nitro::onnx::tabular::TabularErrorCode::ConfigInvalid,
+          "schemaSource: path and bytes are mutually exclusive");
+    }
+    if (!hasPath && !hasBytes) {
+      throw ::nitro::onnx::tabular::TabularException(
+          ::nitro::onnx::tabular::TabularErrorCode::ConfigInvalid,
+          "schemaSource: either path or bytes is required");
+    }
+    if (hasBytes) {
+      const auto& buffer = *source.bytes;
+      const char* data = reinterpret_cast<const char*>(buffer->data());
+      externalSchema = package::ExternalSchema{std::string(data, buffer->size())};
+    } else {
+      externalSchema = package::ExternalSchema{
+          platform::readAbsoluteFile(source.path->path, "schemaSource")};
+    }
+  }
 
   auto task = Promise<void>::async(
       [self = std::dynamic_pointer_cast<NitroTabularSession>(shared_from_this()),
        modelPath = config.modelPackage.path, base = baseName(config.modelPackage.base),
-       provider = config.provider, schemaSourcePath]() {
+       provider = config.provider, externalSchema = std::move(externalSchema)]() {
         try {
           auto loaded = ::nitro::onnx::tabular::platform::loadPackage(
-              modelPath, base, provider, schemaSourcePath);
+              modelPath, base, provider, externalSchema);
           std::unique_lock lock(self->mutex_);
           self->engine_.attach(std::move(loaded.model), std::move(loaded.schema),
                                std::move(loaded.manifest), std::move(loaded.contract),
