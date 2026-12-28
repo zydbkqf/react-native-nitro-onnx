@@ -265,6 +265,7 @@ export interface TextClassifier {
     classify(texts: string[], options?: ClassifyOptions): Promise<ClassificationResult[]>;
     /** Ids entry point for builds without the tokenizer component. */
     classifyIds(batch: TokenIdBatch, options?: ClassifyOptions): Promise<ClassificationResult[]>;
+    executionEvidence(): ExecutionEvidence[];
     unload(): Promise<void>;
 }
 export interface TextNer {
@@ -272,6 +273,7 @@ export interface TextNer {
     isLoaded(): boolean;
     extractEntities(texts: string[], options?: NerOptions): Promise<EntityResult[][]>;
     extractEntitiesIds(batch: TokenIdBatch, options?: NerOptions): Promise<EntityResult[][]>;
+    executionEvidence(): ExecutionEvidence[];
     unload(): Promise<void>;
 }
 export interface TextPos {
@@ -279,6 +281,7 @@ export interface TextPos {
     isLoaded(): boolean;
     tag(texts: string[]): Promise<PosToken[][]>;
     tagIds(batch: TokenIdBatch): Promise<PosToken[][]>;
+    executionEvidence(): ExecutionEvidence[];
     unload(): Promise<void>;
 }
 export interface TextSummarizer {
@@ -398,6 +401,7 @@ export interface TextDependencyParser {
     isLoaded(): boolean;
     /** Outer index = input, inner index = sentence. */
     parse(texts: string[]): Promise<DependencyTree[][]>;
+    executionEvidence(): ExecutionEvidence[];
     unload(): Promise<void>;
 }
 export interface GrammarSuggestion {
@@ -426,6 +430,7 @@ export interface TextGrammarChecker {
     load(config: TextModelConfig): Promise<void>;
     isLoaded(): boolean;
     check(text: string): Promise<GrammarReport>;
+    executionEvidence(): ExecutionEvidence[];
     unload(): Promise<void>;
 }
 export interface OnnxText {
@@ -518,18 +523,21 @@ export interface TextSemanticMatcher {
     isLoaded(): boolean;
     setReferences(references: string[]): Promise<void>;
     match(answer: string): Promise<SemanticMatchResult>;
+    executionEvidence(): ExecutionEvidence[];
     unload(): Promise<void>;
 }
 export interface TextReranker {
     load(config: RerankModelConfig): Promise<void>;
     isLoaded(): boolean;
     rerank(query: string, documents: string[], options?: RerankOptions): Promise<RankedDocument[]>;
+    executionEvidence(): ExecutionEvidence[];
     unload(): Promise<void>;
 }
 export interface TextPunctuator {
     load(config: PunctuatorConfig): Promise<void>;
     isLoaded(): boolean;
     restore(text: string): Promise<PunctuationResult>;
+    executionEvidence(): ExecutionEvidence[];
     unload(): Promise<void>;
 }
 export type LemmaSource = "dict" | "rule" | "identity";
@@ -727,6 +735,7 @@ export interface TextRewriter {
     rewrite(text: string): Promise<RewriteResult>;
     /** Cancels the rewrite in flight; only one runs at a time. */
     cancel(): void;
+    executionEvidence(): ExecutionEvidence[];
     unload(): Promise<void>;
 }
 export interface TextInflector {
