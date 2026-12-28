@@ -30,7 +30,14 @@ constexpr std::size_t kMaxHistoryRows = kMaxBatchRows;
 // reused, a new one is counted against this placeholder ceiling. Reaching it
 // fails closed with BatchTooLarge rather than evicting old keys (eviction would
 // break running totals, windows and prefix denominators for returning groups).
-// Placeholder pending the on-device baseline; not a calibrated memory ceiling.
+// Per-slot static footprint (64-bit, short SSO key ≤22 chars, no char heap):
+// node 64/88/72 B (cumsum/rolling/prefix) + 8 B bucket amortization = 72/96/80 B;
+// a key over 22 chars adds its char bytes plus a heap-block overhead. Rolling
+// window samples are bounded separately (≤ window size). At 250k slots the
+// entry body stays roughly 24–44 MB resident; this is an order-of-magnitude
+// estimate, the on-device bionic footprint and headroom are calibrated against
+// the lowest-tier baseline (§15.1.1), not pinned here. Placeholder pending that
+// baseline; not a calibrated memory ceiling.
 constexpr std::size_t kMaxStreamGroupEntries = 250'000;
 
 // True when a new group slot may be added to the streaming session without
