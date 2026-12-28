@@ -1480,7 +1480,7 @@ iOS 模拟器 host RSS：563 MB → 稳态 ~367 MB。模拟器 RSS 含共享框�
 
 **增长模型证据强度**：4 列 fixture 下 100k→500k（5× 行）内存表现为明显的规模相关增长（Native Pss 222→775、HeapAlloc 202→661、JS 堆 31→112MB）；本轮补了 4 列 vs 32 列的宽度对照（100k 宽列 HeapAlloc 654–814MB），但仍仅两档宽度、单机型、单模型族、三五个档位，不足以确定不同输入宽度下的内存增长模型或复杂度规律，不在此推导严格线性 / 超线性系数。
 
-**生产阈值仍不定值**：part ② 定长槽、出参拷贝、分组索引/聚合值已出观测上界（分组字符串仍固定系数高估），part ③ ORT 临时分配静态不可上界、尚未纳入预算估算，当前 part ①+④ 上界仍不能覆盖宽列实测大头（100k×32 的 Native 峰值主要落在未建模的中间数据段）；旧基线时点仅单机型、两档宽度、单模型族（树 / MLP 分类 / 回归 / 多分类 / 宽列）、5 轮样本，多 binding 仅 clf_multi 一条（后续 Android 真机复验 OK）。扩展模型族 / 双 binding / 双机型复测见上方 §15.1.1 增补；其后 iolite 高内存机已补中间宽度规模档与长稳探针（见末轮增补），最低配机型的中间宽度规模档、跨机型长稳 p99 仍未覆盖。安全阀保持 fail-closed，part ③ 经离线图分析或真机基线定值后，结合目标机型稳态水位、峰值内存余量与特征宽度定值。当前 1M 占位不会误拦已测档位；基线不构成容量或延迟承诺。
+**生产阈值仍不定值**：part ② 定长槽、出参拷贝、分组索引/聚合值已出观测上界（分组字符串仍固定系数高估），part ③ ORT 临时分配静态不可上界、尚未纳入预算估算，当前 part ①+④ 上界仍不能覆盖宽列实测大头（100k×32 的 Native 峰值主要落在未建模的中间数据段）；旧基线时点仅单机型、两档宽度、单模型族（树 / MLP 分类 / 回归 / 多分类 / 宽列）、5 轮样本，多 binding 仅 clf_multi 一条（后续 Android 真机复验 OK）。扩展模型族 / 双 binding / 双机型复测见上方 §15.1.1 增补；其后 iolite 高内存机已补中间宽度规模档与长稳探针（见末轮增补），最低配 k62v1 的 8/32/64 列规模档已在 #315 补测至 100k（见 #315 增补）；跨机型长稳 p99 仍未覆盖。安全阀保持 fail-closed，part ③ 经离线图分析或真机基线定值后，结合目标机型稳态水位、峰值内存余量与特征宽度定值。当前 1M 占位不会误拦已测档位；基线不构成容量或延迟承诺。
 
 #### 15.1.1 增补：扩展模型族 / 双 binding / 新机型复测（harness 真机）
 
@@ -1539,7 +1539,7 @@ iOS 模拟器 host RSS：563 MB → 稳态 ~367 MB。模拟器 RSS 含共享框�
 
 - bench 样本量 21 轮（窄列）/ 11 轮（宽列），此样本量下 p99 贴近 max，**长稳 p99（多会话、长轮次、跨机型）仍属后续独立任务**，本表 p99 不代表量产长尾延迟。
 - 内存采样间隔 2s，峰值为采样点上界，非逐轮细粒度；仅 12GB 高内存机型，宽列 100k 峰值不能外推到最低机型。
-- 宽度真机基线覆盖为 4 列 / 32 列单 binding + 32 列双 binding（16+16）；8 列 `wide8_reg`、64 列 `wide64_reg` 中间档已补 host fixture 并在两台 Android 真机 + iOS 模拟器完成 8 行批量对拍 OK（见下方本轮复测小节），8 / 64 列规模档延迟 / 内存基线已在 iolite 高内存机补测（见 §15.1.1 末轮增补），最低配机型的 8 / 64 列规模档仍缺。`gbm_clf`（无内部概率张量可重绑）、tree_clf（RF，与 MLP 同族重复）本轮未补。
+- 宽度真机基线覆盖为 4 列 / 32 列单 binding + 32 列双 binding（16+16）；8 列 `wide8_reg`、64 列 `wide64_reg` 中间档已补 host fixture 并在两台 Android 真机 + iOS 模拟器完成 8 行批量对拍 OK（见下方本轮复测小节），8 / 64 列规模档延迟 / 内存基线已在 iolite 高内存机补测（见 §15.1.1 末轮增补），最低配 k62v1 的 8/32/64 列规模档已在 #315 补测至 100k（见 §15.1.1 #315 增补）。`gbm_clf`（无内部概率张量可重绑）、tree_clf（RF，与 MLP 同族重复）本轮未补。
 - 新族模型为 sklearn 导出的小模型，规模与真实生产模型族的分布差距不在本轮覆盖范围。
 
 #### 15.1.1 增补：最低配 k62v1 复测（扩展族 / 双 binding / p99）
@@ -1582,7 +1582,7 @@ iOS 模拟器 host RSS：563 MB → 稳态 ~367 MB。模拟器 RSS 含共享框�
 
 - 扩展族 9 个（lin_reg / knn_reg / gbm_reg / svr / log_reg / knn_clf / gnb / svc / wide_multi）在 k62v1 全部对拍 OK；既有 clf / clf_multi / xgb / sig / reg / reg_mlp / lgb / wide_reg / static（单行 + 两行拒绝）/ xlsx / EP 不退化。
 - 与旧 k62v1 基线量级吻合：窄列 100k median 2489ms（旧 2453–2501ms）；宽列 100k median 14390ms（旧 16787ms）、JS 堆 149.4MB（旧 148.3MB）。
-- 宽列 100k 在 3.8GB 机型 Total Pss 峰值 1.08GB，余量已有限；与旧结论一致——500k 勉强、1M 不安全。最低配机型上 250k / 500k 宽列仍未验证；8 / 64 列中间档已补两端 8 行批量对拍（见下方本轮复测小节），最低配机型规模档延迟 / 内存基线仍缺（高内存机 iolite 规模档已补，见 §15.1.1 末轮增补）。
+- 宽列 100k 在 3.8GB 机型余量已有限；与旧结论一致——500k 勉强、1M 不安全。最低配机型上 250k / 500k 宽列仍未验证；8 / 32 / 64 列规模档（1k/10k/100k）延迟 / 内存基线已在 #315 补齐至 100k（见 §15.1.1 #315 增补）。
 
 #### 15.1.1 增补：RSS 净增量出口端侧复测 + 8/64 列对拍（双 Android 真机 + iOS 模拟器）
 
@@ -1635,7 +1635,7 @@ iOS 模拟器 host RSS：563 MB → 稳态 ~367 MB。模拟器 RSS 含共享框�
 
 **8 / 64 列中间宽度对拍**：`wide8_reg`（8 特征）、`wide64_reg`（64 特征）在两台 Android 真机与 iOS 模拟器均 8 行批量对拍 OK（label / 回归值与 reference 一致）。
 
-**8 / 32 / 64 列规模档（iOS 模拟器趋势，不进生产基线）**：harness `bench-wide` 已参数化为 8 / 32 / 64 三模型 × 1k / 10k / 100k 档，iPhone 18 Pro 模拟器（宿主 CPU）两轮复跑全绿、无崩溃 / OOM。100k 行延迟随列数近线性放大（median，ms）：x8 2.90s → x32 10.85s → x64 21.43s；100k JS 堆 86.0 / 68.1 / 151.6 MB。模拟器跑在宿主 CPU、内存含共享框架镜像，**数值不代表量产机型**，仅观察宽度方向；真机 8 / 64 列规模档已在 iolite 高内存机补测（见 §15.1.1 末轮增补），最低配机型的 8 / 64 列规模档仍待复测。
+**8 / 32 / 64 列规模档（iOS 模拟器趋势，不进生产基线）**：harness `bench-wide` 已参数化为 8 / 32 / 64 三模型 × 1k / 10k / 100k 档，iPhone 18 Pro 模拟器（宿主 CPU）两轮复跑全绿、无崩溃 / OOM。100k 行延迟随列数近线性放大（median，ms）：x8 2.90s → x32 10.85s → x64 21.43s；100k JS 堆 86.0 / 68.1 / 151.6 MB。模拟器跑在宿主 CPU、内存含共享框架镜像，**数值不代表量产机型**，仅观察宽度方向；真机 8/32/64 列规模档已在 iolite 高内存机补测（§15.1.1 末轮增补），最低配 k62v1 同档规模档已在 #315 补测至 100k（§15.1.1 #315 增补）。
 
 **长稳（iOS 模拟器趋势，不进生产基线）**：`run stable` 探针单会话 50 轮 10k 行 median 149.0 / p99 209.0 / max 209.0 ms、堆 44.0MB；5 次会话 create / load / predict / unload 循环首末轮 median 持平 150.0ms，未见跨会话延迟爬升，结束态堆 109.7MB。真机长稳 p99（多会话、长轮次、跨机型长尾）仍属后续独立任务，模拟器样本不代表量产长尾。
 
@@ -1844,6 +1844,42 @@ predict 路径上同一批单元格被表示为以下几份，生命周期叠加
 - **#313 复采：64 列 ×250k（wide64 heavy）外部峰值已采到**（设备插电、解锁、保持常亮后重跑，775 alive 帧，0.5s 间隔；`results/mem_wide64_250k.csv`）。64×250k 两轮窗口（约 16:33:02–25）：Total Pss 峰 **2521.1 MB**、Native Pss 峰 **1394.0 MB**、HeapAlloc 峰 **1284.0 MB**（首波）；收尾稳态 Total 1458.3MB / Native 331.0MB / HeapAlloc 478.1MB。进程全程存活，logcat 无 `bad_alloc` / 原生崩溃 / `signal 9` / lowmemorykiller；界面 `wide64_reg:250000:OK`、`stable:single/multi:OK`。整批轮询无逐档时间锚点，外部峰值不按模型 / 档位拆分；该峰落在 64×250k 两轮窗口内。
 - **对照旧基线（Android 16，消除 #292/#293/#307 拷贝前）**：旧探界全程 PSS 6.21GB / Native 5.47GB / HeapAlloc 7.50GB，32×250k、64×250k 旧基线 `std::bad_alloc` 失败（旧 64×250k HeapAlloc 峰 ~5.36GB）；新基线 64×250k 两轮跑通、未触发 bad_alloc，外部 HeapAlloc 峰 ~1.28GB、Total Pss 峰 ~2.52GB。两次条件（系统版本、代码基线、内存回收状态）均不同，不单方归因到某一项优化；高内存机峰值不外推最低配 k62v1，该机宽列 250k 复测仍不在本轮。
 
+#### 15.1.1 增补：#315 最低配 k62v1 宽列规模档复测（新代码基线）
+
+> 本轮在最低配机型 `k62v1_6c`（Android 10，arm64-v8a，MemTotal 3.96GB）补齐此前缺的 8/32/64 列规模档（1k/10k/100k）外部水位与端内延迟/堆基线，对应 #315。代码基线 HEAD `4e80662`，含 #292（消除无 history combined 重复拷贝）、#293（列式输入、消除逐行 map 编组）、#307（无 history 路径消除 FeatureMatrix 二次拷贝）；APK 晚于主仓 cpp 改动重建。与上方 iolite 高内存机数据分开记录，高内存机峰值不外推最低配，最低配水位也不外推 iolite。
+
+**方法**：host 端 Python 0.5s 间隔解析 `dumpsys meminfo`（同 #305 口径）。Android 10 表头列位与新系统不同：`Native Heap` 行取 tokens[2]=Native Pss、tokens[7]=Heap Alloc，`TOTAL` 行取 tokens[1]=Total Pss，摘要行（带冒号）跳过。外部 PSS/HeapAlloc 与端内三段 RSS 净增量（`*RssBytes`）是两套口径，不并入同一基线表。整批轮询无逐档时间戳锚点，外部峰值不按模型/档位拆分。两轮窗口共 524 alive 帧（339 + 185），0 死帧。
+
+**端内延迟（`predict` 端到端，ms；窄列 21 轮 / 宽列 11 轮，JS 侧计时，确定性合成行）**
+
+| 宽度 | 档位 | median | p90 | p99 | max | JS 堆 |
+|---|---|---|---|---|---|---|
+| 4 列 | 1,000 | 18.0 | — | 28.0 | 28.0 | 11.4 MB |
+| 4 列 | 10,000 | 289.0 | 346.0 | 1611.0 | 1611.0 | 15.0 MB |
+| 4 列 | 100,000 | 1898.0 | 1939.0 | 2504.0 | 2504.0 | 34.4 MB |
+| 8 列 | 1,000 | 71.0 | 89.0 | 102.0 | 102.0 | 38.5 MB |
+| 8 列 | 10,000 | 479.0 | 535.0 | 1762.0 | 1762.0 | 21.2 MB |
+| 8 列 | 100,000 | 3212.0 | 3385.0 | 3609.0 | 3609.0 | 58.2 MB |
+| 32 列 | 1,000 | 138.0 | 218.0 | 231.0 | 231.0 | 68.9 MB |
+| 32 列 | 10,000 | 1186.0 | 1293.0 | 2412.0 | 2412.0 | 29.5 MB |
+| 32 列 | 100,000 | 10403.0 | 10504.0 | 10566.0 | 10566.0 | 163.8 MB |
+| 64 列 | 1,000 | 363.0 | 374.0 | 401.0 | 401.0 | 187.5 MB |
+| 64 列 | 10,000 | 2182.0 | 2380.0 | 2794.0 | 2794.0 | 50.3 MB |
+| 64 列 | 100,000 | 20189.0 | 21293.0 | 21842.0 | 21842.0 | 278.1 MB |
+
+100k 行延迟随列数近线性放大（median，4→8→32→64 列：1.90s → 3.21s → 10.40s → 20.19s）；宽列大头仍落在 `feature` / `boundary`，`run`（ORT 推理）占比小，与既有归因一致。
+
+**外部水位（`dumpsys meminfo`，整段自动链合并峰值，0.5s 间隔）**
+
+| 口径 | Total Pss 峰 | Native Pss 峰 | HeapAlloc 峰 |
+|---|---|---|---|
+| 两轮合并峰值 | 1274.6 MB | 695.9 MB | 714.8 MB |
+| 收尾稳态（末帧） | ~723 MB | ~180 MB | ~284 MB |
+
+- 8/32/64 列 × 1k/10k/100k 全部跑通，进程全程存活；logcat 无 `bad_alloc` / 原生崩溃 / `signal 9` / lowmemorykiller，未被 LMK 杀死。宽列 100k 多轮分配-回收后 HeapAlloc 回落，未见跨轮次累积。
+- 覆盖档：4 列至 100k、8/32/64 列至 100k；**250k / 500k 宽列在最低配机型仍未排**，不外推 iolite 高内存机探界结果。本轮外部峰值为整段自动链（窄列 + 全部宽列档）合并峰，无逐档锚点，不拆单档。
+- 对照 iolite 12GB 同档：64×100k 外部 PSS 峰 ~3.06GB / HeapAlloc ~2.54GB（§15.1.1 末轮增补）；最低配 3.96GB 同档外部合并 PSS 峰 ~1.27GB、HeapAlloc 峰 ~715MB。两机型系统版本、回收状态不同，水位差异不单方归因到硬件或优化。
+
 ### 15.2 M1 测试分层
 
 | 层 | 命令 | 覆盖范围 | 依赖 |
@@ -1869,7 +1905,7 @@ Host 测试落盘在 `packages/tabular/cpp/tests/`，不进 npm 包（`files` �
 | 非 CPU provider | core 支持 CoreML/NNAPI/XNNPACK/QNN。两个只读出口：工厂 `listProviders()`（调 core `listProviders()` 过滤 `available`，设备/运行时能力探测，返回规范 ORT 名）；会话 `activeProviders()`（core `NativeSession` 虚方法透传 `Session::activeProviders()`，经 engine 到 JS，返回已加载模型的 IO 端点归因）。两端实跑：Android k62v1 可用 CPU/XNNPACK/NNAPI（无 QNN），XNNPACK、NNAPI 8 行回归预测 OK；iOS 模拟器可用 CPU/XNNPACK/CoreML（无 NNAPI），XNNPACK、CoreML 8 行 OK。iOS 实测：tiny MLP 经 CoreML/XNNPACK preference 加载后，`activeProviders()` 端点归因返回 `CPUExecutionProvider`，端点不出现该 EP | **口径边界**：`listProviders` 是设备能力探测；`activeProviders` 是 IO 端点归因（`SessionGetEpDeviceForInputs/Outputs`），均不证明模型内部节点落位该 EP——端点出现某 EP 不等于内部跑在其上，中间分区不归因；端点不出现某 EP 也不证明 cpu-only。ORT 1.28 C API 无节点级分区查询接口（已核对 C 头：无 `GetNodeProvider` / 节点归属 API）；节点级证据在 C 层可接的唯一路径是 session options `EnableProfiling` → `SessionEndProfiling` 落盘 profiling JSON（含节点耗时与 provider 归属），或 EP 自身日志，当前均未接入；本轮决定暂不启动 Profiler 接入，维持 `activeProviders` 端点归因与 `AssignmentNotVerified` 分类（Profiler 属 core 层独立改造，trace 也不提供可靠节点 EP 归属）。在接入这类节点级证据前，`classifyExecution` 恒返回 `AssignmentNotVerified`，不输出 ep-only / mixed / cpu-only 判定。Android 侧 `activeProviders` 归因已在 k62v1 与 2607DRA18C 两台真机复验（XNNPACK/NNAPI 端点归因均回落到 CPUExecutionProvider）；QNN 未在当前真机探测到；非 CPU 路径的长稳 / 更宽模型族回归属 EP 事项，P2 最后统一处理（见 §16.1 排期口径） |
 | 量化 | core 层 dtype 中立（`DType` 枚举 / `elementSize` / ORT dtype 双向映射覆盖 Float16/Int8/UInt8 等），不阻塞；tabular 绑定层静态切片已落地：schema 声明 `dtype: float32|float16|int8|uint8` 与可选 `scale`/`zeroPoint`，contract 白名单 + 量化参数校验，binder 按 dtype 编码输入 / 解码输出（half 位模式、int8/uint8 量化往返），host 纯逻辑单测覆盖（见 §16.1） | **本轮 CPU 端侧已实跑**：6 个 weight-only fixture（FP32 基准 q_lr/q_ridge、INT8 q_lr_int8/q_ridge_int8、Cast-FP16 q_lr_fp16/q_ridge_fp16）在 iOS 模拟器与 Android k62v1 CPU 上加载 / 推理 OK，标签一致、输出有限、概率和 1，数值落在量化专用容差（INT8 概率 0.02、FP16 概率 0.06；回归 INT8 绝对 1.0、FP16 0.4）。**CoreML 观察**：4 个量化图经 CoreML preference 加载后推理正常，`activeProviders=[CPUExecutionProvider]`（端点归因，非节点落位证据）；源码闸门归因见 §16.1：DQL/MatMulInteger 无 builder、NN 路径 dtype/Cast 闸拒绝 half 与非 ArgMax-Cast，核心计算节点留在 CPU。**剩余挂账**：XNNPACK/NNAPI/QNN 量化 EP 实跑归 EP 事项，P2 最后统一处理；B 类边界 dtype（half/int8 输入输出）四类图 Android 真机与 iOS 模拟器往返均已通过；TreeEnsemble ML 域 INT8 经 host 实证不可实例化（树权重为节点 attribute、quantizer 注册表不含、导出器无选项，见 §16.1），不在绑定层开放；不在 host 纯逻辑层断言端侧数值 |
 | 词表规模与体积 | Native 常驻 `VocabLookup::index_` 为 `unordered_map<string,int>`，每个类别一个变长字符串键 + map 节点。静态可估上界：条目数 V ×（变长键字符长 + int + map 节点/桶），键长变长、不可靠精确静态估；条目数与 asset 字节可在加载期观测。词表属模型包加载期常驻，不随行数增长，不进入批内 part ② 预算闸 | 端侧词表实际驻留内存与加载耗时需真机/模拟器采样；当前不拍常驻内存系数 |
-| 列式输入 API（#293） | **已落地**：对外 `Record<string, CellValue[]>`（逐列 variant 向量，乙方案；甲双载体 ArrayBuffer 已拒绝），原生 `unordered_map<string, vector<variant>>`；engine 内 `RawTable` 列式结构贯穿 FeatureEngine / StreamingFeatureEngine / 批量算子，session 直接填 `RawTable`，逐行 `RawRow` 过渡载体已删除。编组层 codegen 实证：列式 Record 必须内联，走类型别名会被 nitrogen 判空 StructType。host 709 回归 + typecheck 绿，iOS 模拟器编译兜底通过；iolite Android arm64 真机列式端侧全量回归 + 宽列 / 长稳复测通过（§15.1.1 末轮增补），列式化前 `bad_alloc` 的 32/64 列 250k 档本轮跑通未触发分配失败。原基线 100k 档 boundary 段占 native 总时长 18–22%，feature 段仍是大头；框架级 marshaling 未被四段计时覆盖 | 挂账：harness `App.tsx` / xlsx 适配层按列组装为本地验收改动（不进主仓）；其余 Android ABI 真二进制已就位、静态核对通过（未在对应架构实跑，见上文真机链路段）；对外列式批量别名已由 `TabularRow` 改名收口为 `TabularBatch`；宽列段内峰值 PSS / HeapAlloc：端内段内插桩不可行、PSS/HeapAlloc 跨平台端内不可齐，已由外部 harness 整批 `dumpsys` 轮询部分落地（§15.1.1 #305/#313 增补，新基线覆盖至 64×250k；合并峰 Total Pss 2530.7MB / Native 1465.1MB / HeapAlloc 1102.6MB，#313 复采 64×250k 窗口峰 Total 2521.1MB / Native 1394.0MB / HeapAlloc 1284.0MB）；最低配 k62v1 宽列 250k 复测仍缺（P2 容量基线） |
+| 列式输入 API（#293） | **已落地**：对外 `Record<string, CellValue[]>`（逐列 variant 向量，乙方案；甲双载体 ArrayBuffer 已拒绝），原生 `unordered_map<string, vector<variant>>`；engine 内 `RawTable` 列式结构贯穿 FeatureEngine / StreamingFeatureEngine / 批量算子，session 直接填 `RawTable`，逐行 `RawRow` 过渡载体已删除。编组层 codegen 实证：列式 Record 必须内联，走类型别名会被 nitrogen 判空 StructType。host 709 回归 + typecheck 绿，iOS 模拟器编译兜底通过；iolite Android arm64 真机列式端侧全量回归 + 宽列 / 长稳复测通过（§15.1.1 末轮增补），列式化前 `bad_alloc` 的 32/64 列 250k 档本轮跑通未触发分配失败。原基线 100k 档 boundary 段占 native 总时长 18–22%，feature 段仍是大头；框架级 marshaling 未被四段计时覆盖 | 挂账：harness `App.tsx` / xlsx 适配层按列组装为本地验收改动（不进主仓）；其余 Android ABI 真二进制已就位、静态核对通过（未在对应架构实跑，见上文真机链路段）；对外列式批量别名已由 `TabularRow` 改名收口为 `TabularBatch`；宽列段内峰值 PSS / HeapAlloc：端内段内插桩不可行、PSS/HeapAlloc 跨平台端内不可齐，已由外部 harness 整批 `dumpsys` 轮询部分落地（§15.1.1 #305/#313 增补，新基线覆盖至 64×250k；合并峰 Total Pss 2530.7MB / Native 1465.1MB / HeapAlloc 1102.6MB，#313 复采 64×250k 窗口峰 Total 2521.1MB / Native 1394.0MB / HeapAlloc 1284.0MB）；最低配 k62v1 宽列 8/32/64 列至 100k 已在 #315 复测（§15.1.1 #315 增补），宽列 250k 复测仍缺（P2 容量基线） |
 | 概率和容差 | 已定：多分类概率和允许偏差 `1e-2`（1%），硬编码常量，P0 不开放 schema 配置 | — |
 | 只读历史上下文对象 | 备选。history 随单次 `predict` 一次性编组：session 层直接构造列式 `RawTable`（#293 后不再深拷贝逐行 `vector<RawRow>`）后 move 进协程，engine 收只读指针；无会话常驻缓存，历史不跨批保留 | 判据保留：同一历史在多批间重复传输、编组拷贝成为可观成本时，再评估只读引用 / 会话级缓存；当前契约 history 随请求进、随请求出 |
 | 聚合 propagate（share + period） | 已落地：share 分母聚合与 period（yoy/mom）参考聚合均支持 `skip`/`propagate`；`propagate` 下组内任一参与者缺失则该组（scope 槽位 / 参考候选）聚合 `nullopt`，覆盖 `sum/mean/max/min`；share 覆盖 `batch/prefix/history_and_self`，host 正向/拒绝断言已覆盖。与 `cumsum` 的 `skip_continue`/`propagate_missing` 互不重叠 | 无；period `propagate` 污染不触发 `missingPeriod` 拒绝（§6.6），period 段缺省 `skip` 向后兼容 |
