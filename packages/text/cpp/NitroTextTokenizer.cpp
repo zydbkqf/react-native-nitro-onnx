@@ -35,6 +35,7 @@ using ::nitro::onnx::text::LoadClaim;
 using ::nitro::onnx::text::TextException;
 using ::nitro::onnx::text::TokenizedSequence;
 using ::nitro::onnx::text::TokenizerError;
+using ::nitro::onnx::text::TokenizerAdapter;
 
 std::exception_ptr fail(TextErrorCode code, const std::string& detail) {
   return std::make_exception_ptr(TextException(code, detail));

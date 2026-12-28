@@ -2,7 +2,10 @@
 
 #include <string>
 
-#include "ModelPath.hpp"
+// Angle brackets route this through the own-target header map (this package
+// only); the quoted form consults the shared project header map, where other
+// packages ship a same-named generated ModelPath.hpp.
+#include <ModelPath.hpp>
 
 namespace nitro::onnx::text::platform {
 

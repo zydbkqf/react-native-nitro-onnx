@@ -5,7 +5,7 @@
 #include "ModelContract.hpp"
 // The ModelPath struct comes from nitrogen; this header is public inside the
 // pod, so it has to pull the generated declaration itself.
-#include "ModelPath.hpp"
+#include <ModelPath.hpp>
 
 #include "nitro_onnx/session/native_session.hpp"
 

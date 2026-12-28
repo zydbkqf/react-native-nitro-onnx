@@ -201,7 +201,7 @@ NitroTextKeywordExtractor::extractMany(const std::vector<std::string>& documents
   ::nitro::onnx::text::admitRun(mutex_, state_, inFlight_);
   ::nitro::onnx::text::SyncRunGuard sync{inFlight_};
 
-  return ::nitro::onnx::text::spawnAdmitted<Promise<std::vector<std::vector<Keyword>>>>>(
+  return ::nitro::onnx::text::spawnAdmitted<Promise<std::vector<std::vector<Keyword>>>>(
       sync, [self = std::dynamic_pointer_cast<NitroTextKeywordExtractor>(shared_from_this()), documents]() mutable {
         RunGuard guard{self->inFlight_};
         for (const auto& document : documents) {

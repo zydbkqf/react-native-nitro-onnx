@@ -8,6 +8,8 @@
 
 #include "grammar/GrammarRules.hpp"
 
+#include "nitro_onnx/core/execution_evidence.hpp"
+
 namespace nitro::onnx::text {
 
 class TextClassifierEngine;
