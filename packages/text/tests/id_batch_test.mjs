@@ -107,6 +107,19 @@ test("span batch rejects a texts row count that disagrees", () => {
   );
 });
 
+test("span batch rejects a non-array texts value", () => {
+  const batch = {
+    ids: [[1, 2]],
+    texts: "not an array",
+    wordIds: [[-1, 0]],
+    offsets: offsetsBuffer(1, 2),
+  };
+  assert.throws(
+    () => assertIdBatch(batch, true),
+    (e) => e instanceof TextError && e.code === "INVALID_INPUT" && e.message.includes("array"),
+  );
+});
+
 test("span batch requires wordIds", () => {
   const batch = { ids: [[1, 2]], texts: ["hi"], offsets: offsetsBuffer(1, 2) };
   assert.throws(

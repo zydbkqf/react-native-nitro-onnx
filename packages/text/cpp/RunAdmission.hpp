@@ -6,6 +6,7 @@
 #include <mutex>
 #include <utility>
 
+#include "LoadState.hpp"
 #include "TextErrors.hpp"
 
 // Admission and the unload transition must share one mutex. Checking "is it
@@ -43,7 +44,9 @@ inline void releaseRun(std::atomic<int>& inFlight) {
 
 // Returns false for an idle object (nothing to tear down), throws for a run in
 // flight or a transition already under way, and otherwise moves the object to
-// Unloading so no run can be admitted from here on.
+// Unloading so no run can be admitted from here on. The revert that covers a
+// failed async submission lives in UnloadClaim; prefer the claim directly in
+// an unload() implementation that schedules a worker.
 template <typename State>
 inline bool beginUnload(std::mutex& mutex, State& state, std::atomic<int>& inFlight) {
   std::unique_lock lock(mutex);

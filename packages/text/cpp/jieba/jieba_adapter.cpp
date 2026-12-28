@@ -23,6 +23,9 @@ bool readable(const std::string& path) {
   return probe.good();
 }
 
+// Splits on individual delimiter characters without collapsing repeats: two
+// consecutive separators produce an empty column. This mirrors cppjieba's own
+// limonp::Split, which does not collapse whitespace either.
 std::vector<std::string> splitOn(const std::string& src, const char* sep) {
   std::vector<std::string> out;
   size_t start = 0;
@@ -50,9 +53,12 @@ bool decodeableWord(const std::string& word) {
   return validateUtf8(word) == OffsetMapStatus::Ok;
 }
 
-// Main dictionary: every non-empty line is `word freq tag` (three space columns),
-// matching cppjieba's LoadDict XCHECKs. Reject empty and column-mismatched files
-// before they reach the library's fatal check.
+// Main dictionary: every non-empty line is `word freq tag`, three fields joined
+// by a single ASCII space. Leading/trailing spaces, tabs and \r are trimmed by
+// trimLine; an internal tab stays part of the field. Consecutive spaces are
+// rejected, but this is not stricter than the library: cppjieba's own Split
+// keeps the empty column and fails its column-count XCHECK, so the precheck
+// only fails earlier with a clean TextException instead of an abort.
 bool mainDictLooksValid(const std::string& path) {
   std::ifstream ifs(path, std::ios::binary);
   if (!ifs.good()) return false;

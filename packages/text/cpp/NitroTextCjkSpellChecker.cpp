@@ -358,10 +358,10 @@ std::shared_ptr<Promise<std::vector<CjkSuggestion>>> NitroTextCjkSpellChecker::c
 }
 
 std::shared_ptr<Promise<void>> NitroTextCjkSpellChecker::unload() {
-  if (!::nitro::onnx::text::beginUnload(mutex_, state_, inFlight_)) {
-    return Promise<void>::async([]() {});
-  }
-  return Promise<void>::async(
+  ::nitro::onnx::text::UnloadClaim claim(mutex_, state_, inFlight_);
+  if (claim.empty()) return Promise<void>::resolved();
+
+  auto task = Promise<void>::async(
       [self = std::dynamic_pointer_cast<NitroTextCjkSpellChecker>(shared_from_this())]() {
         {
           std::unique_lock lock(self->mutex_);
@@ -373,6 +373,8 @@ std::shared_ptr<Promise<void>> NitroTextCjkSpellChecker::unload() {
         }
         ::nitro::onnx::text::finishUnload(self->mutex_, self->state_);
       });
+  claim.release();
+  return task;
 }
 
 }  // namespace margelo::nitro::onnx::text

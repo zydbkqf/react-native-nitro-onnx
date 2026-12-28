@@ -13,6 +13,7 @@
 // already claimed, and the ordering rule that release() comes *after* the task is
 // scheduled rather than before it.
 
+#include <atomic>
 #include <cstdio>
 #include <functional>
 #include <stdexcept>
@@ -26,6 +27,7 @@ using nitro::onnx::text::LoadClaim;
 using nitro::onnx::text::LoadState;
 using nitro::onnx::text::TextErrorCode;
 using nitro::onnx::text::TextException;
+using nitro::onnx::text::UnloadClaim;
 
 namespace {
 
@@ -63,6 +65,24 @@ std::string claimCode(std::mutex& mutex, LoadState& state) {
 void loadShape(std::mutex& mutex, LoadState& state, const std::function<void()>& schedule) {
   LoadClaim claim(mutex, state);
   schedule();  // Promise::async(...): allocates, may start the pool, may refuse
+  claim.release();
+}
+
+std::string unloadClaimCode(std::mutex& mutex, LoadState& state, std::atomic<int>& inFlight) {
+  try {
+    UnloadClaim claim(mutex, state, inFlight);
+  } catch (const TextException& error) {
+    return nitro::onnx::text::textErrorCodeName(error.code());
+  }
+  return "";
+}
+
+/** The shape of an unload(): claim, schedule the cleanup worker, release. */
+void unloadShape(std::mutex& mutex, LoadState& state, std::atomic<int>& inFlight,
+                 const std::function<void()>& schedule) {
+  UnloadClaim claim(mutex, state, inFlight);
+  if (claim.empty()) return;
+  schedule();  // Promise::async(...): may throw if the pool refuses to queue
   claim.release();
 }
 
@@ -162,6 +182,76 @@ int main() {
       state = LoadState::Loaded;
     }
     check(state == LoadState::Loaded, "a later Loaded survives the claim's destructor");
+  }
+
+  // 7. UnloadClaim takes the Unloading transition, mirroring LoadClaim on the
+  //    release path.
+  {
+    LoadState state = LoadState::Loaded;
+    std::atomic<int> inFlight{0};
+    {
+      UnloadClaim claim(mutex, state, inFlight);
+      check(state == LoadState::Unloading, "an unload claim takes Unloading");
+      claim.release();
+    }
+    check(state == LoadState::Unloading, "a released unload claim does not revert");
+  }
+
+  // 8. A throw before the worker is queued reverts Unloading back to Loaded.
+  {
+    LoadState state = LoadState::Loaded;
+    std::atomic<int> inFlight{0};
+    try {
+      UnloadClaim claim(mutex, state, inFlight);
+      throw std::runtime_error("sync failure before async");
+    } catch (...) {
+    }
+    check(state == LoadState::Loaded, "a throw inside the unload claim reverts to Loaded");
+  }
+
+  // 9. A scheduling failure (the pool refuses the task) reverts the state like
+  //    any other pre-schedule throw, so the object is not wedged in Unloading.
+  {
+    LoadState state = LoadState::Loaded;
+    std::atomic<int> inFlight{0};
+    bool threw = false;
+    try {
+      unloadShape(mutex, state, inFlight, []() {
+        throw std::runtime_error("Cannot queue the given task - the ThreadPool has already been stopped!");
+      });
+    } catch (...) {
+      threw = true;
+    }
+    check(threw, "a scheduling failure reaches the caller");
+    check(state == LoadState::Loaded, "a scheduling failure reverts Unloading to Loaded");
+    check(unloadClaimCode(mutex, state, inFlight).empty(), "and the object accepts another unload");
+  }
+
+  // 10. The rejection codes keep the lifecycle distinction.
+  {
+    std::atomic<int> inFlight{0};
+    LoadState state = LoadState::Loading;
+    check(unloadClaimCode(mutex, state, inFlight) == "LOAD_IN_PROGRESS", "an unload during a load is LOAD_IN_PROGRESS");
+    state = LoadState::Unloading;
+    check(unloadClaimCode(mutex, state, inFlight) == "UNLOAD_IN_FLIGHT", "a second unload is UNLOAD_IN_FLIGHT");
+    state = LoadState::Loaded;
+    inFlight.store(1);
+    check(unloadClaimCode(mutex, state, inFlight) == "RUN_IN_PROGRESS", "an in-flight task blocks unload with RUN_IN_PROGRESS");
+    inFlight.store(0);
+    state = LoadState::Idle;
+    check(unloadClaimCode(mutex, state, inFlight).empty(), "an idle object reports nothing to unload");
+  }
+
+  // 11. A released claim lets the worker settle to Idle without rewriting it.
+  {
+    LoadState state = LoadState::Loaded;
+    std::atomic<int> inFlight{0};
+    {
+      UnloadClaim claim(mutex, state, inFlight);
+      claim.release();
+      state = LoadState::Idle;  // stands for the async cleanup finishing
+    }
+    check(state == LoadState::Idle, "the settled Idle survives the unload claim's destructor");
   }
 
   if (failures != 0) {

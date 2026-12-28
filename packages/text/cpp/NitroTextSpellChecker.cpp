@@ -207,17 +207,18 @@ std::shared_ptr<Promise<std::vector<SpellCandidate>>> NitroTextSpellChecker::che
 }
 
 std::shared_ptr<Promise<void>> NitroTextSpellChecker::unload() {
-  if (!::nitro::onnx::text::beginUnload(mutex_, state_, inFlight_)) {
-    return Promise<void>::async([]() {});
-  }
+  ::nitro::onnx::text::UnloadClaim claim(mutex_, state_, inFlight_);
+  if (claim.empty()) return Promise<void>::resolved();
 
-  return Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextSpellChecker>(shared_from_this())]() mutable {
+  auto task = Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextSpellChecker>(shared_from_this())]() mutable {
     {
       std::unique_lock lock(self->mutex_);
       self->dictionaries_.clear();
     }
     ::nitro::onnx::text::finishUnload(self->mutex_, self->state_);
   });
+  claim.release();
+  return task;
 }
 
 }  // namespace margelo::nitro::onnx::text

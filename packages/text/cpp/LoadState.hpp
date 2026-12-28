@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <mutex>
 
 #include "TextErrors.hpp"
@@ -90,6 +91,63 @@ class LoadClaim {
   std::mutex& mutex_;
   LoadState& state_;
   bool released_ = false;
+};
+
+// The release-side mirror of `LoadClaim`. `beginUnload` flips the object to
+// `Unloading`; if the async cleanup then fails to get scheduled (the pool is
+// stopping, it cannot start a worker, or `new` fails), nothing ever runs to
+// settle the state back to `Idle`. The object would answer UNLOAD_IN_FLIGHT for
+// the rest of its life, the same permanent wedge as a load stuck at Loading.
+//
+// The claim owns the `Unloading` transition: on scope exit it reverts back to
+// `Loaded` unless the task was successfully handed to a worker and `release()`
+// was called first. `empty()` means the object was Idle and there was nothing
+// to tear down.
+class UnloadClaim {
+ public:
+  UnloadClaim(std::mutex& mutex, LoadState& state, std::atomic<int>& inFlight)
+      : mutex_(mutex), state_(state) {
+    std::unique_lock lock(mutex_);
+    if (inFlight.load() != 0) {
+      throw TextException(TextErrorCode::RunInProgress, "a task is still running");
+    }
+    switch (state_) {
+      case LoadState::Idle:
+        empty_ = true;
+        return;
+      case LoadState::Loading:
+        throw TextException(TextErrorCode::LoadInProgress, "a load is still in progress");
+      case LoadState::Unloading:
+        throw TextException(TextErrorCode::UnloadInFlight, "an unload is still in progress");
+      case LoadState::Loaded:
+        break;
+    }
+    state_ = LoadState::Unloading;
+    held_ = true;
+  }
+
+  ~UnloadClaim() {
+    if (!held_) return;
+    std::unique_lock lock(mutex_);
+    // Only revert the claim's own transition: if the body already settled the
+    // state (to Idle), the later state is the truthful one and must not be
+    // rewritten to Loaded.
+    if (state_ == LoadState::Unloading) state_ = LoadState::Loaded;
+  }
+
+  UnloadClaim(const UnloadClaim&) = delete;
+  UnloadClaim& operator=(const UnloadClaim&) = delete;
+
+  // The async body owns the outcome from here on; the destructor must not revert.
+  void release() noexcept { held_ = false; }
+
+  bool empty() const noexcept { return empty_; }
+
+ private:
+  std::mutex& mutex_;
+  LoadState& state_;
+  bool held_ = false;
+  bool empty_ = false;
 };
 
 }  // namespace nitro::onnx::text

@@ -470,12 +470,13 @@ std::shared_ptr<Promise<std::vector<std::vector<PosToken>>>> NitroTextTokenizer:
 }
 
 std::shared_ptr<Promise<void>> NitroTextTokenizer::unload() {
-  if (!::nitro::onnx::text::beginUnload(mutex_, state_, inFlight_)) {
+  ::nitro::onnx::text::UnloadClaim claim(mutex_, state_, inFlight_);
+  if (claim.empty()) {
     // Nothing to tear down; resolving matches the "no-op" contract.
     return Promise<void>::resolved();
   }
 
-  return Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextTokenizer>(shared_from_this())]() {
+  auto task = Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextTokenizer>(shared_from_this())]() {
     {
       std::unique_lock lock(self->mutex_);
       self->adapter_.reset();
@@ -484,6 +485,8 @@ std::shared_ptr<Promise<void>> NitroTextTokenizer::unload() {
     }
     ::nitro::onnx::text::finishUnload(self->mutex_, self->state_);
   });
+  claim.release();
+  return task;
 }
 
 }  // namespace margelo::nitro::onnx::text

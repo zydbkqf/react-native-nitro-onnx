@@ -237,11 +237,10 @@ std::shared_ptr<Promise<std::vector<std::vector<DependencyTree>>>> NitroTextDepe
 }
 
 std::shared_ptr<Promise<void>> NitroTextDependencyParser::unload() {
-  if (!::nitro::onnx::text::beginUnload(mutex_, state_, inFlight_)) {
-    return Promise<void>::async([]() {});
-  }
+  ::nitro::onnx::text::UnloadClaim claim(mutex_, state_, inFlight_);
+  if (claim.empty()) return Promise<void>::resolved();
 
-  return Promise<void>::async(
+  auto task = Promise<void>::async(
       [self = std::dynamic_pointer_cast<NitroTextDependencyParser>(shared_from_this())]() {
         {
           std::unique_lock lock(self->mutex_);
@@ -249,6 +248,8 @@ std::shared_ptr<Promise<void>> NitroTextDependencyParser::unload() {
         }
         ::nitro::onnx::text::finishUnload(self->mutex_, self->state_);
       });
+  claim.release();
+  return task;
 }
 
 }

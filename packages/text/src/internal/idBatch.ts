@@ -71,6 +71,9 @@ export function assertIdBatch(batch: TokenIdBatch, requiresSpans: boolean): void
   if (batch.texts == null) {
     throw new TextError("INVALID_INPUT", "batch.texts is required: entities and tags are slices of the input");
   }
+  if (!Array.isArray(batch.texts)) {
+    throw new TextError("INVALID_INPUT", "batch.texts must be an array");
+  }
   if (batch.texts.length !== rows.length) {
     throw new TextError("INVALID_INPUT", `batch.texts must hold ${rows.length} rows, got ${batch.texts.length}`);
   }

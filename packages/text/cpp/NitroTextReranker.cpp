@@ -208,17 +208,18 @@ std::shared_ptr<Promise<std::vector<RankedDocument>>> NitroTextReranker::rerank(
 }
 
 std::shared_ptr<Promise<void>> NitroTextReranker::unload() {
-  if (!::nitro::onnx::text::beginUnload(mutex_, state_, inFlight_)) {
-    return Promise<void>::async([]() {});
-  }
+  ::nitro::onnx::text::UnloadClaim claim(mutex_, state_, inFlight_);
+  if (claim.empty()) return Promise<void>::resolved();
 
-  return Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextReranker>(shared_from_this())]() {
+  auto task = Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextReranker>(shared_from_this())]() {
     {
       std::unique_lock lock(self->mutex_);
       self->engine_.reset();
     }
     ::nitro::onnx::text::finishUnload(self->mutex_, self->state_);
   });
+  claim.release();
+  return task;
 }
 
 }  // namespace margelo::nitro::onnx::text
