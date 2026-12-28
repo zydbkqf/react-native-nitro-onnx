@@ -46,6 +46,8 @@ inline void attachTimezoneProvider(LoadedPackage& pkg) {
 // TabularException on any resolution / verification / contract failure.
 LoadedPackage loadPackage(const std::string& modelPath, const std::string& modelBase,
                           const std::optional<std::string>& provider,
-                          const std::optional<package::ExternalSchema>& externalSchema);
+                          const std::optional<package::ExternalSchema>& externalSchema,
+                          const std::optional<std::unordered_map<std::string, std::string>>& providerOptions,
+                          const std::optional<std::string>& profilingPrefix);
 
 }  // namespace nitro::onnx::tabular::platform

@@ -23,13 +23,13 @@ Runtime.
 | --- | --- |
 | `Environment` | Process-wide, created lazily, deliberately never destroyed |
 | `Session` | Load from path or memory, run synchronously, report metadata |
-| `SessionOptions` | Thread counts, graph optimization, per-session log level, config entries, EP preference |
+| `SessionOptions` | Thread counts, graph optimization, per-session log level, config entries, EP preference, optional profiling prefix |
 | `Tensor` | Move-only, zero-copy inputs, owned outputs, strict metadata validation |
 | `ModelMetadata` | Names, element types, shapes, dynamic dimensions, symbolic names |
 | Execution providers | CPU, XNNPACK, CoreML, NNAPI, QNN with device probing and a single registration path |
 | `Allocator` | Internal only: the default OrtAllocator for names and type info |
 | Async execution | Out of scope. The calling Nitro package wraps `run()` in its own thread |
-| Profiling | Out of scope |
+| Profiling | Diagnostic only: an optional file prefix enables the ORT trace; on destruction the session reads it back into a node-level partition. No public read-back export yet |
 
 ## Contracts
 
@@ -95,10 +95,11 @@ destruction that are not defined yet. Cancellation lands together with the threa
   throwaway session options and checks the status.
   Option: `intra_op_num_threads` (`0` keeps the session thread count).
 - `CoreMLExecutionProvider` — Apple only, requires a build that compiled CoreML in.
-  On iOS the legacy factory takes a flags integer only; a caller key/value
-  CoreML option is rejected up front (`InvalidArgument`), and the standalone
-  probe reports the provider unavailable with the unsupported keys in `reason`.
-  The macOS name-based factory applies the bare CoreML option keys.
+  On iOS the legacy factory takes a flags integer only: the `ModelFormat` option is
+  translated to its flags bit (`MLProgram` sets the CreateMLProgram bit), any other
+  CoreML key/value is rejected up front (`InvalidArgument`), and the standalone
+  probe reports the provider unavailable with the unsupported entry in `reason`.
+  The macOS name-based factory applies the bare CoreML option keys verbatim.
 - `NnapiExecutionProvider` — Android only, requires the provider compiled in and
   `libneuralnetworks.so` loadable.
 - `QNNExecutionProvider` — Android only. The probe is staged rather than a

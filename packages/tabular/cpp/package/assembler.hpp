@@ -52,6 +52,8 @@ struct AssemblyResult {
 // backing file system; this layer never opens a path directly.
 AssemblyResult assemble(PackageReader reader,
                        const std::optional<ExternalSchema>& externalSchema,
-                       const std::optional<std::string>& provider);
+                       const std::optional<std::string>& provider,
+                       const std::optional<std::unordered_map<std::string, std::string>>& providerOptions,
+                       const std::optional<std::string>& profilingPrefix);
 
 }  // namespace nitro::onnx::tabular::package

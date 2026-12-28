@@ -81,7 +81,9 @@ std::string readAssetBytes(AAssetManager* manager, const std::string& assetPath,
 
 LoadedPackage loadPackage(const std::string& modelPath, const std::string& modelBase,
                           const std::optional<std::string>& provider,
-                          const std::optional<package::ExternalSchema>& externalSchema) {
+                          const std::optional<package::ExternalSchema>& externalSchema,
+                          const std::optional<std::unordered_map<std::string, std::string>>& providerOptions,
+                          const std::optional<std::string>& profilingPrefix) {
   auto dir = MaterializedDir::create(writableCacheRoot());
 
   if (modelBase == "absolute") {
@@ -100,7 +102,7 @@ LoadedPackage loadPackage(const std::string& modelPath, const std::string& model
       dir->materialize(relPath, bytes);
       return bytes;
     };
-    auto result = package::assemble(reader, externalSchema, provider);
+    auto result = package::assemble(reader, externalSchema, provider, providerOptions, profilingPrefix);
     attachTimezoneProvider(result);
     result.model.materializedDir = dir;
     return result;
@@ -120,7 +122,7 @@ LoadedPackage loadPackage(const std::string& modelPath, const std::string& model
       const std::string assetPath = joinRoot(modelPath, relPath);
       return readAssetBytes(manager, assetPath, relPath);
     };
-    auto result = package::assemble(reader, externalSchema, provider);
+    auto result = package::assemble(reader, externalSchema, provider, providerOptions, profilingPrefix);
     attachTimezoneProvider(result);
     result.model.materializedDir = dir;
     return result;

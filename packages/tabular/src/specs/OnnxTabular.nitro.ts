@@ -361,6 +361,14 @@ export interface TabularConfig {
   modelPackage: ModelPath;
   /** Shorthand EP preference, forwarded to core; omitted defaults to CPU. */
   provider?: string;
+  /** Key/value options for the EP named by `provider`, forwarded to core. */
+  providerOptions?: Record<string, string>;
+  /**
+   * Optional writable prefix for the ONNX Runtime profiling trace file. Set
+   * only to collect node-level execution evidence; omitted keeps profiling off.
+   * Core does not resolve or create a directory here.
+   */
+  profilingFilePrefix?: string;
   /** External schema override; may resolve to a file path or in-memory bytes. */
   schemaSource?: SchemaSource;
 }

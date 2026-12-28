@@ -5,6 +5,8 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <unordered_set>
 #include <utility>
@@ -73,6 +75,11 @@ detail::SessionOptionsPtr buildOptions(const SessionOptions& options,
                                                            entry.value.c_str()),
                         Error::Code::SessionCreationFailed,
                         "set session config entry \"" + entry.key + "\"");
+  }
+
+  if (options.profilingFilePrefix.has_value() && !options.profilingFilePrefix->empty()) {
+    detail::throwStatus(detail::api().EnableProfiling(raw, options.profilingFilePrefix->c_str()),
+                        Error::Code::SessionCreationFailed, "enable profiling");
   }
 
   detail::appendExecutionProviders(options, raw, skipped);
@@ -192,6 +199,67 @@ void validateTensor(const Tensor& tensor, const TensorInfo& info, const std::str
   }
 }
 
+// Canonical non-CPU EP names requested by the caller, kept to classify the
+// read-back node partition. CPU is the implicit fallback and is not a target.
+std::vector<std::string> requestedEpCanonicalNames(const SessionOptions& options) {
+  std::vector<std::string> names;
+  for (const auto& preference : options.executionProviders) {
+    const std::string canonical = detail::canonicalProviderName(preference.name);
+    if (canonical != "CPUExecutionProvider") {
+      names.push_back(canonical);
+    }
+  }
+  return names;
+}
+
+// Ends profiling, reads the trace file back and stores the node partition.
+// Profiling is diagnostic only: every ORT/IO failure is swallowed here so a
+// bad trace cannot break session teardown; the partition simply stays absent.
+void finishProfiling(detail::SessionImpl& impl) noexcept {
+  if (!impl.profilingPrefix.has_value() || impl.session == nullptr) {
+    return;
+  }
+  try {
+    OrtAllocator* allocator = nullptr;
+    if (detail::api().GetAllocatorWithDefaultOptions(&allocator) != nullptr ||
+        allocator == nullptr) {
+      return;
+    }
+    char* fileName = nullptr;
+    OrtStatus* endStatus =
+        detail::api().SessionEndProfiling(impl.session.get(), allocator, &fileName);
+    if (endStatus != nullptr) {
+      detail::api().ReleaseStatus(endStatus);
+      return;
+    }
+    std::string tracePath;
+    if (fileName != nullptr) {
+      tracePath = std::string(fileName);
+      allocator->Free(allocator, fileName);
+    }
+    if (tracePath.empty()) {
+      return;
+    }
+    std::ifstream in(tracePath, std::ios::binary);
+    if (!in) {
+      return;
+    }
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    const std::string trace = ss.str();
+    if (trace.empty()) {
+      return;
+    }
+    impl.profilingPartition = detail::parseNodePartition(trace);
+    for (const auto& target : impl.requestedEps) {
+      impl.executionByNodes.emplace(target,
+          detail::classifyExecutionByNodes(*impl.profilingPartition, target));
+    }
+  } catch (...) {
+    // Diagnostic path: leave the partition absent rather than failing teardown.
+  }
+}
+
 }  // namespace
 
 namespace detail {
@@ -300,6 +368,8 @@ Session::Session(const std::string& modelPath, const SessionOptions& options)
       },
       "load model \"" + modelPath + "\""));
 
+  impl_->profilingPrefix = options.profilingFilePrefix;
+  impl_->requestedEps = requestedEpCanonicalNames(options);
   initialize();
 }
 
@@ -317,6 +387,8 @@ Session::Session(const void* modelBytes, size_t modelSize, const SessionOptions&
       },
       "load model from memory"));
 
+  impl_->profilingPrefix = options.profilingFilePrefix;
+  impl_->requestedEps = requestedEpCanonicalNames(options);
   initialize();
 }
 
@@ -324,7 +396,11 @@ Session::Session(Session&& other) noexcept = default;
 
 Session& Session::operator=(Session&& other) noexcept = default;
 
-Session::~Session() = default;
+Session::~Session() {
+  if (impl_) {
+    finishProfiling(*impl_);
+  }
+}
 
 void Session::initialize() {
   impl_->metadata = detail::readMetadata(impl_->session.get());

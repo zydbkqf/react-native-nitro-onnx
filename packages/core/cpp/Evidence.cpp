@@ -1,5 +1,7 @@
 #include "internal/evidence.hpp"
 
+#include "nitro_onnx/core/json.hpp"
+
 namespace nitro_onnx::core::detail {
 
 const char* toString(EpBuildState state) noexcept {
@@ -57,6 +59,51 @@ EpExecutionState classifyExecution(const std::vector<std::string>& active,
   (void)active;
   (void)target;
   return EpExecutionState::AssignmentNotVerified;
+}
+
+NodePartition parseNodePartition(std::string_view traceJson) {
+  NodePartition partition;
+  const JsonValue root = parseJson(traceJson, "profiling trace");
+  if (!root.isArray()) {
+    return partition;
+  }
+  for (const JsonValue& event : root.items()) {
+    if (!event.isObject()) {
+      continue;
+    }
+    const JsonValue* cat = event.find("cat");
+    if (cat == nullptr || !cat->isString() || cat->string() != "Node") {
+      continue;
+    }
+    const JsonValue* args = event.find("args");
+    if (args == nullptr || !args->isObject()) {
+      continue;
+    }
+    const JsonValue* provider = args->find("provider");
+    if (provider == nullptr || !provider->isString() || provider->string().empty()) {
+      continue;
+    }
+    ++partition.nodesByProvider[provider->string()];
+  }
+  return partition;
+}
+
+EpExecutionState classifyExecutionByNodes(const NodePartition& partition,
+                                          const std::string& target) {
+  const std::size_t total = partition.totalNodes();
+  if (total == 0) {
+    return EpExecutionState::AssignmentNotVerified;
+  }
+  const auto it = partition.nodesByProvider.find(target);
+  const std::size_t targetNodes =
+      (it == partition.nodesByProvider.end()) ? 0 : it->second;
+  if (targetNodes == 0) {
+    return EpExecutionState::CpuOnly;
+  }
+  if (targetNodes == total) {
+    return EpExecutionState::EpOnly;
+  }
+  return EpExecutionState::Mixed;
 }
 
 }  // namespace nitro_onnx::core::detail

@@ -79,7 +79,9 @@ std::string readFileBytes(const std::string& absPath, const std::string& what) {
 
 LoadedPackage loadPackage(const std::string& modelPath, const std::string& modelBase,
                           const std::optional<std::string>& provider,
-                          const std::optional<package::ExternalSchema>& externalSchema) {
+                          const std::optional<package::ExternalSchema>& externalSchema,
+                          const std::optional<std::unordered_map<std::string, std::string>>& providerOptions,
+                          const std::optional<std::string>& profilingPrefix) {
   std::string root;
   bool materialize = false;
   if (modelBase == "absolute") {
@@ -113,7 +115,7 @@ LoadedPackage loadPackage(const std::string& modelPath, const std::string& model
     return bytes;
   };
 
-  auto result = package::assemble(reader, externalSchema, provider);
+  auto result = package::assemble(reader, externalSchema, provider, providerOptions, profilingPrefix);
   attachTimezoneProvider(result);
   result.model.materializedDir = dir;
   return result;

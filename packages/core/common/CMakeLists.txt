@@ -21,6 +21,7 @@ endif()
 add_library(nitro_onnx_core_common STATIC
   ../cpp/common/DtypeNames.cpp
   ../cpp/common/Error.cpp
+  ../cpp/common/Json.cpp
   ../cpp/common/NativeVersion.cpp
   ../cpp/common/Parallel.cpp
   ../cpp/common/TensorView.cpp

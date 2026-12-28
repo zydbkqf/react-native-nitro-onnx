@@ -7,8 +7,9 @@
 
 namespace nitro_onnx::core {
 
-// Provider options are forwarded verbatim to ONNX Runtime, e.g. QNN's
-// "backend_path" or "htp_performance_mode". Keys are not interpreted by core.
+// Provider options are forwarded to ONNX Runtime. Core's CoreML `ModelFormat`
+// option is translated to the legacy iOS factory flags; other keys pass
+// through verbatim to the name-based factory.
 struct ProviderOption {
   std::string key;
   std::string value;
@@ -51,9 +52,10 @@ NITRO_ONNX_CORE_API std::vector<ProviderInfo> listProviders();
 // configured backend rather than relying on the runtime's vendor discovery, so
 // a bundled QAIRT that vendor discovery would miss is reported correctly.
 // Leave options empty for the system-level enumeration used by listProviders().
-// On iOS the legacy CoreML factory accepts a flags integer only: a key/value
-// CoreML option there is rejected up front, so the probe reports
-// available=false with the unsupported keys in `reason`.
+// On iOS the legacy CoreML factory accepts a flags integer only: the
+// `ModelFormat` option is translated to its flags bit, any other CoreML key is
+// rejected up front, so the probe reports available=false with the offending
+// entry in `reason`.
 NITRO_ONNX_CORE_API ProviderInfo probeProvider(const std::string& name,
                                                const std::vector<ProviderOption>& options = {});
 

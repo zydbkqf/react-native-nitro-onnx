@@ -52,6 +52,13 @@ struct SessionOptions {
   // Setting "session.disable_cpu_ep_fallback"="1" enables strict mode: CPU is not
   // appended as a fallback and a failed session is not retried in relaxed mode.
   std::vector<ConfigEntry> sessionConfigEntries;
+
+  // Optional prefix for the ONNX Runtime profiling trace file. Set only to
+  // collect node-level execution evidence: ONNX Runtime writes a Chrome trace
+  // JSON under this prefix, which the session reads back on destruction to
+  // build the node partition. Empty/nullopt keeps profiling off. Core does not
+  // resolve or create a directory here; the caller supplies a writable prefix.
+  std::optional<std::string> profilingFilePrefix;
 };
 
 // ORT rejects an explicit CPU EP together with `session.disable_cpu_ep_fallback=1`

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
@@ -487,6 +488,34 @@ void recordReason(EpAvailability& availability, std::string reason) {
   }
 }
 
+#if TARGET_OS_IPHONE
+// COREML_FLAG_CREATE_MLPROGRAM bit (coreml_provider_factory.h 0x010).
+constexpr std::uint32_t kCoremlFlagCreateMlProgram = 0x010;
+
+// Maps the CoreML options the legacy iOS factory accepts onto its flags integer.
+// Only ModelFormat is translated; other legacy keys are rejected here instead of
+// being dropped. Returns false on an unsupported key/value; `unsupported` carries
+// the offending entry for the probe reason.
+bool coremlLegacyFlags(const std::vector<ProviderOption>& options,
+                       std::uint32_t& flags, std::string& unsupported) {
+  flags = 0;
+  for (const auto& option : options) {
+    if (option.key == "ModelFormat") {
+      if (option.value == "MLProgram") {
+        flags |= kCoremlFlagCreateMlProgram;
+      } else if (option.value != "NeuralNetwork") {
+        unsupported = option.key + "=" + option.value;
+        return false;
+      }
+    } else {
+      unsupported = option.key;
+      return false;
+    }
+  }
+  return true;
+}
+#endif
+
 #if defined(__ANDROID__)
 std::string siblingLibrary(const std::string& library, const std::string& name) {
   const size_t slash = library.rfind('/');
@@ -545,7 +574,9 @@ EpAvailability xnnpackAvailability() {
 
 EpAvailability availabilityFor(const std::string& canonical,
                                const std::vector<ProviderOption>& options) {
-  (void)options;  // QNN (Android) and the iOS CoreML option gate inspect options
+  // QNN (Android) and the iOS CoreML option gate inspect options below; other
+  // platforms leave the parameter unused.
+  (void)options;
   if (canonical == kCpu) {
     EpAvailability a;
     a.factoryRegistered = true;
@@ -570,22 +601,18 @@ EpAvailability availabilityFor(const std::string& canonical,
       return a;
     }
 #if TARGET_OS_IPHONE
-    // The iOS legacy factory takes a flags integer only; key/value CoreML options
-    // cannot be translated to flags here, so reject them instead of dropping
-    // them silently. The append path rejects the same set, so the standalone
-    // probe and real session creation agree on the unsupported configuration.
-    if (!options.empty()) {
-      std::string keys;
-      for (const auto& option : options) {
-        if (!keys.empty()) {
-          keys += ", ";
-        }
-        keys += option.key;
+    // The iOS legacy factory takes a flags integer. ModelFormat is translated to
+    // its flags bit; any other CoreML key/value is rejected here rather than
+    // dropped. The append path applies the same check, so the standalone probe
+    // and real session creation agree on the unsupported configuration.
+    {
+      std::uint32_t flags = 0;
+      std::string unsupported;
+      if (!coremlLegacyFlags(options, flags, unsupported)) {
+        a.appendReady = false;
+        recordReason(a, "legacy CoreML factory on iOS does not accept option " + unsupported);
+        return a;
       }
-      a.appendReady = false;
-      recordReason(a, "legacy CoreML factory on iOS accepts a flags integer only; "
-                      "key/value option(s) " + keys + " are not supported");
-      return a;
     }
 #endif
     a.appendReady = true;
@@ -823,25 +850,20 @@ void appendProvider(const std::string& canonical, const EpPreference& preference
   if (canonical == kCoreMl) {
 #if TARGET_OS_IPHONE
     // iOS ships the legacy factory, which predates the OrtEpDevice API and takes
-    // a flags integer rather than key/value options. Reject unsupported
-    // options up front instead of dropping them: the standalone probe applies
-    // the same availabilityFor check, so an unsupported CoreML option is
-    // reported unavailable there before the session reaches this append.
-    if (!preference.options.empty()) {
-      std::string keys;
-      for (const auto& option : preference.options) {
-        if (!keys.empty()) {
-          keys += ", ";
-        }
-        keys += option.key;
+    // a flags integer. ModelFormat is translated to its flags bit; an unsupported
+    // option was already rejected by the availabilityFor probe, so re-deriving
+    // the flags here keeps the append path self-contained.
+    {
+      std::uint32_t flags = 0;
+      std::string unsupported;
+      if (!coremlLegacyFlags(preference.options, flags, unsupported)) {
+        throw Error(Error::Code::InvalidArgument,
+                    "CoreML legacy factory on iOS does not accept option " + unsupported,
+                    preference.name);
       }
-      throw Error(Error::Code::InvalidArgument,
-                  "CoreML legacy factory on iOS accepts a flags integer only; "
-                  "key/value option(s) " + keys + " are not supported",
-                  preference.name);
+      throwStatus(OrtSessionOptionsAppendExecutionProvider_CoreML(options, flags),
+                  Error::Code::ProviderInitializationFailed, "append CoreML", preference.name);
     }
-    throwStatus(OrtSessionOptionsAppendExecutionProvider_CoreML(options, 0),
-                Error::Code::ProviderInitializationFailed, "append CoreML", preference.name);
 #else
     // macOS host has no OrtEpDevice but the name-based factory is compiled in
     // and accepts the bare CoreML option keys (MLComputeUnits, ModelFormat, ...).

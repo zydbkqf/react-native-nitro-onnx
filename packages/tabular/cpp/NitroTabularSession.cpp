@@ -162,10 +162,12 @@ std::shared_ptr<Promise<void>> NitroTabularSession::load(const TabularConfig& co
   auto task = Promise<void>::async(
       [self = std::dynamic_pointer_cast<NitroTabularSession>(shared_from_this()),
        modelPath = config.modelPackage.path, base = baseName(config.modelPackage.base),
-       provider = config.provider, externalSchema = std::move(externalSchema)]() {
+       provider = config.provider, providerOptions = config.providerOptions,
+       profilingPrefix = config.profilingFilePrefix,
+       externalSchema = std::move(externalSchema)]() {
         try {
           auto loaded = ::nitro::onnx::tabular::platform::loadPackage(
-              modelPath, base, provider, externalSchema);
+              modelPath, base, provider, externalSchema, providerOptions, profilingPrefix);
           std::unique_lock lock(self->mutex_);
           self->engine_.attach(std::move(loaded.model), std::move(loaded.schema),
                                std::move(loaded.manifest), std::move(loaded.contract),

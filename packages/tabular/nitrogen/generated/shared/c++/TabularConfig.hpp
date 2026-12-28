@@ -36,6 +36,7 @@ namespace margelo::nitro::onnx::tabular { struct SchemaSource; }
 #include "ModelPath.hpp"
 #include <string>
 #include <optional>
+#include <unordered_map>
 #include "SchemaSource.hpp"
 
 namespace margelo::nitro::onnx::tabular {
@@ -47,11 +48,13 @@ namespace margelo::nitro::onnx::tabular {
   public:
     ModelPath modelPackage     SWIFT_PRIVATE;
     std::optional<std::string> provider     SWIFT_PRIVATE;
+    std::optional<std::unordered_map<std::string, std::string>> providerOptions     SWIFT_PRIVATE;
+    std::optional<std::string> profilingFilePrefix     SWIFT_PRIVATE;
     std::optional<SchemaSource> schemaSource     SWIFT_PRIVATE;
 
   public:
     TabularConfig() = default;
-    explicit TabularConfig(ModelPath modelPackage, std::optional<std::string> provider, std::optional<SchemaSource> schemaSource): modelPackage(modelPackage), provider(provider), schemaSource(schemaSource) {}
+    explicit TabularConfig(ModelPath modelPackage, std::optional<std::string> provider, std::optional<std::unordered_map<std::string, std::string>> providerOptions, std::optional<std::string> profilingFilePrefix, std::optional<SchemaSource> schemaSource): modelPackage(modelPackage), provider(provider), providerOptions(providerOptions), profilingFilePrefix(profilingFilePrefix), schemaSource(schemaSource) {}
 
   public:
     friend bool operator==(const TabularConfig& lhs, const TabularConfig& rhs) = default;
@@ -69,6 +72,8 @@ namespace margelo::nitro {
       return margelo::nitro::onnx::tabular::TabularConfig(
         JSIConverter<margelo::nitro::onnx::tabular::ModelPath>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "modelPackage"))),
         JSIConverter<std::optional<std::string>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "provider"))),
+        JSIConverter<std::optional<std::unordered_map<std::string, std::string>>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "providerOptions"))),
+        JSIConverter<std::optional<std::string>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "profilingFilePrefix"))),
         JSIConverter<std::optional<margelo::nitro::onnx::tabular::SchemaSource>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "schemaSource")))
       );
     }
@@ -76,6 +81,8 @@ namespace margelo::nitro {
       jsi::Object obj(runtime);
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "modelPackage"), JSIConverter<margelo::nitro::onnx::tabular::ModelPath>::toJSI(runtime, arg.modelPackage));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "provider"), JSIConverter<std::optional<std::string>>::toJSI(runtime, arg.provider));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "providerOptions"), JSIConverter<std::optional<std::unordered_map<std::string, std::string>>>::toJSI(runtime, arg.providerOptions));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "profilingFilePrefix"), JSIConverter<std::optional<std::string>>::toJSI(runtime, arg.profilingFilePrefix));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "schemaSource"), JSIConverter<std::optional<margelo::nitro::onnx::tabular::SchemaSource>>::toJSI(runtime, arg.schemaSource));
       return obj;
     }
@@ -89,6 +96,8 @@ namespace margelo::nitro {
       }
       if (!JSIConverter<margelo::nitro::onnx::tabular::ModelPath>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "modelPackage")))) return false;
       if (!JSIConverter<std::optional<std::string>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "provider")))) return false;
+      if (!JSIConverter<std::optional<std::unordered_map<std::string, std::string>>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "providerOptions")))) return false;
+      if (!JSIConverter<std::optional<std::string>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "profilingFilePrefix")))) return false;
       if (!JSIConverter<std::optional<margelo::nitro::onnx::tabular::SchemaSource>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "schemaSource")))) return false;
       return true;
     }

@@ -663,13 +663,14 @@ void testPublicProbeProviderOptions() {
   auto qnn = probeProvider("qnn", {{"backend_path", "/vendor/lib64/libQnnHtp.so"}});
   check(qnn.name == "QNNExecutionProvider", "public probe canonicalizes qnn");
 
-  // The iOS legacy factory rejects key/value CoreML options; that branch is
-  // TARGET_OS_IPHONE and is not exercised on this macOS host. On macOS the
-  // name-based factory accepts the bare CoreML option keys, so probing with
-  // one does not throw here.
+  // On macOS the name-based factory accepts the bare CoreML option keys, so
+  // probing with ModelFormat or MLComputeUnits does not throw here. The iOS
+  // legacy flags translation branch is TARGET_OS_IPHONE and is not exercised on
+  // this macOS host.
   bool coreMlProbeThrew = false;
   try {
-    probeProvider("coreml", {{"MLComputeUnits", "CPUAndNeuralEngine"}});
+    probeProvider("coreml", {{"ModelFormat", "MLProgram"},
+                             {"MLComputeUnits", "CPUAndNeuralEngine"}});
   } catch (...) {
     coreMlProbeThrew = true;
   }
@@ -742,6 +743,42 @@ void testExecutionClassification() {
   check(std::string(detail::toString(EpExecutionState::AssignmentNotVerified)) ==
             "operator-assignment-not-verified",
         "not-verified label");
+}
+
+void testNodePartitionClassification() {
+  using detail::EpExecutionState;
+  const std::string cpu = "CPUExecutionProvider";
+  const std::string coreml = "CoreMLExecutionProvider";
+
+  const char* mixed = R"([
+    {"cat":"Session","name":"session"},
+    {"cat":"Node","args":{"provider":"CPUExecutionProvider","op_name":"ReduceMean","node_index":0}},
+    {"cat":"Node","args":{"provider":"CoreMLExecutionProvider","op_name":"CoreML_0","node_index":1}}
+  ])";
+  detail::NodePartition mixedPart = detail::parseNodePartition(mixed);
+  check(mixedPart.totalNodes() == 2, "only Node events are counted");
+  check(detail::classifyExecutionByNodes(mixedPart, coreml) == EpExecutionState::Mixed,
+        "target plus cpu is mixed");
+
+  const char* cpuOnly = R"([
+    {"cat":"Node","args":{"provider":"CPUExecutionProvider"}},
+    {"cat":"Node","args":{"provider":"CPUExecutionProvider"}}
+  ])";
+  check(detail::classifyExecutionByNodes(detail::parseNodePartition(cpuOnly), coreml) ==
+            EpExecutionState::CpuOnly,
+        "target absent from nodes is cpu-only");
+
+  const char* epOnly = R"([
+    {"cat":"Node","args":{"provider":"CoreMLExecutionProvider"}},
+    {"cat":"Node","args":{"provider":"CoreMLExecutionProvider"}}
+  ])";
+  check(detail::classifyExecutionByNodes(detail::parseNodePartition(epOnly), coreml) ==
+            EpExecutionState::EpOnly,
+        "target-only nodes is ep-only");
+
+  check(detail::classifyExecutionByNodes(detail::parseNodePartition("[]"), coreml) ==
+            EpExecutionState::AssignmentNotVerified,
+        "empty trace stays assignment-not-verified");
 }
 
 // Runs one session over the fixture inputs and returns per-output (sum, L2)
@@ -930,6 +967,7 @@ int main(int argc, char** argv) {
     testPublicProbeProviderOptions();
     testStrictModeOptions();
     testExecutionClassification();
+    testNodePartitionClassification();
 
     const char* envModel = std::getenv("NITRO_ONNX_TEST_MODEL");
     const std::string modelPath = argc > 1 ? argv[1] : (envModel != nullptr ? envModel : "");

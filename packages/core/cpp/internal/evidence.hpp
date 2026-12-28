@@ -1,6 +1,8 @@
 #pragma once
 
+#include <cstddef>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace nitro_onnx::core::detail {
@@ -56,7 +58,8 @@ const char* toString(EpBuildState state) noexcept;
 const char* toString(EpRuntimeState state) noexcept;
 const char* toString(EpExecutionState state) noexcept;
 
-// Classifies the execution state for one EP on one model.
+// Classifies the execution state for one EP on one model from input/output
+// attribution only.
 //
 // `active` is the EP names ORT attributes to inputs/outputs (the existing
 // activeProviders() snapshot); `target` is the canonical target EP name.
@@ -64,12 +67,38 @@ const char* toString(EpExecutionState state) noexcept;
 // The C API exposes input/output device attribution only, not a node partition
 // report. Endpoint attribution cannot prove node-level assignment: the target
 // appearing on an endpoint does not establish ep-only or mixed execution, and
-// its absence does not establish cpu-only. This classifier therefore returns
-// AssignmentNotVerified until a node-level evidence source (profiling, EP log)
-// is wired in. The io attribution snapshot stays available through
-// activeProviders() as a separate, independent record. CpuOnly / EpOnly /
-// Mixed remain enum values for that future evidence path.
+// its absence does not establish cpu-only. This classifier therefore always
+// returns AssignmentNotVerified; node-level evidence goes through
+// classifyExecutionByNodes instead. The io attribution snapshot stays
+// available through activeProviders() as a separate, independent record.
 EpExecutionState classifyExecution(const std::vector<std::string>& active,
                                    const std::string& target);
+
+// Node-level evidence: how many profiling Node events ran on each provider.
+// A CoreML/NNAPI subgraph is compiled into one fused node, so its internal
+// operators are not individually visible; the partition counts fused subgraph
+// nodes the same way it counts standalone CPU nodes.
+struct NodePartition {
+  std::unordered_map<std::string, std::size_t> nodesByProvider;
+
+  std::size_t totalNodes() const noexcept {
+    std::size_t total = 0;
+    for (const auto& [provider, count] : nodesByProvider) {
+      total += count;
+    }
+    return total;
+  }
+};
+
+// Parses an ORT profiling trace (Chrome trace event JSON) into a per-provider
+// Node-event partition. Malformed JSON throws Error(InvalidArgument). Events
+// without a usable `cat`/`args.provider` are skipped; a trace with no Node
+// events yields an empty partition.
+NodePartition parseNodePartition(std::string_view traceJson);
+
+// Classifies from node-level evidence, as opposed to the io-attribution
+// classifyExecution above. An empty partition stays AssignmentNotVerified.
+EpExecutionState classifyExecutionByNodes(const NodePartition& partition,
+                                          const std::string& target);
 
 }  // namespace nitro_onnx::core::detail

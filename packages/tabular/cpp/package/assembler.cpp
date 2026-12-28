@@ -46,11 +46,21 @@ void verifyDigest(const std::string& bytes, const std::string& recorded,
   }
 }
 
-core::SessionOptions optionsFromProvider(const std::optional<std::string>& provider) {
+core::SessionOptions optionsFromProvider(
+    const std::optional<std::string>& provider,
+    const std::optional<std::unordered_map<std::string, std::string>>& providerOptions,
+    const std::optional<std::string>& profilingPrefix) {
   core::SessionOptions options;
   if (provider.has_value() && !provider->empty()) {
-    options.executionProviders.push_back(core::EpPreference{*provider, false, {}});
+    std::vector<core::ProviderOption> epOptions;
+    if (providerOptions.has_value()) {
+      for (const auto& [key, value] : *providerOptions) {
+        epOptions.push_back({key, value});
+      }
+    }
+    options.executionProviders.push_back(core::EpPreference{*provider, false, std::move(epOptions)});
   }
+  options.profilingFilePrefix = profilingPrefix;
   return options;
 }
 
@@ -58,7 +68,9 @@ core::SessionOptions optionsFromProvider(const std::optional<std::string>& provi
 
 AssemblyResult assemble(PackageReader reader,
                        const std::optional<ExternalSchema>& externalSchema,
-                       const std::optional<std::string>& provider) {
+                       const std::optional<std::string>& provider,
+                       const std::optional<std::unordered_map<std::string, std::string>>& providerOptions,
+                       const std::optional<std::string>& profilingPrefix) {
   // 1. Manifest first: it is the index that names and verifies every other
   //    package artifact (§14.1).
   const std::string manifestBytes = reader("manifest.json");
@@ -124,7 +136,8 @@ AssemblyResult assemble(PackageReader reader,
   engine::LoadedModelSession loaded;
   try {
     auto session = std::make_shared<core::Session>(modelBytes.data(), modelBytes.size(),
-                                                  optionsFromProvider(provider));
+                                                  optionsFromProvider(provider, providerOptions,
+                                                                      profilingPrefix));
     loaded.metadata = session->metadata();
     loaded.session = ns::serializedSession(ns::coreBackedSession(std::move(session)));
   } catch (const core::Error& error) {

@@ -60,6 +60,7 @@ if(NITRO_ONNX_CORE_LIBRARY_TYPE STREQUAL "SHARED")
   target_sources(NitroOnnxCore PRIVATE
     ${_core_dir}/cpp/common/DtypeNames.cpp
     ${_core_dir}/cpp/common/Error.cpp
+    ${_core_dir}/cpp/common/Json.cpp
     ${_core_dir}/cpp/common/NativeVersion.cpp
     ${_core_dir}/cpp/common/Parallel.cpp
     ${_core_dir}/cpp/common/TensorView.cpp)
