@@ -116,7 +116,7 @@ class TokenizerHandle {
         this.#validateConfig(config);
         // `side` never crosses the boundary: P0 has exactly one legal value, so
         // checking it here is the whole contract and C++ only needs the pad id.
-        const { tokenizer, truncation, maxTokenLength, padding, typeIds, jieba } = config;
+        const { tokenizer, truncation, maxTokenLength, padding, typeIds, jieba, pairTruncation } = config;
         const addSpecialTokens = config.addSpecialTokens ?? true;
         try {
             await this.#native.load({
@@ -127,6 +127,7 @@ class TokenizerHandle {
                 jieba,
                 addSpecialTokens,
                 typeIds,
+                pairTruncation,
             });
         }
         catch (error) {
@@ -203,7 +204,7 @@ class TokenizerHandle {
         if (config.truncation != null && config.truncation !== "none" && config.truncation !== "longest") {
             throw new TextError("CONFIG_INVALID", `unknown truncation: ${String(config.truncation)}`);
         }
-        if (config.typeIds != null && config.typeIds !== "none" && config.typeIds !== "zeros") {
+        if (config.typeIds != null && config.typeIds !== "none" && config.typeIds !== "zeros" && config.typeIds !== "auto") {
             throw new TextError("CONFIG_INVALID", `unknown typeIds mode: ${String(config.typeIds)}`);
         }
         if (config.jieba != null) {
@@ -1135,6 +1136,17 @@ class PunctuatorHandle {
         if (config.aggregation != null && !["simple", "first", "max"].includes(config.aggregation)) {
             throw new TextError("CONFIG_INVALID", `unknown aggregation: ${String(config.aggregation)}`);
         }
+        if (config.tokenizer == null) {
+            if (config.labelMap != null) {
+                throw new TextError("CONFIG_INVALID", "labelMap is only valid for the WordPiece variant");
+            }
+            if (config.aggregation != null) {
+                throw new TextError("CONFIG_INVALID", "aggregation is only valid for the WordPiece variant");
+            }
+        }
+        else if (config.labelMap == null) {
+            throw new TextError("CONFIG_INVALID", "labelMap is required for the WordPiece variant");
+        }
         // Optional: the native layer falls back to the packaged dict-jieba unit and
         // rejects the load itself when this build ships no bundle. Only a partially
         // specified dictionary is a caller error, and it is caught here.
@@ -1837,8 +1849,9 @@ class GrammarCheckerHandle {
     }
     async load(config) {
         assertNotLoaded(this.#native);
+        assertModelConfig(config);
         try {
-            await this.#native.load(config);
+            await this.#native.load(toSpecModelConfig(config));
         }
         catch (error) {
             throw toTextError(error);

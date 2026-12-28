@@ -5,7 +5,7 @@
 // after a round trip on the worker thread; catching it here keeps the message
 // pointing at the argument the caller passed (design §8.10).
 // ------------------------------------------------------------------------------
-import { TextError } from "./errors";
+import { TextError } from "./errors.js";
 function assertRectangle(rows, width, where) {
     if (!Array.isArray(rows))
         throw new TextError("INVALID_INPUT", `batch.${where} must be an array of rows`);

@@ -180,16 +180,6 @@ CompletionHit TrieCompleter::makeHit(size_t entryIndex) const {
   return hit;
 }
 
-void TrieCompleter::collect(uint32_t node, std::vector<CompletionHit>& hits) const {
-  const Node& current = nodes_[node];
-  if (current.terminal != kNoEntry) {
-    hits.push_back(makeHit(current.terminal));
-  }
-  for (const auto& child : current.next) {
-    collect(child.second, hits);
-  }
-}
-
 std::vector<CompletionHit> TrieCompleter::complete(const std::string& prefix, size_t limit) const {
   if (limit == 0 || entries_.empty()) {
     return {};
@@ -210,18 +200,37 @@ std::vector<CompletionHit> TrieCompleter::complete(const std::string& prefix, si
     node = found->second;
   }
 
+  // Explicit DFS stack: a deep dictionary chain must not recurse into the call
+  // stack. Terminals below the subtree are collected, then only the top `limit`
+  // are sorted, so a full-dictionary prefix does not pay O(n log n) per query.
+  std::vector<uint32_t> stack;
+  stack.push_back(node);
   std::vector<CompletionHit> hits;
-  collect(node, hits);
+  while (!stack.empty()) {
+    const uint32_t current = stack.back();
+    stack.pop_back();
+    const Node& entry = nodes_[current];
+    if (entry.terminal != kNoEntry) {
+      hits.push_back(makeHit(entry.terminal));
+    }
+    for (const auto& child : entry.next) {
+      stack.push_back(child.second);
+    }
+  }
+
   // Frequency descending, then dictionary order (UTF-8 byte order matches code
   // point order), which is the tie rule of design §8.11.
-  std::sort(hits.begin(), hits.end(), [](const CompletionHit& left, const CompletionHit& right) {
+  const auto rank = [](const CompletionHit& left, const CompletionHit& right) {
     if (left.frequency != right.frequency) {
       return left.frequency > right.frequency;
     }
     return left.text < right.text;
-  });
+  };
   if (hits.size() > limit) {
+    std::partial_sort(hits.begin(), hits.begin() + static_cast<std::ptrdiff_t>(limit), hits.end(), rank);
     hits.resize(limit);
+  } else {
+    std::sort(hits.begin(), hits.end(), rank);
   }
   return hits;
 }

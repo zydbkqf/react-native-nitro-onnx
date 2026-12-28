@@ -10,6 +10,7 @@
 #include "TextErrors.hpp"
 #include "model/CoreErrorMapping.hpp"
 #include "model/CheckedSize.hpp"
+#include "model/EnginePostProcess.hpp"
 
 #include "nitro_onnx/core/native_result.hpp"
 #include "nitro_onnx/core/tensor.hpp"
@@ -202,6 +203,7 @@ void TextRerankerEngine::runChunk(const std::string& query, const std::vector<st
   const float* data = static_cast<const float*>(logits.data());
   out.reserve(out.size() + (end - begin));
   for (size_t row = 0; row < end - begin; ++row) {
+    requireFinite(data + row * classes, classes, "rerank logits");
     const double score = combineScore(data + row * classes, classes, contract_.scoreMode);
     if (std::isnan(score)) {
       throw TextException(TextErrorCode::ModelContractMismatch,

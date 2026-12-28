@@ -117,17 +117,20 @@ std::shared_ptr<Promise<SummaryResult>> NitroTextSummarizer::summarize(
 }
 
 std::shared_ptr<Promise<void>> NitroTextSummarizer::unload() {
-  {
-    std::unique_lock lock(mutex_);
-    if (state_ == State::Idle) return Promise<void>::async([]() {});
-    state_ = State::Idle;
+  // No async-owned resource here: resetting the two scalars and the state under
+  // one lock closes the window where a deferred clear could wipe a config that a
+  // concurrent load() just recommitted.
+  std::unique_lock lock(mutex_);
+  if (state_ == State::Idle) {
+    return Promise<void>::resolved();
   }
-  return Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextSummarizer>(shared_from_this())]() {
-    std::unique_lock lock(self->mutex_);
-    self->maxSentences_ = 3;
-    self->maxLength_ = 0;
-    self->state_ = State::Idle;
-  });
+  if (inFlight_.load() != 0) {
+    throw TextException(TextErrorCode::UnloadInFlight, "a task is still running");
+  }
+  maxSentences_ = 3;
+  maxLength_ = 0;
+  state_ = State::Idle;
+  return Promise<void>::resolved();
 }
 
 }  // namespace margelo::nitro::onnx::text

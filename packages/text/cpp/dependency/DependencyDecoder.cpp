@@ -214,7 +214,15 @@ DependencyDecodeResult decodeDependencySentence(const DependencySentence& senten
         replacementScore = score;
       }
     }
-    heads[row] = replacement >= 0 ? replacement : 0;
+    if (replacement < 0) {
+      // The cycle victim has no usable reattachment (root included); fabricating a
+      // root arc would produce a second root that the tree check rejects anyway.
+      // Report the infeasible node directly instead of a phantom double root.
+      result.status = DependencyDecodeStatus::NoValidHead;
+      result.errorIndex = row;
+      return result;
+    }
+    heads[row] = replacement;
   }
 
   if (!isSingleRootedTree(heads)) {

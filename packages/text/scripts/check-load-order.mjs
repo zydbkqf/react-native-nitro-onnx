@@ -110,6 +110,15 @@ try {
   problems.push("src/index.ts is missing");
 }
 
+// Floors detect a regex that silently stopped matching: an empty match set
+// must not read as "all loads pass".
+if (checked + skipped < 20) {
+  problems.push(`only ${checked + skipped} C++ load() body(ies) matched; the function regex has drifted`);
+}
+if (facadeLoads < 20) {
+  problems.push(`only ${facadeLoads} facade load() method(s) matched; the regex has drifted`);
+}
+
 if (problems.length > 0) {
   for (const problem of problems) console.error(problem);
   console.error(

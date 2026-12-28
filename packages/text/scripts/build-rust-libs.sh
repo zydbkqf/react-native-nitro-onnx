@@ -16,14 +16,24 @@ IOS_DEPLOYMENT_TARGET="${IOS_DEPLOYMENT_TARGET:-15.1}"
 export PATH="$HOME/.cargo/bin:$PATH"
 
 NDK="${ANDROID_NDK_HOME:-$HOME/Library/Android/sdk/ndk/28.2.13676358}"
-NDK_BIN="$NDK/toolchains/llvm/prebuilt/darwin-x86_64/bin"
+# The NDK prebuilt toolchain dir is host-specific; detect the host tag instead
+# of hardcoding darwin-x86_64 (Apple Silicon and Linux CI differ).
+case "$(uname -s)-$(uname -m)" in
+  Darwin-arm64|Darwin-aarch64) NDK_HOST_TAG=darwin-arm64 ;;
+  Darwin-x86_64)               NDK_HOST_TAG=darwin-x86_64 ;;
+  Linux-x86_64)                NDK_HOST_TAG=linux-x86_64 ;;
+  Linux-aarch64)               NDK_HOST_TAG=linux-aarch64 ;;
+  *)                           NDK_HOST_TAG=darwin-x86_64 ;;
+esac
+NDK_BIN="$NDK/toolchains/llvm/prebuilt/$NDK_HOST_TAG/bin"
 ANDROID_API="${ANDROID_API:-24}"
 
 cargo_build() {
   local target="$1"
   shift
-  echo "==> cargo build --release --target $target"
+  echo "==> cargo build --release --locked --target $target"
   env "$@" cargo build --release \
+    --locked \
     --manifest-path "$CRATE/Cargo.toml" \
     --target-dir "$TARGET_DIR" \
     --target "$target"

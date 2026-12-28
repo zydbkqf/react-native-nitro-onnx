@@ -422,6 +422,14 @@ ModelContract resolveContract(const ModelConfig& config, const core::ModelMetada
       if (info->shape.size() != 3) {
         contractMismatch("token-level output '" + info->name + "' must be rank 3 [batch, sequence, classes]");
       }
+      if (info->shape[0] > 0 && fixedExtent(info->shape[0]) != out.fixedBatch && !config.dynamicBatch) {
+        contractMismatch("output '" + info->name + "' batch " + std::to_string(info->shape[0]) +
+                         " disagrees with input batch " + std::to_string(out.fixedBatch));
+      }
+      if (info->shape[1] > 0 && fixedExtent(info->shape[1]) != out.sequenceLength && !config.dynamicSequence) {
+        contractMismatch("output '" + info->name + "' sequence " + std::to_string(info->shape[1]) +
+                         " disagrees with input sequence " + std::to_string(out.sequenceLength));
+      }
       if (info->shape[2] <= 0) {
         contractMismatch("output '" + info->name + "' has a symbolic class dimension");
       }

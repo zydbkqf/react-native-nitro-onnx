@@ -196,6 +196,9 @@ pub extern "C" fn nt_tokenizer_create(json: *const u8, len: usize) -> *mut NtTok
         if json.is_null() {
             return ptr::null_mut();
         }
+        if len > u32::MAX as usize {
+            return ptr::null_mut();
+        }
         let bytes = unsafe { slice::from_raw_parts(json, len) };
         if !bpe_merge_layout_safe(bytes) {
             return ptr::null_mut();
@@ -339,6 +342,16 @@ pub extern "C" fn nt_tokenizer_encode(
             encoding.get_special_tokens_mask().iter().map(|&m| m as u8).collect();
 
         let ids = encoding.get_ids().to_vec();
+
+        // The free path rebuilds each array's layout from `n` (offsets 2n,
+        // token_offsets n+1); a shorter crate-side array would be freed with a
+        // wrong length. Refuse the encode before leaking if any shape drifts,
+        // so `out` stays empty and every pointer is null on free.
+        if ids.len() != n || offsets.len() != 2 * n || word_ids.len() != n ||
+            type_ids.len() != n || special_mask.len() != n || token_offsets.len() != n + 1
+        {
+            return 5;
+        }
 
         out.len = n;
         out.ids = leak(ids).0;
@@ -534,11 +547,19 @@ pub extern "C" fn nt_tokenizer_encode_pair(
     if n == 0 {
         return 0;
     }
+    let ids = encoding.get_ids().to_vec();
+    let type_ids = encoding.get_type_ids().to_vec();
+    // Free rebuilds each array's layout from `n`; verify shapes before leaking.
+    if ids.len() != n || offsets.len() != 2 * n || word_ids.len() != n || type_ids.len() != n ||
+        sequence_ids.len() != n || special_mask.len() != n || token_offsets.len() != n + 1
+    {
+        return 5;
+    }
     out.len = n;
-    out.ids = leak(encoding.get_ids().to_vec()).0;
+    out.ids = leak(ids).0;
     out.offsets = leak(offsets).0;
     out.word_ids = leak(word_ids).0;
-    out.type_ids = leak(encoding.get_type_ids().to_vec()).0;
+    out.type_ids = leak(type_ids).0;
     out.sequence_ids = leak(sequence_ids).0;
     out.special_mask = leak(special_mask).0;
     let (blob_ptr, blob_len) = leak(tokens_blob);
@@ -620,6 +641,9 @@ pub extern "C" fn nt_tokenizer_decode(
         };
         if ids.is_null() && len > 0 {
             return 1;
+        }
+        if len > u32::MAX as usize {
+            return 5;
         }
         let ids = if len == 0 {
             &[][..]

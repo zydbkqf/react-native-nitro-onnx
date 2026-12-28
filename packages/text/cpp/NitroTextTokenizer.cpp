@@ -257,6 +257,7 @@ std::shared_ptr<Promise<EncodedBatch>> NitroTextTokenizer::encode(const std::vec
     bool rejectOverlong;
     size_t limit;
     std::optional<int32_t> padTokenId;
+    TokenizerAdapter* adapter;
     {
       std::unique_lock lock(self->mutex_);
       if (self->adapter_ == nullptr) {
@@ -267,13 +268,14 @@ std::shared_ptr<Promise<EncodedBatch>> NitroTextTokenizer::encode(const std::vec
       rejectOverlong = self->rejectOverlong_;
       limit = self->truncateLimit_;
       padTokenId = self->padTokenId_;
+      adapter = self->adapter_.get();
     }
 
     std::vector<TokenizedSequence> sequences;
     sequences.reserve(texts.size());
     for (size_t i = 0; i < texts.size(); i++) {
       TokenizedSequence sequence;
-      const TokenizerError error = self->adapter_->encode(texts[i], addSpecialTokens, sequence);
+      const TokenizerError error = adapter->encode(texts[i], addSpecialTokens, sequence);
       if (error != TokenizerError::None) {
         throw TextException(mapTokenizerError(error), "encode failed at sample " + std::to_string(i));
       }
@@ -355,13 +357,13 @@ std::shared_ptr<Promise<std::vector<std::string>>> NitroTextTokenizer::decode(co
        lengths = std::move(lengthsCopy), batchSize, sequenceLength, skipSpecialTokens]() {
         RunGuard guard{self->inFlight_};
 
-        ::nitro::onnx::text::AdapterPtr* adapterPtr;
+        TokenizerAdapter* adapter;
         {
           std::unique_lock lock(self->mutex_);
           if (self->adapter_ == nullptr) {
             throw TextException(TextErrorCode::NotLoaded, "load() has not completed");
           }
-          adapterPtr = &self->adapter_;
+          adapter = self->adapter_.get();
         }
 
         const int32_t* idsBase = ids.data();
@@ -377,7 +379,7 @@ std::shared_ptr<Promise<std::vector<std::string>>> NitroTextTokenizer::decode(co
           }
           std::vector<int32_t> ids(idsBase + row * sequenceLength, idsBase + row * sequenceLength + length);
           std::string text;
-          const TokenizerError error = (*adapterPtr)->decode(ids, skipSpecialTokens, text);
+          const TokenizerError error = adapter->decode(ids, skipSpecialTokens, text);
           if (error != TokenizerError::None) {
             throw TextException(mapTokenizerError(error), "decode failed at sample " + std::to_string(row));
           }

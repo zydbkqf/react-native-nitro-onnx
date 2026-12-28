@@ -8,7 +8,7 @@
 // can be told their string was broken (design §4.4, §19.3).
 // ------------------------------------------------------------------------------
 
-import { TextError } from "./errors";
+import { TextError } from "./errors.js";
 
 const HIGH_SURROGATE_START = 0xd800;
 const HIGH_SURROGATE_END = 0xdbff;

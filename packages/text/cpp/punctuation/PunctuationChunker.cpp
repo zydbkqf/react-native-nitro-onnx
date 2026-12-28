@@ -99,6 +99,14 @@ PunctuationChunkResult chunkPunctuationInput(std::string_view utf8,
   for (const Segment& segment : segments) {
     const size_t first = boundaryIndex(table, segment.start);
     const size_t last = boundaryIndex(table, segment.end);
+    if (first == table.bytes.size() || last == table.bytes.size()) {
+      // A span landing inside a surrogate pair is not a code-point boundary;
+      // reject it instead of indexing the one-past-end byte entry.
+      result.status = PunctuationChunkStatus::InvalidSpan;
+      result.errorByte = utf8.size();
+      result.chunks.clear();
+      return result;
+    }
     const size_t codePoints = last - first;
     if (codePoints == 0) continue;
 

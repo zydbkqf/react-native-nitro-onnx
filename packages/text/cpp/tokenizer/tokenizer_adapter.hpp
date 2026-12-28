@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -99,14 +100,19 @@ class TokenizerAdapter {
   /**
    * §3.2 vs P0: the pair path may sit on `only_second`, but a single-sequence
    * encode must never inherit it — `only_second` on one side always fails.
+   * Returns the setter error so a failed strategy switch cannot leave the next
+   * pair truncating the wrong side silently. Caller holds `mutex_`.
    */
-  void useStrategy(bool forPair) const;
+  TokenizerError applyStrategy(bool forPair) const;
 
   void* handle_ = nullptr;
   size_t maxLength_ = 0;
   PairTruncationStrategy pairStrategy_ = PairTruncationStrategy::OnlySecond;
   mutable PairTruncationStrategy activeStrategy_ = PairTruncationStrategy::LongestFirst;
   mutable bool hasTruncation_ = false;
+  // Serializes every call into the shared Rust handle: the setter takes `&mut`
+  // and encode/decode take `&self`, so the two must never overlap.
+  mutable std::mutex mutex_;
 };
 
 const char* toString(TokenizerError error);

@@ -12,6 +12,7 @@
 #include "TextErrors.hpp"
 #include "model/ConfigConversion.hpp"
 #include "model/IdBatchConversion.hpp"
+#include "model/ScalarConfig.hpp"
 #include "model/SessionFactory.hpp"
 #include "model/TextModelEngines.hpp"
 #include "platform/ModelBytes.hpp"
@@ -95,7 +96,8 @@ std::shared_ptr<Promise<void>> NitroTextClassifier::load(const TextModelConfig& 
       const bool tokenizerTruncates =
           config.tokenizer.value().truncation.has_value() && config.tokenizer.value().truncation.value() == Truncation::LONGEST;
       if (tokenizerTruncates && config.tokenizer.value().maxTokenLength.has_value()) {
-        limit = static_cast<size_t>(config.tokenizer.value().maxTokenLength.value());
+        limit = requireCount(config.tokenizer.value().maxTokenLength.value(), "maxTokenLength", false,
+                             TextErrorCode::ConfigInvalid);
       }
       if (nativeConfig.truncate.value_or(false)) {
         limit = limit == 0 ? contract.sequenceLength : std::min(limit, contract.sequenceLength);
@@ -148,7 +150,8 @@ std::shared_ptr<Promise<void>> NitroTextClassifier::load(const TextModelConfig& 
     size_t topK = 1;
     if (options.has_value() && options->topK.has_value()) {
       const double value = options->topK.value();
-      if (!std::isfinite(value) || value < 1.0 || value != std::trunc(value)) {
+      if (!std::isfinite(value) || value < 1.0 || value != std::trunc(value) ||
+          value > 9007199254740991.0) {
         throw TextException(TextErrorCode::ConfigInvalid, "topK must be a positive integer");
       }
       topK = static_cast<size_t>(value);
@@ -207,7 +210,8 @@ std::shared_ptr<Promise<void>> NitroTextClassifier::load(const TextModelConfig& 
     size_t topK = 1;
     if (options.has_value() && options->topK.has_value()) {
       const double value = options->topK.value();
-      if (!std::isfinite(value) || value < 1.0 || value != std::trunc(value)) {
+      if (!std::isfinite(value) || value < 1.0 || value != std::trunc(value) ||
+          value > 9007199254740991.0) {
         throw TextException(TextErrorCode::ConfigInvalid, "topK must be a positive integer");
       }
       topK = static_cast<size_t>(value);

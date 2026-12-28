@@ -97,7 +97,9 @@ void applyDoubleSpaceRule(std::string_view sentence, int32_t base,
       i += run;
       continue;
     }
-    offset += lead < 0x80 ? 1 : 2;
+    // UTF-16 code units: only 4-byte code points occupy two units; 2- and
+    // 3-byte code points occupy one.
+    offset += (length == 4) ? 2 : 1;
     i += length;
   }
 }

@@ -133,17 +133,17 @@ int main() {
 
   // The ids path must obey the same sequence rule as the text path; it has no
   // truncation of its own, so width is checked against the contract.
-  const auto idsExact = buildBatchFromIds(contract(true, false, 8, 4, 0), {{1, 2, 3, 4}}, nullptr, false);
+  const auto idsExact = buildBatchFromIds(contract(true, false, 8, 4, 0), {{1, 2, 3, 4}}, nullptr, 0, false, false);
   check(idsExact.batchSize == 1 && idsExact.sequenceLength == 4, "ids: exact fixed width is accepted");
-  check(reject([&] { buildBatchFromIds(contract(true, false, 8, 4, 0), {{1, 2, 3}}, nullptr, false); }) ==
+  check(reject([&] { buildBatchFromIds(contract(true, false, 8, 4, 0), {{1, 2, 3}}, nullptr, 0, false, false); }) ==
             "MODEL_CONTRACT_MISMATCH",
         "ids: short of a fixed width is MODEL_CONTRACT_MISMATCH");
-  check(reject([&] { buildBatchFromIds(contract(true, true, 8, 4, 0), {{1, 2, 3, 4, 5}}, nullptr, false); }) ==
+  check(reject([&] { buildBatchFromIds(contract(true, true, 8, 4, 0), {{1, 2, 3, 4, 5}}, nullptr, 0, false, false); }) ==
             "INPUT_TOO_LONG",
         "ids: wider than the cap is INPUT_TOO_LONG");
-  const auto idsUnknown = buildBatchFromIds(contract(true, true, 8, 0, 0), {{1, 2, 3, 4, 5}}, nullptr, false);
+  const auto idsUnknown = buildBatchFromIds(contract(true, true, 8, 0, 0), {{1, 2, 3, 4, 5}}, nullptr, 0, false, false);
   check(idsUnknown.sequenceLength == 5, "ids: an undeclared width accepts any row");
-  check(reject([&] { buildBatchFromIds(contract(true, true, 8, 4, 0), {{1, 2}, {3}}, nullptr, false); }) ==
+  check(reject([&] { buildBatchFromIds(contract(true, true, 8, 4, 0), {{1, 2}, {3}}, nullptr, 0, false, false); }) ==
             "INVALID_INPUT",
         "ids: ragged rows are INVALID_INPUT");
 

@@ -10,8 +10,9 @@
 
 #include "TextErrors.hpp"
 #include "model/ConfigConversion.hpp"
-#include "model/SessionFactory.hpp"
 #include "model/IdBatchConversion.hpp"
+#include "model/ScalarConfig.hpp"
+#include "model/SessionFactory.hpp"
 #include "model/TokenDecoding.hpp"
 #include "platform/ModelBytes.hpp"
 #ifdef NITRO_ONNX_TEXT_HAS_TOKENIZERS
@@ -106,7 +107,8 @@ std::shared_ptr<Promise<void>> NitroTextNer::load(const TextModelConfig& config)
       const bool tokenizerTruncates =
           config.tokenizer.value().truncation.has_value() && config.tokenizer.value().truncation.value() == Truncation::LONGEST;
       if (tokenizerTruncates && config.tokenizer.value().maxTokenLength.has_value()) {
-        limit = static_cast<size_t>(config.tokenizer.value().maxTokenLength.value());
+        limit = requireCount(config.tokenizer.value().maxTokenLength.value(), "maxTokenLength", false,
+                             TextErrorCode::ConfigInvalid);
       }
       if (nativeConfig.truncate.value_or(false)) {
         limit = limit == 0 ? contract.sequenceLength : std::min(limit, contract.sequenceLength);

@@ -101,7 +101,8 @@ TextBatch buildTextBatchFromSequences(const ModelContract& contract, const std::
 }
 
 TextBatch buildBatchFromIds(const ModelContract& contract, const std::vector<std::vector<std::int32_t>>& ids,
-                            const std::vector<std::vector<std::uint8_t>>* attentionMask, bool emitTypeIds) {
+                            const std::vector<std::vector<std::uint8_t>>* attentionMask,
+                            int32_t padTokenId, bool hasPadToken, bool emitTypeIds) {
   if (ids.empty()) {
     throw TextException(TextErrorCode::InvalidInput, "ids must hold at least one row");
   }
@@ -157,7 +158,10 @@ TextBatch buildBatchFromIds(const ModelContract& contract, const std::vector<std
   batch.textCount = ids.size();
   batch.batchSize = contract.dynamicBatch ? ids.size() : contract.fixedBatch;
   batch.sequenceLength = width;
-  batch.ids.assign(batch.batchSize * width, 0);
+  // Rows beyond the supplied text are pad rows; fill the configured pad token
+  // rather than 0 when one is declared.
+  const int32_t padId = hasPadToken ? padTokenId : 0;
+  batch.ids.assign(batch.batchSize * width, padId);
   batch.mask.assign(batch.batchSize * width, 0);
   batch.lengths.assign(batch.batchSize, 0);
   if (emitTypeIds && !contract.typeIds.empty()) batch.typeIds.assign(batch.batchSize * width, 0);

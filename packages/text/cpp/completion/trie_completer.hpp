@@ -55,7 +55,6 @@ class TrieCompleter {
   static constexpr size_t kNoEntry = static_cast<size_t>(-1);
 
   // Walks `codePoints` from `node` and collects terminals below it.
-  void collect(uint32_t node, std::vector<CompletionHit>& hits) const;
   CompletionHit makeHit(size_t entryIndex) const;
 
   std::vector<Node> nodes_;

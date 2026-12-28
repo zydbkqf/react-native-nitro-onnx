@@ -45,12 +45,13 @@ TextBatch buildTextBatchFromSequences(const ModelContract& contract,
 
 /**
  * Rectangle from caller-supplied ids (builds without the tokenizer component).
- * Rows must all be the same length — padding is the caller's job there — so no
- * pad id is involved; a fixed-batch model still gets masked pad rows appended.
+ * Rows must all be the same length — within-row padding is the caller's job —
+ * but a fixed-batch model still gets masked pad rows appended, filled with the
+ * configured pad token rather than 0.
  */
 TextBatch buildBatchFromIds(const ModelContract& contract, const std::vector<std::vector<std::int32_t>>& ids,
                             const std::vector<std::vector<std::uint8_t>>* attentionMask,
-                            bool emitTypeIds);
+                            int32_t padTokenId, bool hasPadToken, bool emitTypeIds);
 
 TextBatch buildTextBatch(const TokenizerAdapter& adapter, const ModelContract& contract,
                          const std::vector<std::string>& texts, const std::string& prefix,

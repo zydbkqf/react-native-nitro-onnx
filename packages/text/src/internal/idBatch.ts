@@ -7,7 +7,7 @@
 // ------------------------------------------------------------------------------
 
 import type { TokenIdBatch } from "../specs/OnnxText.nitro";
-import { TextError } from "./errors";
+import { TextError } from "./errors.js";
 
 function assertRectangle(rows: unknown, width: number, where: string): number[][] {
   if (!Array.isArray(rows)) throw new TextError("INVALID_INPUT", `batch.${where} must be an array of rows`);

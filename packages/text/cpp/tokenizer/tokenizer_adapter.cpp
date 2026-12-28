@@ -8,6 +8,17 @@
 namespace nitro::onnx::text {
 namespace {
 
+// Releases a Rust result struct when the C++ scope exits, so an exception from
+// a copy / vector resize (bad_alloc) cannot leave the Rust buffers alive.
+template <class T, void (*Free)(T*)>
+struct RustResultGuard {
+  T& result;
+  explicit RustResultGuard(T& r) : result(r) {}
+  ~RustResultGuard() { Free(&result); }
+  RustResultGuard(const RustResultGuard&) = delete;
+  RustResultGuard& operator=(const RustResultGuard&) = delete;
+};
+
 // Copies the token blob into per-token strings for both encode paths.
 std::vector<std::string> splitTokens(const uint8_t* blob, const uint32_t* offsets, size_t len) {
   std::vector<std::string> tokens;
@@ -74,6 +85,7 @@ TokenizerAdapter::~TokenizerAdapter() {
 }
 
 TokenizerError TokenizerAdapter::setTruncation(size_t maxLength) {
+  std::lock_guard<std::mutex> lock(mutex_);
   maxLength_ = maxLength;
   hasTruncation_ = maxLength > 0;
   pairStrategy_ = PairTruncationStrategy::LongestFirst;
@@ -83,33 +95,48 @@ TokenizerError TokenizerAdapter::setTruncation(size_t maxLength) {
 }
 
 TokenizerError TokenizerAdapter::setTruncation(size_t maxLength, PairTruncationStrategy strategy) {
+  std::lock_guard<std::mutex> lock(mutex_);
   maxLength_ = maxLength;
   hasTruncation_ = maxLength > 0;
   pairStrategy_ = strategy;
-  // Install the pair strategy; `useStrategy()` flips it per call.
+  // Install the pair strategy; `applyStrategy()` flips it per call.
   activeStrategy_ = strategy;
   const int32_t rc =
       nt_tokenizer_set_truncation_v2(handle_, maxLength, static_cast<int32_t>(strategy));
   return rc == 0 ? TokenizerError::None : TokenizerError::InvalidJson;
 }
 
-void TokenizerAdapter::useStrategy(bool forPair) const {
-  if (!hasTruncation_) return;
+TokenizerError TokenizerAdapter::applyStrategy(bool forPair) const {
+  if (!hasTruncation_) return TokenizerError::None;
   const PairTruncationStrategy wanted = forPair ? pairStrategy_ : PairTruncationStrategy::LongestFirst;
-  if (activeStrategy_ == wanted) return;
-  nt_tokenizer_set_truncation_v2(handle_, maxLength_, static_cast<int32_t>(wanted));
+  if (activeStrategy_ == wanted) return TokenizerError::None;
+  const int32_t rc =
+      nt_tokenizer_set_truncation_v2(handle_, maxLength_, static_cast<int32_t>(wanted));
+  if (rc != 0) {
+    // Keep the installed strategy when the switch fails; do not claim the wanted
+    // side, or the next pair could truncate the wrong half.
+    return TokenizerError::InvalidJson;
+  }
   activeStrategy_ = wanted;
+  return TokenizerError::None;
 }
 
-size_t TokenizerAdapter::vocabSize() const { return nt_tokenizer_vocab_size(handle_); }
+size_t TokenizerAdapter::vocabSize() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return nt_tokenizer_vocab_size(handle_);
+}
 
 TokenizerError TokenizerAdapter::encode(std::string_view text, bool addSpecialTokens,
                                         TokenizedSequence& out) const {
-  useStrategy(false);
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (TokenizerError strategy = applyStrategy(false); strategy != TokenizerError::None) {
+    return strategy;
+  }
   NtEncodeResult raw{};
   const int32_t rc = nt_tokenizer_encode(handle_, text.data(), text.size(),
                                         addSpecialTokens ? 1 : 0, &raw);
   if (rc != 0) return mapEncodeFailure(rc);
+  RustResultGuard<NtEncodeResult, nt_encode_result_free> guard(raw);
 
   out.ids.assign(reinterpret_cast<int32_t*>(raw.ids), reinterpret_cast<int32_t*>(raw.ids) + raw.len);
   out.wordIds.assign(raw.word_ids, raw.word_ids + raw.len);
@@ -125,7 +152,6 @@ TokenizerError TokenizerAdapter::encode(std::string_view text, bool addSpecialTo
   }
 
   auto mapped = mapUtf8SpansToUtf16(text, byteSpans);
-  nt_encode_result_free(&raw);
 
   if (mapped.status != OffsetMapStatus::Ok) {
     out.ids.clear();
@@ -197,11 +223,15 @@ bool TokenizerAdapter::validatePairLayout(const TokenizedPair& pair) {
 
 TokenizerError TokenizerAdapter::encodePair(std::string_view textA, std::string_view textB,
                                             bool addSpecialTokens, TokenizedPair& out) const {
-  useStrategy(true);
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (TokenizerError strategy = applyStrategy(true); strategy != TokenizerError::None) {
+    return strategy;
+  }
   NtEncodePairResult raw{};
   const int32_t rc = nt_tokenizer_encode_pair(handle_, textA.data(), textA.size(), textB.data(),
                                               textB.size(), addSpecialTokens ? 1 : 0, &raw);
   if (rc != 0) return mapEncodeFailure(rc);
+  RustResultGuard<NtEncodePairResult, nt_encode_pair_result_free> guard(raw);
 
   const size_t n = raw.len;
   std::vector<ByteSpan> spanA(n, ByteSpan{0, 0});
@@ -228,7 +258,6 @@ TokenizerError TokenizerAdapter::encodePair(std::string_view textA, std::string_
   built.sequenceIds.assign(raw.sequence_ids, raw.sequence_ids + n);
   built.specialMask.assign(raw.special_mask, raw.special_mask + n);
   built.tokens = splitTokens(raw.tokens_blob, raw.token_offsets, n);
-  nt_encode_pair_result_free(&raw);
 
   // Offsets are relative to their own input, so each side maps against its own
   // string (§4.1) instead of a concatenated A+B.
@@ -267,13 +296,14 @@ TokenizerError TokenizerAdapter::encodePair(std::string_view textA, std::string_
 
 TokenizerError TokenizerAdapter::decode(const std::vector<int32_t>& ids, bool skipSpecialTokens,
                                         std::string& out) const {
+  std::lock_guard<std::mutex> lock(mutex_);
   NtDecodeResult raw{};
   const int32_t rc = nt_tokenizer_decode(
       handle_, reinterpret_cast<const uint32_t*>(ids.data()), ids.size(),
       skipSpecialTokens ? 1 : 0, &raw);
   if (rc != 0) return TokenizerError::DecodeFailed;
+  RustResultGuard<NtDecodeResult, nt_decode_result_free> guard(raw);
   out.assign(reinterpret_cast<const char*>(raw.text), raw.len);
-  nt_decode_result_free(&raw);
   return TokenizerError::None;
 }
 

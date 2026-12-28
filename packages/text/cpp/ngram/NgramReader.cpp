@@ -240,6 +240,14 @@ NgramStatus parseNgram1(std::string_view bytes, NgramModel& out, std::string* er
   // Vocab: ids are the index, so a gap or permutation is a broken file.
   {
     const Section& s = sections[2];
+    if (s.count != vocabSize) return loadFailed(error, "vocab count must equal vocabSize");
+    // Each record carries id u32 + length u32 plus at least one token byte; reject a
+    // huge header vocabSize before resizing, so a short section cannot trigger a
+    // GB-level allocation.
+    constexpr std::uint64_t kMinVocabRecord = 9;
+    if (static_cast<std::uint64_t>(vocabSize) * kMinVocabRecord > s.length) {
+      return loadFailed(error, "vocab section is too short for the declared vocabulary");
+    }
     Cursor cursor{bytes.substr(s.offset, s.length), 0};
     out.vocab.resize(vocabSize);
     std::set<std::string> seen;

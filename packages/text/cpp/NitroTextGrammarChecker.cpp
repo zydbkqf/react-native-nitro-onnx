@@ -13,6 +13,7 @@
 #include "grammar/GrammarEngine.hpp"
 #include "model/ConfigConversion.hpp"
 #include "model/ModelContract.hpp"
+#include "model/ScalarConfig.hpp"
 #include "model/SessionFactory.hpp"
 #include "model/TextModelEngines.hpp"
 #include "platform/ModelBytes.hpp"
@@ -89,7 +90,8 @@ std::shared_ptr<Promise<void>> NitroTextGrammarChecker::load(const TextModelConf
                                           config.tokenizer.value().truncation.value() ==
                                               Truncation::LONGEST;
           if (tokenizerTruncates && config.tokenizer.value().maxTokenLength.has_value()) {
-            limit = static_cast<size_t>(config.tokenizer.value().maxTokenLength.value());
+            limit = requireCount(config.tokenizer.value().maxTokenLength.value(), "maxTokenLength", false,
+                                 TextErrorCode::ConfigInvalid);
           }
           if (nativeConfig.truncate.value_or(false)) {
             limit = limit == 0 ? contract.sequenceLength : std::min(limit, contract.sequenceLength);

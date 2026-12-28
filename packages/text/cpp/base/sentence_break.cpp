@@ -161,10 +161,16 @@ bool breakBetween(const std::vector<Char>& cps, const std::vector<size_t>& sig, 
     }
     if (stoppedByOther && cps[sig[j]].cls == Cls::ATerm) return false;
   }
-  // SB8a: SATerm Close* Sp* x (SContinue | SATerm)
+  // SB8a: SATerm Close* Sp* x (SContinue | SATerm). Right-to-left the gap is
+  // Sp* then Close*, so the two runs are walked as ordered phases rather than
+  // an arbitrary Close/Sp mix.
   if (cur == Cls::SContinue || isSat(cur)) {
     size_t j = k - 1;
-    while (cps[sig[j]].cls == Cls::Close || cps[sig[j]].cls == Cls::Sp) {
+    while (cps[sig[j]].cls == Cls::Sp) {
+      if (j == 0) break;
+      --j;
+    }
+    while (cps[sig[j]].cls == Cls::Close) {
       if (j == 0) break;
       --j;
     }

@@ -90,7 +90,7 @@ EmbeddingOutput TextEncoderEngine::encode(const std::vector<std::string>& texts,
 
 EmbeddingOutput TextEncoderEngine::encodeIds(const std::vector<std::vector<std::int32_t>>& ids,
                                              const std::vector<std::vector<std::uint8_t>>* attentionMask) {
-  return runRectangle(buildBatchFromIds(contract_, ids, attentionMask, !contract_.typeIds.empty()));
+  return runRectangle(buildBatchFromIds(contract_, ids, attentionMask, config_.padTokenId, config_.hasPadToken, !contract_.typeIds.empty()));
 }
 
 EmbeddingOutput TextEncoderEngine::runBatch(const std::vector<std::string>& texts, const std::string& prefix) {
@@ -279,7 +279,7 @@ ClassifyOutcome TextClassifierEngine::classify(const std::vector<std::string>& t
 ClassifyOutcome TextClassifierEngine::classifyIds(const std::vector<std::vector<std::int32_t>>& ids,
                                                  const std::vector<std::vector<std::uint8_t>>* attentionMask,
                                                  size_t topK, bool all) {
-  return applyBatch(buildBatchFromIds(contract_, ids, attentionMask, !contract_.typeIds.empty()), topK, all);
+  return applyBatch(buildBatchFromIds(contract_, ids, attentionMask, config_.padTokenId, config_.hasPadToken, !contract_.typeIds.empty()), topK, all);
 }
 
 ClassifyOutcome TextClassifierEngine::applyBatch(const TextBatch& batch, size_t topK, bool all) {
@@ -476,7 +476,7 @@ std::vector<std::vector<WordPrediction>> TextTokenEngine::predictFromIds(
     throw TextException(TextErrorCode::InvalidInput, "texts and ids must have the same number of rows");
   }
 
-  const TextBatch batch = buildBatchFromIds(contract_, ids, attentionMask, !contract_.typeIds.empty());
+  const TextBatch batch = buildBatchFromIds(contract_, ids, attentionMask, config_.padTokenId, config_.hasPadToken, !contract_.typeIds.empty());
 
   std::vector<RowTokens> rows;
   rows.reserve(ids.size());
