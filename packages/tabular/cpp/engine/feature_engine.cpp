@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "TabularErrors.hpp"
+#include "engine/batch_limit.hpp"
 #include "engine/calendar.hpp"
 #include "engine/cell.hpp"
 #include "engine/streaming_policy.hpp"
@@ -21,6 +22,27 @@ namespace {
 
 [[noreturn]] void reject(TabularErrorCode code, const std::string& message, ErrorContext context = {}) {
   throw TabularException(code, message, std::move(context));
+}
+
+// Resolves an existing group slot or guards a new one against the streaming
+// session entry ceiling. Reused slots are not counted; reaching the cap fails
+// closed (BatchTooLarge) instead of evicting an old group.
+template <typename State>
+State& streamGroupSlot(std::unordered_map<std::string, State>& groups,
+                       const std::string& key, StreamState& state,
+                       ErrorContext context) {
+  auto existing = groups.find(key);
+  if (existing != groups.end()) {
+    return existing->second;
+  }
+  if (!streamEntryWithinLimit(state.entryCount)) {
+    reject(TabularErrorCode::BatchTooLarge,
+           "streaming grouping cardinality exceeds the entry limit of " +
+               std::to_string(kMaxStreamGroupEntries),
+           std::move(context));
+  }
+  ++state.entryCount;
+  return groups.emplace(key, State{}).first->second;
 }
 
 // Maps a combined (history+rows) row index to structured envelope context:
@@ -1537,7 +1559,7 @@ void streamingCumsum(const schema::TabularSchema& schema, const RawTable& rows,
           resolveDependency(dep, rows, i, matrix, i, feature.name, rowContext(i, 0, feature.name));
       if (source && !std::isfinite(*source)) source = std::nullopt;
 
-      CumSumState& st = groups[*key];
+      CumSumState& st = streamGroupSlot(groups, *key, state, rowContext(i, 0, feature.name));
       if (resetPeriod) {
         if (const auto td = rowDate(schema, rows, i, tz, rowContext(i, 0, ""))) {
           const long long pk = cumsumPeriodKey(*td, *feature.resetPeriod, cal);
@@ -1627,7 +1649,7 @@ void streamingRolling(const schema::TabularSchema& schema, const RawTable& rows,
           resolveDependency(dep, rows, i, matrix, i, feature.name, rowContext(i, 0, feature.name));
       if (source && !std::isfinite(*source)) source = std::nullopt;
 
-      RollingState& st = groups[*key];
+      RollingState& st = streamGroupSlot(groups, *key, state, rowContext(i, 0, feature.name));
       std::optional<double> value;
       if (includeCurrent) {
         if (source) st.samples.push_back({st.nextOrdinal++, *source});
@@ -1715,7 +1737,7 @@ void streamingPrefixShare(const schema::TabularSchema& schema, const RawTable& r
         else participants.hasMissing = true;
         denom = aggregateShareWithPolicy(*feature.denominatorAggregate, missingPolicy, participants);
       } else {
-        PrefixShareState& st = groups[*key];
+        PrefixShareState& st = streamGroupSlot(groups, *key, state, rowContext(i, 0, feature.name));
         if (numerator) {
           st.sum += *numerator;
           ++st.count;

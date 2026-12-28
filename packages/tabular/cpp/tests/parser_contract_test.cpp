@@ -4004,6 +4004,61 @@ static void streamingEngineChecks() {
     expectNear(requireFeature(second, 0, "cs"), 50.0, "post-reset cumsum cold start");
     expectNear(requireFeature(second, 1, "cs"), 110.0, "post-reset cumsum second");
   }
+
+  // Grouping-cardinality entry ceiling: new keys count, reused keys do not, and
+  // reset clears the carried slots. The pure-logic limit check is pinned at its
+  // boundary; the cap itself is a placeholder pending the on-device baseline.
+  {
+    const auto cap = engine::kMaxStreamGroupEntries;
+    ++checks;
+    if (!engine::streamEntryWithinLimit(cap - 1)) {
+      recordFailure("stream entry limit boundary", "cap-1 should admit a new slot");
+    }
+    ++checks;
+    if (engine::streamEntryWithinLimit(cap)) {
+      recordFailure("stream entry limit cap", "cap should reject a new slot");
+    }
+    ++checks;
+    if (engine::streamEntryWithinLimit(cap + 1)) {
+      recordFailure("stream entry limit over", "cap+1 should reject a new slot");
+    }
+
+    const auto schema = parseContinuousSchema(
+        R"([
+          {"name":"x","op":"raw","source":["x"]},
+          {"name":"cs","op":"cumsum","source":["x"],"grouping":{"groupBy":["region"],"missingGroupPolicy":"missing"},"reset":{"period":"none"},"includeCurrent":true,"missingBehavior":"skip_continue","missing":{"kind":"fixed","value":0.0}}
+        ])",
+        R"(["x","cs"])");
+    engine::StreamingFeatureEngine engine(schema, emptyVocabs);
+    engine.processChunk({
+        makeRow({{"x", engine::CellValue(10.0)}, {"region", engine::CellValue(std::string("A"))}}),
+        makeRow({{"x", engine::CellValue(20.0)}, {"region", engine::CellValue(std::string("B"))}}),
+        makeRow({{"x", engine::CellValue(30.0)}, {"region", engine::CellValue(std::string("A"))}}),
+    });
+    ++checks;
+    if (engine.state().entryCount != 2) {
+      recordFailure("stream entry count distinct", "A/B distinct keys should count 2");
+    }
+    engine.processChunk({
+        makeRow({{"x", engine::CellValue(40.0)}, {"region", engine::CellValue(std::string("A"))}}),
+    });
+    ++checks;
+    if (engine.state().entryCount != 2) {
+      recordFailure("stream entry count reused", "returning A must not add a slot");
+    }
+    engine.processChunk({
+        makeRow({{"x", engine::CellValue(50.0)}, {"region", engine::CellValue(std::string("C"))}}),
+    });
+    ++checks;
+    if (engine.state().entryCount != 3) {
+      recordFailure("stream entry count new key", "C should raise the count to 3");
+    }
+    engine.resetStream();
+    ++checks;
+    if (engine.state().entryCount != 0) {
+      recordFailure("stream entry count reset", "resetStream should clear the carried slots");
+    }
+  }
 }
 
 int main() {

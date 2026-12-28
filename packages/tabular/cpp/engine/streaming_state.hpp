@@ -64,6 +64,9 @@ struct FeatureStreamState {
 // the streaming engine and reset together with the stream.
 struct StreamState {
   std::unordered_map<std::string, FeatureStreamState> features;
+  // Distinct grouping-key slots carried across all maps / features; guarded
+  // against the streaming session entry ceiling (kMaxStreamGroupEntries).
+  std::size_t entryCount = 0;
 };
 
 }  // namespace nitro::onnx::tabular::engine

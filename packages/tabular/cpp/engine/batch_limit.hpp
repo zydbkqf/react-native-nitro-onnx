@@ -24,6 +24,21 @@ constexpr std::size_t kMaxBatchRows = 1'000'000;
 // the on-device baseline.
 constexpr std::size_t kMaxHistoryRows = kMaxBatchRows;
 
+// §16.2 streaming session: total distinct grouping-key slots carried across
+// chunks (cumsum + rolling + prefix-share maps, all features). A high-cardinality
+// groupBy (user/device id) grows these slots without bound; an existing slot is
+// reused, a new one is counted against this placeholder ceiling. Reaching it
+// fails closed with BatchTooLarge rather than evicting old keys (eviction would
+// break running totals, windows and prefix denominators for returning groups).
+// Placeholder pending the on-device baseline; not a calibrated memory ceiling.
+constexpr std::size_t kMaxStreamGroupEntries = 250'000;
+
+// True when a new group slot may be added to the streaming session without
+// reaching the entry ceiling. An existing slot is reused and is not counted.
+inline bool streamEntryWithinLimit(std::size_t currentEntries) noexcept {
+  return currentEntries < kMaxStreamGroupEntries;
+}
+
 // True when the requested row count is within the safeguard limit. An empty
 // batch is admitted here and rejected separately as BATCH_EMPTY.
 inline bool batchWithinLimit(std::size_t rowCount) noexcept {
