@@ -45,6 +45,8 @@ export type {
   PredictOptions,
   RunTiming,
   TabularSession,
+  EvidenceState,
+  ExecutionEvidence,
   OnnxTabular,
 } from "./specs/OnnxTabular.nitro.js";
 

@@ -114,6 +114,7 @@ import type {
   TextSpellChecker as TextSpellCheckerSpec,
   TextTokenizer as TextTokenizerSpec,
   Truncation,
+  ExecutionEvidence,
 } from "./specs/OnnxText.nitro";
 import type { ComponentCapability, PunctuationResult, PunctuatorConfig } from "./specs/OnnxText.nitro";
 
@@ -136,6 +137,7 @@ export type {
   VerificationFailure,
 } from "./specs/OnnxText.nitro";
 export type { JiebaDictionary, ModelPath, Truncation } from "./specs/OnnxText.nitro";
+export type { EvidenceState, ExecutionEvidence } from "./specs/OnnxText.nitro";
 export type { EncodedBatch, PosToken } from "./specs/OnnxText.nitro";
 export type { CompletionCandidate, CompleterScorer, NgramJiebaConfig } from "./specs/OnnxText.nitro";
 export type { LanguageDetectionResponse, LanguageDetectionResult, LanguageDetectorConfig } from "./specs/OnnxText.nitro";
@@ -1910,6 +1912,10 @@ class EncoderHandle implements TextEncoder {
       throw toTextError(error);
     }
   }
+
+  executionEvidence(): ExecutionEvidence[] {
+    return this.#native.executionEvidence();
+  }
 }
 
 // ------------------------------------------------------------------------------
@@ -1966,6 +1972,10 @@ class ClassifierHandle implements TextClassifier {
     } catch (error) {
       throw toTextError(error);
     }
+  }
+
+  executionEvidence(): ExecutionEvidence[] {
+    return this.#native.executionEvidence();
   }
 }
 
@@ -2029,6 +2039,10 @@ class NerHandle implements TextNer {
       throw toTextError(error);
     }
   }
+
+  executionEvidence(): ExecutionEvidence[] {
+    return this.#native.executionEvidence();
+  }
 }
 
 class PosHandle implements TextPos {
@@ -2076,6 +2090,10 @@ class PosHandle implements TextPos {
     } catch (error) {
       throw toTextError(error);
     }
+  }
+
+  executionEvidence(): ExecutionEvidence[] {
+    return this.#native.executionEvidence();
   }
 }
 
@@ -2375,6 +2393,10 @@ class PunctuatorHandle implements TextPunctuator {
       throw toTextError(error);
     }
   }
+
+  executionEvidence(): ExecutionEvidence[] {
+    return this.#native.executionEvidence();
+  }
 }
 
 class KeywordExtractorHandle implements TextKeywordExtractor {
@@ -2609,6 +2631,10 @@ class RewriterHandle implements TextRewriter {
     } catch (error) {
       throw toTextError(error);
     }
+  }
+
+  executionEvidence(): ExecutionEvidence[] {
+    return this.#native.executionEvidence();
   }
 }
 
@@ -2903,6 +2929,10 @@ class RerankerHandle implements TextReranker {
       throw toTextError(error);
     }
   }
+
+  executionEvidence(): ExecutionEvidence[] {
+    return this.#native.executionEvidence();
+  }
 }
 
 class SemanticMatcherHandle implements TextSemanticMatcher {
@@ -2966,6 +2996,10 @@ class SemanticMatcherHandle implements TextSemanticMatcher {
     } catch (error) {
       throw toTextError(error);
     }
+  }
+
+  executionEvidence(): ExecutionEvidence[] {
+    return this.#native.executionEvidence();
   }
 }
 
@@ -3042,6 +3076,10 @@ class DependencyParserHandle implements TextDependencyParser {
       throw toTextError(error);
     }
   }
+
+  executionEvidence(): ExecutionEvidence[] {
+    return this.#native.executionEvidence();
+  }
 }
 
 class GrammarCheckerHandle implements TextGrammarChecker {
@@ -3097,6 +3135,10 @@ class GrammarCheckerHandle implements TextGrammarChecker {
     } catch (error) {
       throw toTextError(error);
     }
+  }
+
+  executionEvidence(): ExecutionEvidence[] {
+    return this.#native.executionEvidence();
   }
 }
 

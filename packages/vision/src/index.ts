@@ -67,6 +67,8 @@ export type {
   FaceRegion,
   FaceRecognizerConfig,
   FaceRecognizer,
+  EvidenceState,
+  ExecutionEvidence,
   OnnxVision,
 } from "./specs/OnnxVision.nitro.js";
 

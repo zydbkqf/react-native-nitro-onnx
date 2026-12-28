@@ -3,6 +3,7 @@ import type { ComponentCapability, PunctuationResult, PunctuatorConfig } from ".
 export type { TextComponent } from "./specs/OnnxText.nitro";
 export type { AssetVerification, BuildAvailability, CapabilityComponent, CapabilityDimension, ComponentCapability, ComponentStatus, DimensionCapability, LanguageCapability, PendingDimension, UnitCapabilityState, VerificationFailure, } from "./specs/OnnxText.nitro";
 export type { JiebaDictionary, ModelPath, Truncation } from "./specs/OnnxText.nitro";
+export type { EvidenceState, ExecutionEvidence } from "./specs/OnnxText.nitro";
 export type { EncodedBatch, PosToken } from "./specs/OnnxText.nitro";
 export type { CompletionCandidate, CompleterScorer, NgramJiebaConfig } from "./specs/OnnxText.nitro";
 export type { LanguageDetectionResponse, LanguageDetectionResult, LanguageDetectorConfig } from "./specs/OnnxText.nitro";

@@ -770,6 +770,9 @@ class EncoderHandle {
             throw toTextError(error);
         }
     }
+    executionEvidence() {
+        return this.#native.executionEvidence();
+    }
 }
 // ------------------------------------------------------------------------------
 // Wrapper around the native classifier
@@ -820,6 +823,9 @@ class ClassifierHandle {
         catch (error) {
             throw toTextError(error);
         }
+    }
+    executionEvidence() {
+        return this.#native.executionEvidence();
     }
 }
 // ------------------------------------------------------------------------------
@@ -877,6 +883,9 @@ class NerHandle {
             throw toTextError(error);
         }
     }
+    executionEvidence() {
+        return this.#native.executionEvidence();
+    }
 }
 class PosHandle {
     #native;
@@ -921,6 +930,9 @@ class PosHandle {
         catch (error) {
             throw toTextError(error);
         }
+    }
+    executionEvidence() {
+        return this.#native.executionEvidence();
     }
 }
 class SummarizerHandle {
@@ -1207,6 +1219,9 @@ class PunctuatorHandle {
             throw toTextError(error);
         }
     }
+    executionEvidence() {
+        return this.#native.executionEvidence();
+    }
 }
 class KeywordExtractorHandle {
     #native;
@@ -1432,6 +1447,9 @@ class RewriterHandle {
         catch (error) {
             throw toTextError(error);
         }
+    }
+    executionEvidence() {
+        return this.#native.executionEvidence();
     }
 }
 class InflectorHandle {
@@ -1715,6 +1733,9 @@ class RerankerHandle {
             throw toTextError(error);
         }
     }
+    executionEvidence() {
+        return this.#native.executionEvidence();
+    }
 }
 class SemanticMatcherHandle {
     #native;
@@ -1775,6 +1796,9 @@ class SemanticMatcherHandle {
         catch (error) {
             throw toTextError(error);
         }
+    }
+    executionEvidence() {
+        return this.#native.executionEvidence();
     }
 }
 class DependencyParserHandle {
@@ -1846,6 +1870,9 @@ class DependencyParserHandle {
             throw toTextError(error);
         }
     }
+    executionEvidence() {
+        return this.#native.executionEvidence();
+    }
 }
 class GrammarCheckerHandle {
     #native;
@@ -1898,6 +1925,9 @@ class GrammarCheckerHandle {
         catch (error) {
             throw toTextError(error);
         }
+    }
+    executionEvidence() {
+        return this.#native.executionEvidence();
     }
 }
 class OnnxTextFacade {
