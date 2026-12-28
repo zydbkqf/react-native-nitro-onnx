@@ -52,4 +52,7 @@ struct ExecutionEvidence {
   std::string reason;
 };
 
+// Stable string form of an execution state, for logging and cross-boundary reports.
+NITRO_ONNX_CORE_API const char* toString(EpExecutionState state) noexcept;
+
 }  // namespace nitro_onnx::core

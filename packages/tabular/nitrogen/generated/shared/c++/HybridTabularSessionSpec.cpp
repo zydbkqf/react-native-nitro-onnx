@@ -23,6 +23,7 @@ namespace margelo::nitro::onnx::tabular {
       prototype.registerHybridMethod("lastRunTiming", &HybridTabularSessionSpec::lastRunTiming);
       prototype.registerHybridMethod("processMemory", &HybridTabularSessionSpec::processMemory);
       prototype.registerHybridMethod("activeProviders", &HybridTabularSessionSpec::activeProviders);
+      prototype.registerHybridMethod("executionEvidence", &HybridTabularSessionSpec::executionEvidence);
     });
   }
 

@@ -13,6 +13,7 @@
 #include "engine/feature_engine.hpp"
 #include "engine/loaded_model.hpp"
 #include "engine/vocab_lookup.hpp"
+#include "nitro_onnx/core/execution_evidence.hpp"
 #include "platform/process_memory.hpp"
 #include "schema/tabular_schema.hpp"
 
@@ -86,6 +87,11 @@ class TabularEngine {
   // IO-endpoint attribution of the loaded session (core NativeSession::activeProviders);
   // empty when unloaded or ORT exposes no device. Evidence, not a node-level report.
   std::vector<std::string> activeProviders() const;
+
+  // Node-level per-EP evidence (core NativeSession::executionEvidence). Ends
+  // profiling first (idempotent); empty when unloaded. Distinct from the
+  // endpoint-only `activeProviders()`.
+  std::vector<::nitro_onnx::core::ExecutionEvidence> executionEvidence() const;
 
   // Stage timings recorded by the most recent predict; empty before the first
   // run. Read under the session-layer mutex by the session getter.

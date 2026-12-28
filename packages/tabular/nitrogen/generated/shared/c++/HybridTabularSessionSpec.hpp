@@ -25,6 +25,8 @@ namespace margelo::nitro::onnx::tabular { struct PredictOptions; }
 namespace margelo::nitro::onnx::tabular { struct RunTiming; }
 // Forward declaration of `ProcessMemoryInfo` to properly resolve imports.
 namespace margelo::nitro::onnx::tabular { struct ProcessMemoryInfo; }
+// Forward declaration of `ExecutionEvidence` to properly resolve imports.
+namespace margelo::nitro::onnx::tabular { struct ExecutionEvidence; }
 
 #include <NitroModules/Promise.hpp>
 #include "TabularConfig.hpp"
@@ -40,6 +42,7 @@ namespace margelo::nitro::onnx::tabular { struct ProcessMemoryInfo; }
 #include <functional>
 #include "RunTiming.hpp"
 #include "ProcessMemoryInfo.hpp"
+#include "ExecutionEvidence.hpp"
 
 namespace margelo::nitro::onnx::tabular {
 
@@ -81,6 +84,7 @@ namespace margelo::nitro::onnx::tabular {
       virtual std::variant<nitro::NullType, RunTiming> lastRunTiming() = 0;
       virtual ProcessMemoryInfo processMemory() = 0;
       virtual std::vector<std::string> activeProviders() = 0;
+      virtual std::vector<ExecutionEvidence> executionEvidence() = 0;
 
     protected:
       // Hybrid Setup

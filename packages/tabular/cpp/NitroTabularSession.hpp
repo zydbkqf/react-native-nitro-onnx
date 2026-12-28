@@ -51,6 +51,7 @@ class NitroTabularSession final : public HybridTabularSessionSpec {
   std::variant<nitro::NullType, RunTiming> lastRunTiming() override;
   ProcessMemoryInfo processMemory() override;
   std::vector<std::string> activeProviders() override;
+  std::vector<ExecutionEvidence> executionEvidence() override;
 
  private:
   void assertLoadedUnderLock();

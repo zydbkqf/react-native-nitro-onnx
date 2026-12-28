@@ -367,6 +367,27 @@ export interface ProcessMemoryInfo {
     available: boolean;
 }
 /**
+ * Node-level placement verdict for one requested EP, inferred from the ORT
+ * profiling trace. Mirrors the core `EpExecutionState` values as stable strings.
+ * `cpu-only`/`ep-only`/`mixed` require every node to be attributed and the
+ * partition to match that case; another non-CPU EP or an unattributed node falls
+ * back to `operator-assignment-not-verified`.
+ */
+export type EvidenceState = "cpu-only" | "ep-only" | "mixed" | "unsupported" | "execution-failed" | "operator-assignment-not-verified" | "not-collected";
+/** Per-EP node-level execution evidence reported by `executionEvidence()`. */
+export interface ExecutionEvidence {
+    /** Canonical ONNX Runtime provider name, e.g. `"CoreMLExecutionProvider"`. */
+    provider: string;
+    /** Classified placement state for this provider. */
+    state: EvidenceState;
+    /** Node events in the trace, including nodes with no usable provider. 0 when no evidence was collected. */
+    totalNodes: number;
+    /** Nodes attributed to a specific provider (totalNodes minus unattributed nodes). 0 when no evidence was collected. */
+    attributedNodes: number;
+    /** Why the evidence is unavailable; empty when the state is a successful placement. */
+    reason: string;
+}
+/**
  * One model package, one owner. State machine per design §9.2:
  * Created -> Loading -> Loaded -> Unloaded; a failed load returns to Created
  * only after its resources are cleaned up.
@@ -419,6 +440,14 @@ export interface TabularSession extends HybridObject<TabularPlatforms> {
      * device capability and carries no per-model attribution.
      */
     activeProviders(): string[];
+    /**
+     * Node-level execution evidence per requested EP. Ends profiling first (idempotent),
+     * then reads the trace back. Entries are `not-collected` when profiling was disabled
+     * or has not finished; a readback/parse failure reports `operator-assignment-not-verified`
+     * with the reason in `reason`. This is distinct from `activeProviders()`, which only
+     * carries input/output endpoint attribution.
+     */
+    executionEvidence(): ExecutionEvidence[];
 }
 /**
  * Execution providers the current runtime + device report as available right

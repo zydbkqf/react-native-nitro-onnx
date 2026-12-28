@@ -44,6 +44,14 @@ std::vector<std::string> TabularEngine::activeProviders() const {
   return model_.session->activeProviders();
 }
 
+std::vector<core::ExecutionEvidence> TabularEngine::executionEvidence() const {
+  if (!model_.session) {
+    return {};
+  }
+  model_.session->finishProfiling();
+  return model_.session->executionEvidence();
+}
+
 std::vector<Prediction> TabularEngine::predict(const RawTable& rows,
                                                const RawTable* history) const {
   if (!model_.session) {

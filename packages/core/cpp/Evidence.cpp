@@ -137,3 +137,11 @@ EpExecutionState classifyExecutionByNodes(const NodePartition& partition,
 }
 
 }  // namespace nitro_onnx::core::detail
+
+namespace nitro_onnx::core {
+
+const char* toString(EpExecutionState state) noexcept {
+  return detail::toString(state);
+}
+
+}  // namespace nitro_onnx::core
