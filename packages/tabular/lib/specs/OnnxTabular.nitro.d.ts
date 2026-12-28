@@ -377,6 +377,18 @@ export interface TabularSession extends HybridObject<TabularPlatforms> {
      * the carried state and start cold.
      */
     processChunk(rows: Record<string, CellValue[]>): Promise<TabularPrediction[]>;
+    /**
+     * §16.2 pull-based streaming run. The native worker repeatedly awaits
+     * `nextRow` for one source row; once `chunkSize` rows accumulate (or the
+     * source resolves `null`), the chunk runs one forward and its predictions are
+     * handed to `onChunk`. The promise resolves after the source is exhausted.
+     *
+     * `nextRow` returns a Promise so the worker can await the row on the JS
+     * thread; a bare void callback is fire-and-forget and cannot hand a value
+     * back. The carried streaming state is the same as `processChunk`; call
+     * `resetStream()` to drop it.
+     */
+    runStream(nextRow: () => Promise<Record<string, CellValue> | null>, chunkSize: number, onChunk: (predictions: TabularPrediction[]) => void): Promise<void>;
     /** Drops all carried streaming state; the next chunk starts cold. */
     resetStream(): Promise<void>;
     unload(): Promise<void>;

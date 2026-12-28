@@ -3,6 +3,7 @@
 #include <atomic>
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <exception>
 #include <utility>
 
@@ -85,6 +86,29 @@ engine::RawTable rowsFromSpec(const BoundaryColumns& rows) {
     out.columns.emplace(column, std::move(vec));
   }
   return out;
+}
+
+// Fold pulled single rows into the columnar boundary layout the engine takes.
+BoundaryColumns rowsToColumns(const std::vector<StreamRow>& rows) {
+  BoundaryColumns cols;
+  for (const auto& row : rows) {
+    for (const auto& [column, cell] : row) {
+      cols[column].push_back(cell);
+    }
+  }
+  return cols;
+}
+
+// Pull one row on the worker thread. A resolved null means the source is
+// exhausted; throws if the source rejects. Both Promise layers are awaited on
+// this thread, so the session lock must NOT be held here.
+bool pullStreamRow(const std::function<StreamRowPromise()>& nextRow, StreamRow& out) {
+  StreamRowPromise outer = nextRow();
+  auto inner = outer->await().get();
+  StreamRowOrNull row = inner->await().get();
+  if (std::get_if<nitro::NullType>(&row) != nullptr) return false;
+  out = std::get<StreamRow>(std::move(row));
+  return true;
 }
 
 }  // namespace
@@ -344,6 +368,100 @@ NitroTabularSession::processChunk(
                                          toBytes(rss.feature), toBytes(rss.tensor), toBytes(rss.run));
         }
         return results;
+      });
+}
+
+std::shared_ptr<Promise<void>> NitroTabularSession::runStream(
+    const std::function<StreamRowPromise()>& nextRow,
+    double chunkSize,
+    const std::function<void(const std::vector<std::variant<ClassificationPrediction, RegressionPrediction>>&)>& onChunk) {
+  state::admitRun(mutex_, state_, inFlight_);
+  state::SyncRunGuard sync(inFlight_);
+
+  return state::spawnAdmitted<Promise<void>>(
+      sync, [self = std::dynamic_pointer_cast<NitroTabularSession>(shared_from_this()),
+             nextRow, onChunk, chunkSize]() {
+        RunGuard guard{self->inFlight_};
+        if (!std::isfinite(chunkSize) || chunkSize <= 0.0) {
+          throw ::nitro::onnx::tabular::TabularException(
+              ::nitro::onnx::tabular::TabularErrorCode::ConfigInvalid,
+              "runStream: chunkSize must be a positive number");
+        }
+        const auto chunkLimit = static_cast<std::size_t>(chunkSize);
+        if (chunkLimit > engine::kMaxBatchRows) {
+          throw ::nitro::onnx::tabular::TabularException(
+              ::nitro::onnx::tabular::TabularErrorCode::BatchTooLarge,
+              "runStream: chunkSize exceeds the batch row limit");
+        }
+
+        std::vector<StreamRow> chunk;
+        chunk.reserve(chunkLimit);
+
+        while (true) {
+          bool hasRow = false;
+          {
+            StreamRow row;
+            hasRow = pullStreamRow(nextRow, row);
+            if (hasRow) chunk.push_back(std::move(row));
+          }
+          if (hasRow && chunk.size() < chunkLimit) continue;
+
+          if (chunk.empty()) break;
+
+          engine::RawTable features = rowsFromSpec(rowsToColumns(chunk));
+
+          std::vector<engine::Prediction> outcome;
+          engine::StageNanos stage;
+          engine::StageRssDelta rss;
+          {
+            std::unique_lock lock(self->mutex_);
+            self->assertLoadedUnderLock();
+            try {
+              outcome = self->engine_.processChunk(features);
+            } catch (const ::nitro::onnx::tabular::TabularException& e) {
+              if (::nitro::onnx::tabular::isBatchValidationCause(e.code())) {
+                throw ::nitro::onnx::tabular::TabularException(
+                    ::nitro::onnx::tabular::TabularErrorCode::BatchValidationFailed,
+                    ::nitro::onnx::tabular::batchValidationEnvelope(e.code(), e.context(), e.detail()),
+                    e.context());
+              }
+              throw;
+            }
+            stage = self->engine_.lastStageTiming();
+            rss = self->engine_.lastRssDelta();
+          }
+
+          std::vector<std::variant<ClassificationPrediction, RegressionPrediction>> results;
+          results.reserve(outcome.size());
+          for (const auto& prediction : outcome) {
+            if (prediction.classification) {
+              ClassificationPrediction classification;
+              classification.task = TabularTask::CLASSIFICATION;
+              classification.label = prediction.label;
+              classification.classIndex = static_cast<double>(prediction.classIndex);
+              classification.probabilities = prediction.probabilities;
+              results.emplace_back(std::move(classification));
+            } else {
+              RegressionPrediction regression;
+              regression.task = TabularTask::REGRESSION;
+              regression.value = prediction.value;
+              results.emplace_back(std::move(regression));
+            }
+          }
+
+          const auto toMs = [](std::int64_t n) { return static_cast<double>(n) / 1'000'000.0; };
+          const auto toBytes = [](std::int64_t n) { return static_cast<double>(n); };
+          const std::int64_t totalNanos = stage.feature + stage.tensor + stage.run;
+          {
+            std::unique_lock lock(self->mutex_);
+            self->lastTiming_ = RunTiming(0.0, toMs(stage.feature), toMs(stage.tensor), toMs(stage.run),
+                                          toMs(totalNanos), toBytes(rss.feature), toBytes(rss.tensor),
+                                          toBytes(rss.run));
+          }
+
+          if (onChunk) onChunk(results);
+          chunk.clear();
+        }
       });
 }
 

@@ -54,7 +54,7 @@ Tabular 是面向 React Native 端侧的结构化数据预测能力包，不是�
 ### 2.2 不包含（移至后续阶段）
 
 - Time Series Forecasting（滑窗序列、多步 horizon）：P2，独立契约。
-- 有状态流式增量预测（跨调用保存窗口状态）：P2；chunk 编排 / 桥接 / TS API 链路已接入（§16.2），Android 真机与 iOS 模拟器 chunk 对拍均已通过。
+- 有状态流式增量预测（跨调用保存窗口状态）：P2；chunk 编排 / 桥接 / TS API 链路已接入（§16.2），JS 侧分块 `processChunk` 与 native pull 式 `runStream` 两条路径，Android 真机与 iOS 模拟器对拍均已通过。
 - 静态 batch>1 分批调度：后续兼容。静态 batch=1 逐行推理已落地（加载期配对静态输出 `1`，运行期行数 guard），静态 batch=1 的 ORT 行为已在 iOS 模拟器 + Android 真机对拍（static_reg / static_clf，单行通过、两行拒绝）。
 - 高维/序列输入（one-hot 展开、embedding 向量作为独立输入）：由 ONNX 图内部完成，绑定层不扩展。
 - Schema 内容覆盖 / 可信授权改写：后续（路线 A，见 §3.0 硬缺口；首发族内配置不开放结构性改写）。
@@ -1382,7 +1382,7 @@ M0 保留以下原始数据，供后续 C++ golden fixtures 生成，不只依�
 | **M2-D 时间序依赖** | 特征级排序、share scope、time 轴、周期重置 | 已落地：timeColumn→sortBy→稳定序号排序底座、history 按目标行时间过滤、share `prefix`/`history_and_self`、`trend_slope` time 轴、`cumsum` day/month/quarter/year/week/fiscal_year 重置；`nearest` 默认仅过去候选，`usesFutureRows: true` 放开双向；DAG 依赖形态加载期校验（batch 输出不可被引用、跨类型拒绝）。host 单测覆盖；share `prefix`/`history_and_self`、time/index 轴 trend、cumsum month/week/fiscal_year 重置（含分组累计）已端侧 Identity fixture 两端贯通 |
 | **M3 闭环** | xlsx 端到端 | 已落地：输出解析抽离为纯逻辑 TU `output_reader`（rank/batch 对齐、dtype、有限、`[0,1]`、概率和、argmax+label 映射，host 单测覆盖正向与拒绝路径）；概率和容差定值 `1e-2`；harness 接入真实模型 clf / clf_multi（双 binding）/ reg / reg_mlp / wide_reg 的 8 行批量逐行对拍、batch 顺序对齐，iOS 模拟器 + Android 真机两端实跑通过；xlsx 读表→推理→回写编排两端贯通；批量安全阀 part ① 输入总量闸 + part ④ 结果上界闸（占位阈值，见 §16）；两端规模基线（§15.1.1，4 列 / 32 列两宽度，多轮 median/p90 + JS 堆 + Android Native 内存 + native 四段计时 `lastRunTiming`）；工厂 `listProviders()` 设备探测与会话 `activeProviders()` IO 端点归因出口，非 CPU provider 两端探测与透传实跑（§16）；量化可行性评估与复核（§16.1）。**仍差**：批量生产阈值定值（part ② 出参拷贝/分组索引/聚合值已补静态观测，分组字符串仍固定系数高估；part ③ ORT scratch 静态不可上界、未建模，宽列大头尚未纳入预算）、长稳 p99（21/11 轮样本；扩展复测见 §15.1.1 增补）、分段内存峰值增量（`processMemory()` 瞬时快照 + feature/tensor/run 段间 RSS 净增量 `*RssBytes` 已落地；分段峰值与段内瞬时水位仍缺细粒度采样）与框架级 marshaling 占用拆分、节点级 EP 落位判定（端点归因已通，缺 profiling / EP 日志级证据）；8/64 列中间宽度 host fixture 已补、真机宽度基线与长稳多轮次回归仍缺，扩展模型族与 16+16 双 binding 已在 k62v1（最低配）与 2607DRA18C（高内存）两台真机复测（§15.1.1 增补）；流式小批路径见 §16.2 |
 | **P1** | 深度模型评估 | TabTransformer/FT-Transformer/TabNet 体积、算子、真机 p99 |
-| **P2** | 时序预测 / 有状态流式 / 路线 A | 滑窗切片、多步 horizon；跨调用窗口状态生命周期与恢复语义（chunk 编排 / 桥接 / API 已接入，Android 真机与 iOS 模拟器对拍均通过）；路线 A 全通用（任意第三方 ONNX + 下游配 schema）待 §3.0 硬缺口与深度族可行性有数据后再评估 |
+| **P2** | 时序预测 / 有状态流式 / 路线 A | 滑窗切片、多步 horizon；跨调用窗口状态生命周期与恢复语义（chunk 编排 / 桥接 / API 已接入，含 JS 侧分块 `processChunk` 与 native pull 式 `runStream`，Android 真机与 iOS 模拟器对拍均通过）；路线 A 全通用（任意第三方 ONNX + 下游配 schema）待 §3.0 硬缺口与深度族可行性有数据后再评估 |
 
 M2 各子阶段用独立参考实现生成 golden fixtures 再验证 C++ 结果；窗口覆盖重复时间戳、缺失值、分组交错、周期边界、history/rows 拼接等情况，不只手工写几条断言。
 
@@ -2045,4 +2045,15 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 3. **增量状态机（host 层已落地，编排 / 桥接 / API 已接入）**：本轮在 engine 纯逻辑层落地 `StreamingFeatureEngine`（`feature_engine.hpp/.cpp`）与会话级 `StreamState`（`streaming_state.hpp`）——cumsum running/prevKey、rows-kind rolling 队尾样本、prefix share 分子累计（sum/count/max/min/hasMissing）按分组跨 chunk 保留；`processChunk` 按到达序分「行内无状态 pass」+「增量 pass」两段，`resetStream()` 清空状态。覆盖子集：cumsum、rows-kind rolling（mean/min/max/std/variance，含 includeCurrent 两种口径）、prefix share（sum/mean/max/min，skip/propagate）；构造期对 BatchClosure 与未移植算子（index 轴 trend_slope、yoy/mom、duration 窗口）抛 `ConfigInvalid`。host 对等性单测以整批 `compute` 为参考，分 chunk 逐格比对（含分组交错、reset 冷启动）。**编排 / 桥接 / API 已落地**：`TabularEngine::processChunk` 懒建会话级 `StreamingFeatureEngine`，复用整批跑批段（准入闸：空批、静态 batch 模型不接受 chunk、行数与预算闸；feature/tensor/run 三段计时、RSS 增量与固定槽观测同 `predict`），`resetStream()` 清状态；Nitro session 桥接 `processChunk(rows)` / `resetStream()`，复用 admitRun、会话锁与批量校验 envelope 映射；TS spec 暴露同名 chunk 方法，nitrogen codegen 同步生成产物。**端侧实跑已验收（Android 17 真机 iolite 2607DRA18C，arm64-v8a）**：8 个可流式 fixture（cumsum、rows-kind rolling mean/min/max/var_p/std_p、prefix share、分组 rolling）按各自分块切分 `processChunk` 聚合，与整批参考值逐格对拍（1e-5 相对容差）全部 OK；`resetStream()` 冷启动 4 行状态归零重算 OK；5 个拒绝 fixture（time-axis trend_slope、index-axis trend_slope、mom、yoy、duration 窗口）首个 chunk 抛 `CONFIG_INVALID`，分类与 reason 符合预期；无非预期 FAIL/ERROR/bad_alloc/SIGSEGV。**iOS 模拟器已验收**：同一组可流式 / reset / 拒绝 fixture 在 iPhone 16 Pro（iOS 18.1）模拟器 CPU 上复跑，`processChunk` 聚合与整批参考逐格对拍 OK、`resetStream()` 冷启动归零重算 OK、5 个 BatchClosure fixture 首个 chunk 抛 `CONFIG_INVALID`，无非预期 FAIL/ERROR/崩溃。history 在流式路径不接入、不随游标增长；timeOrdered 特征跨 chunk 排序不在范围，到达序即排序序。
 
 **约束**：现有契约是一次性 `TabularBatch`；流式需新 API（chunk 迭代器或回调）并把 `FeatureEngine` 拆成增量状态机，属结构性重构，不是加参数。`history` 是外部一次性传入集合，不随游标增长。
+
+4. **Native pull 式流式 API（`runStream`，已落地，双端对拍通过）**：与第 3 条 JS 侧分块 `processChunk` 不同，这是读取侧攒批之外的第二条路径——native worker 线程逐行从 JS 拉取数据源、内部攒到 `chunkSize` 行再复用 `processChunk` 前向、每批结果经 `onChunk` 回调吐回；JS 侧不驻留整批行数组，驻留内存只随 chunk 工作集 + 有界增量状态走。TS 签名：
+   ```ts
+   runStream(
+     nextRow: () => Promise<Record<string, CellValue> | null>,
+     chunkSize: number,
+     onChunk: (predictions: TabularPrediction[]) => void,
+   ): Promise<void>;
+   ```
+   **出口形态取舍**：pull 取值必须能把行带回 worker，因此 `nextRow` 走可 await 的 Promise；裸 `void` JS 回调从 native 调用是 fire-and-forget（`callAndForget`），不等结果，不能用于回传值。native 侧对 `nextRow` 的外层 Promise 与内层行 Promise 双层 `await().get()` 解包，命中 `null` 即数据源耗尽。**线程与锁**：拉取 `nextRow` 与 `onChunk` 回调都在 worker 线程，全程不持 session 互斥锁（否则 JS 线程回调 native 取锁会死锁）；`assertLoaded`、`engine_.processChunk`、计时 / RSS 读取在独立 `unique_lock` 段内完成；准入闸复用 `admitRun` / `SyncRunGuard` / `RunGuard`，结果映射、`BatchValidationCause`→`BatchValidationFailed` envelope、`lastTiming_` 写入与 `processChunk` 同口径。**参数校验**：`chunkSize` 须 finite、>0、≤`kMaxBatchRows`；校验在 worker 闭包内抛出（Promise reject 通道，经 `toTabularError` 映射出 `code`）。同步段直接 throw 的 C++ 异常被 Nitro 转成 `JSError`，不经过 `toTabularError` 映射，JS 侧拿不到 `.code`，故校验不能放在 `callMethod` 同步段。**端侧验收**：Android 真机（k62v1, arm64-v8a, Android 10）与 iOS 模拟器上，8 个可流式 fixture（cumsum、rows-kind rolling mean/min/max/var_p/std_p、prefix share、分组 rolling）由 `nextRow` 逐行拉出、内部分块聚合，与整批参考值逐格对拍 `maxDev=0`；`chunkSize=0` 被拒为 `CONFIG_INVALID`；无非预期 FAIL/ERROR/崩溃。**已知边界**：分组高基数时 `StreamState` 按 key 分桶条目随行数增长（无界点，未在本轮收口）；`nextRow` 源 reject 时已攒 chunk 与增量状态按异常上抛、Promise reject、当前 chunk 丢弃，不做半截结果保留。
+
 
