@@ -26,6 +26,8 @@ inline void admitRun(std::mutex& mutex, State& state, std::atomic<int>& inFlight
       throw TextException(TextErrorCode::LoadInProgress, "a load is still in progress");
     case State::Loaded:
       break;
+    case State::Unloading:
+      throw TextException(TextErrorCode::UnloadInFlight, "an unload is still in progress");
     default:
       throw TextException(TextErrorCode::NotLoaded, "load() has not completed");
   }
@@ -46,14 +48,15 @@ template <typename State>
 inline bool beginUnload(std::mutex& mutex, State& state, std::atomic<int>& inFlight) {
   std::unique_lock lock(mutex);
   if (inFlight.load() != 0) {
-    throw TextException(TextErrorCode::UnloadInFlight, "a task is still running");
+    throw TextException(TextErrorCode::RunInProgress, "a task is still running");
   }
   switch (state) {
     case State::Idle:
       return false;
     case State::Loading:
+      throw TextException(TextErrorCode::LoadInProgress, "a load is still in progress");
     case State::Unloading:
-      throw TextException(TextErrorCode::LoadInProgress, "a load or unload is still in progress");
+      throw TextException(TextErrorCode::UnloadInFlight, "an unload is still in progress");
     default:
       state = State::Unloading;
       return true;

@@ -124,6 +124,7 @@ void NitroTextReadabilityAnalyzer::assertLoadedUnderLock() const {
     case State::Loading:
       throw TextException(TextErrorCode::LoadInProgress, "the object is being loaded");
     case State::Unloading:
+      throw TextException(TextErrorCode::UnloadInFlight, "an unload is still in progress");
     case State::Idle:
       throw TextException(TextErrorCode::NotLoaded, "analyze() needs a loaded object");
   }

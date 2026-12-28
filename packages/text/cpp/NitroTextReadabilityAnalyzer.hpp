@@ -29,6 +29,8 @@ class NitroTextReadabilityAnalyzer final : public HybridTextReadabilityAnalyzerS
  private:
   using State = ::nitro::onnx::text::LoadState;
 
+  // Lock-taking hook for direct/unit-test callers; production run paths admit
+  // through admitRun and re-check with assertLoadedUnderLock under mutex_.
   void assertLoaded() const;
   // Same check for a caller that already holds mutex_; std::mutex is not reentrant.
   void assertLoadedUnderLock() const;

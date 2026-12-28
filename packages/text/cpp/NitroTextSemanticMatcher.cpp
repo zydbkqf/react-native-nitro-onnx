@@ -112,6 +112,7 @@ void NitroTextSemanticMatcher::assertLoadedUnderLock() {
     case State::Loading:
       throw TextException(TextErrorCode::LoadInProgress, "a load is still in progress");
     case State::Unloading:
+      throw TextException(TextErrorCode::UnloadInFlight, "an unload is still in progress");
     case State::Idle:
       throw TextException(TextErrorCode::NotLoaded, "load() has not completed");
   }

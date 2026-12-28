@@ -32,6 +32,8 @@ class NitroTextSpellChecker final : public HybridTextSpellCheckerSpec {
  private:
   using State = ::nitro::onnx::text::LoadState;
 
+  // Lock-taking hook for direct/unit-test callers; production run paths admit
+  // through admitRun and re-check with assertLoadedUnderLock under mutex_.
   void assertLoaded();
   // Same check for a caller that already holds mutex_; std::mutex is not reentrant.
   void assertLoadedUnderLock();

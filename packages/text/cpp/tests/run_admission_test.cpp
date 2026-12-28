@@ -74,7 +74,7 @@ int main() {
   {
     Gate gate;
     admitRun(gate.mutex, gate.state, gate.inFlight);
-    check(reject([&] { beginUnload(gate.mutex, gate.state, gate.inFlight); }) == "UNLOAD_IN_FLIGHT",
+    check(reject([&] { beginUnload(gate.mutex, gate.state, gate.inFlight); }) == "RUN_IN_PROGRESS",
           "admitted run blocks unload");
     releaseRun(gate.inFlight);
   }
@@ -90,7 +90,7 @@ int main() {
     }
     check(started, "loaded object starts an unload");
     check(gate.state == Gate::State::Unloading, "state moved to Unloading");
-    check(reject([&] { admitRun(gate.mutex, gate.state, gate.inFlight); }) == "NOT_LOADED",
+    check(reject([&] { admitRun(gate.mutex, gate.state, gate.inFlight); }) == "UNLOAD_IN_FLIGHT",
           "a run cannot be admitted while unloading");
     finishUnload(gate.mutex, gate.state);
     check(gate.state == Gate::State::Idle, "finishUnload lands on Idle");
@@ -141,11 +141,11 @@ int main() {
 
     check(admitted != unloading, "exactly one of run/unload wins");
     if (admitted) {
-      check(unloadCode == "UNLOAD_IN_FLIGHT", "the losing unload reports the run");
+      check(unloadCode == "RUN_IN_PROGRESS", "the losing unload reports the run");
       check(gate.inFlight.load() == 1, "the winning run holds the reservation");
       releaseRun(gate.inFlight);
     } else {
-      check(admitCode == "NOT_LOADED", "the losing run reports the unload");
+      check(admitCode == "UNLOAD_IN_FLIGHT", "the losing run reports the unload");
       check(gate.state == Gate::State::Unloading, "the winning unload owns the state");
     }
   }
@@ -158,7 +158,7 @@ int main() {
     std::thread workers[3];
     for (auto& worker : workers) {
       worker = std::thread([&] {
-        if (reject([&] { admitRun(gate.mutex, gate.state, gate.inFlight); }) == "NOT_LOADED") {
+        if (reject([&] { admitRun(gate.mutex, gate.state, gate.inFlight); }) == "UNLOAD_IN_FLIGHT") {
           rejected.fetch_add(1);
         }
       });

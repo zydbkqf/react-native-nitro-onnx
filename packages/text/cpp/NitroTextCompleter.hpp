@@ -33,7 +33,8 @@ class NitroTextCompleter final : public HybridTextCompleterSpec {
  private:
   using State = ::nitro::onnx::text::LoadState;
 
-  // Throws TextException when a task method is called in the wrong state.
+  // Lock-taking hook for direct/unit-test callers; production run paths admit
+  // through admitRun and re-check with assertLoadedUnderLock under mutex_.
   void assertLoaded();
   // Same check for a caller that already holds mutex_; std::mutex is not reentrant.
   void assertLoadedUnderLock();

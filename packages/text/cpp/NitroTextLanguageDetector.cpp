@@ -106,6 +106,7 @@ void NitroTextLanguageDetector::assertLoadedUnderLock() {
     case State::Loading:
       throw TextException(TextErrorCode::LoadInProgress, "the model is being loaded");
     case State::Unloading:
+      throw TextException(TextErrorCode::UnloadInFlight, "an unload is still in progress");
     case State::Idle:
       throw TextException(TextErrorCode::NotLoaded, "the detector needs a loaded model");
   }

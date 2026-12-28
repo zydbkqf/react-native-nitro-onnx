@@ -63,6 +63,7 @@ void NitroTextSpellChecker::assertLoadedUnderLock() {
     case State::Loading:
       throw TextException(TextErrorCode::LoadInProgress, "the dictionaries are being loaded");
     case State::Unloading:
+      throw TextException(TextErrorCode::UnloadInFlight, "an unload is still in progress");
     case State::Idle:
       throw TextException(TextErrorCode::NotLoaded, "check() needs a loaded dictionary");
   }

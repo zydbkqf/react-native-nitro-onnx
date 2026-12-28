@@ -344,7 +344,7 @@ pub extern "C" fn nt_tokenizer_encode(
             let start = offsets[i * 2] as usize;
             let end = offsets[i * 2 + 1] as usize;
             if start > end || end > len {
-                return 4;
+                return LAYOUT_MISMATCH;
             }
         }
         let word_ids: Vec<i32> = (0..n)

@@ -65,6 +65,7 @@ void NitroTextCompleter::assertLoadedUnderLock() {
     case State::Loading:
       throw TextException(TextErrorCode::LoadInProgress, "the dictionary is being loaded");
     case State::Unloading:
+      throw TextException(TextErrorCode::UnloadInFlight, "an unload is still in progress");
     case State::Idle:
       throw TextException(TextErrorCode::NotLoaded, "complete() needs a loaded dictionary");
   }
