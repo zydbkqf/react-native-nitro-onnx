@@ -11,7 +11,6 @@
 #include <cstdint>
 #include <cstring>
 #include <exception>
-#include <fstream>
 #include <limits>
 #include <memory>
 #include <stdexcept>
@@ -23,6 +22,7 @@
 #include "SessionOptions.hpp"
 #include "VisionConversions.hpp"
 #include "VisionDecode.hpp"
+#include "VisionIo.hpp"
 
 namespace margelo::nitro::onnx::vision {
 
@@ -38,21 +38,11 @@ nitro_onnx::vision::Error reject(std::string message) {
 }
 
 std::vector<std::uint8_t> readFile(const std::string& path) {
-  std::ifstream input(path, std::ios::binary);
-  if (!input) {
-    throw reject("cannot open model file: " + path);
+  try {
+    return readFileBytes(path);
+  } catch (const std::runtime_error& error) {
+    throw reject(error.what());
   }
-  input.seekg(0, std::ios::end);
-  const std::streamoff size = input.tellg();
-  if (size <= 0) {
-    throw reject("model file is empty: " + path);
-  }
-  input.seekg(0, std::ios::beg);
-  std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
-  if (!input.read(reinterpret_cast<char*>(bytes.data()), size)) {
-    throw reject("cannot read model file: " + path);
-  }
-  return bytes;
 }
 
 std::shared_ptr<ImageObject> requireImage(const std::shared_ptr<HybridImageSpec>& image,

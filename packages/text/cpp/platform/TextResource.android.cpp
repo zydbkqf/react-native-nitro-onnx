@@ -120,6 +120,10 @@ std::string cacheDirectory() {
   return gCacheDir;
 }
 
+std::string writableTempRoot() {
+  return cacheDirectory();
+}
+
 std::shared_ptr<const assets::AssetSource> appAssetSource() {
   if (!resolveEnvironment()) return nullptr;
   return assets::makeAndroidAssetSource(gAssets);

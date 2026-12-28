@@ -27,7 +27,7 @@ core::SessionOptions sessionOptionsFromConfig(const ModelConfig& config) {
   options.executionProviders = config.executionProviders;
   options.intraOpThreads = config.intraOpThreads;
   options.interOpThreads = config.interOpThreads;
-  options.profilingFilePrefix = config.profilingFilePrefix;
+  options.profilingFilePrefix = platform::resolveProfilingPrefix(config.profilingFilePrefix);
   return options;
 }
 

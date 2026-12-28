@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace nitro::onnx::text::assets {
@@ -8,6 +9,16 @@ class AssetSource;
 }
 
 namespace nitro::onnx::text::platform {
+
+// Writable root for diagnostic session material. Apple tmp, Android cacheDir,
+// POSIX system temp; empty when the platform cannot resolve one.
+std::string writableTempRoot();
+
+// Resolve a profiling trace prefix against the writable root. An absolute path
+// passes through unchanged; a relative name joins under the root; an empty or
+// absent name returns nullopt (profiling disabled).
+std::optional<std::string> resolveProfilingPrefix(const std::optional<std::string>& name);
+
 
 // Where a tokenizer.json's bytes come from, split by platform:
 //   - an app-bundle resource (iOS NSBundle / Android assets)

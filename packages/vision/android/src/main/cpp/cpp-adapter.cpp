@@ -2,6 +2,7 @@
 #include <fbjni/fbjni.h>
 #include "NitroOnnxVisionOnLoad.hpp"
 #include "nitro_onnx/core/version_check.hpp"
+#include "nitro_onnx/vision/vision_resource.hpp"
 
 // Defined in PlatformDecode.android.cpp. The app class loader is only current
 // during JNI_OnLoad, so the Java platform decoder is resolved here.
@@ -21,6 +22,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
   if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) == JNI_OK) {
     nitroVisionCacheAndroidDecoder(env);
   }
+  nitro_onnx::vision::platform::initializeAndroid(vm);
   return facebook::jni::initialize(vm, []() {
     margelo::nitro::onnx::vision::registerAllNatives();
   });

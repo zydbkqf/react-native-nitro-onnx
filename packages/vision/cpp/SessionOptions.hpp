@@ -12,6 +12,7 @@
 
 #include "nitro_onnx/core/ep.hpp"
 #include "nitro_onnx/core/session_options.hpp"
+#include "nitro_onnx/vision/vision_resource.hpp"
 
 namespace margelo::nitro::onnx::vision {
 
@@ -66,7 +67,7 @@ inline nitro_onnx::core::SessionOptions toCoreOptions(
   if (config->optimization.has_value()) {
     options.optimization = toCoreOptimization(*config->optimization);
   }
-  options.profilingFilePrefix = config->profilingFilePrefix;
+  options.profilingFilePrefix = nitro_onnx::vision::platform::resolveProfilingPrefix(config->profilingFilePrefix);
   for (const auto& preference :
        config->executionProviders.value_or(std::vector<EpPreference>{})) {
     nitro_onnx::core::EpPreference native;

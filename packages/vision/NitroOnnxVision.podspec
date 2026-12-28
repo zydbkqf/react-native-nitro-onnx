@@ -64,6 +64,7 @@ Pod::Spec.new do |s|
     # Platform decoder: ImageIO handles everything the pod does not vendor,
     # including HEIC and, on iOS 14+, WebP.
     "cpp/platform/PlatformDecode.ios.mm",
+    "cpp/platform/vision_resource.ios.mm",
     "cpp/ImageObject.cpp",
     "cpp/PipelineObject.cpp",
     "cpp/CodecObject.cpp",
@@ -103,7 +104,9 @@ Pod::Spec.new do |s|
     # One platform decoder per platform: the pod is iOS-only, so the host stub
     # and the Android implementation must not be linked in.
     "cpp/platform/PlatformDecode.none.cpp",
-    "cpp/platform/PlatformDecode.android.cpp"
+    "cpp/platform/PlatformDecode.android.cpp",
+    "cpp/platform/vision_resource.none.cpp",
+    "cpp/platform/vision_resource.android.cpp"
   ]
   s.public_header_files = [
     "include/nitro_onnx/vision/*.hpp",

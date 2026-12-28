@@ -707,6 +707,7 @@ function toSpecModelConfig(config) {
         provider: config.provider,
         intraOpThreads: config.intraOpThreads,
         interOpThreads: config.interOpThreads,
+        profilingFilePrefix: config.profilingFilePrefix,
     };
 }
 // ------------------------------------------------------------------------------

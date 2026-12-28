@@ -1,4 +1,4 @@
-import type { SentenceSpan as SentenceSpanSpec, RewriteGuard as RewriteGuardSpec, CompleterScorer, NgramJiebaConfig, ClassificationResult, EmbeddingResult, EntityResult, SummaryResult, SummarizerConfig, SummaryOptions, TokenIdBatch, ModelDType, NerOptions, TextPrefixKind, CompletionCandidate, DecodeInput, LanguageDetectionResponse, SentenceDetectOptions, SentenceLanguageResult, LanguageDetectorConfig, EncodedBatch, JiebaDictionary, ModelPath, PosToken, SpellCandidate, SpellCheckerConfig, TextComponent, Truncation } from "./specs/OnnxText.nitro";
+import type { SentenceSpan as SentenceSpanSpec, RewriteGuard as RewriteGuardSpec, CompleterScorer, NgramJiebaConfig, ClassificationResult, EmbeddingResult, EntityResult, SummaryResult, SummarizerConfig, SummaryOptions, TokenIdBatch, ModelDType, NerOptions, TextPrefixKind, CompletionCandidate, DecodeInput, LanguageDetectionResponse, SentenceDetectOptions, SentenceLanguageResult, LanguageDetectorConfig, EncodedBatch, JiebaDictionary, ModelPath, PosToken, SpellCandidate, SpellCheckerConfig, TextComponent, Truncation, ExecutionEvidence } from "./specs/OnnxText.nitro";
 import type { ComponentCapability, PunctuationResult, PunctuatorConfig } from "./specs/OnnxText.nitro";
 export type { TextComponent } from "./specs/OnnxText.nitro";
 export type { AssetVerification, BuildAvailability, CapabilityComponent, CapabilityDimension, ComponentCapability, ComponentStatus, DimensionCapability, LanguageCapability, PendingDimension, UnitCapabilityState, VerificationFailure, } from "./specs/OnnxText.nitro";
@@ -142,6 +142,8 @@ interface ModelConfigBase {
     intraOpThreads?: number;
     /** Inter-op thread count; same rules as `intraOpThreads`. */
     interOpThreads?: number;
+    /** Profiling trace prefix; absent/empty keeps profiling off. */
+    profilingFilePrefix?: string;
 }
 export interface EmbeddingModelConfig extends ModelConfigBase {
     task: "embedding";
@@ -254,6 +256,7 @@ export interface TextEncoder {
     /** Ids entry point for builds without the tokenizer component. */
     encodeIds(batch: TokenIdBatch, options?: EmbeddingOptions): Promise<EmbeddingResult>;
     similarity(a: string, b: string, options?: SimilarityConfig): Promise<number>;
+    executionEvidence(): ExecutionEvidence[];
     unload(): Promise<void>;
 }
 export interface TextClassifier {

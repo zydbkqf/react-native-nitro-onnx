@@ -33,10 +33,10 @@ ReadResult readAppResource(const std::string& path) {
     result.error = "resource path is not valid UTF-8";
     return result;
   }
-  // `ofType:nil` takes `name` as the complete file name, extension included,
-  // which matches how callers write paths ("tokenizer.json", "models/x.json").
-  NSURL* url = [[NSBundle mainBundle] URLForResource:name withExtension:nil];
-  return readFileUrl(url);
+  // Sub-paths ("jieba/jieba.dict.utf8") are not addressable through
+  // URLForResource: the bundle's resource directory is the join point instead.
+  NSString* resolved = [[[NSBundle mainBundle] resourcePath] stringByAppendingPathComponent:name];
+  return readFileUrl([NSURL fileURLWithPath:resolved]);
 }
 
 PathResult resolveAppResourcePath(const std::string& path) {
@@ -66,6 +66,14 @@ ReadResult readAbsoluteFile(const std::string& path) {
     return result;
   }
   return readFileUrl([NSURL fileURLWithPath:name]);
+}
+
+std::string writableTempRoot() {
+  NSString* tmp = NSTemporaryDirectory();
+  if (tmp == nil || tmp.UTF8String == nullptr || tmp.UTF8String[0] == '\0') {
+    return {};
+  }
+  return tmp.UTF8String;
 }
 
 }  // namespace nitro::onnx::text::platform

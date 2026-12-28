@@ -316,6 +316,8 @@ interface ModelConfigBase {
   intraOpThreads?: number;
   /** Inter-op thread count; same rules as `intraOpThreads`. */
   interOpThreads?: number;
+  /** Profiling trace prefix; absent/empty keeps profiling off. */
+  profilingFilePrefix?: string;
 }
 
 export interface EmbeddingModelConfig extends ModelConfigBase {
@@ -460,6 +462,7 @@ export interface TextEncoder {
   /** Ids entry point for builds without the tokenizer component. */
   encodeIds(batch: TokenIdBatch, options?: EmbeddingOptions): Promise<EmbeddingResult>;
   similarity(a: string, b: string, options?: SimilarityConfig): Promise<number>;
+  executionEvidence(): ExecutionEvidence[];
   unload(): Promise<void>;
 }
 
@@ -1838,6 +1841,7 @@ function toSpecModelConfig(config: TextModelConfig): TextModelConfigSpec {
     provider: config.provider,
     intraOpThreads: config.intraOpThreads,
     interOpThreads: config.interOpThreads,
+    profilingFilePrefix: config.profilingFilePrefix,
   } as TextModelConfigSpec;
 }
 

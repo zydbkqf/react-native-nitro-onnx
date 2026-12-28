@@ -91,6 +91,7 @@ add_library(
   ${NITRO_ONNX_VISION_ROOT}/cpp/FaceAlign.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/VisionDecode.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/platform/PlatformDecode.android.cpp
+  ${NITRO_ONNX_VISION_ROOT}/cpp/platform/vision_resource.android.cpp
   ${NITRO_ONNX_VISION_ROOT}/cpp/NitroOnnxVision.cpp
   # Model task layer
   ${NITRO_ONNX_VISION_ROOT}/cpp/models/Error.cpp
