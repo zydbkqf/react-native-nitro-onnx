@@ -216,4 +216,17 @@ Seq2SeqResult Seq2SeqEngine::run(const Seq2SeqRequest& request) const {
   return result;
 }
 
+std::vector<::nitro_onnx::core::ExecutionEvidence> Seq2SeqEngine::executionEvidence() const {
+  std::vector<::nitro_onnx::core::ExecutionEvidence> out;
+  auto append = [&](const LoadedModelSession& loaded) {
+    if (!loaded.session) return;
+    loaded.session->finishProfiling();
+    auto ev = loaded.session->executionEvidence();
+    out.insert(out.end(), ev.begin(), ev.end());
+  };
+  append(impl_->encoder);
+  append(impl_->decoder);
+  return out;
+}
+
 }  // namespace nitro::onnx::text

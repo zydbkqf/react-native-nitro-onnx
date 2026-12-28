@@ -4,6 +4,24 @@ export type VisionPlatforms = {
     ios: "c++";
     android: "c++";
 };
+/**
+ * Node-level placement verdict for one requested EP, inferred from the ORT
+ * profiling trace. Mirrors the core `EpExecutionState` values as stable strings.
+ */
+export type EvidenceState = "cpu-only" | "ep-only" | "mixed" | "unsupported" | "execution-failed" | "operator-assignment-not-verified" | "not-collected";
+/** Per-EP node-level execution evidence reported by `executionEvidence()`. */
+export interface ExecutionEvidence {
+    /** Canonical ONNX Runtime provider name, e.g. `"CoreMLExecutionProvider"`. */
+    provider: string;
+    /** Classified placement state for this provider. */
+    state: EvidenceState;
+    /** Node events in the trace, including nodes with no usable provider. 0 when no evidence was collected. */
+    totalNodes: number;
+    /** Nodes attributed to a specific provider (totalNodes minus unattributed nodes). 0 when no evidence was collected. */
+    attributedNodes: number;
+    /** Why the evidence is unavailable; empty when the state is a successful placement. */
+    reason: string;
+}
 /** Storage formats `Image` can hold. YUV formats are source-only. */
 export type PixelFormat = "gray8" | "rgb888" | "bgr888" | "rgba8888" | "bgra8888" | "i420" | "nv12" | "nv21";
 export interface ImageSpec {
@@ -265,6 +283,8 @@ export interface SessionConfig {
     interOpThreads?: number;
     optimization?: OptimizationLevel;
     executionProviders?: EpPreference[];
+    /** Optional profiling trace prefix; absent/empty keeps profiling off. */
+    profilingFilePrefix?: string;
 }
 /**
  * The preprocessing half of a detection model. Dimensions and layout default to
@@ -359,6 +379,8 @@ export interface Detector extends HybridObject<VisionPlatforms> {
     loadFromBytes(bytes: ArrayBuffer, config?: DetectorConfig): Promise<void>;
     /** Drops the loaded model; a later load starts from idle. */
     unload(): void;
+    /** Node-level per-EP execution evidence; finishes profiling first. */
+    executionEvidence(): ExecutionEvidence[];
     readonly state: DetectorState;
     readonly labels: string[];
     /**
@@ -464,6 +486,8 @@ export interface Ocr extends HybridObject<VisionPlatforms> {
     loadClassifierFromBytes(bytes: ArrayBuffer, config?: OcrClassifierConfig): Promise<void>;
     /** Drops recognizer and classifier; a later load starts from idle. */
     unload(): void;
+    /** Concatenated recognizer + classifier per-EP evidence; finishes profiling first. */
+    executionEvidence(): ExecutionEvidence[];
     readonly state: DetectorState;
     readonly classifierState: DetectorState;
     readonly charset: string[];
@@ -527,6 +551,8 @@ export interface Segmenter extends HybridObject<VisionPlatforms> {
     loadFromFile(path: string, config?: SegmenterConfig): Promise<void>;
     loadFromBytes(bytes: ArrayBuffer, config?: SegmenterConfig): Promise<void>;
     unload(): void;
+    /** Node-level per-EP execution evidence; finishes profiling first. */
+    executionEvidence(): ExecutionEvidence[];
     segmentImage(image: Image, options?: SegmentOptions): Promise<Segmentation[]>;
     segmentFromFile(path: string, options?: SegmentOptions): Promise<Segmentation[]>;
     segmentFromBytes(bytes: ArrayBuffer, options?: SegmentOptions): Promise<Segmentation[]>;
@@ -584,6 +610,8 @@ export interface ImageEmbedder extends HybridObject<VisionPlatforms> {
     readonly state: DetectorState;
     /** Drops the loaded model; a later load starts from idle. */
     unload(): void;
+    /** Node-level per-EP execution evidence; finishes profiling first. */
+    executionEvidence(): ExecutionEvidence[];
     readonly dimensions: number;
     embedImage(image: Image): Promise<Embedding>;
     /**
@@ -633,6 +661,8 @@ export interface FaceRecognizer extends HybridObject<VisionPlatforms> {
     readonly state: DetectorState;
     /** Drops the loaded model; a later load starts from idle. */
     unload(): void;
+    /** Node-level per-EP execution evidence; finishes profiling first. */
+    executionEvidence(): ExecutionEvidence[];
     readonly dimensions: number;
     recognizeImage(image: Image, faces: FaceRegion[]): Promise<Embedding[]>;
     recognizeFromFile(path: string, faces: FaceRegion[]): Promise<Embedding[]>;

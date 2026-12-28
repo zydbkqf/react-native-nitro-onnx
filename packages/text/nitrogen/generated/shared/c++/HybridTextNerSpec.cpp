@@ -18,6 +18,7 @@ namespace margelo::nitro::onnx::text {
       prototype.registerHybridMethod("isLoaded", &HybridTextNerSpec::isLoaded);
       prototype.registerHybridMethod("extractEntities", &HybridTextNerSpec::extractEntities);
       prototype.registerHybridMethod("extractEntitiesIds", &HybridTextNerSpec::extractEntitiesIds);
+      prototype.registerHybridMethod("executionEvidence", &HybridTextNerSpec::executionEvidence);
       prototype.registerHybridMethod("unload", &HybridTextNerSpec::unload);
     });
   }

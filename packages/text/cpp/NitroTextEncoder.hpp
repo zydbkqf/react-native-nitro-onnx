@@ -33,6 +33,7 @@ class NitroTextEncoder final : public HybridTextEncoderSpec {
                                                       const std::optional<EncodeKindOptions>& options) override;
   std::shared_ptr<Promise<double>> similarity(const std::string& a, const std::string& b,
                                               const std::optional<SimilarityOptions>& options) override;
+  std::vector<ExecutionEvidence> executionEvidence() override;
   std::shared_ptr<Promise<void>> unload() override;
 
  private:

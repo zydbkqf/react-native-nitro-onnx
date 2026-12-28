@@ -18,6 +18,7 @@ namespace margelo::nitro::onnx::text {
       prototype.registerHybridMethod("isLoaded", &HybridTextRewriterSpec::isLoaded);
       prototype.registerHybridMethod("rewrite", &HybridTextRewriterSpec::rewrite);
       prototype.registerHybridMethod("cancel", &HybridTextRewriterSpec::cancel);
+      prototype.registerHybridMethod("executionEvidence", &HybridTextRewriterSpec::executionEvidence);
       prototype.registerHybridMethod("unload", &HybridTextRewriterSpec::unload);
     });
   }

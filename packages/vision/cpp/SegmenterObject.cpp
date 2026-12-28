@@ -4,6 +4,7 @@
 #include <NitroModules/Promise.hpp>
 
 #include "error_wire.hpp"
+#include "EvidenceWire.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -220,6 +221,17 @@ void SegmenterObject::unload() {
   ++state_->generation;
   state_->loaded.reset();
   state_->state = DetectorState::IDLE;
+}
+
+std::vector<ExecutionEvidence> SegmenterObject::executionEvidence() {
+  std::lock_guard<std::mutex> guard(state_->mutex);
+  if (state_->state != DetectorState::READY || state_->loaded == nullptr ||
+      !state_->loaded->session) {
+    return {};
+  }
+  auto& session = state_->loaded->session;
+  session->finishProfiling();
+  return toSpecEvidence(session->executionEvidence());
 }
 
 std::shared_ptr<Promise<void>> SegmenterObject::load(std::vector<std::uint8_t> bytes,

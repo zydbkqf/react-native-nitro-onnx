@@ -18,6 +18,7 @@ namespace margelo::nitro::onnx::text {
       prototype.registerHybridMethod("isLoaded", &HybridTextSemanticMatcherSpec::isLoaded);
       prototype.registerHybridMethod("setReferences", &HybridTextSemanticMatcherSpec::setReferences);
       prototype.registerHybridMethod("match", &HybridTextSemanticMatcherSpec::match);
+      prototype.registerHybridMethod("executionEvidence", &HybridTextSemanticMatcherSpec::executionEvidence);
       prototype.registerHybridMethod("unload", &HybridTextSemanticMatcherSpec::unload);
     });
   }

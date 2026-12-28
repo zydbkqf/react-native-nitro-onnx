@@ -25,6 +25,8 @@ class NitroTextGrammarChecker final : public HybridTextGrammarCheckerSpec {
   std::shared_ptr<Promise<GrammarReport>> check(const std::string& text) override;
   std::shared_ptr<Promise<void>> unload() override;
 
+  std::vector<ExecutionEvidence> executionEvidence() override;
+
  private:
   using State = ::nitro::onnx::text::LoadState;
 

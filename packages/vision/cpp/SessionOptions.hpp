@@ -66,6 +66,7 @@ inline nitro_onnx::core::SessionOptions toCoreOptions(
   if (config->optimization.has_value()) {
     options.optimization = toCoreOptimization(*config->optimization);
   }
+  options.profilingFilePrefix = config->profilingFilePrefix;
   for (const auto& preference :
        config->executionProviders.value_or(std::vector<EpPreference>{})) {
     nitro_onnx::core::EpPreference native;

@@ -38,6 +38,20 @@ struct RunGuard {
   ~RunGuard() { counter.fetch_sub(1); }
 };
 
+EvidenceState mapEvidenceState(::nitro_onnx::core::EpExecutionState state) {
+  using S = ::nitro_onnx::core::EpExecutionState;
+  switch (state) {
+    case S::CpuOnly: return EvidenceState::CPU_ONLY;
+    case S::EpOnly: return EvidenceState::EP_ONLY;
+    case S::Mixed: return EvidenceState::MIXED;
+    case S::Unsupported: return EvidenceState::UNSUPPORTED;
+    case S::ExecutionFailed: return EvidenceState::EXECUTION_FAILED;
+    case S::AssignmentNotVerified: return EvidenceState::OPERATOR_ASSIGNMENT_NOT_VERIFIED;
+    case S::NotCollected: return EvidenceState::NOT_COLLECTED;
+  }
+  return EvidenceState::OPERATOR_ASSIGNMENT_NOT_VERIFIED;
+}
+
 /** Nitrogen numbers are doubles: every limit here is a positive integer. */
 size_t positiveInteger(const std::optional<double>& value, size_t fallback, const char* name) {
   if (!value.has_value()) return fallback;
@@ -133,6 +147,7 @@ std::shared_ptr<Promise<void>> NitroTextDependencyParser::load(const DependencyP
           config.intraOpThreads, config.interOpThreads);
       parserConfig.intraOpThreads = threads.first;
       parserConfig.interOpThreads = threads.second;
+      parserConfig.profilingFilePrefix = config.profilingFilePrefix;
       const auto loaded =
           ::nitro::onnx::text::loadTextModelSessionFromFile(config.model, parserConfig);
       ::nitro::onnx::text::TokenizerError tokenizerError = ::nitro::onnx::text::TokenizerError::None;
@@ -250,6 +265,22 @@ std::shared_ptr<Promise<void>> NitroTextDependencyParser::unload() {
       });
   claim.release();
   return task;
+}
+
+std::vector<ExecutionEvidence> NitroTextDependencyParser::executionEvidence() {
+  std::unique_lock lock(mutex_);
+  if (state_ != State::Loaded || engine_ == nullptr) {
+    return {};
+  }
+  const auto evidence = engine_->executionEvidence();
+  std::vector<ExecutionEvidence> result;
+  result.reserve(evidence.size());
+  for (const auto& item : evidence) {
+    result.emplace_back(item.provider, mapEvidenceState(item.state),
+                        static_cast<double>(item.totalNodes),
+                        static_cast<double>(item.attributedNodes), item.reason);
+  }
+  return result;
 }
 
 }

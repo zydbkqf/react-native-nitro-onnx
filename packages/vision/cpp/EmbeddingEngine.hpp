@@ -60,6 +60,9 @@ class EmbeddingEngine {
   bool supportsBatch() const noexcept { return batchSupported_; }
   std::int32_t maxBatchSize() const noexcept { return options_.maxBatchSize; }
 
+  // Node-level per-EP evidence; finishes profiling first (idempotent).
+  std::vector<::nitro_onnx::core::ExecutionEvidence> executionEvidence() const;
+
   // One run for several images, preserving order. `embed()` is used for a
   // single image, so a non-batch model still supports the existing API.
   std::vector<std::vector<float>> embedBatch(

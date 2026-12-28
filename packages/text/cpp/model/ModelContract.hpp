@@ -110,6 +110,9 @@ struct ModelConfig {
   int intraOpThreads = 0;
   int interOpThreads = 0;
 
+  // Optional profiling trace prefix; absent/empty keeps profiling off.
+  std::optional<std::string> profilingFilePrefix;
+
   // EPs the host requested but the text guard dropped before session creation
   // (e.g. XNNPACK on Transformer/quantized text graphs). Kept native side for
   // a future provider-info report; does not reach JS yet.

@@ -17,6 +17,8 @@
 namespace margelo::nitro::onnx::vision { enum class DetectorState; }
 // Forward declaration of `EmbedderConfig` to properly resolve imports.
 namespace margelo::nitro::onnx::vision { struct EmbedderConfig; }
+// Forward declaration of `ExecutionEvidence` to properly resolve imports.
+namespace margelo::nitro::onnx::vision { struct ExecutionEvidence; }
 // Forward declaration of `Embedding` to properly resolve imports.
 namespace margelo::nitro::onnx::vision { struct Embedding; }
 // Forward declaration of `HybridImageSpec` to properly resolve imports.
@@ -28,10 +30,11 @@ namespace margelo::nitro::onnx::vision { class HybridImageSpec; }
 #include "EmbedderConfig.hpp"
 #include <optional>
 #include <NitroModules/ArrayBuffer.hpp>
+#include "ExecutionEvidence.hpp"
+#include <vector>
 #include "Embedding.hpp"
 #include <memory>
 #include "HybridImageSpec.hpp"
-#include <vector>
 
 namespace margelo::nitro::onnx::vision {
 
@@ -69,6 +72,7 @@ namespace margelo::nitro::onnx::vision {
       virtual std::shared_ptr<Promise<void>> loadFromFile(const std::string& path, const std::optional<EmbedderConfig>& config) = 0;
       virtual std::shared_ptr<Promise<void>> loadFromBytes(const std::shared_ptr<ArrayBuffer>& bytes, const std::optional<EmbedderConfig>& config) = 0;
       virtual void unload() = 0;
+      virtual std::vector<ExecutionEvidence> executionEvidence() = 0;
       virtual std::shared_ptr<Promise<Embedding>> embedImage(const std::shared_ptr<HybridImageSpec>& image) = 0;
       virtual std::shared_ptr<Promise<std::vector<Embedding>>> embedImages(const std::vector<std::shared_ptr<HybridImageSpec>>& images) = 0;
       virtual std::shared_ptr<Promise<Embedding>> embedFromFile(const std::string& path) = 0;

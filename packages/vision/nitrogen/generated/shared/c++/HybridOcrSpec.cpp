@@ -24,6 +24,7 @@ namespace margelo::nitro::onnx::vision {
       prototype.registerHybridMethod("loadClassifierFromFile", &HybridOcrSpec::loadClassifierFromFile);
       prototype.registerHybridMethod("loadClassifierFromBytes", &HybridOcrSpec::loadClassifierFromBytes);
       prototype.registerHybridMethod("unload", &HybridOcrSpec::unload);
+      prototype.registerHybridMethod("executionEvidence", &HybridOcrSpec::executionEvidence);
       prototype.registerHybridMethod("recognizeImage", &HybridOcrSpec::recognizeImage);
     });
   }

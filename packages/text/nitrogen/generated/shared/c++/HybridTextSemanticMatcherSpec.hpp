@@ -17,12 +17,15 @@
 namespace margelo::nitro::onnx::text { struct SemanticMatcherConfig; }
 // Forward declaration of `SemanticMatchResult` to properly resolve imports.
 namespace margelo::nitro::onnx::text { struct SemanticMatchResult; }
+// Forward declaration of `ExecutionEvidence` to properly resolve imports.
+namespace margelo::nitro::onnx::text { struct ExecutionEvidence; }
 
 #include <NitroModules/Promise.hpp>
 #include "SemanticMatcherConfig.hpp"
 #include <string>
 #include <vector>
 #include "SemanticMatchResult.hpp"
+#include "ExecutionEvidence.hpp"
 
 namespace margelo::nitro::onnx::text {
 
@@ -59,6 +62,7 @@ namespace margelo::nitro::onnx::text {
       virtual bool isLoaded() = 0;
       virtual std::shared_ptr<Promise<void>> setReferences(const std::vector<std::string>& references) = 0;
       virtual std::shared_ptr<Promise<SemanticMatchResult>> match(const std::string& answer) = 0;
+      virtual std::vector<ExecutionEvidence> executionEvidence() = 0;
       virtual std::shared_ptr<Promise<void>> unload() = 0;
 
     protected:

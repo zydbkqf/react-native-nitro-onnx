@@ -28,6 +28,8 @@ class DetectorObject final : public HybridDetectorSpec {
                                                const std::optional<DetectorConfig>& config) override;
   void unload() override;
 
+  std::vector<ExecutionEvidence> executionEvidence() override;
+
   DetectorState getState() override;
   std::vector<std::string> getLabels() override;
 

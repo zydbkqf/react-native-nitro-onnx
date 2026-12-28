@@ -32,6 +32,20 @@ using ::nitro::onnx::text::TextErrorCode;
 using ::nitro::onnx::text::LoadClaim;
 using ::nitro::onnx::text::TextException;
 
+EvidenceState mapEvidenceState(::nitro_onnx::core::EpExecutionState state) {
+  using S = ::nitro_onnx::core::EpExecutionState;
+  switch (state) {
+    case S::CpuOnly: return EvidenceState::CPU_ONLY;
+    case S::EpOnly: return EvidenceState::EP_ONLY;
+    case S::Mixed: return EvidenceState::MIXED;
+    case S::Unsupported: return EvidenceState::UNSUPPORTED;
+    case S::ExecutionFailed: return EvidenceState::EXECUTION_FAILED;
+    case S::AssignmentNotVerified: return EvidenceState::OPERATOR_ASSIGNMENT_NOT_VERIFIED;
+    case S::NotCollected: return EvidenceState::NOT_COLLECTED;
+  }
+  return EvidenceState::OPERATOR_ASSIGNMENT_NOT_VERIFIED;
+}
+
 GrammarSuggestion toSpec(const ::nitro::onnx::text::GrammarRuleSuggestion& rule) {
   GrammarSuggestion out;
   out.source = "rule";
@@ -182,6 +196,22 @@ std::shared_ptr<Promise<void>> NitroTextGrammarChecker::unload() {
       });
   claim.release();
   return task;
+}
+
+std::vector<ExecutionEvidence> NitroTextGrammarChecker::executionEvidence() {
+  std::unique_lock lock(mutex_);
+  if (state_ != State::Loaded || engine_ == nullptr) {
+    return {};
+  }
+  const auto evidence = engine_->executionEvidence();
+  std::vector<ExecutionEvidence> result;
+  result.reserve(evidence.size());
+  for (const auto& item : evidence) {
+    result.emplace_back(item.provider, mapEvidenceState(item.state),
+                        static_cast<double>(item.totalNodes),
+                        static_cast<double>(item.attributedNodes), item.reason);
+  }
+  return result;
 }
 
 }  // namespace margelo::nitro::onnx::text

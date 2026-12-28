@@ -38,6 +38,9 @@ class DependencyParserEngine {
   /** One entry per input; sentences with no dependency node produce no tree. */
   std::vector<std::vector<DependencyTree>> parse(const std::vector<std::string>& texts) const;
 
+  // Node-level per-EP evidence; finishes profiling first (idempotent).
+  std::vector<::nitro_onnx::core::ExecutionEvidence> executionEvidence() const;
+
  private:
   DependencyParserEngine(std::shared_ptr<::nitro_onnx::session::NativeSession> session,
                          std::unique_ptr<TokenizerAdapter> tokenizer, DependencyLabelSet labels,

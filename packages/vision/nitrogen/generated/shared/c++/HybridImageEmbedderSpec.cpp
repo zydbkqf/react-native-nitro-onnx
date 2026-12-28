@@ -20,6 +20,7 @@ namespace margelo::nitro::onnx::vision {
       prototype.registerHybridMethod("loadFromFile", &HybridImageEmbedderSpec::loadFromFile);
       prototype.registerHybridMethod("loadFromBytes", &HybridImageEmbedderSpec::loadFromBytes);
       prototype.registerHybridMethod("unload", &HybridImageEmbedderSpec::unload);
+      prototype.registerHybridMethod("executionEvidence", &HybridImageEmbedderSpec::executionEvidence);
       prototype.registerHybridMethod("embedImage", &HybridImageEmbedderSpec::embedImage);
       prototype.registerHybridMethod("embedImages", &HybridImageEmbedderSpec::embedImages);
       prototype.registerHybridMethod("embedFromFile", &HybridImageEmbedderSpec::embedFromFile);

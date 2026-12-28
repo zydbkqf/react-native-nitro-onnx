@@ -21,6 +21,8 @@ namespace margelo::nitro::onnx::text { struct EntityResult; }
 namespace margelo::nitro::onnx::text { struct NerOptions; }
 // Forward declaration of `TokenIdBatch` to properly resolve imports.
 namespace margelo::nitro::onnx::text { struct TokenIdBatch; }
+// Forward declaration of `ExecutionEvidence` to properly resolve imports.
+namespace margelo::nitro::onnx::text { struct ExecutionEvidence; }
 
 #include <NitroModules/Promise.hpp>
 #include "TextModelConfig.hpp"
@@ -30,6 +32,7 @@ namespace margelo::nitro::onnx::text { struct TokenIdBatch; }
 #include "NerOptions.hpp"
 #include <optional>
 #include "TokenIdBatch.hpp"
+#include "ExecutionEvidence.hpp"
 
 namespace margelo::nitro::onnx::text {
 
@@ -66,6 +69,7 @@ namespace margelo::nitro::onnx::text {
       virtual bool isLoaded() = 0;
       virtual std::shared_ptr<Promise<std::vector<std::vector<EntityResult>>>> extractEntities(const std::vector<std::string>& texts, const std::optional<NerOptions>& options) = 0;
       virtual std::shared_ptr<Promise<std::vector<std::vector<EntityResult>>>> extractEntitiesIds(const TokenIdBatch& batch, const std::optional<NerOptions>& options) = 0;
+      virtual std::vector<ExecutionEvidence> executionEvidence() = 0;
       virtual std::shared_ptr<Promise<void>> unload() = 0;
 
     protected:

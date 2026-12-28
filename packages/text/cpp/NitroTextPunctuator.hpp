@@ -30,6 +30,8 @@ class NitroTextPunctuator final : public HybridTextPunctuatorSpec {
   std::shared_ptr<Promise<PunctuationResult>> restore(const std::string& text) override;
   std::shared_ptr<Promise<void>> unload() override;
 
+  std::vector<ExecutionEvidence> executionEvidence() override;
+
  private:
   using State = ::nitro::onnx::text::LoadState;
 

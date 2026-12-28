@@ -5,6 +5,27 @@ export type TextPlatforms = {
     android: "c++";
 };
 /**
+ * Node-level placement verdict for one requested EP, inferred from the ORT
+ * profiling trace. Mirrors the core `EpExecutionState` values as stable strings.
+ * `cpu-only`/`ep-only`/`mixed` require every node to be attributed and the
+ * partition to match that case; another non-CPU EP or an unattributed node falls
+ * back to `operator-assignment-not-verified`.
+ */
+export type EvidenceState = "cpu-only" | "ep-only" | "mixed" | "unsupported" | "execution-failed" | "operator-assignment-not-verified" | "not-collected";
+/** Per-EP node-level execution evidence reported by `executionEvidence()`. */
+export interface ExecutionEvidence {
+    /** Canonical ONNX Runtime provider name, e.g. `"CoreMLExecutionProvider"`. */
+    provider: string;
+    /** Classified placement state for this provider. */
+    state: EvidenceState;
+    /** Node events in the trace, including nodes with no usable provider. 0 when no evidence was collected. */
+    totalNodes: number;
+    /** Nodes attributed to a specific provider (totalNodes minus unattributed nodes). 0 when no evidence was collected. */
+    attributedNodes: number;
+    /** Why the evidence is unavailable; empty when the state is a successful placement. */
+    reason: string;
+}
+/**
  * Where a resource lives. `resource` resolves inside the app bundle without a
  * path, `bundle` is iOS-only, `asset` is Android-only, `absolute` is a real
  * filesystem path (needed when an EP wants a path rather than a buffer).
@@ -463,6 +484,11 @@ export interface TextModelConfig {
     intraOpThreads?: number;
     /** Inter-op thread count for the session. Same rules as `intraOpThreads`. */
     interOpThreads?: number;
+    /**
+     * Optional ONNX Runtime profiling trace prefix. Absent or empty keeps
+     * profiling off; when set, node-level execution evidence can be read back.
+     */
+    profilingFilePrefix?: string;
 }
 /** Query / passage marker for prefix selection (design §8.2). Nitrogen cannot
  * take an inline union in a struct field, so the marker has its own type. */
@@ -509,6 +535,12 @@ export interface TextEncoder extends HybridObject<TextPlatforms> {
     encodeIds(batch: TokenIdBatch, options?: EncodeKindOptions): Promise<EmbeddingResult>;
     /** One session run for both texts, never two (design §8.2). */
     similarity(a: string, b: string, options?: SimilarityOptions): Promise<number>;
+    /**
+     * Node-level execution evidence per requested EP. Ends profiling first
+     * (idempotent), then reads the trace back. Not-collected when profiling was
+     * disabled; distinct from endpoint attribution.
+     */
+    executionEvidence(): ExecutionEvidence[];
     unload(): Promise<void>;
 }
 export interface ClassificationLabel {
@@ -533,6 +565,8 @@ export interface TextClassifier extends HybridObject<TextPlatforms> {
     classify(texts: string[], options?: ClassifyOptions): Promise<ClassificationResult[]>;
     /** Ids entry point; rejects UNSUPPORTED_TASK when the tokenizer is compiled in. */
     classifyIds(batch: TokenIdBatch, options?: ClassifyOptions): Promise<ClassificationResult[]>;
+    /** Node-level per-EP execution evidence; finishes profiling first. */
+    executionEvidence(): ExecutionEvidence[];
     unload(): Promise<void>;
 }
 export type NerAggregation = "simple" | "first" | "max";
@@ -558,6 +592,8 @@ export interface TextNer extends HybridObject<TextPlatforms> {
      * INVALID_INPUT about fields the call would never reach.
      */
     extractEntitiesIds(batch: TokenIdBatch, options?: NerOptions): Promise<EntityResult[][]>;
+    /** Node-level per-EP execution evidence; finishes profiling first. */
+    executionEvidence(): ExecutionEvidence[];
     unload(): Promise<void>;
 }
 export interface SummarizerConfig {
@@ -599,6 +635,8 @@ export interface TextPos extends HybridObject<TextPlatforms> {
      * INVALID_INPUT about fields the call would never reach.
      */
     tagIds(batch: TokenIdBatch): Promise<PosToken[][]>;
+    /** Node-level per-EP execution evidence; finishes profiling first. */
+    executionEvidence(): ExecutionEvidence[];
     unload(): Promise<void>;
 }
 export type ReadabilityLanguage = "en" | "zh" | "auto";
@@ -721,11 +759,18 @@ export interface PunctuatorConfig {
     intraOpThreads?: number;
     /** Inter-op thread count for the session. Same rules as `intraOpThreads`. */
     interOpThreads?: number;
+    /**
+     * Optional ONNX Runtime profiling trace prefix. Absent or empty keeps
+     * profiling off; when set, node-level execution evidence can be read back.
+     */
+    profilingFilePrefix?: string;
 }
 export interface TextPunctuator extends HybridObject<TextPlatforms> {
     load(config: PunctuatorConfig): Promise<void>;
     isLoaded(): boolean;
     restore(text: string): Promise<PunctuationResult>;
+    /** Node-level per-EP execution evidence; finishes profiling first. */
+    executionEvidence(): ExecutionEvidence[];
     unload(): Promise<void>;
 }
 export interface RankedDocument {
@@ -744,6 +789,8 @@ export interface TextReranker extends HybridObject<TextPlatforms> {
     isLoaded(): boolean;
     /** Chunks by maxBatchSize internally; BATCH_TOO_LARGE never leaves this method. */
     rerank(query: string, documents: string[], options?: RerankOptions): Promise<RankedDocument[]>;
+    /** Node-level per-EP execution evidence; finishes profiling first. */
+    executionEvidence(): ExecutionEvidence[];
     unload(): Promise<void>;
 }
 export type MatchLabel = "equivalent" | "partial" | "contradiction" | "unrelated";
@@ -825,6 +872,8 @@ export interface TextSemanticMatcher extends HybridObject<TextPlatforms> {
     /** Same rules as `load()`: empty or blank entries are CONFIG_INVALID. */
     setReferences(references: string[]): Promise<void>;
     match(answer: string): Promise<SemanticMatchResult>;
+    /** Node-level per-EP execution evidence; finishes profiling first. */
+    executionEvidence(): ExecutionEvidence[];
     unload(): Promise<void>;
 }
 export interface DependencyParserConfig {
@@ -850,6 +899,11 @@ export interface DependencyParserConfig {
     intraOpThreads?: number;
     /** Inter-op thread count for the session. Same rules as `intraOpThreads`. */
     interOpThreads?: number;
+    /**
+     * Optional ONNX Runtime profiling trace prefix. Absent or empty keeps
+     * profiling off; when set, node-level execution evidence can be read back.
+     */
+    profilingFilePrefix?: string;
 }
 export interface DependencyToken {
     /** 1-based inside the sentence. */
@@ -876,6 +930,8 @@ export interface TextDependencyParser extends HybridObject<TextPlatforms> {
     isLoaded(): boolean;
     /** Outer index = input, inner index = sentence; sentences without a node produce no tree. */
     parse(texts: string[]): Promise<DependencyTree[][]>;
+    /** Node-level per-EP execution evidence; finishes profiling first. */
+    executionEvidence(): ExecutionEvidence[];
     unload(): Promise<void>;
 }
 /** `dict` beats `rule`; `identity` keeps the surface form unchanged. */
@@ -1115,6 +1171,11 @@ export interface RewriteConfig {
     intraOpThreads?: number;
     /** Inter-op thread count for the sessions. Same rules as `intraOpThreads`. */
     interOpThreads?: number;
+    /**
+     * Optional ONNX Runtime profiling trace prefix. Absent or empty keeps
+     * profiling off; when set, node-level execution evidence can be read back.
+     */
+    profilingFilePrefix?: string;
 }
 /**
  * What the output guard did to a decode that finished.
@@ -1162,6 +1223,8 @@ export interface TextRewriter extends HybridObject<TextPlatforms> {
      * (RUN_IN_PROGRESS otherwise), so there is never more than one to cancel.
      */
     cancel(): void;
+    /** Node-level per-EP execution evidence; finishes profiling first. */
+    executionEvidence(): ExecutionEvidence[];
     unload(): Promise<void>;
 }
 export type CjkErrorType = "homophone" | "shape" | "word";
@@ -1269,6 +1332,8 @@ export interface TextGrammarChecker extends HybridObject<TextPlatforms> {
     load(config: TextModelConfig): Promise<void>;
     isLoaded(): boolean;
     check(text: string): Promise<GrammarReport>;
+    /** Node-level per-EP execution evidence; finishes profiling first. */
+    executionEvidence(): ExecutionEvidence[];
     unload(): Promise<void>;
 }
 export type TextComponent = "runtime" | "tokenizers" | "jieba" | "fasttext" | "hunspell" | "textrank" | "completion" | "punct" | "ngram";

@@ -23,6 +23,8 @@ namespace margelo::nitro::onnx::text { struct EncodeKindOptions; }
 namespace margelo::nitro::onnx::text { struct TokenIdBatch; }
 // Forward declaration of `SimilarityOptions` to properly resolve imports.
 namespace margelo::nitro::onnx::text { struct SimilarityOptions; }
+// Forward declaration of `ExecutionEvidence` to properly resolve imports.
+namespace margelo::nitro::onnx::text { struct ExecutionEvidence; }
 
 #include <NitroModules/Promise.hpp>
 #include "TextModelConfig.hpp"
@@ -33,6 +35,7 @@ namespace margelo::nitro::onnx::text { struct SimilarityOptions; }
 #include <optional>
 #include "TokenIdBatch.hpp"
 #include "SimilarityOptions.hpp"
+#include "ExecutionEvidence.hpp"
 
 namespace margelo::nitro::onnx::text {
 
@@ -70,6 +73,7 @@ namespace margelo::nitro::onnx::text {
       virtual std::shared_ptr<Promise<EmbeddingResult>> encode(const std::vector<std::string>& texts, const std::optional<EncodeKindOptions>& options) = 0;
       virtual std::shared_ptr<Promise<EmbeddingResult>> encodeIds(const TokenIdBatch& batch, const std::optional<EncodeKindOptions>& options) = 0;
       virtual std::shared_ptr<Promise<double>> similarity(const std::string& a, const std::string& b, const std::optional<SimilarityOptions>& options) = 0;
+      virtual std::vector<ExecutionEvidence> executionEvidence() = 0;
       virtual std::shared_ptr<Promise<void>> unload() = 0;
 
     protected:

@@ -33,6 +33,8 @@ class NitroTextSemanticMatcher final : public HybridTextSemanticMatcherSpec {
   std::shared_ptr<Promise<SemanticMatchResult>> match(const std::string& answer) override;
   std::shared_ptr<Promise<void>> unload() override;
 
+  std::vector<ExecutionEvidence> executionEvidence() override;
+
  private:
   using State = ::nitro::onnx::text::LoadState;
 

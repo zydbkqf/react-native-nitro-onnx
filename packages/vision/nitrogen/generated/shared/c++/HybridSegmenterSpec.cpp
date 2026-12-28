@@ -19,6 +19,7 @@ namespace margelo::nitro::onnx::vision {
       prototype.registerHybridMethod("loadFromFile", &HybridSegmenterSpec::loadFromFile);
       prototype.registerHybridMethod("loadFromBytes", &HybridSegmenterSpec::loadFromBytes);
       prototype.registerHybridMethod("unload", &HybridSegmenterSpec::unload);
+      prototype.registerHybridMethod("executionEvidence", &HybridSegmenterSpec::executionEvidence);
       prototype.registerHybridMethod("segmentImage", &HybridSegmenterSpec::segmentImage);
       prototype.registerHybridMethod("segmentFromFile", &HybridSegmenterSpec::segmentFromFile);
       prototype.registerHybridMethod("segmentFromBytes", &HybridSegmenterSpec::segmentFromBytes);

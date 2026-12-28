@@ -17,11 +17,15 @@
 namespace margelo::nitro::onnx::text { struct PunctuatorConfig; }
 // Forward declaration of `PunctuationResult` to properly resolve imports.
 namespace margelo::nitro::onnx::text { struct PunctuationResult; }
+// Forward declaration of `ExecutionEvidence` to properly resolve imports.
+namespace margelo::nitro::onnx::text { struct ExecutionEvidence; }
 
 #include <NitroModules/Promise.hpp>
 #include "PunctuatorConfig.hpp"
 #include "PunctuationResult.hpp"
 #include <string>
+#include "ExecutionEvidence.hpp"
+#include <vector>
 
 namespace margelo::nitro::onnx::text {
 
@@ -57,6 +61,7 @@ namespace margelo::nitro::onnx::text {
       virtual std::shared_ptr<Promise<void>> load(const PunctuatorConfig& config) = 0;
       virtual bool isLoaded() = 0;
       virtual std::shared_ptr<Promise<PunctuationResult>> restore(const std::string& text) = 0;
+      virtual std::vector<ExecutionEvidence> executionEvidence() = 0;
       virtual std::shared_ptr<Promise<void>> unload() = 0;
 
     protected:

@@ -17,12 +17,15 @@
 namespace margelo::nitro::onnx::text { struct DependencyParserConfig; }
 // Forward declaration of `DependencyTree` to properly resolve imports.
 namespace margelo::nitro::onnx::text { struct DependencyTree; }
+// Forward declaration of `ExecutionEvidence` to properly resolve imports.
+namespace margelo::nitro::onnx::text { struct ExecutionEvidence; }
 
 #include <NitroModules/Promise.hpp>
 #include "DependencyParserConfig.hpp"
 #include "DependencyTree.hpp"
 #include <vector>
 #include <string>
+#include "ExecutionEvidence.hpp"
 
 namespace margelo::nitro::onnx::text {
 
@@ -58,6 +61,7 @@ namespace margelo::nitro::onnx::text {
       virtual std::shared_ptr<Promise<void>> load(const DependencyParserConfig& config) = 0;
       virtual bool isLoaded() = 0;
       virtual std::shared_ptr<Promise<std::vector<std::vector<DependencyTree>>>> parse(const std::vector<std::string>& texts) = 0;
+      virtual std::vector<ExecutionEvidence> executionEvidence() = 0;
       virtual std::shared_ptr<Promise<void>> unload() = 0;
 
     protected:

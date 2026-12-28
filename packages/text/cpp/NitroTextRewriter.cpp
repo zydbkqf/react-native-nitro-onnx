@@ -30,6 +30,20 @@ using ::nitro::onnx::text::TextException;
 using ::nitro::onnx::text::TokenizerAdapter;
 using ::nitro::onnx::text::platform::readModelBytes;
 
+EvidenceState mapEvidenceState(::nitro_onnx::core::EpExecutionState state) {
+  using S = ::nitro_onnx::core::EpExecutionState;
+  switch (state) {
+    case S::CpuOnly: return EvidenceState::CPU_ONLY;
+    case S::EpOnly: return EvidenceState::EP_ONLY;
+    case S::Mixed: return EvidenceState::MIXED;
+    case S::Unsupported: return EvidenceState::UNSUPPORTED;
+    case S::ExecutionFailed: return EvidenceState::EXECUTION_FAILED;
+    case S::AssignmentNotVerified: return EvidenceState::OPERATOR_ASSIGNMENT_NOT_VERIFIED;
+    case S::NotCollected: return EvidenceState::NOT_COLLECTED;
+  }
+  return EvidenceState::OPERATOR_ASSIGNMENT_NOT_VERIFIED;
+}
+
 // Every field the engine cannot invent. Checked before any file is opened so a
 // missing id reports CONFIG_INVALID instead of MODEL_LOAD_FAILED for a 1.2 GB
 // read that was never going to work.
@@ -117,6 +131,7 @@ std::shared_ptr<Promise<void>> NitroTextRewriter::load(const RewriteConfig& conf
           config.intraOpThreads, config.interOpThreads);
       rewriteConfig.intraOpThreads = threads.first;
       rewriteConfig.interOpThreads = threads.second;
+      rewriteConfig.profilingFilePrefix = config.profilingFilePrefix;
       auto engine = std::make_shared<const Seq2SeqEngine>(
           ::nitro::onnx::text::loadTextModelSessionFromFile(config.encoder, rewriteConfig),
           ::nitro::onnx::text::loadTextModelSessionFromFile(config.decoder, rewriteConfig),
@@ -205,6 +220,22 @@ std::shared_ptr<Promise<void>> NitroTextRewriter::unload() {
   }
   ::nitro::onnx::text::finishUnload(mutex_, state_);
   return Promise<void>::async([dropped = std::move(dropped)] {});
+}
+
+std::vector<ExecutionEvidence> NitroTextRewriter::executionEvidence() {
+  std::unique_lock lock(mutex_);
+  if (state_ != State::Loaded || session_ == nullptr || session_->engine == nullptr) {
+    return {};
+  }
+  const auto evidence = session_->engine->executionEvidence();
+  std::vector<ExecutionEvidence> result;
+  result.reserve(evidence.size());
+  for (const auto& item : evidence) {
+    result.emplace_back(item.provider, mapEvidenceState(item.state),
+                        static_cast<double>(item.totalNodes),
+                        static_cast<double>(item.attributedNodes), item.reason);
+  }
+  return result;
 }
 
 }  // namespace margelo::nitro::onnx::text

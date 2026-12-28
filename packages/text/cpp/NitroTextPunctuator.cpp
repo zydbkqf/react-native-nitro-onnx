@@ -53,6 +53,20 @@ struct RunGuard {
   ~RunGuard() { counter.fetch_sub(1); }
 };
 
+EvidenceState mapEvidenceState(::nitro_onnx::core::EpExecutionState state) {
+  using S = ::nitro_onnx::core::EpExecutionState;
+  switch (state) {
+    case S::CpuOnly: return EvidenceState::CPU_ONLY;
+    case S::EpOnly: return EvidenceState::EP_ONLY;
+    case S::Mixed: return EvidenceState::MIXED;
+    case S::Unsupported: return EvidenceState::UNSUPPORTED;
+    case S::ExecutionFailed: return EvidenceState::EXECUTION_FAILED;
+    case S::AssignmentNotVerified: return EvidenceState::OPERATOR_ASSIGNMENT_NOT_VERIFIED;
+    case S::NotCollected: return EvidenceState::NOT_COLLECTED;
+  }
+  return EvidenceState::OPERATOR_ASSIGNMENT_NOT_VERIFIED;
+}
+
 bool isWhitespaceOnly(const std::string& text) {
   for (char c : text) {
     if (c != ' ' && c != '\t' && c != '\n' && c != '\r' && c != '\f' && c != '\v') return false;
@@ -134,6 +148,7 @@ std::shared_ptr<Promise<void>> NitroTextPunctuator::load(const PunctuatorConfig&
             config.intraOpThreads, config.interOpThreads);
         native.intraOpThreads = threads.first;
         native.interOpThreads = threads.second;
+        native.profilingFilePrefix = config.profilingFilePrefix;
         native.inputIds = config.inputs.inputIds;
         native.attentionMask = config.inputs.attentionMask.value_or("");
         native.typeIds = config.inputs.typeIds.value_or("");
@@ -228,6 +243,7 @@ std::shared_ptr<Promise<void>> NitroTextPunctuator::load(const PunctuatorConfig&
             config.intraOpThreads, config.interOpThreads);
         native.intraOpThreads = threads.first;
         native.interOpThreads = threads.second;
+        native.profilingFilePrefix = config.profilingFilePrefix;
         native.inputIds = config.inputs.inputIds;
         native.attentionMask = config.inputs.attentionMask.value_or("");
         native.typeIds = config.inputs.typeIds.value_or("");
@@ -323,6 +339,22 @@ std::shared_ptr<Promise<void>> NitroTextPunctuator::unload() {
   });
   claim.release();
   return task;
+}
+
+std::vector<ExecutionEvidence> NitroTextPunctuator::executionEvidence() {
+  std::unique_lock lock(mutex_);
+  if (state_ != State::Loaded || engine_ == nullptr) {
+    return {};
+  }
+  const auto evidence = engine_->executionEvidence();
+  std::vector<ExecutionEvidence> result;
+  result.reserve(evidence.size());
+  for (const auto& item : evidence) {
+    result.emplace_back(item.provider, mapEvidenceState(item.state),
+                        static_cast<double>(item.totalNodes),
+                        static_cast<double>(item.attributedNodes), item.reason);
+  }
+  return result;
 }
 
 }  // namespace margelo::nitro::onnx::text

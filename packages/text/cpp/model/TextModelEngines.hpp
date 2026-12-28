@@ -53,6 +53,9 @@ class TextEncoderEngine {
   double similarity(const std::string& a, const std::string& b, const std::string& prefixA,
                     const std::string& prefixB);
 
+  // Node-level per-EP evidence; finishes profiling first (idempotent).
+  std::vector<::nitro_onnx::core::ExecutionEvidence> executionEvidence() const;
+
  private:
   TextEncoderEngine(std::shared_ptr<::nitro_onnx::session::NativeSession> session,
                     AdapterPtr adapter, ModelContract contract, ModelConfig config);
@@ -80,6 +83,9 @@ class TextClassifierEngine {
 
   ClassifyOutcome classifyIds(const std::vector<std::vector<std::int32_t>>& ids,
                               const std::vector<std::vector<std::uint8_t>>* attentionMask, size_t topK, bool all);
+
+  // Node-level per-EP evidence; finishes profiling first (idempotent).
+  std::vector<::nitro_onnx::core::ExecutionEvidence> executionEvidence() const;
 
  private:
   TextClassifierEngine(std::shared_ptr<::nitro_onnx::session::NativeSession> session,
@@ -116,6 +122,9 @@ class TextTokenEngine {
       const std::vector<std::vector<std::int32_t>>& wordIds,
       const std::vector<std::vector<Utf16Span>>& offsets, const std::vector<std::string>& texts,
       NerAggregation aggregation);
+
+  // Node-level per-EP evidence; finishes profiling first (idempotent).
+  std::vector<::nitro_onnx::core::ExecutionEvidence> executionEvidence() const;
 
  private:
   // One row of already-tokenized positions, shared by the two entry points.

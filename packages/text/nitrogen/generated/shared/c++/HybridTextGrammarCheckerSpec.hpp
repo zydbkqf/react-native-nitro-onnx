@@ -17,11 +17,15 @@
 namespace margelo::nitro::onnx::text { struct TextModelConfig; }
 // Forward declaration of `GrammarReport` to properly resolve imports.
 namespace margelo::nitro::onnx::text { struct GrammarReport; }
+// Forward declaration of `ExecutionEvidence` to properly resolve imports.
+namespace margelo::nitro::onnx::text { struct ExecutionEvidence; }
 
 #include <NitroModules/Promise.hpp>
 #include "TextModelConfig.hpp"
 #include "GrammarReport.hpp"
 #include <string>
+#include "ExecutionEvidence.hpp"
+#include <vector>
 
 namespace margelo::nitro::onnx::text {
 
@@ -57,6 +61,7 @@ namespace margelo::nitro::onnx::text {
       virtual std::shared_ptr<Promise<void>> load(const TextModelConfig& config) = 0;
       virtual bool isLoaded() = 0;
       virtual std::shared_ptr<Promise<GrammarReport>> check(const std::string& text) = 0;
+      virtual std::vector<ExecutionEvidence> executionEvidence() = 0;
       virtual std::shared_ptr<Promise<void>> unload() = 0;
 
     protected:

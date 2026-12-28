@@ -17,6 +17,7 @@ namespace margelo::nitro::onnx::text {
       prototype.registerHybridMethod("load", &HybridTextGrammarCheckerSpec::load);
       prototype.registerHybridMethod("isLoaded", &HybridTextGrammarCheckerSpec::isLoaded);
       prototype.registerHybridMethod("check", &HybridTextGrammarCheckerSpec::check);
+      prototype.registerHybridMethod("executionEvidence", &HybridTextGrammarCheckerSpec::executionEvidence);
       prototype.registerHybridMethod("unload", &HybridTextGrammarCheckerSpec::unload);
     });
   }

@@ -31,6 +31,9 @@ class TextRerankerEngine {
   std::vector<RankedDocumentScore> rerank(const std::string& query,
                                           const std::vector<std::string>& documents, size_t topK);
 
+  // Node-level per-EP evidence; finishes profiling first (idempotent).
+  std::vector<::nitro_onnx::core::ExecutionEvidence> executionEvidence() const;
+
  private:
   TextRerankerEngine(std::shared_ptr<::nitro_onnx::session::NativeSession> session,
                      AdapterPtr adapter, ModelContract contract, ModelConfig config,

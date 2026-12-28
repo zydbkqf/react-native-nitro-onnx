@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "ImageObject.hpp"
+#include "EvidenceWire.hpp"
 #include "VisionConversions.hpp"
 #include "VisionDecode.hpp"
 #include "VisionIo.hpp"
@@ -312,6 +313,18 @@ void DetectorObject::unload() {
   ++state->generation;
   state->loaded.reset();
   state->state = DetectorState::IDLE;
+}
+
+std::vector<ExecutionEvidence> DetectorObject::executionEvidence() {
+  const auto state = state_;
+  std::lock_guard<std::mutex> guard(state->mutex);
+  if (state->state != DetectorState::READY || state->loaded == nullptr ||
+      !state->loaded->session) {
+    return {};
+  }
+  auto& session = state->loaded->session;
+  session->finishProfiling();
+  return toSpecEvidence(session->executionEvidence());
 }
 
 std::shared_ptr<Promise<void>> DetectorObject::loadFromFile(

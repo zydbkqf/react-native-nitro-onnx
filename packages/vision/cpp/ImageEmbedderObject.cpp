@@ -4,6 +4,7 @@
 #include <NitroModules/Promise.hpp>
 
 #include "error_wire.hpp"
+#include "EvidenceWire.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -179,6 +180,14 @@ void ImageEmbedderObject::unload() {
   ++state_->generation;
   state_->engine.reset();
   state_->state = DetectorState::IDLE;
+}
+
+std::vector<ExecutionEvidence> ImageEmbedderObject::executionEvidence() {
+  std::lock_guard<std::mutex> guard(state_->mutex);
+  if (state_->state != DetectorState::READY || state_->engine == nullptr) {
+    return {};
+  }
+  return toSpecEvidence(state_->engine->executionEvidence());
 }
 
 DetectorState ImageEmbedderObject::getState() {

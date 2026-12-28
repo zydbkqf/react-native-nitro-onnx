@@ -221,6 +221,7 @@ ModelConfig modelConfigFromSpec(const spec::TextModelConfig& source) {
 
   config.intraOpThreads = threadCount(source.intraOpThreads, "intraOpThreads");
   config.interOpThreads = threadCount(source.interOpThreads, "interOpThreads");
+  config.profilingFilePrefix = source.profilingFilePrefix;
 
   // Padding id comes from the tokenizer half of the config: the model task
   // pads, but the id is a tokenizer fact.

@@ -29,6 +29,8 @@ class NitroTextReranker final : public HybridTextRerankerSpec {
       const std::optional<RerankOptions>& options) override;
   std::shared_ptr<Promise<void>> unload() override;
 
+  std::vector<ExecutionEvidence> executionEvidence() override;
+
  private:
   using State = ::nitro::onnx::text::LoadState;
 

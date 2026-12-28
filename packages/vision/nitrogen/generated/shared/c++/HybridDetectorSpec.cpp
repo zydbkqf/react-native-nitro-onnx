@@ -20,6 +20,7 @@ namespace margelo::nitro::onnx::vision {
       prototype.registerHybridMethod("loadFromFile", &HybridDetectorSpec::loadFromFile);
       prototype.registerHybridMethod("loadFromBytes", &HybridDetectorSpec::loadFromBytes);
       prototype.registerHybridMethod("unload", &HybridDetectorSpec::unload);
+      prototype.registerHybridMethod("executionEvidence", &HybridDetectorSpec::executionEvidence);
       prototype.registerHybridMethod("detectFromFile", &HybridDetectorSpec::detectFromFile);
       prototype.registerHybridMethod("detectFromBytes", &HybridDetectorSpec::detectFromBytes);
       prototype.registerHybridMethod("detectImage", &HybridDetectorSpec::detectImage);

@@ -30,6 +30,8 @@ class NitroTextPos final : public HybridTextPosSpec {
   std::shared_ptr<Promise<std::vector<std::vector<PosToken>>>> tagIds(const TokenIdBatch& batch) override;
   std::shared_ptr<Promise<void>> unload() override;
 
+  std::vector<ExecutionEvidence> executionEvidence() override;
+
  private:
   using State = ::nitro::onnx::text::LoadState;
 

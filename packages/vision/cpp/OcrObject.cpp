@@ -6,6 +6,7 @@
 #include <NitroModules/Promise.hpp>
 
 #include "error_wire.hpp"
+#include "EvidenceWire.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -310,6 +311,25 @@ void OcrObject::unload() {
   state->classifier.reset();
   state->state = DetectorState::IDLE;
   state->classifierState = DetectorState::IDLE;
+}
+
+std::vector<ExecutionEvidence> OcrObject::executionEvidence() {
+  const auto state = state_;
+  std::lock_guard<std::mutex> guard(state->mutex);
+  std::vector<ExecutionEvidence> out;
+  if (state->state == DetectorState::READY && state->loaded != nullptr &&
+      state->loaded->session) {
+    auto& session = state->loaded->session;
+    session->finishProfiling();
+    appendSpecEvidence(out, session->executionEvidence());
+  }
+  if (state->classifierState == DetectorState::READY && state->classifier != nullptr &&
+      state->classifier->session) {
+    auto& session = state->classifier->session;
+    session->finishProfiling();
+    appendSpecEvidence(out, session->executionEvidence());
+  }
+  return out;
 }
 
 std::shared_ptr<Promise<void>> OcrObject::loadFromFile(

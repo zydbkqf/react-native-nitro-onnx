@@ -594,4 +594,22 @@ std::vector<std::vector<WordPrediction>> TextTokenEngine::runRows(const TextBatc
   return out;
 }
 
+std::vector<core::ExecutionEvidence> TextEncoderEngine::executionEvidence() const {
+  if (!session_) return {};
+  session_->finishProfiling();
+  return session_->executionEvidence();
+}
+
+std::vector<core::ExecutionEvidence> TextClassifierEngine::executionEvidence() const {
+  if (!session_) return {};
+  session_->finishProfiling();
+  return session_->executionEvidence();
+}
+
+std::vector<core::ExecutionEvidence> TextTokenEngine::executionEvidence() const {
+  if (!session_) return {};
+  session_->finishProfiling();
+  return session_->executionEvidence();
+}
+
 }  // namespace nitro::onnx::text

@@ -17,6 +17,7 @@ namespace margelo::nitro::onnx::text {
       prototype.registerHybridMethod("load", &HybridTextRerankerSpec::load);
       prototype.registerHybridMethod("isLoaded", &HybridTextRerankerSpec::isLoaded);
       prototype.registerHybridMethod("rerank", &HybridTextRerankerSpec::rerank);
+      prototype.registerHybridMethod("executionEvidence", &HybridTextRerankerSpec::executionEvidence);
       prototype.registerHybridMethod("unload", &HybridTextRerankerSpec::unload);
     });
   }

@@ -341,4 +341,10 @@ void DependencyParserEngine::runBatch(const std::vector<FlatSentence>& batch,
   }
 }
 
+std::vector<core::ExecutionEvidence> DependencyParserEngine::executionEvidence() const {
+  if (!session_) return {};
+  session_->finishProfiling();
+  return session_->executionEvidence();
+}
+
 }

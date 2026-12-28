@@ -17,6 +17,7 @@ namespace margelo::nitro::onnx::text {
       prototype.registerHybridMethod("load", &HybridTextDependencyParserSpec::load);
       prototype.registerHybridMethod("isLoaded", &HybridTextDependencyParserSpec::isLoaded);
       prototype.registerHybridMethod("parse", &HybridTextDependencyParserSpec::parse);
+      prototype.registerHybridMethod("executionEvidence", &HybridTextDependencyParserSpec::executionEvidence);
       prototype.registerHybridMethod("unload", &HybridTextDependencyParserSpec::unload);
     });
   }

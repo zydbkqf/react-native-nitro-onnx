@@ -17,11 +17,15 @@
 namespace margelo::nitro::onnx::text { struct RewriteConfig; }
 // Forward declaration of `RewriteResult` to properly resolve imports.
 namespace margelo::nitro::onnx::text { struct RewriteResult; }
+// Forward declaration of `ExecutionEvidence` to properly resolve imports.
+namespace margelo::nitro::onnx::text { struct ExecutionEvidence; }
 
 #include <NitroModules/Promise.hpp>
 #include "RewriteConfig.hpp"
 #include "RewriteResult.hpp"
 #include <string>
+#include "ExecutionEvidence.hpp"
+#include <vector>
 
 namespace margelo::nitro::onnx::text {
 
@@ -58,6 +62,7 @@ namespace margelo::nitro::onnx::text {
       virtual bool isLoaded() = 0;
       virtual std::shared_ptr<Promise<RewriteResult>> rewrite(const std::string& text) = 0;
       virtual void cancel() = 0;
+      virtual std::vector<ExecutionEvidence> executionEvidence() = 0;
       virtual std::shared_ptr<Promise<void>> unload() = 0;
 
     protected:

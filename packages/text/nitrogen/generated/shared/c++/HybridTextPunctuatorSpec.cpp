@@ -17,6 +17,7 @@ namespace margelo::nitro::onnx::text {
       prototype.registerHybridMethod("load", &HybridTextPunctuatorSpec::load);
       prototype.registerHybridMethod("isLoaded", &HybridTextPunctuatorSpec::isLoaded);
       prototype.registerHybridMethod("restore", &HybridTextPunctuatorSpec::restore);
+      prototype.registerHybridMethod("executionEvidence", &HybridTextPunctuatorSpec::executionEvidence);
       prototype.registerHybridMethod("unload", &HybridTextPunctuatorSpec::unload);
     });
   }

@@ -24,6 +24,9 @@ class PunctuationEngine {
 
   PunctuationOutput restore(std::string_view utf8, JiebaSegmenter& jieba);
 
+  // Node-level per-EP evidence; finishes profiling first (idempotent).
+  std::vector<::nitro_onnx::core::ExecutionEvidence> executionEvidence() const;
+
  private:
   PunctuationEngine(LoadedModelSession loaded, ModelContract contract, PunctuationVocab vocab,
                     size_t maxChars);

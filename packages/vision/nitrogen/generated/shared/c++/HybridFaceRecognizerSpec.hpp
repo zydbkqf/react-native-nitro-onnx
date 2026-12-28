@@ -17,6 +17,8 @@
 namespace margelo::nitro::onnx::vision { enum class DetectorState; }
 // Forward declaration of `FaceRecognizerConfig` to properly resolve imports.
 namespace margelo::nitro::onnx::vision { struct FaceRecognizerConfig; }
+// Forward declaration of `ExecutionEvidence` to properly resolve imports.
+namespace margelo::nitro::onnx::vision { struct ExecutionEvidence; }
 // Forward declaration of `Embedding` to properly resolve imports.
 namespace margelo::nitro::onnx::vision { struct Embedding; }
 // Forward declaration of `HybridImageSpec` to properly resolve imports.
@@ -30,8 +32,9 @@ namespace margelo::nitro::onnx::vision { struct FaceRegion; }
 #include "FaceRecognizerConfig.hpp"
 #include <optional>
 #include <NitroModules/ArrayBuffer.hpp>
-#include "Embedding.hpp"
+#include "ExecutionEvidence.hpp"
 #include <vector>
+#include "Embedding.hpp"
 #include <memory>
 #include "HybridImageSpec.hpp"
 #include "FaceRegion.hpp"
@@ -72,6 +75,7 @@ namespace margelo::nitro::onnx::vision {
       virtual std::shared_ptr<Promise<void>> loadFromFile(const std::string& path, const std::optional<FaceRecognizerConfig>& config) = 0;
       virtual std::shared_ptr<Promise<void>> loadFromBytes(const std::shared_ptr<ArrayBuffer>& bytes, const std::optional<FaceRecognizerConfig>& config) = 0;
       virtual void unload() = 0;
+      virtual std::vector<ExecutionEvidence> executionEvidence() = 0;
       virtual std::shared_ptr<Promise<std::vector<Embedding>>> recognizeImage(const std::shared_ptr<HybridImageSpec>& image, const std::vector<FaceRegion>& faces) = 0;
       virtual std::shared_ptr<Promise<std::vector<Embedding>>> recognizeFromFile(const std::string& path, const std::vector<FaceRegion>& faces) = 0;
       virtual std::shared_ptr<Promise<std::vector<Embedding>>> recognizeFromBytes(const std::shared_ptr<ArrayBuffer>& bytes, const std::vector<FaceRegion>& faces) = 0;

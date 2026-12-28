@@ -17,6 +17,8 @@
 namespace margelo::nitro::onnx::vision { enum class DetectorState; }
 // Forward declaration of `SegmenterConfig` to properly resolve imports.
 namespace margelo::nitro::onnx::vision { struct SegmenterConfig; }
+// Forward declaration of `ExecutionEvidence` to properly resolve imports.
+namespace margelo::nitro::onnx::vision { struct ExecutionEvidence; }
 // Forward declaration of `Segmentation` to properly resolve imports.
 namespace margelo::nitro::onnx::vision { struct Segmentation; }
 // Forward declaration of `HybridImageSpec` to properly resolve imports.
@@ -30,8 +32,9 @@ namespace margelo::nitro::onnx::vision { struct SegmentOptions; }
 #include "SegmenterConfig.hpp"
 #include <optional>
 #include <NitroModules/ArrayBuffer.hpp>
-#include "Segmentation.hpp"
+#include "ExecutionEvidence.hpp"
 #include <vector>
+#include "Segmentation.hpp"
 #include <memory>
 #include "HybridImageSpec.hpp"
 #include "SegmentOptions.hpp"
@@ -71,6 +74,7 @@ namespace margelo::nitro::onnx::vision {
       virtual std::shared_ptr<Promise<void>> loadFromFile(const std::string& path, const std::optional<SegmenterConfig>& config) = 0;
       virtual std::shared_ptr<Promise<void>> loadFromBytes(const std::shared_ptr<ArrayBuffer>& bytes, const std::optional<SegmenterConfig>& config) = 0;
       virtual void unload() = 0;
+      virtual std::vector<ExecutionEvidence> executionEvidence() = 0;
       virtual std::shared_ptr<Promise<std::vector<Segmentation>>> segmentImage(const std::shared_ptr<HybridImageSpec>& image, const std::optional<SegmentOptions>& options) = 0;
       virtual std::shared_ptr<Promise<std::vector<Segmentation>>> segmentFromFile(const std::string& path, const std::optional<SegmentOptions>& options) = 0;
       virtual std::shared_ptr<Promise<std::vector<Segmentation>>> segmentFromBytes(const std::shared_ptr<ArrayBuffer>& bytes, const std::optional<SegmentOptions>& options) = 0;

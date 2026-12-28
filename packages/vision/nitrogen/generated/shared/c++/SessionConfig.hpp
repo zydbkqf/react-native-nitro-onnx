@@ -37,6 +37,7 @@ namespace margelo::nitro::onnx::vision { struct EpPreference; }
 #include "OptimizationLevel.hpp"
 #include "EpPreference.hpp"
 #include <vector>
+#include <string>
 
 namespace margelo::nitro::onnx::vision {
 
@@ -49,10 +50,11 @@ namespace margelo::nitro::onnx::vision {
     std::optional<double> interOpThreads     SWIFT_PRIVATE;
     std::optional<OptimizationLevel> optimization     SWIFT_PRIVATE;
     std::optional<std::vector<EpPreference>> executionProviders     SWIFT_PRIVATE;
+    std::optional<std::string> profilingFilePrefix     SWIFT_PRIVATE;
 
   public:
     SessionConfig() = default;
-    explicit SessionConfig(std::optional<double> intraOpThreads, std::optional<double> interOpThreads, std::optional<OptimizationLevel> optimization, std::optional<std::vector<EpPreference>> executionProviders): intraOpThreads(intraOpThreads), interOpThreads(interOpThreads), optimization(optimization), executionProviders(executionProviders) {}
+    explicit SessionConfig(std::optional<double> intraOpThreads, std::optional<double> interOpThreads, std::optional<OptimizationLevel> optimization, std::optional<std::vector<EpPreference>> executionProviders, std::optional<std::string> profilingFilePrefix): intraOpThreads(intraOpThreads), interOpThreads(interOpThreads), optimization(optimization), executionProviders(executionProviders), profilingFilePrefix(profilingFilePrefix) {}
 
   public:
     friend bool operator==(const SessionConfig& lhs, const SessionConfig& rhs) = default;
@@ -71,7 +73,8 @@ namespace margelo::nitro {
         JSIConverter<std::optional<double>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "intraOpThreads"))),
         JSIConverter<std::optional<double>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "interOpThreads"))),
         JSIConverter<std::optional<margelo::nitro::onnx::vision::OptimizationLevel>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "optimization"))),
-        JSIConverter<std::optional<std::vector<margelo::nitro::onnx::vision::EpPreference>>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "executionProviders")))
+        JSIConverter<std::optional<std::vector<margelo::nitro::onnx::vision::EpPreference>>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "executionProviders"))),
+        JSIConverter<std::optional<std::string>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "profilingFilePrefix")))
       );
     }
     static inline jsi::Value toJSI(jsi::Runtime& runtime, const margelo::nitro::onnx::vision::SessionConfig& arg) {
@@ -80,6 +83,7 @@ namespace margelo::nitro {
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "interOpThreads"), JSIConverter<std::optional<double>>::toJSI(runtime, arg.interOpThreads));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "optimization"), JSIConverter<std::optional<margelo::nitro::onnx::vision::OptimizationLevel>>::toJSI(runtime, arg.optimization));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "executionProviders"), JSIConverter<std::optional<std::vector<margelo::nitro::onnx::vision::EpPreference>>>::toJSI(runtime, arg.executionProviders));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "profilingFilePrefix"), JSIConverter<std::optional<std::string>>::toJSI(runtime, arg.profilingFilePrefix));
       return obj;
     }
     static inline bool canConvert(jsi::Runtime& runtime, const jsi::Value& value) {
@@ -94,6 +98,7 @@ namespace margelo::nitro {
       if (!JSIConverter<std::optional<double>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "interOpThreads")))) return false;
       if (!JSIConverter<std::optional<margelo::nitro::onnx::vision::OptimizationLevel>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "optimization")))) return false;
       if (!JSIConverter<std::optional<std::vector<margelo::nitro::onnx::vision::EpPreference>>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "executionProviders")))) return false;
+      if (!JSIConverter<std::optional<std::string>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "profilingFilePrefix")))) return false;
       return true;
     }
   };

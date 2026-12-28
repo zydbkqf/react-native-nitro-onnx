@@ -36,6 +36,9 @@ class NliEngine {
   std::vector<model::PairJudgement> judge(const std::string& answer,
                                           const std::vector<std::string>& references);
 
+  // Node-level per-EP evidence; finishes profiling first (idempotent).
+  std::vector<::nitro_onnx::core::ExecutionEvidence> executionEvidence() const;
+
  private:
   NliEngine(std::shared_ptr<::nitro_onnx::session::NativeSession> session, AdapterPtr adapter,
             ModelContract contract, ModelConfig config, model::PairTruncationPolicy policy);

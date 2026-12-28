@@ -297,4 +297,10 @@ PunctuationOutput PunctuationEngine::restore(std::string_view utf8, JiebaSegment
   return out;
 }
 
+std::vector<core::ExecutionEvidence> PunctuationEngine::executionEvidence() const {
+  if (!session_) return {};
+  session_->finishProfiling();
+  return session_->executionEvidence();
+}
+
 }  // namespace nitro::onnx::text

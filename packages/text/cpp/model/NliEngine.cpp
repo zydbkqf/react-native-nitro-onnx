@@ -325,4 +325,10 @@ std::vector<model::PairJudgement> NliEngine::judge(const std::string& answer,
   return all;
 }
 
+std::vector<core::ExecutionEvidence> NliEngine::executionEvidence() const {
+  if (!session_) return {};
+  session_->finishProfiling();
+  return session_->executionEvidence();
+}
+
 }  // namespace nitro::onnx::text

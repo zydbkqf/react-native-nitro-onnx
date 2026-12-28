@@ -26,6 +26,8 @@ class ImageEmbedderObject final : public HybridImageEmbedderSpec {
 
   DetectorState getState() override;
   void unload() override;
+
+  std::vector<ExecutionEvidence> executionEvidence() override;
   double getDimensions() override;
 
   // double, not uint64_t: a Nitro `number` maps to double and the override must

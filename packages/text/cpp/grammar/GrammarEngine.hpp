@@ -38,6 +38,9 @@ class GrammarEngine {
 
   GrammarOutcome check(std::string_view utf8);
 
+  // Node-level per-EP evidence; forwards the wrapped classifier session.
+  std::vector<::nitro_onnx::core::ExecutionEvidence> executionEvidence() const;
+
  private:
   GrammarEngine(std::shared_ptr<TextClassifierEngine> classifier, std::vector<std::string> id2label,
                 size_t maxBatchSize);

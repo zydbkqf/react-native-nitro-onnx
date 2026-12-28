@@ -97,4 +97,9 @@ GrammarOutcome GrammarEngine::check(std::string_view utf8) {
   return outcome;
 }
 
+std::vector<::nitro_onnx::core::ExecutionEvidence> GrammarEngine::executionEvidence() const {
+  if (!classifier_) return {};
+  return classifier_->executionEvidence();
+}
+
 }

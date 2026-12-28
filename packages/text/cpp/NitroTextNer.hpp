@@ -32,6 +32,8 @@ class NitroTextNer final : public HybridTextNerSpec {
       const TokenIdBatch& batch, const std::optional<NerOptions>& options) override;
   std::shared_ptr<Promise<void>> unload() override;
 
+  std::vector<ExecutionEvidence> executionEvidence() override;
+
  private:
   using State = ::nitro::onnx::text::LoadState;
 

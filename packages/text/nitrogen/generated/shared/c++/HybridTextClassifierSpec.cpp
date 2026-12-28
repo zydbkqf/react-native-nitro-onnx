@@ -18,6 +18,7 @@ namespace margelo::nitro::onnx::text {
       prototype.registerHybridMethod("isLoaded", &HybridTextClassifierSpec::isLoaded);
       prototype.registerHybridMethod("classify", &HybridTextClassifierSpec::classify);
       prototype.registerHybridMethod("classifyIds", &HybridTextClassifierSpec::classifyIds);
+      prototype.registerHybridMethod("executionEvidence", &HybridTextClassifierSpec::executionEvidence);
       prototype.registerHybridMethod("unload", &HybridTextClassifierSpec::unload);
     });
   }

@@ -18,6 +18,7 @@ namespace margelo::nitro::onnx::text {
       prototype.registerHybridMethod("isLoaded", &HybridTextPosSpec::isLoaded);
       prototype.registerHybridMethod("tag", &HybridTextPosSpec::tag);
       prototype.registerHybridMethod("tagIds", &HybridTextPosSpec::tagIds);
+      prototype.registerHybridMethod("executionEvidence", &HybridTextPosSpec::executionEvidence);
       prototype.registerHybridMethod("unload", &HybridTextPosSpec::unload);
     });
   }

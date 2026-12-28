@@ -20,6 +20,7 @@ namespace margelo::nitro::onnx::vision {
       prototype.registerHybridMethod("loadFromFile", &HybridFaceRecognizerSpec::loadFromFile);
       prototype.registerHybridMethod("loadFromBytes", &HybridFaceRecognizerSpec::loadFromBytes);
       prototype.registerHybridMethod("unload", &HybridFaceRecognizerSpec::unload);
+      prototype.registerHybridMethod("executionEvidence", &HybridFaceRecognizerSpec::executionEvidence);
       prototype.registerHybridMethod("recognizeImage", &HybridFaceRecognizerSpec::recognizeImage);
       prototype.registerHybridMethod("recognizeFromFile", &HybridFaceRecognizerSpec::recognizeFromFile);
       prototype.registerHybridMethod("recognizeFromBytes", &HybridFaceRecognizerSpec::recognizeFromBytes);

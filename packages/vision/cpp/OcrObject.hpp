@@ -34,6 +34,8 @@ class OcrObject final : public HybridOcrSpec {
       const std::optional<OcrClassifierConfig>& config) override;
   void unload() override;
 
+  std::vector<ExecutionEvidence> executionEvidence() override;
+
   DetectorState getState() override;
   DetectorState getClassifierState() override;
   std::vector<std::string> getCharset() override;

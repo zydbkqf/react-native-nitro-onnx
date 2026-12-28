@@ -266,4 +266,10 @@ TextRerankerEngine::TextRerankerEngine(std::shared_ptr<ns::NativeSession> sessio
 #endif
 }
 
+std::vector<core::ExecutionEvidence> TextRerankerEngine::executionEvidence() const {
+  if (!session_) return {};
+  session_->finishProfiling();
+  return session_->executionEvidence();
+}
+
 }  // namespace nitro::onnx::text

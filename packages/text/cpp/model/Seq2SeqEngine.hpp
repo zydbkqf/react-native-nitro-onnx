@@ -53,6 +53,9 @@ class Seq2SeqEngine {
    */
   Seq2SeqResult run(const Seq2SeqRequest& request) const;
 
+  // Concatenated encoder + decoder per-EP evidence; finishes profiling first.
+  std::vector<::nitro_onnx::core::ExecutionEvidence> executionEvidence() const;
+
  private:
   struct Impl;
   std::unique_ptr<Impl> impl_;

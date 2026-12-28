@@ -28,6 +28,8 @@ class SegmenterObject final : public HybridSegmenterSpec {
       const std::optional<SegmenterConfig>& config) override;
   void unload() override;
 
+  std::vector<ExecutionEvidence> executionEvidence() override;
+
   DetectorState getState() override;
 
   // double, not uint64_t: a Nitro `number` maps to double and the override must

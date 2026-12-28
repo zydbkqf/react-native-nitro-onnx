@@ -19,6 +19,8 @@ namespace margelo::nitro::onnx::text { struct TextModelConfig; }
 namespace margelo::nitro::onnx::text { struct RankedDocument; }
 // Forward declaration of `RerankOptions` to properly resolve imports.
 namespace margelo::nitro::onnx::text { struct RerankOptions; }
+// Forward declaration of `ExecutionEvidence` to properly resolve imports.
+namespace margelo::nitro::onnx::text { struct ExecutionEvidence; }
 
 #include <NitroModules/Promise.hpp>
 #include "TextModelConfig.hpp"
@@ -27,6 +29,7 @@ namespace margelo::nitro::onnx::text { struct RerankOptions; }
 #include <string>
 #include "RerankOptions.hpp"
 #include <optional>
+#include "ExecutionEvidence.hpp"
 
 namespace margelo::nitro::onnx::text {
 
@@ -62,6 +65,7 @@ namespace margelo::nitro::onnx::text {
       virtual std::shared_ptr<Promise<void>> load(const TextModelConfig& config) = 0;
       virtual bool isLoaded() = 0;
       virtual std::shared_ptr<Promise<std::vector<RankedDocument>>> rerank(const std::string& query, const std::vector<std::string>& documents, const std::optional<RerankOptions>& options) = 0;
+      virtual std::vector<ExecutionEvidence> executionEvidence() = 0;
       virtual std::shared_ptr<Promise<void>> unload() = 0;
 
     protected:
