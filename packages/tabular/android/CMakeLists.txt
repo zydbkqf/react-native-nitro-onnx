@@ -34,6 +34,7 @@ add_library(
   ${NITRO_ONNX_TABULAR_ROOT}/cpp/engine/tabular_engine.cpp
   # Platform assembly leaf
   ${NITRO_ONNX_TABULAR_ROOT}/cpp/platform/absolute_file.cpp
+  ${NITRO_ONNX_TABULAR_ROOT}/cpp/platform/cache_root.cpp
   ${NITRO_ONNX_TABULAR_ROOT}/cpp/platform/materialized_dir.cpp
   ${NITRO_ONNX_TABULAR_ROOT}/cpp/platform/process_memory.cpp
   ${NITRO_ONNX_TABULAR_ROOT}/cpp/platform/android_environment.cpp

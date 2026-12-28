@@ -1,39 +1,39 @@
 package com.margelo.nitro.onnx.tabular;
 
-import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
-
-import com.facebook.react.BaseReactPackage;
+import com.facebook.react.ReactPackage;
 import com.facebook.react.bridge.NativeModule;
 import com.facebook.react.bridge.ReactApplicationContext;
-import com.facebook.react.module.model.ReactModuleInfoProvider;
 import com.facebook.react.uimanager.ViewManager;
 
-import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.Collections;
 import java.util.List;
 
-// React Native only needs a package entry so that it exists in the PackageList;
-// the static block loads the JNI library, which is what actually registers the
-// Nitro HybridObjects.
-public class NitroOnnxTabularPackage extends BaseReactPackage {
-  @Nullable
-  @Override
-  public NativeModule getModule(String name, ReactApplicationContext reactContext) {
-    return null;
-  }
+/**
+ * Autolinking only links a Gradle module whose Android sources expose a ReactPackage.
+ * Tabular's JS surface is registered from C++ (NitroOnnxTabularOnLoad.cpp), so this
+ * class registers no React modules; the static block loads the JNI library, which is
+ * what actually runs JNI_OnLoad and registers the Nitro HybridObjects.
+ */
+public class NitroOnnxTabularPackage implements ReactPackage {
 
-  @Override
-  public ReactModuleInfoProvider getReactModuleInfoProvider() {
-    return () -> new HashMap<>();
-  }
-
-  @Override
-  public List<ViewManager> createViewManagers(@NonNull ReactApplicationContext reactContext) {
-    return new ArrayList<>();
-  }
+  private static native void nativeSetCacheDir(String dir);
 
   static {
     NitroOnnxTabularOnLoad.initializeNative();
+  }
+
+  @Override
+  public List<NativeModule> createNativeModules(ReactApplicationContext reactContext) {
+    try {
+      nativeSetCacheDir(reactContext.getCacheDir().getAbsolutePath());
+    } catch (Throwable t) {
+      // The native JNI resolver falls back to Application#getCacheDir().
+    }
+    return Collections.emptyList();
+  }
+
+  @Override
+  public List<ViewManager> createViewManagers(ReactApplicationContext reactContext) {
+    return Collections.emptyList();
   }
 }

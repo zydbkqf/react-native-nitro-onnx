@@ -35,7 +35,7 @@ std::shared_ptr<engine::ITimezoneProvider> makeTimezoneProvider(const std::strin
   return engine::makeTzdbProvider(ianaId);
 }
 
-std::string writableCacheRoot() {
+std::string detail::resolvePlatformCacheRoot() {
   NSString* tmp = NSTemporaryDirectory();
   if (tmp == nil || tmp.UTF8String == nullptr || tmp.UTF8String[0] == '\0') {
     throw TabularException(TabularErrorCode::ModelLoadFailed, "no writable cache root");
@@ -105,6 +105,7 @@ LoadedPackage loadPackage(const std::string& modelPath, const std::string& model
   }
 
   auto dir = MaterializedDir::create(writableCacheRoot());
+  const auto profPrefix = resolveProfilingPrefix(profilingPrefix);
 
   package::PackageReader reader = [root, dir, materialize](const std::string& relPath) {
     package::requireSafePackagePath(relPath);
@@ -115,7 +116,7 @@ LoadedPackage loadPackage(const std::string& modelPath, const std::string& model
     return bytes;
   };
 
-  auto result = package::assemble(reader, externalSchema, provider, providerOptions, profilingPrefix);
+  auto result = package::assemble(reader, externalSchema, provider, providerOptions, profPrefix);
   attachTimezoneProvider(result);
   result.model.materializedDir = dir;
   return result;

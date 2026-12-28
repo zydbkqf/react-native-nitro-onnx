@@ -26,7 +26,7 @@ std::shared_ptr<engine::ITimezoneProvider> makeTimezoneProvider(const std::strin
   return engine::makeTzdbProvider(ianaId);
 }
 
-std::string writableCacheRoot() {
+std::string detail::resolvePlatformCacheRoot() {
   std::error_code ec;
   const std::string root = std::filesystem::temp_directory_path(ec).string();
   if (ec || root.empty()) {
@@ -61,6 +61,7 @@ LoadedPackage loadPackage(const std::string& modelPath, const std::string& model
                          const std::optional<std::string>& profilingPrefix) {
   const std::string root = resolveRoot(modelBase, modelPath);
   auto dir = MaterializedDir::create(writableCacheRoot());
+  const auto profPrefix = resolveProfilingPrefix(profilingPrefix);
 
   // Absolute packages sit in a writable directory: each asset is staged into the
   // session-private immutable copy before verification (§5.4 TOCTOU). The reader
@@ -74,7 +75,7 @@ LoadedPackage loadPackage(const std::string& modelPath, const std::string& model
     return bytes;
   };
 
-  auto result = package::assemble(reader, externalSchema, provider, providerOptions, profilingPrefix);
+  auto result = package::assemble(reader, externalSchema, provider, providerOptions, profPrefix);
   attachTimezoneProvider(result);
   result.model.materializedDir = dir;
   return result;

@@ -37,7 +37,7 @@ std::shared_ptr<engine::ITimezoneProvider> makeTimezoneProvider(const std::strin
   return engine::makeTzdbProvider(ianaId);
 }
 
-std::string writableCacheRoot() {
+std::string detail::resolvePlatformCacheRoot() {
   const std::string root = androidCacheDirectory();
   if (root.empty()) {
     throw TabularException(TabularErrorCode::ModelLoadFailed, "no writable cache root");
@@ -85,6 +85,7 @@ LoadedPackage loadPackage(const std::string& modelPath, const std::string& model
                           const std::optional<std::unordered_map<std::string, std::string>>& providerOptions,
                           const std::optional<std::string>& profilingPrefix) {
   auto dir = MaterializedDir::create(writableCacheRoot());
+  const auto profPrefix = resolveProfilingPrefix(profilingPrefix);
 
   if (modelBase == "absolute") {
     std::error_code ec;
@@ -102,7 +103,7 @@ LoadedPackage loadPackage(const std::string& modelPath, const std::string& model
       dir->materialize(relPath, bytes);
       return bytes;
     };
-    auto result = package::assemble(reader, externalSchema, provider, providerOptions, profilingPrefix);
+    auto result = package::assemble(reader, externalSchema, provider, providerOptions, profPrefix);
     attachTimezoneProvider(result);
     result.model.materializedDir = dir;
     return result;
@@ -122,7 +123,7 @@ LoadedPackage loadPackage(const std::string& modelPath, const std::string& model
       const std::string assetPath = joinRoot(modelPath, relPath);
       return readAssetBytes(manager, assetPath, relPath);
     };
-    auto result = package::assemble(reader, externalSchema, provider, providerOptions, profilingPrefix);
+    auto result = package::assemble(reader, externalSchema, provider, providerOptions, profPrefix);
     attachTimezoneProvider(result);
     result.model.materializedDir = dir;
     return result;
