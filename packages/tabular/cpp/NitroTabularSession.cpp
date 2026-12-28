@@ -88,15 +88,22 @@ engine::RawTable rowsFromSpec(const BoundaryColumns& rows) {
   return out;
 }
 
-// Fold pulled single rows into the columnar boundary layout the engine takes.
-BoundaryColumns rowsToColumns(const std::vector<StreamRow>& rows) {
-  BoundaryColumns cols;
+// Fold pulled single rows into the columnar RawTable the engine consumes. The
+// columnar bridge fills every missing source cell with monostate per row, so a
+// column that first appears on a later row is aligned to its true row instead of
+// shifting onto earlier rows.
+engine::RawTable rowsToTable(const std::vector<StreamRow>& rows) {
+  std::vector<engine::RawRow> rawRows;
+  rawRows.reserve(rows.size());
   for (const auto& row : rows) {
+    engine::RawRow raw;
+    raw.reserve(row.size());
     for (const auto& [column, cell] : row) {
-      cols[column].push_back(cell);
+      raw.emplace(column, toEngineCell(cell));
     }
+    rawRows.push_back(std::move(raw));
   }
-  return cols;
+  return engine::RawTable(rawRows);
 }
 
 // Pull one row on the worker thread. A resolved null means the source is
@@ -384,10 +391,11 @@ std::shared_ptr<Promise<void>> NitroTabularSession::runStream(
       sync, [self = std::dynamic_pointer_cast<NitroTabularSession>(shared_from_this()),
              nextRow, onChunk, chunkSize]() {
         RunGuard guard{self->inFlight_};
-        if (!std::isfinite(chunkSize) || chunkSize <= 0.0) {
+        if (!std::isfinite(chunkSize) || chunkSize < 1.0 ||
+            std::trunc(chunkSize) != chunkSize) {
           throw ::nitro::onnx::tabular::TabularException(
               ::nitro::onnx::tabular::TabularErrorCode::ConfigInvalid,
-              "runStream: chunkSize must be a positive number");
+              "runStream: chunkSize must be a positive integer");
         }
         const auto chunkLimit = static_cast<std::size_t>(chunkSize);
         if (chunkLimit > engine::kMaxBatchRows) {
@@ -410,7 +418,7 @@ std::shared_ptr<Promise<void>> NitroTabularSession::runStream(
 
           if (chunk.empty()) break;
 
-          engine::RawTable features = rowsFromSpec(rowsToColumns(chunk));
+          engine::RawTable features = rowsToTable(chunk);
 
           std::vector<engine::Prediction> outcome;
           engine::StageNanos stage;
@@ -470,6 +478,15 @@ std::shared_ptr<Promise<void>> NitroTabularSession::runStream(
 std::shared_ptr<Promise<void>> NitroTabularSession::resetStream() {
   std::unique_lock lock(mutex_);
   assertLoadedUnderLock();
+  // A run (predict / processChunk / runStream) holds the in-flight slot for its
+  // whole duration; clearing the cursor underneath it would leave that run
+  // continuing from a cold state. Reject while a run is in flight, matching the
+  // other run entry points.
+  if (inFlight_.load() != 0) {
+    throw ::nitro::onnx::tabular::TabularException(
+        ::nitro::onnx::tabular::TabularErrorCode::RunInProgress,
+        "another task is still running; reset the stream after it completes");
+  }
   engine_.resetStream();
   return Promise<void>::async([]() {});
 }

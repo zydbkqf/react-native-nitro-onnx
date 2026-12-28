@@ -181,7 +181,11 @@ std::vector<Prediction> TabularEngine::processChunk(const RawTable& rows) {
         manifest_.usesFutureRows);
   }
   const FeatureMatrix featureRows = streamEngine_->processChunk(rows);
-  return runFeatureMatrix(featureRows, featureStart, memBeforeFeature, rows.size());
+  const auto outcome = runFeatureMatrix(featureRows, featureStart, memBeforeFeature, rows.size());
+  // Tensor build and ORT run succeeded; promote the drafted incremental state.
+  // On any earlier throw the draft is dropped and the durable state stays put.
+  streamEngine_->commitDraft();
+  return outcome;
 }
 
 void TabularEngine::resetStream() {

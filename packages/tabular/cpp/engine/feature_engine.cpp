@@ -1433,6 +1433,14 @@ StreamingFeatureEngine::StreamingFeatureEngine(
 
 void StreamingFeatureEngine::resetStream() {
   state_ = StreamState{};
+  draft_.reset();
+}
+
+void StreamingFeatureEngine::commitDraft() {
+  if (draft_.has_value()) {
+    state_ = std::move(*draft_);
+    draft_.reset();
+  }
 }
 
 FeatureMatrix StreamingFeatureEngine::processChunk(const RawTable& rows) {
@@ -1443,8 +1451,12 @@ FeatureMatrix StreamingFeatureEngine::processChunk(const RawTable& rows) {
   matrix.data.assign(rows.size() * width, std::numeric_limits<double>::quiet_NaN());
   if (rows.empty()) return matrix;
 
+  // Copy the durable state into a draft; the incremental pass mutates the draft
+  // only. `commitDraft()` promotes it after the tensor build and ORT run succeed;
+  // any failure discards the draft and leaves `state_` unchanged.
+  draft_ = state_;
   resolveChunkRows(rows, matrix);
-  applyStreamingIncremental(rows, matrix);
+  applyStreamingIncremental(rows, matrix, *draft_);
   return matrix;
 }
 
@@ -1779,10 +1791,11 @@ void streamingPrefixShare(const schema::TabularSchema& schema, const RawTable& r
 }  // namespace
 
 void StreamingFeatureEngine::applyStreamingIncremental(const RawTable& rows,
-                                                      FeatureMatrix& matrix) {
-  streamingCumsum(schema_, rows, matrix, state_, tz_);
-  streamingRolling(schema_, rows, matrix, state_);
-  streamingPrefixShare(schema_, rows, matrix, state_);
+                                                      FeatureMatrix& matrix,
+                                                      StreamState& draft) {
+  streamingCumsum(schema_, rows, matrix, draft, tz_);
+  streamingRolling(schema_, rows, matrix, draft);
+  streamingPrefixShare(schema_, rows, matrix, draft);
 }
 
 }  // namespace nitro::onnx::tabular::engine

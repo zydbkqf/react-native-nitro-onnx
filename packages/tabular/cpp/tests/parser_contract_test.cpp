@@ -3888,6 +3888,9 @@ static engine::FeatureMatrix runChunked(const engine::FeatureMatrix& ref,
   for (const std::size_t sz : chunks) {
     std::vector<engine::RawRow> part(rows.begin() + pos, rows.begin() + pos + sz);
     const auto m = engine.processChunk(part);
+    // The host harness has no ORT stage; treat the chunk as successful and
+    // promote the drafted state, mirroring the engine's commit-after-run path.
+    engine.commitDraft();
     out.data.insert(out.data.end(), m.data.begin(), m.data.end());
     pos += sz;
   }
@@ -3908,6 +3911,39 @@ static void expectStreamingReject(const std::string& continuous, const std::stri
 }
 
 static void streamingEngineChecks() {
+  // Sparse per-row records align to their true row in the columnar RawTable: a
+  // column that first appears on a later row is not shifted onto earlier rows,
+  // and a column that disappears mid-table then reappears keeps its row alignment.
+  {
+    const engine::RawTable table = {
+      makeRow({{"a", engine::CellValue(1.0)}, {"c", engine::CellValue(1.0)}}),
+      makeRow({{"a", engine::CellValue(2.0)}, {"b", engine::CellValue(100.0)}}),
+      makeRow({{"a", engine::CellValue(3.0)}, {"b", engine::CellValue(200.0)}, {"c", engine::CellValue(2.0)}}),
+    };
+    auto missing = [&](std::size_t r, const std::string& col) {
+      const auto* cell = table.find(r, col);
+      ++checks;
+      if (cell == nullptr || std::get_if<std::monostate>(cell) == nullptr) {
+        recordFailure("sparse align missing", col + " row " + std::to_string(r) + " should be missing");
+      }
+    };
+    auto present = [&](std::size_t r, const std::string& col, double expected) {
+      const auto* cell = table.find(r, col);
+      ++checks;
+      if (cell == nullptr) {
+        recordFailure("sparse align present", col + " row " + std::to_string(r) + " absent");
+        return;
+      }
+      const auto* v = std::get_if<double>(cell);
+      if (v == nullptr || std::abs(*v - expected) > 1e-9) {
+        recordFailure("sparse align present", col + " row " + std::to_string(r) + " mismatch");
+      }
+    };
+    present(0, "a", 1.0); present(1, "a", 2.0); present(2, "a", 3.0);
+    missing(0, "b"); present(1, "b", 100.0); present(2, "b", 200.0);
+    present(0, "c", 1.0); missing(1, "c"); present(2, "c", 2.0);
+  }
+
   // Mixed stateless + incremental operators, no grouping. The one-shot batch
   // result is the reference; splitting the same rows into [1,2,3] chunks must
   // reproduce it cell-for-cell.
@@ -3995,14 +4031,43 @@ static void streamingEngineChecks() {
         makeRow({{"x", engine::CellValue(10.0)}}),
         makeRow({{"x", engine::CellValue(20.0)}}),
     });
+    engine.commitDraft();
     expectNear(requireFeature(first, 1, "cs"), 30.0, "pre-reset cumsum");
     engine.resetStream();
     const auto second = engine.processChunk({
         makeRow({{"x", engine::CellValue(50.0)}}),
         makeRow({{"x", engine::CellValue(60.0)}}),
     });
+    engine.commitDraft();
     expectNear(requireFeature(second, 0, "cs"), 50.0, "post-reset cumsum cold start");
     expectNear(requireFeature(second, 1, "cs"), 110.0, "post-reset cumsum second");
+  }
+
+  // Uncommitted draft is discarded: a chunk that fails after feature resolution
+  // must not advance the durable state, so re-running the same chunk starts cold
+  // instead of double-counting the incremental aggregates.
+  {
+    const auto schema = parseContinuousSchema(
+        R"([
+          {"name":"x","op":"raw","source":["x"]},
+          {"name":"cs","op":"cumsum","source":["x"],"grouping":{"missingGroupPolicy":"missing"},"reset":{"period":"none"},"includeCurrent":true,"missingBehavior":"skip_continue","missing":{"kind":"fixed","value":0.0}}
+        ])",
+        R"(["x","cs"])");
+    engine::StreamingFeatureEngine engine(schema, emptyVocabs);
+    engine.processChunk({
+        makeRow({{"x", engine::CellValue(10.0)}}),
+        makeRow({{"x", engine::CellValue(20.0)}}),
+    });
+    ++checks;
+    if (engine.state().entryCount != 0) {
+      recordFailure("draft discard state", "uncommitted draft must not advance durable state");
+    }
+    const auto retry = engine.processChunk({
+        makeRow({{"x", engine::CellValue(10.0)}}),
+        makeRow({{"x", engine::CellValue(20.0)}}),
+    });
+    expectNear(requireFeature(retry, 0, "cs"), 10.0, "retry cumsum cold first");
+    expectNear(requireFeature(retry, 1, "cs"), 30.0, "retry cumsum cold second");
   }
 
   // Grouping-cardinality entry ceiling: new keys count, reused keys do not, and
@@ -4035,6 +4100,7 @@ static void streamingEngineChecks() {
         makeRow({{"x", engine::CellValue(20.0)}, {"region", engine::CellValue(std::string("B"))}}),
         makeRow({{"x", engine::CellValue(30.0)}, {"region", engine::CellValue(std::string("A"))}}),
     });
+    engine.commitDraft();
     ++checks;
     if (engine.state().entryCount != 2) {
       recordFailure("stream entry count distinct", "A/B distinct keys should count 2");
@@ -4042,6 +4108,7 @@ static void streamingEngineChecks() {
     engine.processChunk({
         makeRow({{"x", engine::CellValue(40.0)}, {"region", engine::CellValue(std::string("A"))}}),
     });
+    engine.commitDraft();
     ++checks;
     if (engine.state().entryCount != 2) {
       recordFailure("stream entry count reused", "returning A must not add a slot");
@@ -4049,6 +4116,7 @@ static void streamingEngineChecks() {
     engine.processChunk({
         makeRow({{"x", engine::CellValue(50.0)}, {"region", engine::CellValue(std::string("C"))}}),
     });
+    engine.commitDraft();
     ++checks;
     if (engine.state().entryCount != 3) {
       recordFailure("stream entry count new key", "C should raise the count to 3");

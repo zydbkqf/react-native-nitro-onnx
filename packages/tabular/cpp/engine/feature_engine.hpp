@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <unordered_map>
 #include <vector>
 
@@ -56,8 +57,15 @@ class StreamingFeatureEngine {
                          [[maybe_unused]] bool usesFutureRows = false);
 
   // Feeds one chunk in arrival order; returns the feature matrix for this chunk
-  // only. Incremental features read from and write into the carried state.
+  // only. The incremental pass runs against a copied draft of the carried state;
+  // the durable state advances only after `commitDraft()` succeeds. If this chunk
+  // fails after this returns, the draft is discarded and the durable state stays
+  // put, so the same chunk can be retried without double-counting.
   FeatureMatrix processChunk(const RawTable& rows);
+
+  // Promotes the pending draft produced by the last `processChunk` into the
+  // durable carried state. No-op when there is no pending draft.
+  void commitDraft();
 
   // Drops all carried incremental state; the next chunk starts cold.
   void resetStream();
@@ -71,12 +79,16 @@ class StreamingFeatureEngine {
   std::vector<std::string> names_;
   std::unordered_map<std::string, std::size_t> index_;
   StreamState state_;
+  // Uncommitted copy drafted by the most recent `processChunk`; handed to
+  // `state_` only on `commitDraft()`, otherwise dropped on the next chunk / reset.
+  std::optional<StreamState> draft_;
   // Resolves the stateless single-row operators and categorical encoding for one
   // chunk; batch-level features are skipped here and handled by the incremental pass.
   void resolveChunkRows(const RawTable& rows, FeatureMatrix& matrix);
   // Incremental pass over the chunk in arrival order, reading from and writing
-  // the carried state_.
-  void applyStreamingIncremental(const RawTable& rows, FeatureMatrix& matrix);
+  // the carried draft state.
+  void applyStreamingIncremental(const RawTable& rows, FeatureMatrix& matrix,
+                                 StreamState& draft);
 };
 
 }  // namespace nitro::onnx::tabular::engine
