@@ -967,6 +967,10 @@ ProviderProbe probeProvider(const std::string& canonicalName,
   return probe;
 }
 
+std::string canonicalProviderNameOrEmpty(const std::string& name) {
+  return canonicalProviderNameImpl(name);
+}
+
 std::string canonicalProviderName(const std::string& name) {
   const std::string canonical = canonicalProviderNameImpl(name);
   if (canonical.empty()) {

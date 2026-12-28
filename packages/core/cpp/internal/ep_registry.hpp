@@ -22,7 +22,14 @@ void appendExecutionProviders(const SessionOptions& options, OrtSessionOptions* 
 std::vector<std::string> queryActiveProviders(const OrtSession* session, size_t inputCount,
                                               size_t outputCount);
 
+// Normalizes a provider name to the canonical known-EP name. Throws
+// InvalidArgument for an unrecognized EP; this is the session-admission path.
 std::string canonicalProviderName(const std::string& name);
+
+// Non-throwing variant: returns the canonical name, or an empty string when the
+// EP is unrecognized. For diagnostic parsing where an unknown provider must be
+// counted as unattributed rather than aborting the readback.
+std::string canonicalProviderNameOrEmpty(const std::string& name);
 
 // QNN rejects both `backend_type` and `backend_path` in one session. Validates
 // a single QNN preference's options up front and throws InvalidArgument on a

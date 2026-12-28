@@ -1,4 +1,5 @@
 #include "internal/evidence.hpp"
+#include "internal/ep_registry.hpp"
 
 #include "common/json.hpp"
 
@@ -88,7 +89,12 @@ NodePartition parseNodePartition(std::string_view traceJson) {
       ++partition.unattributedNodes;
       continue;
     }
-    ++partition.nodesByProvider[provider->string()];
+    const std::string canonical = canonicalProviderNameOrEmpty(provider->string());
+    if (canonical.empty()) {
+      ++partition.unattributedNodes;
+      continue;
+    }
+    ++partition.nodesByProvider[canonical];
   }
   return partition;
 }

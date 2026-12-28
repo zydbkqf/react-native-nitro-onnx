@@ -846,6 +846,29 @@ void testNodePartitionClassification() {
   check(detail::classifyExecutionByNodes(unattributedPart, coreml) ==
             EpExecutionState::AssignmentNotVerified,
         "one unattributed node keeps the partition unverified");
+
+  // ORT writes provider names with EP-specific casing (e.g. "XnnpackExecutionProvider"
+  // for XNNPACK); the trace bucket must normalize to the canonical name before
+  // comparison, otherwise target nodes fall into otherNodes and are misjudged.
+  const char* mixedCase = R"([
+    {"cat":"Node","args":{"provider":"CPUExecutionProvider"}},
+    {"cat":"Node","args":{"provider":"XnnpackExecutionProvider"}},
+    {"cat":"Node","args":{"provider":"XnnpackExecutionProvider"}}
+  ])";
+  check(detail::classifyExecutionByNodes(detail::parseNodePartition(mixedCase), xnnpack) ==
+            EpExecutionState::Mixed,
+        "target casing variant plus cpu normalizes to mixed");
+
+  // A provider the registry does not recognize cannot be attributed to any target.
+  const char* unknownEp = R"([
+    {"cat":"Node","args":{"provider":"CPUExecutionProvider"}},
+    {"cat":"Node","args":{"provider":"SomeOtherExecutionProvider"}}
+  ])";
+  detail::NodePartition unknownPart = detail::parseNodePartition(unknownEp);
+  check(unknownPart.unattributedNodes == 1, "unknown EP node is unattributed");
+  check(detail::classifyExecutionByNodes(unknownPart, xnnpack) ==
+            EpExecutionState::AssignmentNotVerified,
+        "unknown EP provider keeps the partition unverified");
 }
 
 // The iOS legacy CoreML factory takes a flags integer; ModelFormat is translated

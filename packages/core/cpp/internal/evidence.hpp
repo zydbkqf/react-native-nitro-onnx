@@ -83,8 +83,9 @@ struct NodePartition {
 // Parses an ORT profiling trace (Chrome trace event JSON) into a per-provider
 // Node-event partition. Malformed JSON throws Error(InvalidArgument). Events
 // without a usable `cat` are skipped; a Node event without a usable
-// `args.provider` increments unattributedNodes. A trace with no Node events
-// yields an empty partition.
+// `args.provider`, or whose provider does not normalize to a known EP,
+// increments unattributedNodes. A trace with no Node events yields an empty
+// partition.
 NodePartition parseNodePartition(std::string_view traceJson);
 
 // Classifies from node-level evidence, as opposed to the io-attribution
