@@ -39,6 +39,12 @@ int64_t codePointLength(std::string_view utf8) {
 
 }  // namespace
 
+// Frozen golden contract: this counts every code point except LF/CR (spaces and
+// punctuation included), not only letters. The readability golden values in
+// readability_test.cpp (English 37, zh 7, punctuation-only 3) are bound to this
+// exact count. Changing to the standard letter-only definition is a product
+// behavior change; if it ever happens, recompute those golden values in the
+// same pass.
 int64_t countCharacters(std::string_view utf8) {
   int64_t count = 0;
   size_t byte = 0;

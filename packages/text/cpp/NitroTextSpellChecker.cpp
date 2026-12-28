@@ -8,6 +8,7 @@
 #include <NitroModules/Promise.hpp>
 
 #include "LoadState.hpp"
+#include "RunAdmission.hpp"
 #include "TextErrors.hpp"
 #include "assets/bundled_assets.hpp"
 #include "base/utf8_offset.hpp"
@@ -43,15 +44,27 @@ bool hasWhitespace(const std::string& text) {
 
 }  // namespace
 
+struct RunGuard {
+  std::atomic<int>& counter;
+  ~RunGuard() { counter.fetch_sub(1); }
+};
+
 NitroTextSpellChecker::NitroTextSpellChecker() : HybridObject(TAG) {}
 NitroTextSpellChecker::~NitroTextSpellChecker() = default;
 
 void NitroTextSpellChecker::assertLoaded() {
-  if (state_ == State::Idle) {
-    throw TextException(TextErrorCode::NotLoaded, "check() needs a loaded dictionary");
-  }
-  if (state_ == State::Loading || state_ == State::Unloading) {
-    throw TextException(TextErrorCode::UnloadInFlight, "the dictionaries are being (un)loaded");
+  std::unique_lock lock(mutex_);
+  assertLoadedUnderLock();
+}
+
+void NitroTextSpellChecker::assertLoadedUnderLock() {
+  switch (state_) {
+    case State::Loaded: return;
+    case State::Loading:
+      throw TextException(TextErrorCode::LoadInProgress, "the dictionaries are being loaded");
+    case State::Unloading:
+    case State::Idle:
+      throw TextException(TextErrorCode::NotLoaded, "check() needs a loaded dictionary");
   }
 }
 
@@ -120,7 +133,7 @@ std::shared_ptr<Promise<std::vector<SpellCandidate>>> NitroTextSpellChecker::che
   size_t limit = 0;
   {
     std::unique_lock lock(mutex_);
-    assertLoaded();
+    assertLoadedUnderLock();
     limit = maxCandidates_;
     if (options.has_value() && options->maxCandidates.has_value()) {
       limit = ::nitro::onnx::text::requireCount(
@@ -128,8 +141,12 @@ std::shared_ptr<Promise<std::vector<SpellCandidate>>> NitroTextSpellChecker::che
     }
   }
 
-  return Promise<std::vector<SpellCandidate>>::async(
-      [self = std::dynamic_pointer_cast<NitroTextSpellChecker>(shared_from_this()), text, limit]() mutable {
+  ::nitro::onnx::text::admitRun(mutex_, state_, inFlight_);
+  ::nitro::onnx::text::SyncRunGuard sync{inFlight_};
+
+  return ::nitro::onnx::text::spawnAdmitted<Promise<std::vector<SpellCandidate>>>(
+      sync, [self = std::dynamic_pointer_cast<NitroTextSpellChecker>(shared_from_this()), text, limit]() mutable {
+        RunGuard guard{self->inFlight_};
         if (::nitro::onnx::text::validateUtf8(text) != ::nitro::onnx::text::OffsetMapStatus::Ok) {
           throw TextException(TextErrorCode::InvalidUnicodeInput, "text is not well-formed UTF-8");
         }
@@ -140,7 +157,7 @@ std::shared_ptr<Promise<std::vector<SpellCandidate>>> NitroTextSpellChecker::che
         }
 
         std::unique_lock lock(self->mutex_);
-        self->assertLoaded();
+        self->assertLoadedUnderLock();
 
         std::vector<SpellCandidate> results;
         std::vector<SpellHit> merged;
@@ -189,21 +206,16 @@ std::shared_ptr<Promise<std::vector<SpellCandidate>>> NitroTextSpellChecker::che
 }
 
 std::shared_ptr<Promise<void>> NitroTextSpellChecker::unload() {
-  {
-    std::unique_lock lock(mutex_);
-    if (state_ == State::Idle) {
-      return Promise<void>::async([]() {});
-    }
-    if (state_ == State::Loading) {
-      throw TextException(TextErrorCode::UnloadInFlight, "a load is still in progress");
-    }
-    state_ = State::Unloading;
+  if (!::nitro::onnx::text::beginUnload(mutex_, state_, inFlight_)) {
+    return Promise<void>::async([]() {});
   }
 
   return Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextSpellChecker>(shared_from_this())]() mutable {
-    std::unique_lock lock(self->mutex_);
-    self->dictionaries_.clear();
-    self->state_ = State::Idle;
+    {
+      std::unique_lock lock(self->mutex_);
+      self->dictionaries_.clear();
+    }
+    ::nitro::onnx::text::finishUnload(self->mutex_, self->state_);
   });
 }
 

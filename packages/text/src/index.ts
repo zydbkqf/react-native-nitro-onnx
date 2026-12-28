@@ -2817,7 +2817,7 @@ class CjkSpellHandle implements TextCjkSpellChecker {
 
   async check(text: string, options?: CjkCheckOptions): Promise<CjkSuggestion[]> {
     if (options?.maxCandidates != null && (!Number.isSafeInteger(options.maxCandidates) || options.maxCandidates < 0)) {
-      throw new TextError("INVALID_INPUT", "maxCandidates must be a non-negative integer");
+      throw new TextError("CONFIG_INVALID", "maxCandidates must be a non-negative integer");
     }
     assertWellFormed(text, "text");
     const nativeOptions: CjkCheckOptionsSpec | undefined =
@@ -2876,7 +2876,7 @@ class RerankerHandle implements TextReranker {
     // must not mask an empty query (`rerank('', docs, {topK: 0})` -> EMPTY_TEXT).
     const topK = options?.topK;
     if (topK != null && (!Number.isSafeInteger(topK) || topK < 0)) {
-      throw new TextError("INVALID_INPUT", "topK must be a non-negative integer");
+      throw new TextError("CONFIG_INVALID", "topK must be a non-negative integer");
     }
     assertWellFormed(query, "query");
     if (query.trim().length === 0) {

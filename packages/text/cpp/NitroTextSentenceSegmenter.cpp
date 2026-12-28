@@ -156,7 +156,7 @@ std::vector<std::string> NitroTextSentenceSegmenter::availableBuiltinLanguages()
 std::shared_ptr<Promise<void>> NitroTextSentenceSegmenter::unload() {
   std::unique_lock lock(mutex_);
   if (state_ == State::Loading) {
-    throw TextException(TextErrorCode::UnloadInFlight, "a load is still in progress");
+    throw TextException(TextErrorCode::LoadInProgress, "a load is still in progress");
   }
   if (state_ == State::Idle) {
     return Promise<void>::resolved();

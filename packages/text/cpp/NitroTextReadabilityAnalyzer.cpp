@@ -9,6 +9,7 @@
 #include <utf8proc.h>
 
 #include "LoadState.hpp"
+#include "RunAdmission.hpp"
 #include "TextErrors.hpp"
 #include "base/sentence_break.hpp"
 #include "base/utf8_offset.hpp"
@@ -104,15 +105,27 @@ ReadabilityReport toReport(const ::nitro::onnx::text::ReadabilityMetrics& metric
 
 }  // namespace
 
+struct RunGuard {
+  std::atomic<int>& counter;
+  ~RunGuard() { counter.fetch_sub(1); }
+};
+
 NitroTextReadabilityAnalyzer::NitroTextReadabilityAnalyzer() : HybridObject(TAG) {}
 NitroTextReadabilityAnalyzer::~NitroTextReadabilityAnalyzer() = default;
 
 void NitroTextReadabilityAnalyzer::assertLoaded() const {
-  if (state_ == State::Idle) {
-    throw TextException(TextErrorCode::NotLoaded, "analyze() needs a loaded object");
-  }
-  if (state_ == State::Loading || state_ == State::Unloading) {
-    throw TextException(TextErrorCode::RunInProgress, "the object is being (un)loaded");
+  std::unique_lock lock(mutex_);
+  assertLoadedUnderLock();
+}
+
+void NitroTextReadabilityAnalyzer::assertLoadedUnderLock() const {
+  switch (state_) {
+    case State::Loaded: return;
+    case State::Loading:
+      throw TextException(TextErrorCode::LoadInProgress, "the object is being loaded");
+    case State::Unloading:
+    case State::Idle:
+      throw TextException(TextErrorCode::NotLoaded, "analyze() needs a loaded object");
   }
 }
 
@@ -206,8 +219,12 @@ bool NitroTextReadabilityAnalyzer::isLoaded() {
 
 std::shared_ptr<Promise<ReadabilityReport>> NitroTextReadabilityAnalyzer::analyze(
     const std::string& text) {
-  return Promise<ReadabilityReport>::async(
-      [self = std::dynamic_pointer_cast<NitroTextReadabilityAnalyzer>(shared_from_this()), text]() mutable {
+  ::nitro::onnx::text::admitRun(mutex_, state_, inFlight_);
+  ::nitro::onnx::text::SyncRunGuard sync{inFlight_};
+
+  return ::nitro::onnx::text::spawnAdmitted<Promise<ReadabilityReport>>(
+      sync, [self = std::dynamic_pointer_cast<NitroTextReadabilityAnalyzer>(shared_from_this()), text]() mutable {
+        RunGuard guard{self->inFlight_};
         if (::nitro::onnx::text::validateUtf8(text) != OffsetMapStatus::Ok) {
           throw TextException(TextErrorCode::InvalidUnicodeInput,
                               "text is not well-formed UTF-8");
@@ -217,7 +234,7 @@ std::shared_ptr<Promise<ReadabilityReport>> NitroTextReadabilityAnalyzer::analyz
         }
 
         std::unique_lock lock(self->mutex_);
-        self->assertLoaded();
+        self->assertLoadedUnderLock();
 
         ReadabilityLanguage language = self->language_;
         bool lowConfidence = false;
@@ -285,17 +302,16 @@ std::shared_ptr<Promise<ReadabilityReport>> NitroTextReadabilityAnalyzer::analyz
 }
 
 std::shared_ptr<Promise<void>> NitroTextReadabilityAnalyzer::unload() {
-  std::unique_lock lock(mutex_);
-  if (state_ == State::Loading) {
-    throw TextException(TextErrorCode::UnloadInFlight, "a load is still in progress");
-  }
-  if (state_ == State::Idle) {
+  if (!::nitro::onnx::text::beginUnload(mutex_, state_, inFlight_)) {
     return Promise<void>::resolved();
   }
-  jieba_.reset();
-  lid_.reset();
-  abbreviations_ = AbbreviationDictionary();
-  state_ = State::Idle;
+  {
+    std::unique_lock lock(mutex_);
+    jieba_.reset();
+    lid_.reset();
+    abbreviations_ = AbbreviationDictionary();
+  }
+  ::nitro::onnx::text::finishUnload(mutex_, state_);
   return Promise<void>::resolved();
 }
 

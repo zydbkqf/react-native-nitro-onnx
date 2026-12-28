@@ -11,6 +11,7 @@
 #include <NitroModules/Promise.hpp>
 
 #include "LoadState.hpp"
+#include "RunAdmission.hpp"
 #include "TextErrors.hpp"
 #include "base/grapheme.hpp"
 #include "base/sentence_spans.hpp"
@@ -86,15 +87,27 @@ bool toOffset(double value, int32_t& out) {
 
 }  // namespace
 
+struct RunGuard {
+  std::atomic<int>& counter;
+  ~RunGuard() { counter.fetch_sub(1); }
+};
+
 NitroTextLanguageDetector::NitroTextLanguageDetector() : HybridObject(TAG) {}
 NitroTextLanguageDetector::~NitroTextLanguageDetector() = default;
 
 void NitroTextLanguageDetector::assertLoaded() {
-  if (state_ == State::Idle) {
-    throw TextException(TextErrorCode::NotLoaded, "the detector needs a loaded model");
-  }
-  if (state_ == State::Loading || state_ == State::Unloading) {
-    throw TextException(TextErrorCode::UnloadInFlight, "the model is being (un)loaded");
+  std::unique_lock lock(mutex_);
+  assertLoadedUnderLock();
+}
+
+void NitroTextLanguageDetector::assertLoadedUnderLock() {
+  switch (state_) {
+    case State::Loaded: return;
+    case State::Loading:
+      throw TextException(TextErrorCode::LoadInProgress, "the model is being loaded");
+    case State::Unloading:
+    case State::Idle:
+      throw TextException(TextErrorCode::NotLoaded, "the detector needs a loaded model");
   }
 }
 
@@ -142,7 +155,7 @@ std::shared_ptr<Promise<LanguageDetectionResponse>> NitroTextLanguageDetector::d
   size_t topK = 3;
   {
     std::unique_lock lock(mutex_);
-    assertLoaded();
+    assertLoadedUnderLock();
     // `toCount` accepts 0, which is meaningful for minLength but not for topK.
     if (options.has_value() && options->topK.has_value() &&
         (!toCount(options->topK.value(), topK) || topK == 0)) {
@@ -150,8 +163,12 @@ std::shared_ptr<Promise<LanguageDetectionResponse>> NitroTextLanguageDetector::d
     }
   }
 
-  return Promise<LanguageDetectionResponse>::async(
-      [self = std::dynamic_pointer_cast<NitroTextLanguageDetector>(shared_from_this()), text, topK]() mutable {
+  ::nitro::onnx::text::admitRun(mutex_, state_, inFlight_);
+  ::nitro::onnx::text::SyncRunGuard sync{inFlight_};
+
+  return ::nitro::onnx::text::spawnAdmitted<Promise<LanguageDetectionResponse>>(
+      sync, [self = std::dynamic_pointer_cast<NitroTextLanguageDetector>(shared_from_this()), text, topK]() mutable {
+        RunGuard guard{self->inFlight_};
         if (validateUtf8(text) != ::nitro::onnx::text::OffsetMapStatus::Ok) {
           throw TextException(TextErrorCode::InvalidUnicodeInput, "text is not well-formed UTF-8");
         }
@@ -165,7 +182,7 @@ std::shared_ptr<Promise<LanguageDetectionResponse>> NitroTextLanguageDetector::d
         // is long enough to judge, and a user counts characters (P2-gaps §7.2).
         const int64_t length = graphemeCount(text);
         std::unique_lock lock(self->mutex_);
-        self->assertLoaded();
+        self->assertLoadedUnderLock();
         if (self->detector_ == nullptr) {
           return LanguageDetectionResponse{};
         }
@@ -195,7 +212,7 @@ std::shared_ptr<Promise<SentenceLanguageResult>> NitroTextLanguageDetector::dete
   std::vector<SentenceSpanIn> spans;
   {
     std::unique_lock lock(mutex_);
-    assertLoaded();
+    assertLoadedUnderLock();
     if (hasOverride && !toCount(options->minLength.value(), override)) {
       throw TextException(TextErrorCode::ConfigInvalid, "minLength must be a non-negative integer");
     }
@@ -212,9 +229,13 @@ std::shared_ptr<Promise<SentenceLanguageResult>> NitroTextLanguageDetector::dete
     }
   }
 
-  return Promise<SentenceLanguageResult>::async(
-      [self = std::dynamic_pointer_cast<NitroTextLanguageDetector>(shared_from_this()), text,
-       spans = std::move(spans), hasOverride, override]() mutable {
+  ::nitro::onnx::text::admitRun(mutex_, state_, inFlight_);
+  ::nitro::onnx::text::SyncRunGuard sync{inFlight_};
+
+  return ::nitro::onnx::text::spawnAdmitted<Promise<SentenceLanguageResult>>(
+      sync, [self = std::dynamic_pointer_cast<NitroTextLanguageDetector>(shared_from_this()), text,
+             spans = std::move(spans), hasOverride, override]() mutable {
+        RunGuard guard{self->inFlight_};
         if (validateUtf8(text) != ::nitro::onnx::text::OffsetMapStatus::Ok) {
           throw TextException(TextErrorCode::InvalidUnicodeInput, "text is not well-formed UTF-8");
         }
@@ -228,7 +249,7 @@ std::shared_ptr<Promise<SentenceLanguageResult>> NitroTextLanguageDetector::dete
         }
 
         std::unique_lock lock(self->mutex_);
-        self->assertLoaded();
+        self->assertLoadedUnderLock();
         const size_t minLength = hasOverride ? override : self->minLength_;
 
         SentenceLanguageResult result;
@@ -280,23 +301,18 @@ std::shared_ptr<Promise<SentenceLanguageResult>> NitroTextLanguageDetector::dete
 }
 
 std::shared_ptr<Promise<void>> NitroTextLanguageDetector::unload() {
-  {
-    std::unique_lock lock(mutex_);
-    if (state_ == State::Idle) {
-      return Promise<void>::async([]() {});
-    }
-    if (state_ == State::Loading) {
-      throw TextException(TextErrorCode::UnloadInFlight, "a load is still in progress");
-    }
-    state_ = State::Unloading;
+  if (!::nitro::onnx::text::beginUnload(mutex_, state_, inFlight_)) {
+    return Promise<void>::async([]() {});
   }
 
   return Promise<void>::async(
       [self = std::dynamic_pointer_cast<NitroTextLanguageDetector>(shared_from_this())]() mutable {
-        std::unique_lock lock(self->mutex_);
-        self->detector_.reset();
-        self->modelDigest_.clear();
-        self->state_ = State::Idle;
+        {
+          std::unique_lock lock(self->mutex_);
+          self->detector_.reset();
+          self->modelDigest_.clear();
+        }
+        ::nitro::onnx::text::finishUnload(self->mutex_, self->state_);
       });
 }
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <mutex>
 #include <string>
 #include <unordered_set>
@@ -28,9 +29,12 @@ class NitroTextKeywordExtractor final : public HybridTextKeywordExtractorSpec {
   using State = ::nitro::onnx::text::LoadState;
 
   void assertLoaded() const;
+  // Same check for a caller that already holds mutex_; std::mutex is not reentrant.
+  void assertLoadedUnderLock() const;
 
   mutable std::mutex mutex_;
   State state_ = State::Idle;
+  std::atomic<int> inFlight_{0};
   size_t topK_ = 10;
   std::unordered_set<std::string> stopwords_;
   std::string language_;

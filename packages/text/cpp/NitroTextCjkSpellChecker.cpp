@@ -259,7 +259,7 @@ std::shared_ptr<Promise<std::vector<CjkSuggestion>>> NitroTextCjkSpellChecker::c
   bool hasOverride = false;
   if (options.has_value() && options->maxCandidates.has_value()) {
     hasOverride = true;
-    overrideValue = resolveMaxCandidates(options->maxCandidates, TextErrorCode::InvalidInput);
+    overrideValue = resolveMaxCandidates(options->maxCandidates, TextErrorCode::ConfigInvalid);
   }
   if (::nitro::onnx::text::validateUtf8(text) != OffsetMapStatus::Ok) {
     throw TextException(TextErrorCode::InvalidUnicodeInput, "text is not well-formed UTF-8");

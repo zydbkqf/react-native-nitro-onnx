@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -16,8 +17,7 @@ class FasttextLidAdapter;
 namespace margelo::nitro::onnx::text {
 
 // Owns one fastText classifier. Detection is a single forward pass over an
-// in-memory model, so the same lifecycle shape as the other objects applies
-// while runs need no separate in-flight counter.
+// in-memory model.
 //
 // Two entry points, deliberately different units: `detect()` classifies a whole
 // document, `detectSentences()` classifies spans the caller got from
@@ -45,9 +45,12 @@ class NitroTextLanguageDetector final : public HybridTextLanguageDetectorSpec {
   static constexpr size_t kDefaultMinLength = 10;
 
   void assertLoaded();
+  // Same check for a caller that already holds mutex_; std::mutex is not reentrant.
+  void assertLoadedUnderLock();
 
   mutable std::mutex mutex_;
   State state_ = State::Idle;
+  std::atomic<int> inFlight_{0};
   std::unique_ptr<::nitro::onnx::text::FasttextLidAdapter> detector_;
   size_t minLength_ = kDefaultMinLength;
   /** SHA-256 of the loaded model bytes; part of every sentence-level envelope. */

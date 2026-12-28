@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -17,9 +18,7 @@ class JiebaSegmenter;
 namespace margelo::nitro::onnx::text {
 
 // Owns the completion trie and, when `scorer: 'ngram'`, the scoring backend.
-// Completion is an in-memory lookup with no model session, so there is no
-// in-flight run counter of its own: state is swapped under the mutex and
-// `complete()` copies its hits while holding the same lock.
+// Completion is an in-memory lookup with no model session.
 class NitroTextCompleter final : public HybridTextCompleterSpec {
  public:
   NitroTextCompleter();
@@ -36,9 +35,12 @@ class NitroTextCompleter final : public HybridTextCompleterSpec {
 
   // Throws TextException when a task method is called in the wrong state.
   void assertLoaded();
+  // Same check for a caller that already holds mutex_; std::mutex is not reentrant.
+  void assertLoadedUnderLock();
 
   mutable std::mutex mutex_;
   State state_ = State::Idle;
+  std::atomic<int> inFlight_{0};
   std::unique_ptr<::nitro::onnx::text::TrieCompleter> completer_;
   size_t maxCandidates_ = 10;
   size_t contextWindow_ = 0;

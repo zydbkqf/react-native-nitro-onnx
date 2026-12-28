@@ -5,6 +5,7 @@
 #include <NitroModules/Promise.hpp>
 
 #include "LoadState.hpp"
+#include "RunAdmission.hpp"
 #include "TextErrors.hpp"
 #include "assets/bundled_assets.hpp"
 #include "base/utf8_offset.hpp"
@@ -80,15 +81,27 @@ std::string readBundledZhStopwords() {
 
 }  // namespace
 
+struct RunGuard {
+  std::atomic<int>& counter;
+  ~RunGuard() { counter.fetch_sub(1); }
+};
+
 NitroTextKeywordExtractor::NitroTextKeywordExtractor() : HybridObject(TAG) {}
 NitroTextKeywordExtractor::~NitroTextKeywordExtractor() = default;
 
 void NitroTextKeywordExtractor::assertLoaded() const {
-  if (state_ == State::Idle) {
-    throw TextException(TextErrorCode::NotLoaded, "the object is not loaded");
-  }
-  if (state_ == State::Loading || state_ == State::Unloading) {
-    throw TextException(TextErrorCode::RunInProgress, "the object is being (un)loaded");
+  std::unique_lock lock(mutex_);
+  assertLoadedUnderLock();
+}
+
+void NitroTextKeywordExtractor::assertLoadedUnderLock() const {
+  switch (state_) {
+    case State::Loaded: return;
+    case State::Loading:
+      throw TextException(TextErrorCode::LoadInProgress, "the object is being loaded");
+    case State::Unloading:
+    case State::Idle:
+      throw TextException(TextErrorCode::NotLoaded, "the object is not loaded");
   }
 }
 
@@ -158,8 +171,12 @@ bool NitroTextKeywordExtractor::isLoaded() {
 
 std::shared_ptr<Promise<std::vector<Keyword>>> NitroTextKeywordExtractor::extract(
     const std::string& text) {
-  return Promise<std::vector<Keyword>>::async(
-      [self = std::dynamic_pointer_cast<NitroTextKeywordExtractor>(shared_from_this()), text]() mutable {
+  ::nitro::onnx::text::admitRun(mutex_, state_, inFlight_);
+  ::nitro::onnx::text::SyncRunGuard sync{inFlight_};
+
+  return ::nitro::onnx::text::spawnAdmitted<Promise<std::vector<Keyword>>>(
+      sync, [self = std::dynamic_pointer_cast<NitroTextKeywordExtractor>(shared_from_this()), text]() mutable {
+        RunGuard guard{self->inFlight_};
         if (::nitro::onnx::text::validateUtf8(text) != OffsetMapStatus::Ok) {
           throw TextException(TextErrorCode::InvalidUnicodeInput,
                               "text is not well-formed UTF-8");
@@ -169,7 +186,7 @@ std::shared_ptr<Promise<std::vector<Keyword>>> NitroTextKeywordExtractor::extrac
         }
 
         std::unique_lock lock(self->mutex_);
-        self->assertLoaded();
+        self->assertLoadedUnderLock();
         if (self->topK_ == 0) return std::vector<Keyword>{};
         KeywordOptions options;
         options.topK = self->topK_;
@@ -180,8 +197,12 @@ std::shared_ptr<Promise<std::vector<Keyword>>> NitroTextKeywordExtractor::extrac
 
 std::shared_ptr<Promise<std::vector<std::vector<Keyword>>>>
 NitroTextKeywordExtractor::extractMany(const std::vector<std::string>& documents) {
-  return Promise<std::vector<std::vector<Keyword>>>::async(
-      [self = std::dynamic_pointer_cast<NitroTextKeywordExtractor>(shared_from_this()), documents]() mutable {
+  ::nitro::onnx::text::admitRun(mutex_, state_, inFlight_);
+  ::nitro::onnx::text::SyncRunGuard sync{inFlight_};
+
+  return ::nitro::onnx::text::spawnAdmitted<Promise<std::vector<std::vector<Keyword>>>>>(
+      sync, [self = std::dynamic_pointer_cast<NitroTextKeywordExtractor>(shared_from_this()), documents]() mutable {
+        RunGuard guard{self->inFlight_};
         for (const auto& document : documents) {
           if (::nitro::onnx::text::validateUtf8(document) != OffsetMapStatus::Ok) {
             throw TextException(TextErrorCode::InvalidUnicodeInput,
@@ -190,7 +211,7 @@ NitroTextKeywordExtractor::extractMany(const std::vector<std::string>& documents
         }
 
         std::unique_lock lock(self->mutex_);
-        self->assertLoaded();
+        self->assertLoadedUnderLock();
         if (documents.empty()) return std::vector<std::vector<Keyword>>{};
         if (self->topK_ == 0) return std::vector<std::vector<Keyword>>(documents.size());
 
@@ -206,16 +227,15 @@ NitroTextKeywordExtractor::extractMany(const std::vector<std::string>& documents
 }
 
 std::shared_ptr<Promise<void>> NitroTextKeywordExtractor::unload() {
-  std::unique_lock lock(mutex_);
-  if (state_ == State::Loading) {
-    throw TextException(TextErrorCode::UnloadInFlight, "a load is still in progress");
-  }
-  if (state_ == State::Idle) {
+  if (!::nitro::onnx::text::beginUnload(mutex_, state_, inFlight_)) {
     return Promise<void>::resolved();
   }
-  stopwords_.clear();
-  language_.clear();
-  state_ = State::Idle;
+  {
+    std::unique_lock lock(mutex_);
+    stopwords_.clear();
+    language_.clear();
+  }
+  ::nitro::onnx::text::finishUnload(mutex_, state_);
   return Promise<void>::resolved();
 }
 

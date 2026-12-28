@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -29,9 +30,12 @@ class NitroTextReadabilityAnalyzer final : public HybridTextReadabilityAnalyzerS
   using State = ::nitro::onnx::text::LoadState;
 
   void assertLoaded() const;
+  // Same check for a caller that already holds mutex_; std::mutex is not reentrant.
+  void assertLoadedUnderLock() const;
 
   mutable std::mutex mutex_;
   State state_ = State::Idle;
+  std::atomic<int> inFlight_{0};
   ReadabilityLanguage language_ = ReadabilityLanguage::EN;
   bool useJieba_ = false;
   ::nitro::onnx::text::AbbreviationDictionary abbreviations_;

@@ -155,7 +155,7 @@ std::shared_ptr<Promise<std::vector<RankedDocument>>> NitroTextReranker::rerank(
     const double value = options->topK.value();
     if (!std::isfinite(value) || value < 0.0 || value != std::trunc(value) ||
         value > 9007199254740991.0) {
-      throw TextException(TextErrorCode::InvalidInput, "topK must be a non-negative integer");
+      throw TextException(TextErrorCode::ConfigInvalid, "topK must be a non-negative integer");
     }
     topK = static_cast<size_t>(value);
   }

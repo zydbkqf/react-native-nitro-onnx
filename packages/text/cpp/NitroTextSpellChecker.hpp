@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -32,9 +33,12 @@ class NitroTextSpellChecker final : public HybridTextSpellCheckerSpec {
   using State = ::nitro::onnx::text::LoadState;
 
   void assertLoaded();
+  // Same check for a caller that already holds mutex_; std::mutex is not reentrant.
+  void assertLoadedUnderLock();
 
   mutable std::mutex mutex_;
   State state_ = State::Idle;
+  std::atomic<int> inFlight_{0};
   std::vector<std::unique_ptr<::nitro::onnx::text::HunspellAdapter>> dictionaries_;
   size_t maxCandidates_ = 5;
 };

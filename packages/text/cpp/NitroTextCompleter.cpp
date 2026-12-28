@@ -9,6 +9,7 @@
 
 #include "LoadState.hpp"
 #include "NgramSupport.hpp"
+#include "RunAdmission.hpp"
 #include "TextErrors.hpp"
 #include "base/utf8_offset.hpp"
 #include "completion/trie_completer.hpp"
@@ -43,17 +44,29 @@ void throwIfNgramFailed(NgramStatus status, const std::string& detail) {
   throw TextException(::nitro::onnx::text::ngramErrorCode(status), detail);
 }
 
+struct RunGuard {
+  std::atomic<int>& counter;
+  ~RunGuard() { counter.fetch_sub(1); }
+};
+
 }  // namespace
 
 NitroTextCompleter::NitroTextCompleter() : HybridObject(TAG) {}
 NitroTextCompleter::~NitroTextCompleter() = default;
 
 void NitroTextCompleter::assertLoaded() {
-  if (state_ == State::Idle) {
-    throw TextException(TextErrorCode::NotLoaded, "complete() needs a loaded dictionary");
-  }
-  if (state_ == State::Loading || state_ == State::Unloading) {
-    throw TextException(TextErrorCode::UnloadInFlight, "the dictionary is being (un)loaded");
+  std::unique_lock lock(mutex_);
+  assertLoadedUnderLock();
+}
+
+void NitroTextCompleter::assertLoadedUnderLock() {
+  switch (state_) {
+    case State::Loaded: return;
+    case State::Loading:
+      throw TextException(TextErrorCode::LoadInProgress, "the dictionary is being loaded");
+    case State::Unloading:
+    case State::Idle:
+      throw TextException(TextErrorCode::NotLoaded, "complete() needs a loaded dictionary");
   }
 }
 
@@ -181,7 +194,7 @@ std::shared_ptr<Promise<std::vector<CompletionCandidate>>> NitroTextCompleter::c
   std::optional<std::string> context;
   {
     std::unique_lock lock(mutex_);
-    assertLoaded();
+    assertLoadedUnderLock();
     limit = maxCandidates_;
     if (options.has_value()) {
       if (options->limit.has_value()) {
@@ -197,9 +210,13 @@ std::shared_ptr<Promise<std::vector<CompletionCandidate>>> NitroTextCompleter::c
     }
   }
 
-  return Promise<std::vector<CompletionCandidate>>::async(
-      [self = std::dynamic_pointer_cast<NitroTextCompleter>(shared_from_this()), prefix, limit,
-       context]() mutable {
+  ::nitro::onnx::text::admitRun(mutex_, state_, inFlight_);
+  ::nitro::onnx::text::SyncRunGuard sync{inFlight_};
+
+  return ::nitro::onnx::text::spawnAdmitted<Promise<std::vector<CompletionCandidate>>>(
+      sync, [self = std::dynamic_pointer_cast<NitroTextCompleter>(shared_from_this()), prefix, limit,
+             context]() mutable {
+        RunGuard guard{self->inFlight_};
         if (::nitro::onnx::text::validateUtf8(prefix) != ::nitro::onnx::text::OffsetMapStatus::Ok) {
           throw TextException(TextErrorCode::InvalidUnicodeInput, "prefix is not well-formed UTF-8");
         }
@@ -210,7 +227,7 @@ std::shared_ptr<Promise<std::vector<CompletionCandidate>>> NitroTextCompleter::c
 
         std::vector<CompletionCandidate> candidates;
         std::unique_lock lock(self->mutex_);
-        self->assertLoaded();
+        self->assertLoadedUnderLock();
         if (self->completer_ == nullptr || limit == 0) {
           return candidates;
         }
@@ -267,25 +284,20 @@ std::shared_ptr<Promise<std::vector<CompletionCandidate>>> NitroTextCompleter::c
 }
 
 std::shared_ptr<Promise<void>> NitroTextCompleter::unload() {
-  {
-    std::unique_lock lock(mutex_);
-    if (state_ == State::Idle) {
-      return Promise<void>::async([]() {});
-    }
-    if (state_ == State::Loading) {
-      throw TextException(TextErrorCode::UnloadInFlight, "a load is still in progress");
-    }
-    state_ = State::Unloading;
+  if (!::nitro::onnx::text::beginUnload(mutex_, state_, inFlight_)) {
+    return Promise<void>::async([]() {});
   }
 
   return Promise<void>::async([self = std::dynamic_pointer_cast<NitroTextCompleter>(shared_from_this())]() mutable {
-    std::unique_lock lock(self->mutex_);
-    self->completer_.reset();
-    self->ngram_.reset();
-    self->ngramTokenizer_.reset();
-    self->jieba_.reset();
-    self->ngramScorer_ = false;
-    self->state_ = State::Idle;
+    {
+      std::unique_lock lock(self->mutex_);
+      self->completer_.reset();
+      self->ngram_.reset();
+      self->ngramTokenizer_.reset();
+      self->jieba_.reset();
+      self->ngramScorer_ = false;
+    }
+    ::nitro::onnx::text::finishUnload(self->mutex_, self->state_);
   });
 }
 
