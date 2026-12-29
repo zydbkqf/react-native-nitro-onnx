@@ -1833,7 +1833,18 @@ predict 路径上同一批单元格被表示为以下几份，生命周期叠加
 
 **长稳（`run stable`，10k 行小批量）**：单会话 50 轮 median 31.0 / p99 47.0 / max 47.0 ms；5 次会话 create / load / predict / unload 循环首末轮 median 40.0 → 33.0 ms，未见跨会话延迟爬升，结束态堆 41.0MB。
 
-**口径限制**：本轮仅 arm64-v8a 真机（其余 ABI 真二进制已就位，未在对应架构打包实跑）；JS 堆为 Hermes `performance.memory` 口径，native 内存另由分段 RSS 增量出口与外部 `dumpsys meminfo` 观测；高内存机水位不外推最低配机型；长稳 p99、跨机型 / 更长轮次 / 更大批量基线仍属后续独立任务。
+**口径限制**：本轮仅 arm64-v8a 真机（其余 ABI 真二进制已就位，未在对应架构打包实跑）；JS 堆为 Hermes `performance.memory` 口径，native 内存另由分段 RSS 增量出口与外部 `dumpsys meminfo` 观测；高内存机水位不外推最低配机型；k62v1 窄列更长轮次 / 大批量长稳已补（见下增补），跨机型与其他宽度长稳 p99 仍属后续独立任务。
+
+#### 15.1.1 增补：k62v1 窄列长稳补测（150 轮长轮次 + 100k 多轮）
+
+> 机型 `k62v1_6c`（Android 10，arm64-v8a，MemTotal 3.96GB，最低配目标机型）。在既有 50 轮 ×10k 之外补两档：10k 长轮次 150 轮、100k 大批量多轮 20 轮；探针 `run stable`，确定性合成行（`reg` 4 列窄列回归），JS 侧 `Date.now()` 毫秒计时，JS 堆为 Hermes `performance.memory` 口径。harness 为 dev 工作区临时改动，不入库。
+
+- 单会话 50 轮 ×10k：median 145.0 / p90 175.0 / p99 190.0 / max 190.0 ms，堆 10.4MB。
+- 多会话 5 次 create / load / predict / unload ×5 轮 ×10k：首轮 median 132–159 / 末轮 133–175 ms，无跨会话延迟爬升，堆 10.3–14.4MB。
+- **长轮次 150 轮 ×10k**：median 178.0 / p90 322.0 / p99 407.0 / max 467.0 ms，堆 13.6MB；150 轮样本下 p99 脱离 max 一档（407 < 467），不再像 50 轮样本那样 p99≈max。
+- **大批量 20 轮 ×100k**：median 1762.0 / p90 1831.0 / p99 2152.0 / max 2152.0 ms，堆 32.4MB；20 轮属短样本，p99≈max，仅观测跨轮堆累积，不代表大批量长尾 p99。
+- 外部 `dumpsys meminfo`（260 帧，0.5s 间隔，长稳段合并、不按档位拆分）：peak Total Pss 404.1MB / Native Pss 190.9MB / HeapAlloc 168.5MB；steady Total 328.1MB / Native 122.9MB / HeapAlloc 143.3MB。进程全程存活，logcat 无 `bad_alloc` / 原生崩溃 / `signal 9` / LMK；100k 多轮分配-回收后 HeapAlloc 回落，未见跨轮次累积。
+- **口径限制**：仅 k62v1 单机型、`reg` 4 列窄列；100k 多轮轮次短（20），p99 贴近 max；跨机型（iolite / 模拟器）长轮次、其他宽度（8/32/64）长稳与大批量长稳 p99 仍属后续独立任务。单轮延迟受设备瞬时负载影响：自动链后段负载下 10k median 约 296–302ms，干净启动 145ms；基线不构成量产长尾延迟承诺。
 
 #### 15.1.1 增补：#305 宽列外部 dumpsys 轮询（新代码基线，iolite 12GB / Android 17）
 
