@@ -1403,6 +1403,7 @@ class RewriterHandle {
             provider: config.provider,
             intraOpThreads: config.intraOpThreads,
             interOpThreads: config.interOpThreads,
+            profilingFilePrefix: config.profilingFilePrefix,
         };
         try {
             await this.#native.load(nativeConfig);

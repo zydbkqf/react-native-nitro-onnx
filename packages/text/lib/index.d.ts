@@ -702,6 +702,11 @@ export interface RewriteConfig {
     intraOpThreads?: number;
     /** Inter-op thread count; same rules as `intraOpThreads`. */
     interOpThreads?: number;
+    /**
+     * Optional ONNX Runtime profiling trace prefix. Absent or keeps profiling off;
+     * when set, node-level execution evidence can be read back.
+     */
+    profilingFilePrefix?: string;
 }
 /**
  * What the output guard did to a decode that finished.

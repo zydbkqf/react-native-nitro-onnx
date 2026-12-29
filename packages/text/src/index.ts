@@ -980,6 +980,11 @@ export interface RewriteConfig {
   intraOpThreads?: number;
   /** Inter-op thread count; same rules as `intraOpThreads`. */
   interOpThreads?: number;
+  /**
+   * Optional ONNX Runtime profiling trace prefix. Absent or keeps profiling off;
+   * when set, node-level execution evidence can be read back.
+   */
+  profilingFilePrefix?: string;
 }
 
 /**
@@ -2599,6 +2604,7 @@ class RewriterHandle implements TextRewriter {
       provider: config.provider,
       intraOpThreads: config.intraOpThreads,
       interOpThreads: config.interOpThreads,
+      profilingFilePrefix: config.profilingFilePrefix,
     };
     try {
       await this.#native.load(nativeConfig);
