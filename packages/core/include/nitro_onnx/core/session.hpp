@@ -17,9 +17,11 @@ struct SessionImpl;
 }
 
 // Move-only. Handles can be transferred across threads; ONNX Runtime objects
-// carry no thread affinity, but destruction must not race with a running
-// run() and concurrent run() calls on one session follow ONNX Runtime's own
-// thread-safety contract (callers that need serialization do it themselves).
+// carry no thread affinity. run(), finishProfiling() and executionEvidence()
+// are serialized by an internal mutex, so an inference cannot race with the
+// profiling read-back. Destruction and move assignment still require that no
+// other thread is calling into the handle (the move-only transfer itself is
+// not synchronized).
 //
 // A moved-from Session may only be destroyed or assigned to; every other call
 // throws InvalidArgument.

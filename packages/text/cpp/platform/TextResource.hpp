@@ -15,10 +15,12 @@ namespace nitro::onnx::text::platform {
 std::string writableTempRoot();
 
 // Resolve a profiling trace prefix against the writable root. An absolute path
-// passes through unchanged; a relative name joins under the root; an empty or
-// absent name keeps profiling off. `unavailable` distinguishes "profiling was
-// not requested" from "a prefix was requested but the platform could not
-// resolve a writable root, so profiling was kept off".
+// passes through unchanged; a relative name is a bare file-name fragment joined
+// under the root (no subdirectories, no "."/".." segments; no parent directory
+// is created). An empty or absent name keeps profiling off. `unavailable`
+// distinguishes "profiling was not requested" from "a prefix was requested but
+// the platform could not resolve a writable root, so profiling was kept off".
+// An illegal relative prefix throws ConfigInvalid rather than being spliced.
 struct ResolvedProfilingPrefix {
   std::optional<std::string> path;
   bool unavailable = false;

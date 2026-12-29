@@ -2,12 +2,33 @@
 
 #include <cstdint>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "nitro_onnx/vision/export.hpp"
 
 namespace nitro_onnx::vision::platform {
+
+namespace {
+
+// A relative profiling prefix is a bare file-name fragment, not a subpath:
+// no directory separators, and not a "." / ".." segment. Absolute prefixes
+// (leading '/') pass through untouched; the caller owns that path. No parent
+// directory is created - the trace lives under the writable root.
+bool isValidRelativeProfilingPrefix(const std::string& name) {
+  if (name.empty() || name == "." || name == "..") {
+    return false;
+  }
+  for (const char c : name) {
+    if (c == '/' || c == '\\') {
+      return false;
+    }
+  }
+  return true;
+}
+
+}  // namespace
 
 // Reads a packaged model or image resource. An absolute path (leading '/') is
 // read straight from the filesystem; a relative name is resolved against the
@@ -29,14 +50,19 @@ struct ResolvedProfilingPrefix {
 };
 
 // Resolve a profiling trace prefix against the writable root. An absolute path
-// passes through unchanged; a relative name joins under the root; an empty or
-// absent name returns an empty prefix (profiling disabled).
+// passes through unchanged; a relative name is a bare file-name fragment joined
+// under the root (no subdirectories, no "."/".." segments; no parent directory
+// is created). An empty or absent name returns an empty prefix (profiling
+// disabled). An illegal relative prefix throws rather than being spliced.
 inline ResolvedProfilingPrefix resolveProfilingPrefix(const std::optional<std::string>& name) {
   if (!name.has_value() || name->empty()) {
     return {};
   }
   if (name->front() == '/') {
     return {*name, false};
+  }
+  if (!isValidRelativeProfilingPrefix(*name)) {
+    throw std::runtime_error("profiling prefix must be a bare file name, not a relative path: " + *name);
   }
   const std::string root = writableTempRoot();
   if (root.empty()) {

@@ -17,8 +17,10 @@ void setWritableCacheRoot(const std::string& dir);
 std::string writableCacheRoot();
 
 // Resolve a diagnostic trace prefix against the writable root. An absolute path
-// passes through unchanged; a relative name joins under the root; an empty or
-// absent name returns "" (profiling disabled).
+// passes through unchanged; a relative name is a bare file-name fragment joined
+// under the root (no subdirectories, no "."/".." segments; no parent directory
+// is created). An empty or absent name returns "" (profiling disabled). An
+// illegal relative prefix throws ConfigInvalid rather than being spliced.
 std::optional<std::string> resolveProfilingPrefix(const std::optional<std::string>& name);
 
 namespace detail {

@@ -479,6 +479,7 @@ void Session::finishProfiling() {
   if (impl_ == nullptr) {
     throw Error(Error::Code::InvalidArgument, "session was moved from");
   }
+  std::lock_guard<std::mutex> guard(impl_->mutex_);
   finishSessionProfiling(*impl_);
 }
 
@@ -486,6 +487,7 @@ std::vector<ExecutionEvidence> Session::executionEvidence() const {
   if (impl_ == nullptr) {
     throw Error(Error::Code::InvalidArgument, "session was moved from");
   }
+  std::lock_guard<std::mutex> guard(impl_->mutex_);
   std::vector<ExecutionEvidence> out;
   out.reserve(impl_->requestedEps.size());
 
@@ -554,6 +556,7 @@ std::vector<Tensor> Session::run(const std::vector<std::string>& inputNames,
   if (impl_ == nullptr) {
     throw Error(Error::Code::InvalidArgument, "session was moved from");
   }
+  std::lock_guard<std::mutex> guard(impl_->mutex_);
   const ModelMetadata& metadata = impl_->metadata;
 
   if (inputNames.size() != inputs.size()) {

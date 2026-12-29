@@ -8,6 +8,26 @@
 
 namespace nitro::onnx::text::platform {
 
+namespace {
+
+// A relative profiling prefix is a bare file-name fragment, not a subpath:
+// no directory separators, and not a "." / ".." segment. Absolute prefixes
+// (leading '/') pass through untouched; the caller owns that path. No parent
+// directory is created - the trace lives under the writable root.
+bool isValidRelativeProfilingPrefix(const std::string& name) {
+  if (name.empty() || name == "." || name == "..") {
+    return false;
+  }
+  for (const char c : name) {
+    if (c == '/' || c == '\\') {
+      return false;
+    }
+  }
+  return true;
+}
+
+}  // namespace
+
 #if !defined(__ANDROID__) && !defined(__APPLE__)
 std::string writableTempRoot() {
   const char* tmp = std::getenv("TMPDIR");
@@ -24,6 +44,10 @@ ResolvedProfilingPrefix resolveProfilingPrefix(const std::optional<std::string>&
   }
   if (name->front() == '/') {
     return {*name, false};
+  }
+  if (!isValidRelativeProfilingPrefix(*name)) {
+    throw TextException(TextErrorCode::ConfigInvalid,
+                        "profiling prefix must be a bare file name, not a relative path: " + *name);
   }
   const std::string root = writableTempRoot();
   if (root.empty()) {

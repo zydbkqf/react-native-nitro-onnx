@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -13,6 +14,12 @@
 namespace nitro_onnx::core::detail {
 
 struct SessionImpl {
+  // Serializes run() against finishProfiling()/executionEvidence() on this
+  // handle. Lives in the impl so it moves together with the session; the
+  // Session handle itself stays move-only and destruction/move still require
+  // that no other thread is calling into it.
+  mutable std::mutex mutex_;
+
   SessionPtr session;
   ModelMetadata metadata;
   std::unordered_map<std::string, size_t> inputIndex;

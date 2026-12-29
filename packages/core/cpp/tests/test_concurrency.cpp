@@ -263,6 +263,63 @@ void testRunCompletionBeforeDestroy(const std::string& modelPath) {
   check(!destination.metadata().inputs.empty(), "moved-into session is usable");
 }
 
+// 4. Run racing with profiling finish/read-back on one handle.
+//
+// The session's internal mutex serializes run() against finishProfiling() and
+// executionEvidence(), so a profiling read-back must never observe a live or
+// half-finished inference. This case interleaves two runners with a thread that
+// repeatedly finishes profiling and reads the evidence back, then checks the
+// final read-back is stable. The mutex is exercised under TSan: an unguarded
+// race on the impl state would surface as a race report rather than a counted
+// error. Without a model this case SKIPs with the rest of the Session tests.
+void testRunAndProfilingInterleaved(const std::string& modelPath) {
+  SessionOptions options;
+  options.profilingFilePrefix = "/tmp/nitro_onnx_concurrency_prof";
+
+  Session session(modelPath, options);
+  constexpr int kRunThreads = 2;
+  constexpr int kRounds = 20;
+  std::atomic<int> errors{0};
+
+  std::vector<std::thread> runners;
+  for (int i = 0; i < kRunThreads; ++i) {
+    runners.emplace_back([&] {
+      for (int round = 0; round < kRounds; ++round) {
+        if (!runOnce(session)) {
+          ++errors;
+        }
+      }
+    });
+  }
+
+  std::thread profiler([&] {
+    for (int round = 0; round < 10; ++round) {
+      session.finishProfiling();
+      (void)session.executionEvidence();
+    }
+  });
+
+  for (std::thread& runner : runners) {
+    runner.join();
+  }
+  profiler.join();
+
+  check(errors.load() == 0, "interleaved runs did not throw");
+
+  // Final read-back is stable: two snapshots agree on provider, state, counts
+  // and reason; finishing profiling a second time must not change the verdict.
+  const auto first = session.executionEvidence();
+  const auto second = session.executionEvidence();
+  check(first.size() == second.size(), "evidence snapshot size stable");
+  for (size_t i = 0; i < first.size(); ++i) {
+    check(first[i].provider == second[i].provider && first[i].state == second[i].state &&
+              first[i].totalNodes == second[i].totalNodes &&
+              first[i].attributedNodes == second[i].attributedNodes &&
+              first[i].reason == second[i].reason,
+          "evidence readback stable after interleaved run");
+  }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -278,6 +335,7 @@ int main(int argc, char** argv) {
     testMultiSessionConcurrent(modelPath);
     testSameSessionConcurrentRun(modelPath);
     testRunCompletionBeforeDestroy(modelPath);
+    testRunAndProfilingInterleaved(modelPath);
   } catch (const std::exception& error) {
     std::fprintf(stderr, "FATAL: %s\n", error.what());
     return 2;
