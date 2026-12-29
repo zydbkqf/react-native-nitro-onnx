@@ -6,11 +6,12 @@
 //   1. Multiple Sessions alive at once: concurrent creation, run and destroy.
 //      Sessions have no thread affinity, so this is the standard ORT
 //      thread-safety expectation.
-//   2. One Session driven from several threads at once: concurrent Run() on the
-//      same Session, and Run() racing with destruction. The ORT 1.28 C API
-//      does not promise same-session Run reentrancy; the core header leaves
-//      serialization to the caller. This file probes that contract and reports
-//      what the built runtime actually does, instead of assuming reentrancy.
+//   2. One Session driven from several threads at once: concurrent run(), and
+//      run() racing with destruction. The Session facade serializes run(),
+//      finishProfiling() and executionEvidence() behind an internal mutex, so
+//      concurrent calls on one handle complete serially; the caller does not
+//      add its own lock. Destruction and move assignment still require that no
+//      other thread is calling into the handle.
 //
 // The model fixture is a tiny deterministic graph (MatMul + Add) passed via
 // NITRO_ONNX_TEST_MODEL or argv[1]. Without a model the Session-backed cases
@@ -155,15 +156,15 @@ void testMultiSessionConcurrent(const std::string& modelPath) {
   }
 }
 
-// 2. Same Session: concurrent Run() on one Session from several threads.
+// 2. One Session: concurrent run() from several threads, serialized by the
+//    facade's internal mutex.
 //
-// This is a runtime probe, not a pass/fail concurrency guarantee. ORT 1.28
-// does not document same-session Run reentrancy, so we record successes and
-// errors for the built runtime without turning errors into test failures. The
-// documented contract remains: callers that need serialization do it
-// themselves (see core/session.hpp). A crash here would surface as a process
-// failure rather than a counted error.
-void testSameSessionConcurrentRun(const std::string& modelPath) {
+// Four threads enter the same Session and run in rounds; the internal mutex
+// keeps them one at a time. This verifies the public facade completes
+// concurrent calls without throwing - it is not a probe of the ORT C API
+// reentrancy contract. The mutex is exercised under TSan: an unguarded race
+// on the impl state would surface as a race report rather than a counted error.
+void testConcurrentRunsSerializedByInternalLock(const std::string& modelPath) {
   Session session(modelPath, SessionOptions{});
   constexpr int kThreads = 4;
   constexpr int kRounds = 5;
@@ -186,17 +187,10 @@ void testSameSessionConcurrentRun(const std::string& modelPath) {
     t.join();
   }
 
-  std::printf("PROBE (non-blocking) same-session concurrent Run: %d ok, %d error(s) "
+  std::printf("concurrent runs on one serialized Session: %d ok, %d error(s) "
               "across %d threads x %d rounds\n",
               ran.load(), errors.load(), kThreads, kRounds);
-  if (errors.load() == 0) {
-    std::printf("NOTE: this runtime tolerated concurrent Run() on one Session; "
-                "the public contract still does not promise reentrancy.\n");
-  } else {
-    std::fprintf(stderr, "NOTE: same-session concurrent Run produced %d error(s); "
-                         "callers must serialize. Probe result only, not a failure.\n",
-                 errors.load());
-  }
+  check(errors.load() == 0, "concurrent runs on one session completed without throwing");
 }
 
 // 3. Run completion before destruction, plus the move-only boundary. The
@@ -267,11 +261,18 @@ void testRunCompletionBeforeDestroy(const std::string& modelPath) {
 //
 // The session's internal mutex serializes run() against finishProfiling() and
 // executionEvidence(), so a profiling read-back must never observe a live or
-// half-finished inference. This case interleaves two runners with a thread that
-// repeatedly finishes profiling and reads the evidence back, then checks the
-// final read-back is stable. The mutex is exercised under TSan: an unguarded
-// race on the impl state would surface as a race report rather than a counted
-// error. Without a model this case SKIPs with the rest of the Session tests.
+// half-finished inference. This case interleaves runners with a thread that
+// finishes profiling and reads the evidence back, then checks the final
+// read-back is stable.
+//
+// Coverage note: a real model runs too fast to guarantee the first
+// finishProfiling() lands inside a live inference - after that first call the
+// rest of the profiler loop only repeats the idempotent path. The deterministic
+// "finish held back while a run is in flight" timing is pinned by the
+// InterleaveProbe fence in test_serialized_session.cpp; this case exercises
+// the real Session facade under interleaving and is run under TSan, where an
+// unguarded race on the impl state surfaces as a race report rather than a
+// counted error. Without a model this case SKIPs with the rest.
 void testRunAndProfilingInterleaved(const std::string& modelPath) {
   SessionOptions options;
   options.profilingFilePrefix = "/tmp/nitro_onnx_concurrency_prof";
@@ -281,9 +282,20 @@ void testRunAndProfilingInterleaved(const std::string& modelPath) {
   constexpr int kRounds = 20;
   std::atomic<int> errors{0};
 
+  std::atomic<int> runnersStarted{0};
+  std::mutex readyMutex;
+  std::condition_variable readyCv;
+
   std::vector<std::thread> runners;
   for (int i = 0; i < kRunThreads; ++i) {
     runners.emplace_back([&] {
+      {
+        const int started = runnersStarted.fetch_add(1, std::memory_order_release) + 1;
+        std::lock_guard<std::mutex> guard(readyMutex);
+        if (started == kRunThreads) {
+          readyCv.notify_one();
+        }
+      }
       for (int round = 0; round < kRounds; ++round) {
         if (!runOnce(session)) {
           ++errors;
@@ -293,6 +305,14 @@ void testRunAndProfilingInterleaved(const std::string& modelPath) {
   }
 
   std::thread profiler([&] {
+    // Hold the first finishProfiling until every runner has started, so the
+    // first end-of-profiling call races with a live inference rather than
+    // arriving ahead of the runs.
+    {
+      std::unique_lock<std::mutex> lock(readyMutex);
+      readyCv.wait_for(lock, std::chrono::seconds(5),
+                       [&] { return runnersStarted.load() == kRunThreads; });
+    }
     for (int round = 0; round < 10; ++round) {
       session.finishProfiling();
       (void)session.executionEvidence();
@@ -333,7 +353,7 @@ int main(int argc, char** argv) {
     }
 
     testMultiSessionConcurrent(modelPath);
-    testSameSessionConcurrentRun(modelPath);
+    testConcurrentRunsSerializedByInternalLock(modelPath);
     testRunCompletionBeforeDestroy(modelPath);
     testRunAndProfilingInterleaved(modelPath);
   } catch (const std::exception& error) {
