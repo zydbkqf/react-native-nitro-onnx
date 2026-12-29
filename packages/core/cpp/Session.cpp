@@ -394,6 +394,7 @@ Session::Session(const std::string& modelPath, const SessionOptions& options)
       "load model \"" + modelPath + "\""));
 
   impl_->profilingPrefix = options.profilingFilePrefix;
+  impl_->profilingPathUnavailable = options.profilingPathUnavailable;
   impl_->requestedEps = requestedEpCanonicalNames(options);
   initialize();
 }
@@ -413,6 +414,7 @@ Session::Session(const void* modelBytes, size_t modelSize, const SessionOptions&
       "load model from memory"));
 
   impl_->profilingPrefix = options.profilingFilePrefix;
+  impl_->profilingPathUnavailable = options.profilingPathUnavailable;
   impl_->requestedEps = requestedEpCanonicalNames(options);
   initialize();
 }
@@ -490,11 +492,14 @@ std::vector<ExecutionEvidence> Session::executionEvidence() const {
   const bool profilingEnabled =
       impl_->profilingPrefix.has_value() && !impl_->profilingPrefix->empty();
   if (!profilingEnabled) {
+    const char* reason = impl_->profilingPathUnavailable
+        ? detail::kReasonProfilingPathUnavailable
+        : "profiling is disabled";
     for (const auto& target : impl_->requestedEps) {
       ExecutionEvidence evidence;
       evidence.provider = target;
       evidence.state = EpExecutionState::NotCollected;
-      evidence.reason = "profiling is disabled";
+      evidence.reason = reason;
       out.push_back(std::move(evidence));
     }
     return out;
@@ -531,9 +536,13 @@ std::vector<ExecutionEvidence> Session::executionEvidence() const {
     evidence.totalNodes = partition.totalNodes();
     evidence.attributedNodes = partition.totalNodes() - partition.unattributedNodes;
     const auto classified = impl_->executionByNodes.find(target);
-    evidence.state = (classified != impl_->executionByNodes.end())
-        ? classified->second
-        : EpExecutionState::AssignmentNotVerified;
+    if (classified != impl_->executionByNodes.end()) {
+      evidence.state = classified->second.state;
+      evidence.reason = classified->second.reason;
+    } else {
+      evidence.state = EpExecutionState::AssignmentNotVerified;
+      evidence.reason = detail::kReasonUnverifiable;
+    }
     out.push_back(std::move(evidence));
   }
   return out;

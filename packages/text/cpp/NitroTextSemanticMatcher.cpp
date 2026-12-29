@@ -353,6 +353,7 @@ std::vector<ExecutionEvidence> NitroTextSemanticMatcher::executionEvidence() {
   if (state_ != State::Loaded || engine_ == nullptr) {
     return {};
   }
+  ::nitro::onnx::text::assertNoRunInFlight(inFlight_);
   const auto evidence = engine_->executionEvidence();
   std::vector<ExecutionEvidence> result;
   result.reserve(evidence.size());

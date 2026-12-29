@@ -534,6 +534,7 @@ std::vector<ExecutionEvidence> NitroTabularSession::executionEvidence() {
   if (!engine_.isLoaded()) {
     return {};
   }
+  state::assertNoRunInFlight(inFlight_);
   const auto evidence = engine_.executionEvidence();
   std::vector<ExecutionEvidence> result;
   result.reserve(evidence.size());

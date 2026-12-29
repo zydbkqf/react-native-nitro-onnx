@@ -123,13 +123,15 @@ std::vector<std::uint8_t> readAppResource(const std::string& path) {
     throw std::runtime_error("asset not found: " + path);
   }
   const off_t length = AAsset_getLength(asset);
+  if (length <= 0) {
+    AAsset_close(asset);
+    throw std::runtime_error("asset is empty or has an invalid length: " + path);
+  }
   std::vector<std::uint8_t> bytes(static_cast<std::size_t>(length));
-  if (length > 0) {
-    const int read = AAsset_read(asset, bytes.data(), static_cast<std::size_t>(length));
-    if (read < 0 || static_cast<off_t>(read) != length) {
-      AAsset_close(asset);
-      throw std::runtime_error("asset could not be fully read: " + path);
-    }
+  const int read = AAsset_read(asset, bytes.data(), static_cast<std::size_t>(length));
+  if (read < 0 || static_cast<off_t>(read) != length) {
+    AAsset_close(asset);
+    throw std::runtime_error("asset could not be fully read: " + path);
   }
   AAsset_close(asset);
   return bytes;

@@ -19,21 +19,30 @@ NITRO_ONNX_VISION_API std::vector<std::uint8_t> readAppResource(const std::strin
 // POSIX system temp; empty when the platform cannot resolve one.
 NITRO_ONNX_VISION_API std::string writableTempRoot();
 
+// Resolve a requested profiling prefix. `path` holds the resolved writable
+// prefix (empty when profiling stays off); `unavailable` distinguishes
+// "profiling was not requested" from "a prefix was requested but the platform
+// could not resolve a writable root, so profiling was kept off".
+struct ResolvedProfilingPrefix {
+  std::optional<std::string> path;
+  bool unavailable = false;
+};
+
 // Resolve a profiling trace prefix against the writable root. An absolute path
 // passes through unchanged; a relative name joins under the root; an empty or
-// absent name returns nullopt (profiling disabled).
-inline std::optional<std::string> resolveProfilingPrefix(const std::optional<std::string>& name) {
+// absent name returns an empty prefix (profiling disabled).
+inline ResolvedProfilingPrefix resolveProfilingPrefix(const std::optional<std::string>& name) {
   if (!name.has_value() || name->empty()) {
-    return std::nullopt;
+    return {};
   }
   if (name->front() == '/') {
-    return *name;
+    return {*name, false};
   }
   const std::string root = writableTempRoot();
   if (root.empty()) {
-    return std::nullopt;
+    return {std::nullopt, true};
   }
-  return root + "/" + *name;
+  return {root + "/" + *name, false};
 }
 
 #if defined(__ANDROID__)

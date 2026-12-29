@@ -320,14 +320,12 @@ std::vector<ExecutionEvidence> OcrObject::executionEvidence() {
   if (state->state == DetectorState::READY && state->loaded != nullptr &&
       state->loaded->session) {
     auto& session = state->loaded->session;
-    session->finishProfiling();
-    appendSpecEvidence(out, session->executionEvidence());
+    appendSpecEvidence(out, session->finishProfilingAndGetEvidence());
   }
   if (state->classifierState == DetectorState::READY && state->classifier != nullptr &&
       state->classifier->session) {
     auto& session = state->classifier->session;
-    session->finishProfiling();
-    appendSpecEvidence(out, session->executionEvidence());
+    appendSpecEvidence(out, session->finishProfilingAndGetEvidence());
   }
   return out;
 }

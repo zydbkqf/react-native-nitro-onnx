@@ -21,7 +21,9 @@ export type EvidenceState =
   | "cpu-only"
   | "ep-only"
   | "mixed"
+  // reserved: not produced by the current build.
   | "unsupported"
+  // reserved: not produced by the current build.
   | "execution-failed"
   | "operator-assignment-not-verified"
   | "not-collected";

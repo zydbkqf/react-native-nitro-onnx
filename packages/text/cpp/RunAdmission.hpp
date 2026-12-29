@@ -42,6 +42,16 @@ inline void releaseRun(std::atomic<int>& inFlight) {
   inFlight.fetch_sub(1);
 }
 
+// Read-only admission for diagnostic getters such as executionEvidence(): a
+// run in flight must finish before the final profiling evidence is read back.
+// Throws RunInProgress without reserving a counter; call under the owning mutex.
+inline void assertNoRunInFlight(std::atomic<int>& inFlight) {
+  if (inFlight.load() != 0) {
+    throw TextException(TextErrorCode::RunInProgress,
+                        "a task is still running; read evidence after it completes");
+  }
+}
+
 // Returns false for an idle object (nothing to tear down), throws for a run in
 // flight or a transition already under way, and otherwise moves the object to
 // Unloading so no run can be admitted from here on. The revert that covers a

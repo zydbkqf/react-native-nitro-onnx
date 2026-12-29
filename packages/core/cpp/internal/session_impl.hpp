@@ -23,6 +23,9 @@ struct SessionImpl {
   // destruction. The node partition is the node-level evidence source; it is
   // absent when profiling was off or the trace could not be read back.
   std::optional<std::string> profilingPrefix;
+  // True when a prefix was requested but the platform could not resolve a
+  // writable root, so profiling was deliberately kept off (see SessionOptions).
+  bool profilingPathUnavailable = false;
   std::optional<NodePartition> profilingPartition;
 
   // True once the trace has been ended and read back, so an explicit
@@ -37,7 +40,7 @@ struct SessionImpl {
   // node partition. executionByNodes holds the node-level classification per
   // target EP; populated after profiling read-back, absent otherwise.
   std::vector<std::string> requestedEps;
-  std::unordered_map<std::string, EpExecutionState> executionByNodes;
+  std::unordered_map<std::string, NodeClassification> executionByNodes;
 };
 
 }  // namespace nitro_onnx::core::detail

@@ -312,8 +312,7 @@ std::vector<ExecutionEvidence> DetectorObject::executionEvidence() {
     return {};
   }
   auto& session = state->loaded->session;
-  session->finishProfiling();
-  return toSpecEvidence(session->executionEvidence());
+  return toSpecEvidence(session->finishProfilingAndGetEvidence());
 }
 
 std::shared_ptr<Promise<void>> DetectorObject::loadFromFile(

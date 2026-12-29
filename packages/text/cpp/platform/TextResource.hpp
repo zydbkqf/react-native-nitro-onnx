@@ -16,8 +16,15 @@ std::string writableTempRoot();
 
 // Resolve a profiling trace prefix against the writable root. An absolute path
 // passes through unchanged; a relative name joins under the root; an empty or
-// absent name returns nullopt (profiling disabled).
-std::optional<std::string> resolveProfilingPrefix(const std::optional<std::string>& name);
+// absent name keeps profiling off. `unavailable` distinguishes "profiling was
+// not requested" from "a prefix was requested but the platform could not
+// resolve a writable root, so profiling was kept off".
+struct ResolvedProfilingPrefix {
+  std::optional<std::string> path;
+  bool unavailable = false;
+};
+
+ResolvedProfilingPrefix resolveProfilingPrefix(const std::optional<std::string>& name);
 
 
 // Where a tokenizer.json's bytes come from, split by platform:

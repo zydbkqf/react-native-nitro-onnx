@@ -18,18 +18,20 @@ std::string writableTempRoot() {
 }
 #endif
 
-std::optional<std::string> resolveProfilingPrefix(const std::optional<std::string>& name) {
+ResolvedProfilingPrefix resolveProfilingPrefix(const std::optional<std::string>& name) {
   if (!name.has_value() || name->empty()) {
-    return std::nullopt;
+    return {};
   }
   if (name->front() == '/') {
-    return *name;
+    return {*name, false};
   }
   const std::string root = writableTempRoot();
   if (root.empty()) {
-    return std::nullopt;
+    // A prefix was requested but no writable root exists: profiling stays off,
+    // reported as unavailable rather than as a plain "disabled" request.
+    return {std::nullopt, true};
   }
-  return root + "/" + *name;
+  return {root + "/" + *name, false};
 }
 
 std::string readModelBytes(const ModelPath& path) {

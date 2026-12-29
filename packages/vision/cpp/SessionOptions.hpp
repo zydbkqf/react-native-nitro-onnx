@@ -67,7 +67,9 @@ inline nitro_onnx::core::SessionOptions toCoreOptions(
   if (config->optimization.has_value()) {
     options.optimization = toCoreOptimization(*config->optimization);
   }
-  options.profilingFilePrefix = nitro_onnx::vision::platform::resolveProfilingPrefix(config->profilingFilePrefix);
+  const auto resolved = nitro_onnx::vision::platform::resolveProfilingPrefix(config->profilingFilePrefix);
+  options.profilingFilePrefix = resolved.path;
+  options.profilingPathUnavailable = resolved.unavailable;
   for (const auto& preference :
        config->executionProviders.value_or(std::vector<EpPreference>{})) {
     nitro_onnx::core::EpPreference native;

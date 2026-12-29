@@ -17,10 +17,19 @@ class SerializedSession final : public NativeSession {
 
   std::vector<std::string> activeProviders() const override { return inner_->activeProviders(); }
 
-  void finishProfiling() override { inner_->finishProfiling(); }
+  void finishProfiling() override {
+    std::lock_guard<std::mutex> guard(mutex_);
+    inner_->finishProfiling();
+  }
 
   std::vector<core::ExecutionEvidence> executionEvidence() const override {
+    std::lock_guard<std::mutex> guard(mutex_);
     return inner_->executionEvidence();
+  }
+
+  std::vector<core::ExecutionEvidence> finishProfilingAndGetEvidence() override {
+    std::lock_guard<std::mutex> guard(mutex_);
+    return inner_->finishProfilingAndGetEvidence();
   }
 
   core::NativeResult<std::vector<core::Tensor>> run(

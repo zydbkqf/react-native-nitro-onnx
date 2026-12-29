@@ -54,6 +54,15 @@ class NativeSession {
   // for the state semantics; call finishProfiling() before reading this.
   virtual std::vector<core::ExecutionEvidence> executionEvidence() const = 0;
 
+  // Atomically end profiling and read the evidence back in one step. The
+  // default implementation finishes then reads separately; a serialized
+  // wrapper overrides this to hold its run/profiling mutex across both steps so
+  // no inference can be admitted between finishing the trace and reading it.
+  virtual std::vector<core::ExecutionEvidence> finishProfilingAndGetEvidence() {
+    finishProfiling();
+    return executionEvidence();
+  }
+
   // Synchronous, on the calling thread, no internal dispatch. `views` are
   // borrowed: their bytes must stay alive and untouched until this returns.
   // An empty `outputNames` means every model output, in metadata order.

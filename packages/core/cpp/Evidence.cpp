@@ -99,16 +99,18 @@ NodePartition parseNodePartition(std::string_view traceJson) {
   return partition;
 }
 
-EpExecutionState classifyExecutionByNodes(const NodePartition& partition,
-                                          const std::string& target) {
+NodeClassification classifyExecutionByNodes(const NodePartition& partition,
+                                             const std::string& target) {
+  const NodeClassification unverifiable{EpExecutionState::AssignmentNotVerified,
+                                        kReasonUnverifiable};
   const std::size_t total = partition.totalNodes();
   if (total == 0) {
-    return EpExecutionState::AssignmentNotVerified;
+    return {EpExecutionState::AssignmentNotVerified, kReasonNoNodeEvents};
   }
   // Nodes without a provider cannot be attributed; do not treat the remaining
   // attributed subset as the whole graph.
   if (partition.unattributedNodes > 0) {
-    return EpExecutionState::AssignmentNotVerified;
+    return {EpExecutionState::AssignmentNotVerified, kReasonUnattributedNodes};
   }
 
   std::size_t targetNodes = 0;
@@ -127,19 +129,22 @@ EpExecutionState classifyExecutionByNodes(const NodePartition& partition,
   // A non-CPU accelerator alongside the target is not the target+CPU Mixed
   // case; leave it unverified rather than guessing.
   if (otherNodes > 0) {
-    return EpExecutionState::AssignmentNotVerified;
+    return {EpExecutionState::AssignmentNotVerified, kReasonOtherNonCpuProvider};
   }
 
   if (targetNodes == 0) {
-    return cpuNodes == total ? EpExecutionState::CpuOnly : EpExecutionState::AssignmentNotVerified;
+    if (cpuNodes == total) {
+      return {EpExecutionState::CpuOnly, ""};
+    }
+    return unverifiable;
   }
   if (targetNodes == total) {
-    return EpExecutionState::EpOnly;
+    return {EpExecutionState::EpOnly, ""};
   }
   if (targetNodes > 0 && cpuNodes > 0 && targetNodes + cpuNodes == total) {
-    return EpExecutionState::Mixed;
+    return {EpExecutionState::Mixed, ""};
   }
-  return EpExecutionState::AssignmentNotVerified;
+  return unverifiable;
 }
 
 }  // namespace nitro_onnx::core::detail

@@ -97,7 +97,25 @@ NodePartition parseNodePartition(std::string_view traceJson);
 // CpuOnly / EpOnly / Mixed are reported only when every node is attributed and
 // the partition matches that explicit case; any unattributed node or any other
 // non-CPU EP falls back to AssignmentNotVerified rather than being guessed.
-EpExecutionState classifyExecutionByNodes(const NodePartition& partition,
-                                          const std::string& target);
+//
+// `reason` is a stable, contract-visible short token explaining an
+// AssignmentNotVerified verdict (no node events, unattributed nodes, another
+// non-CPU EP, or an unverifiable fallback). It stays empty on a concrete
+// CpuOnly / EpOnly / Mixed verdict; ORT free-form error text is not exposed here.
+struct NodeClassification {
+  EpExecutionState state = EpExecutionState::AssignmentNotVerified;
+  const char* reason = "";
+};
+
+// Stable reason tokens for an AssignmentNotVerified verdict. Kept narrow so the
+// JS side can switch on them without parsing free-form ORT text.
+constexpr const char* kReasonNoNodeEvents = "no_node_events";
+constexpr const char* kReasonUnattributedNodes = "unattributed_nodes_present";
+constexpr const char* kReasonOtherNonCpuProvider = "other_non_cpu_provider_present";
+constexpr const char* kReasonUnverifiable = "assignment_not_verifiable";
+constexpr const char* kReasonProfilingPathUnavailable = "profiling_path_unavailable";
+
+NodeClassification classifyExecutionByNodes(const NodePartition& partition,
+                                           const std::string& target);
 
 }  // namespace nitro_onnx::core::detail

@@ -579,8 +579,7 @@ std::vector<std::vector<float>> EmbeddingEngine::embedBatch(
 
 std::vector<::nitro_onnx::core::ExecutionEvidence> EmbeddingEngine::executionEvidence() const {
   if (!session_) return {};
-  session_->finishProfiling();
-  return session_->executionEvidence();
+  return session_->finishProfilingAndGetEvidence();
 }
 
 }  // namespace margelo::nitro::onnx::vision

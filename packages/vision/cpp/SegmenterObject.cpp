@@ -219,8 +219,7 @@ std::vector<ExecutionEvidence> SegmenterObject::executionEvidence() {
     return {};
   }
   auto& session = state_->loaded->session;
-  session->finishProfiling();
-  return toSpecEvidence(session->executionEvidence());
+  return toSpecEvidence(session->finishProfilingAndGetEvidence());
 }
 
 std::shared_ptr<Promise<void>> SegmenterObject::load(std::vector<std::uint8_t> bytes,

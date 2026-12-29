@@ -227,6 +227,7 @@ std::vector<ExecutionEvidence> NitroTextRewriter::executionEvidence() {
   if (state_ != State::Loaded || session_ == nullptr || session_->engine == nullptr) {
     return {};
   }
+  ::nitro::onnx::text::assertNoRunInFlight(inFlight_);
   const auto evidence = session_->engine->executionEvidence();
   std::vector<ExecutionEvidence> result;
   result.reserve(evidence.size());

@@ -22,8 +22,19 @@ enum class EpExecutionState {
   Mixed,
   // The target EP could not satisfy the model and the session was refused or
   // could not be created. Distinct from CpuOnly: the model did not run.
+  //
+  // Reserved: the current build has no path that produces this state. Session
+  // creation failure surfaces as a thrown ModelLoadFailed error and the Session
+  // object is never constructed, so an Unsupported verdict cannot be read back.
+  // The value is retained in the enum for the reserved load-failure evidence
+  // contract; do not assume it is reachable today.
   Unsupported,
   // Session created, but the inference stage failed.
+  //
+  // Reserved: the current build reports a failed inference through a thrown
+  // InferenceFailed error and does not persist an execution-failed verdict on
+  // the session evidence. The value is retained for the reserved run-failure
+  // evidence contract; do not assume it is reachable today.
   ExecutionFailed,
   // Evidence was collected but the assignment cannot be proven: another
   // non-CPU EP shares nodes, some nodes have no provider, or the trace could

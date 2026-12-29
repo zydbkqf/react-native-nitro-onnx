@@ -48,8 +48,7 @@ std::vector<core::ExecutionEvidence> TabularEngine::executionEvidence() const {
   if (!model_.session) {
     return {};
   }
-  model_.session->finishProfiling();
-  return model_.session->executionEvidence();
+  return model_.session->finishProfilingAndGetEvidence();
 }
 
 std::vector<Prediction> TabularEngine::predict(const RawTable& rows,

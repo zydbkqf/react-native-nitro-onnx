@@ -454,26 +454,59 @@ void testModel(const std::string& modelPath) {
 void testSessionProfilingAndMove(const std::string& modelPath) {
   SessionOptions profOptions;
   profOptions.profilingFilePrefix = "/tmp/nitro_onnx_prof_test";
+  // Request XNNPACK as an optional EP so the requested-EP list is non-empty;
+  // the session still falls back to CPU when XNNPACK cannot take the nodes.
+  profOptions.executionProviders = {{"xnnpack", false, {}}};
 
   Session first(modelPath, profOptions);
 
+  // Run once so the profiling trace records real node events; an idle session
+  // would leave the partition empty and totalNodes at zero.
+  const auto& metadata = first.metadata();
+  std::vector<std::vector<uint8_t>> buffers;
+  std::vector<std::string> inputNames;
+  std::vector<Tensor> inputs;
+  buildInputs(metadata, buffers, inputNames, inputs, false);
+  first.run(inputNames, inputs, {});
+
   // Before finishing, evidence is NotCollected rather than a final verdict.
-  for (const auto& evidence : first.executionEvidence()) {
+  const auto before = first.executionEvidence();
+  check(!before.empty(), "evidence carries the requested XNNPACK target");
+  for (const auto& evidence : before) {
     check(evidence.state == EpExecutionState::NotCollected,
           "evidence is NotCollected before finishProfiling");
   }
 
   // finishProfiling is idempotent: a second call must not reread the trace.
   first.finishProfiling();
+  const auto firstRead = first.executionEvidence();
   first.finishProfiling();
+  const auto secondRead = first.executionEvidence();
 
-  for (const auto& item : first.executionEvidence()) {
-    check(!item.provider.empty(), "evidence names the provider");
+  check(!firstRead.empty(), "evidence is populated after finishProfiling");
+  check(firstRead.size() == before.size(), "evidence covers the same requested targets");
+  for (const auto& item : firstRead) {
+    check(item.provider == "XNNPACKExecutionProvider", "evidence names the canonical provider");
+    check(item.totalNodes > 0, "node events are counted in the trace");
+    if (item.state == EpExecutionState::CpuOnly || item.state == EpExecutionState::EpOnly ||
+        item.state == EpExecutionState::Mixed) {
+      check(item.reason.empty(), "a concrete placement verdict carries no reason");
+    } else {
+      check(!item.reason.empty(), "an unverified verdict carries a stable reason");
+    }
+  }
+  check(secondRead.size() == firstRead.size(), "idempotent finish keeps the evidence set");
+  for (std::size_t i = 0; i < firstRead.size(); ++i) {
+    check(secondRead[i].state == firstRead[i].state &&
+              secondRead[i].totalNodes == firstRead[i].totalNodes &&
+              secondRead[i].attributedNodes == firstRead[i].attributedNodes &&
+              secondRead[i].reason == firstRead[i].reason,
+          "second readback does not change the recorded verdict");
   }
 
   // Move assignment must finish the overwritten session's profiling before the
-  // old impl is replaced; the default move would drop the old impl and leave its
-  // trace unread back.
+  // old impl is replaced; the default move would drop the old impl and leave
+  // its trace unread back.
   Session target(modelPath, SessionOptions{});
   target = std::move(first);
   check(!target.metadata().inputs.empty(), "moved-over session keeps its metadata");
@@ -789,28 +822,30 @@ void testNodePartitionClassification() {
   ])";
   detail::NodePartition mixedPart = detail::parseNodePartition(mixed);
   check(mixedPart.totalNodes() == 2, "only Node events are counted");
-  check(detail::classifyExecutionByNodes(mixedPart, coreml) == EpExecutionState::Mixed,
-        "target plus cpu is mixed");
+  const auto mixedCls = detail::classifyExecutionByNodes(mixedPart, coreml);
+  check(mixedCls.state == EpExecutionState::Mixed, "target plus cpu is mixed");
+  check(std::string(mixedCls.reason).empty(), "a concrete verdict carries no reason");
 
   const char* cpuOnly = R"([
     {"cat":"Node","args":{"provider":"CPUExecutionProvider"}},
     {"cat":"Node","args":{"provider":"CPUExecutionProvider"}}
   ])";
-  check(detail::classifyExecutionByNodes(detail::parseNodePartition(cpuOnly), coreml) ==
-            EpExecutionState::CpuOnly,
-        "target absent from nodes is cpu-only");
+  const auto cpuOnlyCls = detail::classifyExecutionByNodes(detail::parseNodePartition(cpuOnly), coreml);
+  check(cpuOnlyCls.state == EpExecutionState::CpuOnly, "target absent from nodes is cpu-only");
+  check(std::string(cpuOnlyCls.reason).empty(), "a concrete verdict carries no reason");
 
   const char* epOnly = R"([
     {"cat":"Node","args":{"provider":"CoreMLExecutionProvider"}},
     {"cat":"Node","args":{"provider":"CoreMLExecutionProvider"}}
   ])";
-  check(detail::classifyExecutionByNodes(detail::parseNodePartition(epOnly), coreml) ==
-            EpExecutionState::EpOnly,
-        "target-only nodes is ep-only");
+  const auto epOnlyCls = detail::classifyExecutionByNodes(detail::parseNodePartition(epOnly), coreml);
+  check(epOnlyCls.state == EpExecutionState::EpOnly, "target-only nodes is ep-only");
+  check(std::string(epOnlyCls.reason).empty(), "a concrete verdict carries no reason");
 
-  check(detail::classifyExecutionByNodes(detail::parseNodePartition("[]"), coreml) ==
-            EpExecutionState::AssignmentNotVerified,
+  const auto emptyCls = detail::classifyExecutionByNodes(detail::parseNodePartition("[]"), coreml);
+  check(emptyCls.state == EpExecutionState::AssignmentNotVerified,
         "empty trace stays assignment-not-verified");
+  check(std::string(emptyCls.reason) == detail::kReasonNoNodeEvents, "empty trace reports no-node-events");
 
   // A graph wholly on another accelerator is not CPU-only: the target EP
   // being absent does not imply the CPU EP ran the nodes.
@@ -819,9 +854,11 @@ void testNodePartitionClassification() {
     {"cat":"Node","args":{"provider":"XNNPACKExecutionProvider"}},
     {"cat":"Node","args":{"provider":"XNNPACKExecutionProvider"}}
   ])";
-  check(detail::classifyExecutionByNodes(detail::parseNodePartition(xnnpackOnly), coreml) ==
-            EpExecutionState::AssignmentNotVerified,
+  const auto xnnpackOnlyCls = detail::classifyExecutionByNodes(detail::parseNodePartition(xnnpackOnly), coreml);
+  check(xnnpackOnlyCls.state == EpExecutionState::AssignmentNotVerified,
         "target absent but another accelerator ran is not cpu-only");
+  check(std::string(xnnpackOnlyCls.reason) == detail::kReasonOtherNonCpuProvider,
+        "another accelerator is attributed to the non-CPU reason");
 
   // Target plus a non-CPU accelerator is not the target+CPU Mixed case.
   const char* coremlPlusXnnpack = R"([
@@ -829,9 +866,11 @@ void testNodePartitionClassification() {
     {"cat":"Node","args":{"provider":"CoreMLExecutionProvider"}},
     {"cat":"Node","args":{"provider":"XNNPACKExecutionProvider"}}
   ])";
-  check(detail::classifyExecutionByNodes(detail::parseNodePartition(coremlPlusXnnpack), coreml) ==
-            EpExecutionState::AssignmentNotVerified,
+  const auto plusXnnpackCls = detail::classifyExecutionByNodes(detail::parseNodePartition(coremlPlusXnnpack), coreml);
+  check(plusXnnpackCls.state == EpExecutionState::AssignmentNotVerified,
         "target plus another accelerator is not mixed-with-cpu");
+  check(std::string(plusXnnpackCls.reason) == detail::kReasonOtherNonCpuProvider,
+        "another accelerator is attributed to the non-CPU reason");
 
   // A Node event without a provider cannot be attributed, so 9/10 attributed
   // to the target must not be reported as ep-only.
@@ -843,9 +882,11 @@ void testNodePartitionClassification() {
   detail::NodePartition unattributedPart = detail::parseNodePartition(unattributed);
   check(unattributedPart.totalNodes() == 3, "unattributed nodes stay in the total");
   check(unattributedPart.unattributedNodes == 1, "unattributed node is counted");
-  check(detail::classifyExecutionByNodes(unattributedPart, coreml) ==
-            EpExecutionState::AssignmentNotVerified,
+  const auto unattributedCls = detail::classifyExecutionByNodes(unattributedPart, coreml);
+  check(unattributedCls.state == EpExecutionState::AssignmentNotVerified,
         "one unattributed node keeps the partition unverified");
+  check(std::string(unattributedCls.reason) == detail::kReasonUnattributedNodes,
+        "unattributed nodes are reported as such");
 
   // ORT writes provider names with EP-specific casing (e.g. "XnnpackExecutionProvider"
   // for XNNPACK); the trace bucket must normalize to the canonical name before
@@ -855,9 +896,10 @@ void testNodePartitionClassification() {
     {"cat":"Node","args":{"provider":"XnnpackExecutionProvider"}},
     {"cat":"Node","args":{"provider":"XnnpackExecutionProvider"}}
   ])";
-  check(detail::classifyExecutionByNodes(detail::parseNodePartition(mixedCase), xnnpack) ==
-            EpExecutionState::Mixed,
+  const auto mixedCaseCls = detail::classifyExecutionByNodes(detail::parseNodePartition(mixedCase), xnnpack);
+  check(mixedCaseCls.state == EpExecutionState::Mixed,
         "target casing variant plus cpu normalizes to mixed");
+  check(std::string(mixedCaseCls.reason).empty(), "a concrete verdict carries no reason");
 
   // A provider the registry does not recognize cannot be attributed to any target.
   const char* unknownEp = R"([
@@ -866,9 +908,11 @@ void testNodePartitionClassification() {
   ])";
   detail::NodePartition unknownPart = detail::parseNodePartition(unknownEp);
   check(unknownPart.unattributedNodes == 1, "unknown EP node is unattributed");
-  check(detail::classifyExecutionByNodes(unknownPart, xnnpack) ==
-            EpExecutionState::AssignmentNotVerified,
+  const auto unknownCls = detail::classifyExecutionByNodes(unknownPart, xnnpack);
+  check(unknownCls.state == EpExecutionState::AssignmentNotVerified,
         "unknown EP provider keeps the partition unverified");
+  check(std::string(unknownCls.reason) == detail::kReasonUnattributedNodes,
+        "an unknown provider is counted as unattributed");
 }
 
 // The iOS legacy CoreML factory takes a flags integer; ModelFormat is translated

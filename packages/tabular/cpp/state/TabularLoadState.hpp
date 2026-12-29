@@ -120,6 +120,16 @@ inline void admitRun(std::mutex& mutex, TabularLoadState& state, std::atomic<int
 
 inline void releaseRun(std::atomic<int>& inFlight) { inFlight.fetch_sub(1); }
 
+// Read-only admission for diagnostic getters such as executionEvidence(): a
+// run in flight must finish before the final profiling evidence is read back.
+// Throws RUN_IN_PROGRESS without reserving anything; call under the owning mutex.
+inline void assertNoRunInFlight(std::atomic<int>& inFlight) {
+  if (inFlight.load() != 0) {
+    throw TabularException(TabularErrorCode::RunInProgress,
+                           "a task is still running; read evidence after it completes");
+  }
+}
+
 // Owns the admission reservation for the synchronous phase of a call: every
 // throw between admission and handing the task to the worker releases it.
 struct SyncRunGuard {
