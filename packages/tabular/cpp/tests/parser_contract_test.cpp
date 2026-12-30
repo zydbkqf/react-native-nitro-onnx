@@ -3329,6 +3329,55 @@ static void fixedEstimateChecks() {
       recordFailure("fixed estimate group keys total", "total should include all fixed slots");
     }
   }
+
+  // Overflowing fixed estimate: the second-stage product (elements×sizeof) must
+  // be detected and fall back to sentinel max on every field, not a wrapped
+  // small value.
+  {
+    schema::TabularSchema schema;
+    schema::ContinuousFeature a;
+    a.name = "a";
+    a.op = "raw";
+    a.source = {"a"};
+    schema.continuous.push_back(a);
+
+    const std::size_t max = std::numeric_limits<std::size_t>::max();
+    const std::size_t huge = max / sizeof(double) + 1;
+    const auto est = engine::estimateFixedFeatureBytes(huge, schema);
+    ++checks;
+    if (est.matrixBytes != max || est.auxBytes != max || est.windowBytes != max ||
+        est.groupKeyBytes != max || est.copyBytes != max || est.groupIndexBytes != max ||
+        est.denomBytes != max || est.totalBytes != max) {
+      recordFailure("fixed estimate overflow", "overflow did not fall back to sentinel max");
+    }
+  }
+
+  // Grouped schema at the same huge row count: grouping second-stage products and
+  // their checked add must also land on the sentinel instead of wrapping.
+  {
+    schema::TabularSchema schema;
+    schema.rowKey = "id";
+    schema::ContinuousFeature sh;
+    sh.name = "share";
+    sh.op = "share";
+    sh.source = {"v"};
+    schema::GroupingSpec g;
+    g.groupBy = std::vector<std::string>{"c1", "c2"};
+    g.missingGroupPolicy = "missing";
+    sh.grouping = g;
+    schema.continuous.push_back(sh);
+
+    const std::size_t max = std::numeric_limits<std::size_t>::max();
+    const std::size_t huge = max / sizeof(double) + 1;
+    const auto est = engine::estimateFixedFeatureBytes(huge, schema);
+    ++checks;
+    if (est.matrixBytes != max || est.auxBytes != max || est.windowBytes != max ||
+        est.groupKeyBytes != max || est.copyBytes != max || est.groupIndexBytes != max ||
+        est.denomBytes != max || est.totalBytes != max) {
+      recordFailure("fixed estimate grouping overflow",
+                    "grouping overflow did not fall back to sentinel max");
+    }
+  }
 }
 
 // Forecasting (§16.4): sliding-window schema parsing, three-dimensional contract
@@ -3528,6 +3577,24 @@ static void forecastingChecks() {
     ++checks;
     if (engine::checkedMul(max, 2, out)) {
       recordFailure("checkedMul", "overflow not reported");
+    }
+  }
+
+  // checkedAdd: ordinary sum, identity and overflow stay arithmetic-safe.
+  {
+    constexpr std::size_t max = std::numeric_limits<std::size_t>::max();
+    std::size_t out = 0;
+    ++checks;
+    if (!engine::checkedAdd(3, 4, out) || out != 7) {
+      recordFailure("checkedAdd", "ordinary sum mismatch");
+    }
+    ++checks;
+    if (!engine::checkedAdd(max, 0, out) || out != max) {
+      recordFailure("checkedAdd", "add zero boundary mismatch");
+    }
+    ++checks;
+    if (engine::checkedAdd(max, 1, out)) {
+      recordFailure("checkedAdd", "overflow not reported");
     }
   }
 

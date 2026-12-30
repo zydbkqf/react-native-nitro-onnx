@@ -29,6 +29,17 @@ inline bool checkedMul(std::size_t a, std::size_t b, std::size_t& out) noexcept 
   return true;
 }
 
+// Safe sum of two size_t terms: returns false on overflow and leaves `out`
+// untouched. Shared so capacity estimates add without wrapping into a value
+// that fails to look like a sentinel.
+inline bool checkedAdd(std::size_t a, std::size_t b, std::size_t& out) noexcept {
+  if (a > std::numeric_limits<std::size_t>::max() - b) {
+    return false;
+  }
+  out = a + b;
+  return true;
+}
+
 // §11.4 capacity tiers. Tiers are chosen statically during baseline calibration;
 // at runtime the session only picks a constant group, it does not derive the cap
 // from live available memory (available bytes fluctuate with load and part ③ ORT
@@ -283,10 +294,10 @@ inline bool batchWithinBudget(std::size_t inputRows, std::size_t resultRows,
   if (!resultWithinLimit(resultRows, schema.output, &resultBytes, limits)) {
     return false;
   }
-  if (inputBytes > std::numeric_limits<std::size_t>::max() - resultBytes) {
+  std::size_t totalBytes;
+  if (!checkedAdd(inputBytes, resultBytes, totalBytes)) {
     return false;
   }
-  const std::size_t totalBytes = inputBytes + resultBytes;
   if (totalBytes > limits.maxInputElementsTotal * sizeof(float) + limits.maxResultBytesTotal) {
     return false;
   }
@@ -415,56 +426,66 @@ inline FeatureFixedEstimate estimateFixedFeatureBytes(std::size_t rowCount,
     ++groupKeyParts;
   }
 
-  // Sentinel-adapted wrapper around the shared checkedMul: overflow falls back
-  // to max so the estimate-wide sentinel check below still applies.
-  auto checkedMul = [](std::size_t a, std::size_t b) -> std::size_t {
-    std::size_t v;
-    return ::nitro::onnx::tabular::engine::checkedMul(a, b, v)
-               ? v
-               : std::numeric_limits<std::size_t>::max();
-  };
-
   FeatureFixedEstimate est{};
-  est.matrixBytes = checkedMul(checkedMul(rowCount, f), sizeof(double));
-  est.auxBytes = checkedMul(checkedMul(rowCount, w), auxPerRow);
-  est.windowBytes = checkedMul(windowSamples, windowPerSample);
-  est.groupKeyBytes = checkedMul(rowCount, groupFeatureSlots) * kKeySlotOverhead +
-                      checkedMul(rowCount, groupKeyParts) * kKeyPartChars;
-  // Output matrix copy: the engine materializes a rows×F result matrix after the
-  // combined internal matrix; the two coexist until compute returns. Charged at
-  // the combined row count, a conservative over-estimate.
-  est.copyBytes = checkedMul(rowCount, f) * sizeof(double);
-  // Grouping member index vectors: the per-group index vectors total at most N
-  // entries. Charged once per batch when any grouping feature is present.
-  est.groupIndexBytes = groupFeatureSlots > 0 ? checkedMul(rowCount, sizeof(std::size_t)) : 0;
-  // Share denominator map: at most one aggregate double per group, G≤N. Charged
-  // once per batch when any share feature is present.
-  est.denomBytes = shareFeatureSlots > 0 ? checkedMul(rowCount, sizeof(double)) : 0;
-  if (est.matrixBytes == std::numeric_limits<std::size_t>::max() ||
-      est.auxBytes == std::numeric_limits<std::size_t>::max() ||
-      est.windowBytes == std::numeric_limits<std::size_t>::max() ||
-      est.groupKeyBytes == std::numeric_limits<std::size_t>::max() ||
-      est.copyBytes == std::numeric_limits<std::size_t>::max() ||
-      est.groupIndexBytes == std::numeric_limits<std::size_t>::max() ||
-      est.denomBytes == std::numeric_limits<std::size_t>::max() ||
-      est.matrixBytes > std::numeric_limits<std::size_t>::max() - est.auxBytes ||
-      est.matrixBytes + est.auxBytes > std::numeric_limits<std::size_t>::max() - est.windowBytes ||
-      est.matrixBytes + est.auxBytes + est.windowBytes >
-          std::numeric_limits<std::size_t>::max() - est.groupKeyBytes ||
-      est.matrixBytes + est.auxBytes + est.windowBytes + est.groupKeyBytes >
-          std::numeric_limits<std::size_t>::max() - est.copyBytes ||
-      est.matrixBytes + est.auxBytes + est.windowBytes + est.groupKeyBytes + est.copyBytes >
-          std::numeric_limits<std::size_t>::max() - est.groupIndexBytes ||
-      est.matrixBytes + est.auxBytes + est.windowBytes + est.groupKeyBytes + est.copyBytes +
-              est.groupIndexBytes >
-          std::numeric_limits<std::size_t>::max() - est.denomBytes) {
+  bool ok = true;
+
+  // Internal N×F resolved doubles.
+  std::size_t matrixElems;
+  ok = checkedMul(rowCount, f, matrixElems) &&
+       checkedMul(matrixElems, sizeof(double), est.matrixBytes);
+  // N×W fixed-width per-row slots.
+  std::size_t auxRows;
+  ok = ok && checkedMul(rowCount, w, auxRows) &&
+       checkedMul(auxRows, auxPerRow, est.auxBytes);
+  // Rolling window samples.
+  ok = ok && checkedMul(windowSamples, windowPerSample, est.windowBytes);
+
+  // Grouping / row-key strings: two terms, each multiplied twice, then added.
+  if (ok) {
+    std::size_t slotElems, partElems, slotBytes = 0, partBytes = 0;
+    ok = checkedMul(rowCount, groupFeatureSlots, slotElems) &&
+         checkedMul(slotElems, kKeySlotOverhead, slotBytes) &&
+         checkedMul(rowCount, groupKeyParts, partElems) &&
+         checkedMul(partElems, kKeyPartChars, partBytes) &&
+         checkedAdd(slotBytes, partBytes, est.groupKeyBytes);
+  }
+
+  // Output matrix copy rows×F doubles.
+  std::size_t copyElems;
+  ok = ok && checkedMul(rowCount, f, copyElems) &&
+       checkedMul(copyElems, sizeof(double), est.copyBytes);
+
+  if (groupFeatureSlots > 0) {
+    ok = ok && checkedMul(rowCount, sizeof(std::size_t), est.groupIndexBytes);
+  } else {
+    est.groupIndexBytes = 0;
+  }
+  if (shareFeatureSlots > 0) {
+    ok = ok && checkedMul(rowCount, sizeof(double), est.denomBytes);
+  } else {
+    est.denomBytes = 0;
+  }
+
+  auto overflow = [&]() {
     est.matrixBytes = est.auxBytes = est.windowBytes = est.groupKeyBytes = est.copyBytes =
         est.groupIndexBytes = est.denomBytes = est.totalBytes =
             std::numeric_limits<std::size_t>::max();
+  };
+  if (!ok) {
+    overflow();
     return est;
   }
-  est.totalBytes = est.matrixBytes + est.auxBytes + est.windowBytes + est.groupKeyBytes +
-                   est.copyBytes + est.groupIndexBytes + est.denomBytes;
+
+  std::size_t total;
+  ok = checkedAdd(est.matrixBytes, est.auxBytes, total) &&
+       checkedAdd(total, est.windowBytes, total) &&
+       checkedAdd(total, est.groupKeyBytes, total) &&
+       checkedAdd(total, est.copyBytes, total) &&
+       checkedAdd(total, est.groupIndexBytes, total) &&
+       checkedAdd(total, est.denomBytes, est.totalBytes);
+  if (!ok) {
+    overflow();
+  }
   return est;
 }
 
@@ -488,13 +509,11 @@ struct BudgetRowCoefficients {
 // zero, the reservation exceeds the budget, or the budget cannot cover one row.
 inline std::size_t rowsFromBudget(std::size_t batchBudgetBytes,
                                   const BudgetRowCoefficients& coeff) noexcept {
-  if (coeff.bytesPerRowInput > std::numeric_limits<std::size_t>::max() - coeff.bytesPerRowResult ||
-      coeff.bytesPerRowInput + coeff.bytesPerRowResult >
-          std::numeric_limits<std::size_t>::max() - coeff.bytesPerRowFeature) {
+  std::size_t perRow;
+  if (!checkedAdd(coeff.bytesPerRowInput, coeff.bytesPerRowResult, perRow) ||
+      !checkedAdd(perRow, coeff.bytesPerRowFeature, perRow)) {
     return 0;
   }
-  const std::size_t perRow =
-      coeff.bytesPerRowInput + coeff.bytesPerRowResult + coeff.bytesPerRowFeature;
   if (perRow == 0 || batchBudgetBytes < coeff.lumpSumHeadroom) {
     return 0;
   }
