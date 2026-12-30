@@ -2038,7 +2038,7 @@ predict 路径上同一批单元格被表示为以下几份，生命周期叠加
 
 #### 15.1.1 增补：k62v1 最低配全链复测（HEAD `5b7307e`，memoryTier 骨架接线基线，逐档外部水位锚点）
 
-> 机型 `k62v1_6c`（product `full_k62v1_64_bsp`，Android 10，arm64-v8a，MemTotal 3.96GB，**当前最低配目标机型**，与上方 iolite 高内存机同基线配对复测；低内存机峰值不外推 iolite）。代码基线 HEAD `5b7307e`（档位常量组 + load config `memoryTier` 选档接线，三档占位同值、本轮未传 config）。arm64-only debug 包，App 挂载自动跑全链：derived→chunk→dst→models（含 `clf_multi`/`wide_multi` 双 binding）→static→xlsx→providers→quantEp→bench→benchWide→stable；441 OK、9 条预期拒绝，无 `bad_alloc` / 原生崩溃 / `signal 9` / LMK，进程全程存活。providers：CPU/XNNPACK/NNAPI 可用，XNNPACK/NNAPI predict 8 行 OK，`activeProviders` 回落 `CPUExecutionProvider`（端点归因，非节点落位）；quant-ep 无 CoreML 跳过（Android 正常）。原始数据见 `dev/tabular-baseline/2026-12-30-k62v1/`（console.log / console2.log / mem_poll2.csv / tiers.csv / summary.md / manifest.json）。
+> 机型 `k62v1_6c`（product `full_k62v1_64_bsp`，Android 10，arm64-v8a，MemTotal 3.96GB，**当前最低配目标机型**，与上方 iolite 高内存机同基线配对复测；低内存机峰值不外推 iolite）。代码基线 HEAD `5b7307e`（档位常量组 + load config `memoryTier` 选档接线，三档占位同值、本轮未传 config）。arm64-only debug 包，App 挂载自动跑全链：derived→chunk→dst→models（含 `clf_multi`/`wide_multi` 双 binding）→static→xlsx→providers→quantEp→bench→benchWide→stable；441 OK、9 条预期拒绝，无 `bad_alloc` / 原生崩溃 / `signal 9` / LMK，进程全程存活。providers：CPU/XNNPACK/NNAPI 可用，XNNPACK/NNAPI predict 8 行 OK，`activeProviders` 回落 `CPUExecutionProvider`（端点归因，非节点落位）；quant-ep 无 CoreML 跳过（Android 正常）。原始数据见 `dev/tabular-baseline/2026-12-30-k62v1/`（console.log / console2.log / mem_poll2.csv / tiers.csv / summary.md / manifest.json；console3.log 为双 binding 出口补齐后的探针复测）。
 
 **两轮分工**：run1（`console.log` + `tiers.csv`）为干净单轮，端内延迟与段间 RSS 净增量口径；run2（`console2.log` + `mem_poll2.csv`）为重复启动后的外部水位分段，native 残留与 GC 未完全回收，峰值偏高、作区间上界。第一轮 poll 因 Android 10 表头列位兼容问题解析残缺，已丢弃重采。
 
@@ -2094,7 +2094,7 @@ predict 路径上同一批单元格被表示为以下几份，生命周期叠加
 
 - 全程峰值（64×250k 段）Total 2533 / Native 1409 / HeapAlloc 1345 MB，与 #319 r2（Total 3173.3 / Native 1415.7 / HeapAlloc 1443.5）量级接近；3.96GB 低内存机上 64×250k 余量极薄，64×500k 仍不可行（见 #319 增补）。逐档完整水位见 `summary.md`。
 - 口径限制：1s 采样粒度 + 跨档回收残留 + run2 重复启动叠加，单档峰值为区间上界，存在相邻档尾巴混入，不拆单档精确水位；低内存机数值不外推高内存机。
-- **双 binding 分段 RSS 缺口**：`clf_multi` / `wide_multi` 在 models 段对拍 OK，但 harness `runModels` 逐模型段不读 `lastRunTiming()`，本轮未取到双 binding 段间 RSS；段间 `feature`/`tensor`/`run` RSS 净增量仅在 bench/benchWide 的 `lastRunTiming` 上打（见 `tiers.csv` 的 f/t/r 列）。要补双 binding 分段 RSS 需改 harness 探针，本轮未动。
+- **双 binding 段间 RSS 出口（已补）**：harness `runModels` 原逐模型段不读 `lastRunTiming()`，已补为 predict 后读取并随汇总行带出 native 四段计时 + `feature`/`tensor`/`run` RSS 净增量 + JS 堆；`clf_multi` / `wide_multi` 双 binding 与其余 models 用例同口径出口。复测（`console3.log`，HEAD `5b7307e` 基线，全链绿、仅 2 条 DST 预期拒绝）双 binding 读数：`clf_multi` tot 1.53ms / heap 17.8MB、`wide_multi` tot 3.47ms / heap 17.0MB，8 行对拍体量小段间 RSS 净增量观测≈0（小批量分配回收在采样粒度内抵消）；段间 RSS 增量的有效观测仍在大档位 bench/benchWide 段（`tiers.csv` f/t/r 列）。
 - 仍未覆盖：part③ ORT scratch 系数本轮只采外部水位 + 段间 RSS 净增量，未做离线图分析反推；长稳仍是 50 轮 + 5 会话，150 轮长轮次 / 大批量多轮真机 p99 未在本轮扩展；三档 `memoryTier` 占位同值，各档 BatchLimits 数值待基线回填后定值。
 
 ### 15.2 M1 测试分层
