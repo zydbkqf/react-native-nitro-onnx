@@ -8,6 +8,7 @@
 #include "TabularErrors.hpp"
 #include "engine/batch_limit.hpp"
 #include "engine/error_mapping.hpp"
+#include "engine/forecast.hpp"
 #include "engine/feature_engine.hpp"
 #include "nitro_onnx/core/native_result.hpp"
 #include "platform/process_memory.hpp"
@@ -59,7 +60,14 @@ std::vector<Prediction> TabularEngine::predict(const RawTable& rows,
   if (rows.empty()) {
     throw TabularException(TabularErrorCode::BatchEmpty, "predict received an empty batch");
   }
-  if (!contract_.dynamicBatch && rows.size() != contract_.fixedBatch) {
+  const bool forecasting = schema_.task == schema::Task::Forecasting;
+  // Forecasting batches over the derived window count, not the sequence length;
+  // the static-extent pair check below applies to the regular row-per-sample path.
+  const std::size_t outputRows = forecasting
+      ? forecastingWindowCount(rows.size(), static_cast<std::size_t>(schema_.windowLength),
+                               static_cast<std::size_t>(schema_.stride))
+      : rows.size();
+  if (!forecasting && !contract_.dynamicBatch && rows.size() != contract_.fixedBatch) {
     throw TabularException(TabularErrorCode::ModelContractMismatch,
                            "predict batch of " + std::to_string(rows.size()) +
                                " rows does not match the static batch of " +
@@ -108,11 +116,12 @@ std::vector<Prediction> TabularEngine::predict(const RawTable& rows,
                                tzProvider_ ? tzProvider_.get() : nullptr,
                                manifest_.usesFutureRows);
   const FeatureMatrix featureRows = features.compute(rows, history);
-  return runFeatureMatrix(featureRows, featureStart, memBeforeFeature, combinedRows);
+  return runFeatureMatrix(featureRows, outputRows, featureStart, memBeforeFeature, combinedRows);
 }
 
 std::vector<Prediction> TabularEngine::runFeatureMatrix(
-    const FeatureMatrix& matrix, const std::chrono::steady_clock::time_point featureStart,
+    const FeatureMatrix& matrix, const std::size_t outputRows,
+    const std::chrono::steady_clock::time_point featureStart,
     const platform::ProcessMemory& memBeforeFeature, std::size_t estimateRows) const {
   const auto tensorStart = std::chrono::steady_clock::now();
   const auto memAfterFeature = platform::readProcessMemory();
@@ -152,7 +161,7 @@ std::vector<Prediction> TabularEngine::runFeatureMatrix(
   }
   lastFixed_ = estimateFixedFeatureBytes(estimateRows, schema_);
 
-  return readOutputs(schema_.output, tensors.front(), matrix.rowCount());
+  return readOutputs(schema_.output, tensors.front(), outputRows);
 }
 
 std::vector<Prediction> TabularEngine::processChunk(const RawTable& rows) {
@@ -190,7 +199,8 @@ std::vector<Prediction> TabularEngine::processChunk(const RawTable& rows) {
         manifest_.usesFutureRows, limits);
   }
   const FeatureMatrix featureRows = streamEngine_->processChunk(rows);
-  const auto outcome = runFeatureMatrix(featureRows, featureStart, memBeforeFeature, rows.size());
+  const auto outcome = runFeatureMatrix(featureRows, rows.size(), featureStart,
+                                        memBeforeFeature, rows.size());
   // Tensor build and ORT run succeeded; promote the drafted incremental state.
   // On any earlier throw the draft is dropped and the durable state stays put.
   streamEngine_->commitDraft();

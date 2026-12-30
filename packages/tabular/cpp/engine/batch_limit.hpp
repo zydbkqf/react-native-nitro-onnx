@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "calendar.hpp"
+#include "forecast.hpp"
 #include "schema/tabular_schema.hpp"
 
 namespace nitro::onnx::tabular::engine {
@@ -109,19 +110,26 @@ inline bool batchWithinLimit(std::size_t rowCount) noexcept {
 // FeatureEngine intermediates, ORT scratch and the result buffers are NOT
 // estimated here; they remain deferred (§16).
 inline bool inputWithinLimit(std::size_t rowCount,
-                             const std::vector<schema::InputBinding>& bindings,
+                             const schema::TabularSchema& schema,
                              std::size_t* bytesOut,
                              const BatchLimits& limits) {
+  // §16.4 forecasting runs over N windows of L positions each; the dense input
+  // elements are N·L·F. Other tasks stay N·F.
+  const bool forecasting = schema.task == schema::Task::Forecasting;
+  const std::size_t historyLen = forecasting ? static_cast<std::size_t>(schema.windowLength) : 1;
+  const std::size_t windowCount = forecasting
+      ? forecastingWindowCount(rowCount, historyLen, static_cast<std::size_t>(schema.stride))
+      : rowCount;
   std::size_t totalElements = 0;
-  for (const auto& binding : bindings) {
+  for (const auto& binding : schema.inputs) {
     const std::size_t featureCount = binding.columns.size();
-    if (featureCount == 0 || rowCount == 0) {
+    if (featureCount == 0 || windowCount == 0) {
       continue;
     }
-    if (rowCount > std::numeric_limits<std::size_t>::max() / featureCount) {
+    if (windowCount > std::numeric_limits<std::size_t>::max() / (historyLen * featureCount)) {
       return false;
     }
-    const std::size_t elements = rowCount * featureCount;
+    const std::size_t elements = windowCount * historyLen * featureCount;
     if (elements > limits.maxInputElementsTotal) {
       return false;
     }
@@ -140,6 +148,34 @@ inline bool inputWithinLimit(std::size_t rowCount,
   if (bytesOut != nullptr) {
     *bytesOut = totalBytes;
   }
+  return true;
+}
+
+inline bool inputWithinLimit(std::size_t rowCount,
+                             const schema::TabularSchema& schema,
+                             std::size_t* bytesOut) {
+  return inputWithinLimit(rowCount, schema, bytesOut, kDefaultLimits);
+}
+
+// Two-dimensional estimate (legacy bindings-only path, regression / classification).
+inline bool inputWithinLimit(std::size_t rowCount,
+                             const std::vector<schema::InputBinding>& bindings,
+                             std::size_t* bytesOut,
+                             const BatchLimits& limits) {
+  std::size_t totalElements = 0;
+  for (const auto& binding : bindings) {
+    const std::size_t featureCount = binding.columns.size();
+    if (featureCount == 0 || rowCount == 0) continue;
+    if (rowCount > std::numeric_limits<std::size_t>::max() / featureCount) return false;
+    const std::size_t elements = rowCount * featureCount;
+    if (elements > limits.maxInputElementsTotal) return false;
+    if (totalElements > limits.maxInputElementsTotal - elements) return false;
+    totalElements += elements;
+  }
+  if (totalElements > limits.maxInputElementsTotal) return false;
+  const std::size_t totalBytes = totalElements * sizeof(float);
+  if (totalBytes > limits.maxInputElementsTotal * sizeof(float)) return false;
+  if (bytesOut != nullptr) *bytesOut = totalBytes;
   return true;
 }
 
@@ -212,7 +248,7 @@ inline bool batchWithinBudget(std::size_t rowCount,
                               const BatchLimits& limits) {
   std::size_t inputBytes = 0;
   std::size_t resultBytes = 0;
-  if (!inputWithinLimit(rowCount, schema.inputs, &inputBytes, limits)) {
+  if (!inputWithinLimit(rowCount, schema, &inputBytes, limits)) {
     return false;
   }
   if (!resultWithinLimit(rowCount, schema.output, &resultBytes, limits)) {

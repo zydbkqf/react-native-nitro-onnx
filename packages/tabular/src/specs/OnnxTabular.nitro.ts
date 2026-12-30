@@ -307,6 +307,17 @@ export type OutputBindingSpec =
       activation: "identity";
       scale?: number;
       zeroPoint?: number;
+    }
+  | {
+      task: "forecasting";
+      name: string;
+      dtype: BoundaryDtype;
+      kind: "regression";
+      activation: "identity";
+      /** Direct multi-step horizon H; the output is [N, H]. */
+      horizon: number;
+      scale?: number;
+      zeroPoint?: number;
     };
 
 // ------------------------------------------------------------------------------
@@ -330,7 +341,7 @@ export interface CalendarSpec {
 // Schema and session config
 // ------------------------------------------------------------------------------
 
-export type TabularTask = "classification" | "regression";
+export type TabularTask = "classification" | "regression" | "forecasting";
 
 /**
  * Device capacity tier for the batch admission caps. The tier only selects a
@@ -345,6 +356,13 @@ export interface TabularSchema {
   calendar?: CalendarSpec;
   sortBy?: string[];
   rowKey?: string;
+  /** Forecasting (§16.4): history length L, prediction horizon H, window slide
+   *  stride (default 1) and optional supervised target column. Required when
+   *  task is "forecasting". */
+  windowLength?: number;
+  horizon?: number;
+  stride?: number;
+  target?: string;
   features: { continuous: ContinuousFeature[]; categorical: CategoricalFeature[] };
   inputs: InputBindingSpec[];
   output: OutputBindingSpec;
@@ -399,7 +417,14 @@ export interface RegressionPrediction {
   value: number;
 }
 
-export type TabularPrediction = ClassificationPrediction | RegressionPrediction;
+/** Forecasting direct multi-step prediction: one H-step vector per window, in
+ *  window order (§16.4). */
+export interface ForecastingPrediction {
+  task: TabularTask;
+  values: number[];
+}
+
+export type TabularPrediction = ClassificationPrediction | RegressionPrediction | ForecastingPrediction;
 
 export interface PredictOptions {
   /** 显式历史行；P0 keeps no cross-call state. */

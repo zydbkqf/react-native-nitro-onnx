@@ -222,7 +222,7 @@ std::shared_ptr<Promise<void>> NitroTabularSession::load(const TabularConfig& co
   return task;
 }
 
-std::shared_ptr<Promise<std::vector<std::variant<ClassificationPrediction, RegressionPrediction>>>>
+std::shared_ptr<Promise<std::vector<std::variant<ClassificationPrediction, RegressionPrediction, ForecastingPrediction>>>>
 NitroTabularSession::predict(
     const BoundaryColumns& rows,
     const std::optional<PredictOptions>& options) {
@@ -263,7 +263,7 @@ NitroTabularSession::predict(
   state::SyncRunGuard sync(inFlight_);
 
   return state::spawnAdmitted<
-      Promise<std::vector<std::variant<ClassificationPrediction, RegressionPrediction>>>>(
+      Promise<std::vector<std::variant<ClassificationPrediction, RegressionPrediction, ForecastingPrediction>>>>(
       sync, [self = std::dynamic_pointer_cast<NitroTabularSession>(shared_from_this()),
              features = std::move(features), history = std::move(history), boundaryNanos]() {
         RunGuard guard{self->inFlight_};
@@ -288,7 +288,7 @@ NitroTabularSession::predict(
           rss = self->engine_.lastRssDelta();
         }
 
-        std::vector<std::variant<ClassificationPrediction, RegressionPrediction>> results;
+        std::vector<std::variant<ClassificationPrediction, RegressionPrediction, ForecastingPrediction>> results;
         results.reserve(outcome.size());
         for (const auto& prediction : outcome) {
           if (prediction.classification) {
@@ -298,6 +298,11 @@ NitroTabularSession::predict(
             classification.classIndex = static_cast<double>(prediction.classIndex);
             classification.probabilities = prediction.probabilities;
             results.emplace_back(std::move(classification));
+          } else if (!prediction.forecastValues.empty()) {
+            ForecastingPrediction forecasting;
+            forecasting.task = TabularTask::FORECASTING;
+            forecasting.values = prediction.forecastValues;
+            results.emplace_back(std::move(forecasting));
           } else {
             RegressionPrediction regression;
             regression.task = TabularTask::REGRESSION;
@@ -323,7 +328,7 @@ NitroTabularSession::predict(
       });
 }
 
-std::shared_ptr<Promise<std::vector<std::variant<ClassificationPrediction, RegressionPrediction>>>>
+std::shared_ptr<Promise<std::vector<std::variant<ClassificationPrediction, RegressionPrediction, ForecastingPrediction>>>>
 NitroTabularSession::processChunk(
     const BoundaryColumns& rows) {
   {
@@ -348,7 +353,7 @@ NitroTabularSession::processChunk(
   state::SyncRunGuard sync(inFlight_);
 
   return state::spawnAdmitted<
-      Promise<std::vector<std::variant<ClassificationPrediction, RegressionPrediction>>>>(
+      Promise<std::vector<std::variant<ClassificationPrediction, RegressionPrediction, ForecastingPrediction>>>>(
       sync, [self = std::dynamic_pointer_cast<NitroTabularSession>(shared_from_this()),
              features = std::move(features), boundaryNanos]() {
         RunGuard guard{self->inFlight_};
@@ -373,7 +378,7 @@ NitroTabularSession::processChunk(
           rss = self->engine_.lastRssDelta();
         }
 
-        std::vector<std::variant<ClassificationPrediction, RegressionPrediction>> results;
+        std::vector<std::variant<ClassificationPrediction, RegressionPrediction, ForecastingPrediction>> results;
         results.reserve(outcome.size());
         for (const auto& prediction : outcome) {
           if (prediction.classification) {
@@ -383,6 +388,11 @@ NitroTabularSession::processChunk(
             classification.classIndex = static_cast<double>(prediction.classIndex);
             classification.probabilities = prediction.probabilities;
             results.emplace_back(std::move(classification));
+          } else if (!prediction.forecastValues.empty()) {
+            ForecastingPrediction forecasting;
+            forecasting.task = TabularTask::FORECASTING;
+            forecasting.values = prediction.forecastValues;
+            results.emplace_back(std::move(forecasting));
           } else {
             RegressionPrediction regression;
             regression.task = TabularTask::REGRESSION;
@@ -411,7 +421,7 @@ NitroTabularSession::processChunk(
 std::shared_ptr<Promise<void>> NitroTabularSession::runStream(
     const std::function<StreamRowPromise()>& nextRow,
     double chunkSize,
-    const std::function<void(const std::vector<std::variant<ClassificationPrediction, RegressionPrediction>>&)>& onChunk) {
+    const std::function<void(const std::vector<std::variant<ClassificationPrediction, RegressionPrediction, ForecastingPrediction>>&)>& onChunk) {
   state::admitRun(mutex_, state_, inFlight_);
   state::SyncRunGuard sync(inFlight_);
 
@@ -469,7 +479,7 @@ std::shared_ptr<Promise<void>> NitroTabularSession::runStream(
             rss = self->engine_.lastRssDelta();
           }
 
-          std::vector<std::variant<ClassificationPrediction, RegressionPrediction>> results;
+          std::vector<std::variant<ClassificationPrediction, RegressionPrediction, ForecastingPrediction>> results;
           results.reserve(outcome.size());
           for (const auto& prediction : outcome) {
             if (prediction.classification) {
@@ -479,6 +489,11 @@ std::shared_ptr<Promise<void>> NitroTabularSession::runStream(
               classification.classIndex = static_cast<double>(prediction.classIndex);
               classification.probabilities = prediction.probabilities;
               results.emplace_back(std::move(classification));
+            } else if (!prediction.forecastValues.empty()) {
+              ForecastingPrediction forecasting;
+              forecasting.task = TabularTask::FORECASTING;
+              forecasting.values = prediction.forecastValues;
+              results.emplace_back(std::move(forecasting));
             } else {
               RegressionPrediction regression;
               regression.task = TabularTask::REGRESSION;

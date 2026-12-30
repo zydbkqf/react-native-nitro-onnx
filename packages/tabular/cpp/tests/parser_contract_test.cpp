@@ -2931,7 +2931,8 @@ static void inputLimitChecks() {
   {
     std::size_t bytes = 999;
     ++checks;
-    if (!engine::inputWithinLimit(1000, {}, &bytes) || bytes != 0) {
+    const std::vector<schema::InputBinding> noBindings;
+    if (!engine::inputWithinLimit(1000, noBindings, &bytes) || bytes != 0) {
       recordFailure("input limit empty bindings", "expected admitted with zero bytes");
     }
   }
@@ -3456,6 +3457,63 @@ static void forecastingChecks() {
                      "forecasting NaN step");
     expectReaderCode(out, {1.0f, 2.0f, 3.0f}, {1, 3}, 1,
                      TabularErrorCode::ModelContractMismatch, "forecasting width mismatch");
+  }
+
+  // Sliding-window slicing (inference inference): starts are every L-length
+  // window that fits in the ordered sequence; stride slides the start.
+  {
+    const auto one = engine::forecastingWindowStarts(5, 3, 1);
+    ++checks;
+    if (one.size() != 3 || one[0] != 0 || one[1] != 1 || one[2] != 2) {
+      recordFailure("forecasting windows stride 1", "window starts mismatch");
+    }
+    const auto two = engine::forecastingWindowStarts(5, 3, 2);
+    ++checks;
+    if (two.size() != 2 || two[0] != 0 || two[1] != 2) {
+      recordFailure("forecasting windows stride 2", "window starts mismatch");
+    }
+    ++checks;
+    if (engine::forecastingWindowCount(5, 3, 2) != 2) {
+      recordFailure("forecasting window count", "expected two windows");
+    }
+    ++checks;
+    if (engine::forecastingWindowCount(2, 3, 1) != 0) {
+      recordFailure("forecasting short sequence count", "no window below L");
+    }
+    ++checks;
+    try {
+      engine::forecastingWindowStarts(5, 3, 0);
+      recordFailure("forecasting zero stride", "did not throw CONFIG_INVALID");
+    } catch (const TabularException& e) {
+      checkCode(e, TabularErrorCode::ConfigInvalid, "forecasting zero stride");
+    }
+  }
+
+  // A sequence shorter than L cannot form one window: SERIES_TOO_SHORT at slicing.
+  {
+    ++checks;
+    try {
+      engine::forecastingWindowStarts(2, 3, 1);
+      recordFailure("forecasting short sequence", "did not throw SERIES_TOO_SHORT");
+    } catch (const TabularException& e) {
+      checkCode(e, TabularErrorCode::SeriesTooShort, "forecasting short sequence");
+    }
+  }
+
+  // Part ① input estimate for forecasting charges N·L·F, not T·F.
+  {
+    schema::TabularSchema fcSchema;
+    fcSchema.task = schema::Task::Forecasting;
+    fcSchema.windowLength = 3;
+    fcSchema.stride = 2;
+    fcSchema.inputs.push_back(makeTestBinding({"f0", "f1"}));
+    std::size_t bytes = 0;
+    // T=5, L=3, stride=2 -> N=2 windows; elements = 2 · 3 · 2 = 12.
+    ++checks;
+    if (!engine::inputWithinLimit(5, fcSchema, &bytes) ||
+        bytes != 2 * 3 * 2 * sizeof(float)) {
+      recordFailure("forecasting input budget", "expected N·L·F input bytes");
+    }
   }
 }
 

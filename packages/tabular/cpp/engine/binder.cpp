@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "TabularErrors.hpp"
+#include "engine/forecast.hpp"
 #include "engine/quant_codec.hpp"
 #include "engine/value_cast.hpp"
 #include "engine/output_reader.hpp"
@@ -89,10 +90,21 @@ std::vector<core::TensorView> buildInputs(const schema::TabularSchema& schema,
     if (featureCount == 0) {
       reject(TabularErrorCode::ModelContractMismatch, "binding \"" + binding.name + "\" has no columns");
     }
-    if (rowsCount > kMaxInputElements / featureCount) {
+    // §16.4 forecasting: the resolved position matrix holds T ordered positions;
+    // the binder slices it into [N, L, F] windows. Every other task stays [N, F].
+    const bool forecasting = schema.task == schema::Task::Forecasting;
+    const std::size_t historyLen = forecasting ? static_cast<std::size_t>(schema.windowLength) : 1;
+    std::vector<std::size_t> starts;
+    std::size_t windowCount = rowsCount;
+    if (forecasting) {
+      starts = forecastingWindowStarts(rowsCount, historyLen,
+                                       static_cast<std::size_t>(schema.stride));
+      windowCount = starts.size();
+    }
+    if (windowCount > kMaxInputElements / (historyLen * featureCount)) {
       reject(TabularErrorCode::BatchTooLarge, "binding \"" + binding.name + "\" input size exceeds the limit");
     }
-    const std::size_t elementCount = rowsCount * featureCount;
+    const std::size_t elementCount = windowCount * historyLen * featureCount;
     const core::DType dtype = parseBoundaryDtype(binding.dtype);
     const std::size_t elemBytes = core::elementSize(dtype);
     if (elementCount > std::numeric_limits<std::size_t>::max() / elemBytes) {
@@ -101,44 +113,52 @@ std::vector<core::TensorView> buildInputs(const schema::TabularSchema& schema,
     const std::size_t byteCount = elementCount * elemBytes;
 
     std::vector<std::uint8_t> buffer(byteCount, 0);
-    for (std::size_t row = 0; row < rowsCount; ++row) {
-      for (std::size_t col = 0; col < featureCount; ++col) {
-        const auto& feature = binding.columns[col];
-        const double value = rows.at(row, feature);
-        ErrorContext ctx;
-        ctx.rowIndex = row;
-        ctx.feature = feature;
-        ctx.source = RowSource::Rows;
-        if (std::isnan(value)) {
-          reject(TabularErrorCode::FeatureInvalid,
-                 "feature \"" + feature + "\" has no resolved value for row " + std::to_string(row),
-                 ctx);
-        }
-        if (!std::isfinite(value)) {
-          reject(TabularErrorCode::NonFiniteValue,
-                 "feature \"" + feature + "\" is not finite for row " + std::to_string(row),
-                 ctx);
-        }
-        // float32 still goes through the overflow helper; other dtypes are finite.
-        if (dtype == core::DType::Float32) {
-          float converted = 0.0f;
-          if (!tryConvertFloat32(value, converted)) {
-            reject(TabularErrorCode::NonFiniteValue,
-                   "feature \"" + feature + "\" is not finite in float32 for row " +
-                       std::to_string(row),
+    for (std::size_t n = 0; n < windowCount; ++n) {
+      for (std::size_t l = 0; l < historyLen; ++l) {
+        const std::size_t sourceRow = forecasting ? starts[n] + l : n;
+        for (std::size_t col = 0; col < featureCount; ++col) {
+          const auto& feature = binding.columns[col];
+          const double value = rows.at(sourceRow, feature);
+          ErrorContext ctx;
+          ctx.rowIndex = sourceRow;
+          ctx.feature = feature;
+          ctx.source = RowSource::Rows;
+          if (std::isnan(value)) {
+            reject(TabularErrorCode::FeatureInvalid,
+                   "feature \"" + feature + "\" has no resolved value for row " + std::to_string(sourceRow),
                    ctx);
           }
+          if (!std::isfinite(value)) {
+            reject(TabularErrorCode::NonFiniteValue,
+                   "feature \"" + feature + "\" is not finite for row " + std::to_string(sourceRow),
+                   ctx);
+          }
+          // float32 still goes through the overflow helper; other dtypes are finite.
+          if (dtype == core::DType::Float32) {
+            float converted = 0.0f;
+            if (!tryConvertFloat32(value, converted)) {
+              reject(TabularErrorCode::NonFiniteValue,
+                     "feature \"" + feature + "\" is not finite in float32 for row " +
+                         std::to_string(sourceRow),
+                     ctx);
+            }
+          }
+          const std::size_t elementIndex = n * historyLen * featureCount + l * featureCount + col;
+          encodeElement(buffer, elementIndex * elemBytes, dtype, value, binding.scale,
+                        binding.zeroPoint);
         }
-        const std::size_t elementIndex = row * featureCount + col;
-        encodeElement(buffer, elementIndex * elemBytes, dtype, value, binding.scale,
-                      binding.zeroPoint);
       }
     }
 
     scratch.push_back(std::move(buffer));
     const auto& owned = scratch.back();
-    const std::vector<std::int64_t> shape{static_cast<std::int64_t>(rowsCount),
-                                          static_cast<std::int64_t>(featureCount)};
+    std::vector<std::int64_t> shape;
+    if (forecasting) {
+      shape = {static_cast<std::int64_t>(windowCount), static_cast<std::int64_t>(historyLen),
+               static_cast<std::int64_t>(featureCount)};
+    } else {
+      shape = {static_cast<std::int64_t>(windowCount), static_cast<std::int64_t>(featureCount)};
+    }
     inputs.push_back(core::TensorView{owned.data(), owned.size(), shape, dtype});
   }
   return inputs;

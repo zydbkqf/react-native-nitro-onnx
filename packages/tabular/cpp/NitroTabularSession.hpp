@@ -37,15 +37,15 @@ class NitroTabularSession final : public HybridTabularSessionSpec {
   ~NitroTabularSession() override;
 
   std::shared_ptr<Promise<void>> load(const TabularConfig& config) override;
-  std::shared_ptr<Promise<std::vector<std::variant<ClassificationPrediction, RegressionPrediction>>>>
+  std::shared_ptr<Promise<std::vector<std::variant<ClassificationPrediction, RegressionPrediction, ForecastingPrediction>>>>
   predict(const std::unordered_map<std::string, std::vector<std::variant<nitro::NullType, bool, std::string, double>>>& rows,
           const std::optional<PredictOptions>& options) override;
-  std::shared_ptr<Promise<std::vector<std::variant<ClassificationPrediction, RegressionPrediction>>>>
+  std::shared_ptr<Promise<std::vector<std::variant<ClassificationPrediction, RegressionPrediction, ForecastingPrediction>>>>
   processChunk(const std::unordered_map<std::string, std::vector<std::variant<nitro::NullType, bool, std::string, double>>>& rows) override;
   std::shared_ptr<Promise<void>> runStream(
       const std::function<StreamRowPromise()>& nextRow,
       double chunkSize,
-      const std::function<void(const std::vector<std::variant<ClassificationPrediction, RegressionPrediction>>&)>& onChunk) override;
+      const std::function<void(const std::vector<std::variant<ClassificationPrediction, RegressionPrediction, ForecastingPrediction>>&)>& onChunk) override;
   std::shared_ptr<Promise<void>> resetStream() override;
   std::shared_ptr<Promise<void>> unload() override;
   std::variant<nitro::NullType, RunTiming> lastRunTiming() override;

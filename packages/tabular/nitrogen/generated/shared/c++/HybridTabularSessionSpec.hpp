@@ -19,6 +19,8 @@ namespace margelo::nitro::onnx::tabular { struct TabularConfig; }
 namespace margelo::nitro::onnx::tabular { struct ClassificationPrediction; }
 // Forward declaration of `RegressionPrediction` to properly resolve imports.
 namespace margelo::nitro::onnx::tabular { struct RegressionPrediction; }
+// Forward declaration of `ForecastingPrediction` to properly resolve imports.
+namespace margelo::nitro::onnx::tabular { struct ForecastingPrediction; }
 // Forward declaration of `PredictOptions` to properly resolve imports.
 namespace margelo::nitro::onnx::tabular { struct PredictOptions; }
 // Forward declaration of `RunTiming` to properly resolve imports.
@@ -32,6 +34,7 @@ namespace margelo::nitro::onnx::tabular { struct ExecutionEvidence; }
 #include "TabularConfig.hpp"
 #include "ClassificationPrediction.hpp"
 #include "RegressionPrediction.hpp"
+#include "ForecastingPrediction.hpp"
 #include <variant>
 #include <vector>
 #include <string>
@@ -76,9 +79,9 @@ namespace margelo::nitro::onnx::tabular {
     public:
       // Methods
       virtual std::shared_ptr<Promise<void>> load(const TabularConfig& config) = 0;
-      virtual std::shared_ptr<Promise<std::vector<std::variant<ClassificationPrediction, RegressionPrediction>>>> predict(const std::unordered_map<std::string, std::vector<std::variant<nitro::NullType, bool, std::string, double>>>& rows, const std::optional<PredictOptions>& options) = 0;
-      virtual std::shared_ptr<Promise<std::vector<std::variant<ClassificationPrediction, RegressionPrediction>>>> processChunk(const std::unordered_map<std::string, std::vector<std::variant<nitro::NullType, bool, std::string, double>>>& rows) = 0;
-      virtual std::shared_ptr<Promise<void>> runStream(const std::function<std::shared_ptr<Promise<std::shared_ptr<Promise<std::variant<nitro::NullType, std::unordered_map<std::string, std::variant<nitro::NullType, bool, std::string, double>>>>>>>()>& nextRow, double chunkSize, const std::function<void(const std::vector<std::variant<ClassificationPrediction, RegressionPrediction>>& /* predictions */)>& onChunk) = 0;
+      virtual std::shared_ptr<Promise<std::vector<std::variant<ClassificationPrediction, RegressionPrediction, ForecastingPrediction>>>> predict(const std::unordered_map<std::string, std::vector<std::variant<nitro::NullType, bool, std::string, double>>>& rows, const std::optional<PredictOptions>& options) = 0;
+      virtual std::shared_ptr<Promise<std::vector<std::variant<ClassificationPrediction, RegressionPrediction, ForecastingPrediction>>>> processChunk(const std::unordered_map<std::string, std::vector<std::variant<nitro::NullType, bool, std::string, double>>>& rows) = 0;
+      virtual std::shared_ptr<Promise<void>> runStream(const std::function<std::shared_ptr<Promise<std::shared_ptr<Promise<std::variant<nitro::NullType, std::unordered_map<std::string, std::variant<nitro::NullType, bool, std::string, double>>>>>>>()>& nextRow, double chunkSize, const std::function<void(const std::vector<std::variant<ClassificationPrediction, RegressionPrediction, ForecastingPrediction>>& /* predictions */)>& onChunk) = 0;
       virtual std::shared_ptr<Promise<void>> resetStream() = 0;
       virtual std::shared_ptr<Promise<void>> unload() = 0;
       virtual std::variant<nitro::NullType, RunTiming> lastRunTiming() = 0;

@@ -31,6 +31,7 @@ namespace margelo::nitro::onnx::tabular {
   enum class TabularTask {
     CLASSIFICATION      SWIFT_NAME(classification) = 0,
     REGRESSION      SWIFT_NAME(regression) = 1,
+    FORECASTING      SWIFT_NAME(forecasting) = 2,
   } CLOSED_ENUM;
 
 } // namespace margelo::nitro::onnx::tabular
@@ -45,6 +46,7 @@ namespace margelo::nitro {
       switch (hashString(unionValue.c_str(), unionValue.size())) {
         case hashString("classification"): return margelo::nitro::onnx::tabular::TabularTask::CLASSIFICATION;
         case hashString("regression"): return margelo::nitro::onnx::tabular::TabularTask::REGRESSION;
+        case hashString("forecasting"): return margelo::nitro::onnx::tabular::TabularTask::FORECASTING;
         default: [[unlikely]]
           throw std::invalid_argument("Cannot convert \"" + unionValue + "\" to enum TabularTask - invalid value!");
       }
@@ -53,6 +55,7 @@ namespace margelo::nitro {
       switch (arg) {
         case margelo::nitro::onnx::tabular::TabularTask::CLASSIFICATION: return JSIConverter<std::string>::toJSI(runtime, "classification");
         case margelo::nitro::onnx::tabular::TabularTask::REGRESSION: return JSIConverter<std::string>::toJSI(runtime, "regression");
+        case margelo::nitro::onnx::tabular::TabularTask::FORECASTING: return JSIConverter<std::string>::toJSI(runtime, "forecasting");
         default: [[unlikely]]
           throw std::invalid_argument("Cannot convert TabularTask to JS - invalid value: "
                                     + std::to_string(static_cast<int>(arg)) + "!");
@@ -66,6 +69,7 @@ namespace margelo::nitro {
       switch (hashString(unionValue.c_str(), unionValue.size())) {
         case hashString("classification"):
         case hashString("regression"):
+        case hashString("forecasting"):
           return true;
         default:
           return false;

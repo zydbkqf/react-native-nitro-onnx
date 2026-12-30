@@ -42,6 +42,7 @@ export type {
   TabularConfig,
   ClassificationPrediction,
   RegressionPrediction,
+  ForecastingPrediction,
   TabularPrediction,
   PredictOptions,
   RunTiming,

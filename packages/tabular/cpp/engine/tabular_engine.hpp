@@ -112,9 +112,11 @@ class TabularEngine {
  private:
   // Builds dense inputs from `matrix`, runs the core session, parses the output
   // and records stage timings, RSS deltas and the fixed-slot observation estimate.
-  // Shared by the one-shot `predict` and the streaming `processChunk` paths.
+  // `outputRows` is the model output batch axis: row count for regular tasks,
+  // window count for forecasting (§16.4).
   std::vector<Prediction> runFeatureMatrix(
-      const FeatureMatrix& matrix, std::chrono::steady_clock::time_point featureStart,
+      const FeatureMatrix& matrix, std::size_t outputRows,
+      std::chrono::steady_clock::time_point featureStart,
       const platform::ProcessMemory& memBeforeFeature, std::size_t estimateRows) const;
 
   LoadedModelSession model_;

@@ -2482,9 +2482,9 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 **分期实现**
 
 1. host 纯逻辑 TU：schema parser 接受 forecasting task / 时序参数 / 三维输入 / 多步输出；`output_reader` 支持 `[N,H]` 向量回归；parser 单测覆盖正向与拒绝路径（不链接 ORT）。**已落地**：schema/contract/reader/结果宽度闸 host 侧，`SERIES_TOO_SHORT` 三端登记；输入侧 `N·L·F` 元素总量估算随分期 2 三维 `buildInputs` 接入。
-2. engine：序列切片堆叠编排、三维 `buildInputs`、多步 `readOutputs`；准入闸与计时/RSS 出口复用现有三段。
-3. TS spec 类型 + Nitro 桥接 / codegen 产物 + 错误码三端一致核对。
-4. fixture：本机构造小 MLP（`[batch, L·F]` → `[batch, H]`）导出 ONNX，reference 对拍；harness Android 真机 + iOS 模拟器双端对拍。
+2. engine：序列切片堆叠编排、三维 `buildInputs`、多步 `readOutputs`；准入闸与计时/RSS 出口复用现有三段。**已落地**（本机 host 语法检查通过，端侧构建待验）：`forecast.hpp` 窗起点/窗数纯逻辑；`buildInputs` 三维 `[N,L,F]` 布局；预算闸 `N·L·F`；`predict` 按窗数取输出批次。
+3. TS spec 类型 + Nitro 桥接 / codegen 产物 + 错误码三端一致核对。**已落地**：`ForecastingPrediction{task,values}` 入判别联合，三处桥接循环映射 `forecastValues`，codegen 重生成；端侧 JSI 构建待验。
+4. fixture：本机构造小 MLP（`[batch, L·F]` → `[batch, H]`）导出 ONNX，reference 对拍；harness Android 真机 + iOS 模拟器双端对拍。**本机已落地**：`dev/tabular-spike/export_forecasting.py` 产出 `ts_mlp.onnx` + schema/reference/metadata/manifest，`verify_contract` 三维分支通过；端侧双端对拍待 MBP harness + 设备。
 5. 台账回填双机型基线；阈值/常驻水位纳入 §11.4 既有标定口径，不单独定值。
 
 **挂账（不在首发）**
