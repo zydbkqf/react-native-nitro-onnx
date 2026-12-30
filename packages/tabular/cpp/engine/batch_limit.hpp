@@ -18,6 +18,12 @@ namespace schema = ::nitro::onnx::tabular::schema;
 // scratch cannot be bounded statically). The real per-tier numbers are back-
 // derived from the per-part byte coefficients and the per-device budget
 // (available memory − resident baseline − headroom), never from a crash point.
+//
+// Tier → device memory mapping is a calibration reference initial value, not a
+// runtime probe: Low ≤ ~4 GB total RAM (k62v1 3.96 GB, the measured lowest-end
+// target), Mid ~4–8 GB (no device baseline yet, boundaries pending calibration),
+// High > ~8 GB (iolite 11.67 GB measured). The caller supplies the tier at load
+// time; there is no MemTotal→tier mapping on the admission path.
 enum class MemoryTier { Low, Mid, High };
 
 // Per-tier static admission caps. All values below are placeholders pending the
@@ -25,6 +31,15 @@ enum class MemoryTier { Low, Mid, High };
 // so the safeguard does not reject the already-measured workloads. Low is
 // expected to be narrowed and High relaxed after the baseline back-derivation;
 // they must not be filled from a measured crash point.
+//
+// Part ③ (ORT tensors / run scratch) is carried as a fixed lump-sum reservation
+// in BudgetRowCoefficients::lumpSumHeadroom (route b: per-tier lump-sum, no
+// per-row static coefficient); the offline protobuf graph-analysis toolchain
+// (route a) stays P2. The lump value itself is not yet back-derived: on-device
+// external peaks and segment RSS deltas cannot isolate part ③ from the
+// part② unestimated slots, JS/Hermes heap, allocator arena retention and
+// fragmentation, so the per-tier caps stay placeholder until the single-process
+// RSS safety headroom, part③ share and a Mid-tier device baseline are in.
 struct BatchLimits {
   std::size_t maxBatchRows;
   std::size_t maxHistoryRows;

@@ -1298,8 +1298,20 @@ P0 保留 `Record` 行 API；测量从 JS 参数进入 C++ 到推理完成的总
   - **定值走分项倒推**：① 先定分项字节系数（每行/每列/每条目/每结果单元占用；part② 已有静态估算骨架，part③ 走离线 protobuf 工具链建模或按机型档位 lump-sum 固定预留，feature/tensor/run 段间 RSS 净增量出口已暴露但复核不足以分离 part③ 峰值）；② 机型预算 = 可用内存 − 常驻基线（权重、ORT 框架、系统预留、并发 session 预留）− headroom（碎片、瞬时峰值、并发余量）；③ 分项字节 ≤ 预算，反推各闸行数 / 条目数 / 字节上限。行数闸不反映特征宽度，宽特征以字节闸为准。
   - **分机型按档位定静态常量，不运行时实时反推**：低/中/高档在基线阶段各标一组常量，低机型取最保守值，高机型放宽；运行时只按档位选常量。不按机型内存实时算阈值——可用量随负载波动、part③ 不可静态建模，运行时算不准。最低机型定值时 headroom 必须覆盖 part③ 峰值抖动、碎片与并发余量，不贴稳态水位线。
   - **代码骨架（已落地，占位）**：`MemoryTier` 低/中/高枚举 + `BatchLimits` 档位常量组 + `limitsForTier` 选档函数在位；准入闸提供 limits 感知重载，旧全局常量从默认档（Mid）同源派生；`rowsFromBudget` / `entriesFromBudget` 离线倒推 helper（分项系数 → 预算反推行数/条目数）在位，**不接入运行时准入路径**。`BudgetRowCoefficients` 已含 `lumpSumHeadroom` 字段：part③ 及不可静态估算的批内项作为固定 lump-sum 预留，在除 perRow 之前先从批内预算扣除（不再把 part③ 摊进行行系数）。选档接线已预留：load config 可选 `memoryTier`（`low`/`mid`/`high`，缺省 Mid），经桥接映射到 engine 档位并透传到行数/字节/流式条目闸。当前三档占位值相同、沿用基线占位，未据崩点填数；各档定值与 part③ lump-sum 系数待基线回填。
-  - **part③ 建模可行性复核（HEAD `cd09004` 之后）**：① 运行时层静态不可达主图——ORT C API 1.28 的 `OrtSession` 没有 Session→Graph 入口（`OrtGraph`/`OrtNode` 句柄仅用于自建图 / 子图 / EP 探测，见 `onnxruntime_c_api.h` 的 `CreateGraph`/`Node_GetSubgraphs`），core `ModelMetadata` 只暴露 IO 边界张量 dtype/shape，拿不到内部激活张量形状、初始权重与算子中间缓冲；② 真机分段 RSS 净增量分离不出 part③ 峰值——两台机型 31 档段间 RSS（tensor+run 段）中 21 档 ≤1MB，多为 0 / 负值（1s 粒度 GC 与回收抵消），仅 64×250k 档见 ~78MB；外部整批 PSS/Native/HeapAlloc 峰是 part①②③④+常驻+碎片叠加量，不能拆出 part③ 单项（崩点 / 峰点不反推，口径见上）。part③ 收口两条路线：**(a) 离线 protobuf 工具链**——打包期解析 `.onnx` 节点 / initializer / 形状推断，推激活与 scratch 上界清单随模型包下发（独立工具链，不在 tabular/core 运行时层）；**(b) lump-sum 固定预留**——按机型档位给 part③ 一个保守固定 MB 预留，不逐行建模（即 `lumpSumHeadroom` 字段承载）。首发族（GBDT / 小 MLP / 线性头）激活规模受限，路线取舍待拍板；在 part③ 预留系数有依据前，三档 `BatchLimits` 行 / 字节上限保持占位，不收窄。
-  - 前提：part③ 建模（路线 a 或 b）+ 更宽特征 / 多 binding 分段 RSS 覆盖后，结合最低机型稳态水位与峰值增量完成定值（§15.1.1 / §16）。另：Low/Mid/High 的内存分档阈值（各档对应多少 GB 可用内存）尚未定义，Mid 档当前无机型基线；定值前需先定三档机型划分与对应常驻 / headroom 取值。
+  - **part③ 建模可行性复核（HEAD `dd9df3c` 之后）**：① 运行时层静态不可达主图——ORT C API 1.28 的 `OrtSession` 没有 Session→Graph 入口（`OrtGraph`/`OrtNode` 句柄仅用于自建图 / 子图 / EP 探测，见 `onnxruntime_c_api.h` 的 `CreateGraph`/`Node_GetSubgraphs`），core `ModelMetadata` 只暴露 IO 边界张量 dtype/shape，拿不到内部激活张量形状、初始权重与算子中间缓冲；② 真机分段 RSS 净增量分离不出 part③ 峰值——两台机型 31 档段间 RSS（tensor+run 段）中 21 档 ≤1MB，多为 0 / 负值（1s 粒度 GC 与回收抵消），仅 64×250k 档见 ~78MB；外部整批 PSS/Native/HeapAlloc 峰是 part①②③④+常驻+碎片叠加量，不能拆出 part③ 单项（崩点 / 峰点不反推，口径见上）。part③ 收口两条路线：**(a) 离线 protobuf 工具链**——打包期解析 `.onnx` 节点 / initializer / 形状推断，推激活与 scratch 上界清单随模型包下发（独立工具链，不在 tabular/core 运行时层）；**(b) lump-sum 固定预留**——按机型档位给 part③ 一个保守固定 MB 预留，不逐行建模（即 `lumpSumHeadroom` 字段承载）。**路线 (b) 已拍板落地**（首发族 GBDT / 小 MLP / 线性头激活规模受限），路线 (a) 留 P2；在 part③ 预留系数有依据前，三档 `BatchLimits` 行 / 字节上限保持占位，不收窄。
+  - **两台基线静态占用与残差观测（HEAD `dd9df3c`，回归 fixture W=1、无分组/窗口/share；part①=N×F×4B、part② matrix+copy=2×N×F×8B、part④=N×1×8B；静态合计不含 part② 辅助/窗口槽、JS/Hermes 堆、词表与框架批内项）**：
+
+| 档位 | N×F | 静态合计 MB | k62v1 Native 残差 MB | iolite Native 残差 MB | k62v1 HeapAlloc 残差(扣常驻) MB |
+|---|---|---|---|---|---|
+| 4 列 100k | 4.0M | 8.4 | 194.6 | 182.6 | 174.6 |
+| 4 列 500k | 2.0M | 42.0 | 460.0 | 290.0 | 291.0 |
+| 8 列 500k | 4.0M | 80.1 | 571.9 | 402.9 | 360.9 |
+| 32 列 250k | 8.0M | 154.5 | 767.5 | 690.5 | 537.5 |
+| 64 列 100k | 6.4M | 122.8 | 686.2 | 614.2 | 632.2 |
+| 64 列 250k | 16.0M | 307.1 | 1101.9 | 1087.9 | 933.9 |
+
+  - 残差 = 外部水位峰 − 静态 part①②④（HeapAlloc 列再扣空载常驻 104/100MB）。残差随 N×F 增长、且占实测大头（64×250k 静态仅 307MB，Native 残差 ~1.1GB），但**单项不可拆**：混有 part③ ORT scratch、part② 未估中间件、JS/Hermes 堆、ORT 分配器 arena 保留与碎片。段间 RSS（tensor+run 段）在 1s GC 粒度下多为 0/负值，亦无法把 part③ 单独拎出。残差不能直接当作 part③ lump 值——lump 取最大批整批增量会严重高估小批，取小则大批覆盖不住；需在 part③ 可分离或路线 (a) 工具链就位后定值。
+  - 前提：路线 (b) lump-sum 的 part③ 预留系数 + 更宽特征 / 多 binding 分段 RSS 覆盖后，结合最低机型稳态水位与峰值增量完成定值（§15.1.1 / §16）。**三档机型分档阈值初值（按 MemTotal，标定参考、非运行时探测）**：Low ≤ ~4 GB（k62v1 3.96GB 实测落点）、Mid ~4–8 GB、High > ~8 GB（iolite 11.67GB 实测落点）；Mid 档当前无机型基线，边界与对应常驻 / headroom 取值待真机校准。仍挡生产封值的缺口：① 单进程 Native PSS / HeapAlloc 安全水位上界（LMK 触发阈值未独立标定，崩点只作验收上界）；② part③ 单项系数（残差不可拆，见上表）；③ Mid 机型基线；④ 多分类 >2 labels 的 part④ 宽度上限（现 fixture 仅回归 W=1、二分类 W=2 小批对拍）；⑤ 双 binding 分段 RSS；⑥ 宽列长稳 p99 与跨机型长尾。
 - 词表为模型包加载期常驻（§16 词表行）：常驻结构可静态估上界；端侧驻留内存与加载耗时需真机/模拟器采样，不在批内 part ② 预算闸内。
 
 ## 12. 校验与错误处理
