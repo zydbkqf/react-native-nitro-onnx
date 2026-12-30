@@ -89,6 +89,31 @@ std::vector<Prediction> readOutputsBinding(const schema::OutputBinding& output,
     reject(TabularErrorCode::ModelContractMismatch, "output tensor has no data");
   }
 
+  if (output.task == schema::Task::Forecasting) {
+    // §16.4: direct multi-step [N, H]; each window carries one H-step vector.
+    const std::size_t horizon = static_cast<std::size_t>(output.horizon);
+    if (horizon < 1) reject(TabularErrorCode::ModelContractMismatch, "forecasting output must declare a positive horizon");
+    if (classes != horizon) {
+      reject(TabularErrorCode::ModelContractMismatch, "forecasting output horizon does not match the output width");
+    }
+    std::vector<Prediction> predictions;
+    predictions.reserve(rowsCount);
+    for (std::size_t row = 0; row < rowsCount; ++row) {
+      const float* rowData = data + row * classes;
+      std::vector<double> values;
+      values.reserve(classes);
+      for (std::size_t h = 0; h < classes; ++h) {
+        if (!std::isfinite(rowData[h])) reject(TabularErrorCode::OutOfRangeOutput, "forecasting value is not finite");
+        values.push_back(rowData[h]);
+      }
+      Prediction prediction;
+      prediction.classification = false;
+      prediction.forecastValues = std::move(values);
+      predictions.push_back(std::move(prediction));
+    }
+    return predictions;
+  }
+
   if (output.task == schema::Task::Regression) {
     if (output.activation != schema::Activation::Identity) {
       reject(TabularErrorCode::ModelContractMismatch, "regression output must use identity activation");

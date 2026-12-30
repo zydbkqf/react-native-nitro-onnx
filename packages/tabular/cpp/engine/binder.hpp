@@ -24,6 +24,8 @@ struct Prediction {
   int classIndex = -1;
   std::vector<double> probabilities;
   double value = 0.0;
+  // Forecasting direct multi-step vector, one entry per horizon step (§16.4).
+  std::vector<double> forecastValues;
 };
 
 // Flat per-batch resolved feature matrix: row-major [N, F] doubles. A slot left

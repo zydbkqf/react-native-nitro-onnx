@@ -11,7 +11,7 @@ namespace nitro::onnx::tabular::schema {
 // after load. M2 feature operators (single-row, share, rolling, cumsum, trend,
 // period) are parsed and executed; fields still deferred are rejected at load.
 
-enum class Task { Classification, Regression };
+enum class Task { Classification, Regression, Forecasting };
 
 enum class OutputKind { Probabilities, Logits, Regression };
 
@@ -42,6 +42,9 @@ struct OutputBinding {
   std::vector<std::string> labels;
   // Present only for the single-column binary form [N,1].
   std::optional<int> positiveClassIndex;
+  // Forecasting: declared prediction horizon H; the output is [N, H]. Zero for
+  // classification / regression (§16.4).
+  int horizon = 0;
   // Quantization parameters for an int8/uint8 boundary dtype; unused for
   // float32 / float16. Used to dequantize the output back to float before the
   // activation / probability rules apply.
@@ -265,6 +268,15 @@ struct TabularSchema {
   // Continuous-feature names in topological execution order (§5.10); filled by
   // the DAG validation at load. The engine walks this instead of declaration order.
   std::vector<std::string> executionOrder;
+
+  // Forecasting (§16.4): sliding-window slicing parameters. Populated only when
+  // task == Forecasting. windowLength L = history steps per window; horizon H =
+  // predicted steps per window; stride = window slide step (default 1).
+  int windowLength = 0;
+  int stride = 1;
+  // Supervised target column name (training/export-side alignment; the inference
+  // input window never carries future rows). Optional.
+  std::optional<std::string> target;
 };
 
 // §14.1 manifest. Hashes are computed over raw file bytes.

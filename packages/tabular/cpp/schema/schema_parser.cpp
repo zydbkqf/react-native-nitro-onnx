@@ -224,12 +224,14 @@ CalendarSpec parseCalendar(const JsonValue& object) {
 Task parseTask(std::string_view value) {
   if (value == "classification") return Task::Classification;
   if (value == "regression") return Task::Regression;
+  if (value == "forecasting") return Task::Forecasting;
   invalid("unknown task \"" + std::string(value) + "\"");
 }
 
 bool taskMatches(std::string_view declared, Task task) {
   return (declared == "classification" && task == Task::Classification) ||
-         (declared == "regression" && task == Task::Regression);
+         (declared == "regression" && task == Task::Regression) ||
+         (declared == "forecasting" && task == Task::Forecasting);
 }
 
 OutputKind parseKind(std::string_view value) {
@@ -314,11 +316,11 @@ OutputBinding parseOutput(const JsonValue& value, Task task) {
   if (task == Task::Classification) {
     output.positiveClassIndex = optInt(value, "positiveClassIndex");
   } else {
-    // Regression carries no classification-only field.
-    if (findField(value, "labels") != nullptr) invalid("regression output must not declare labels");
-    if (findField(value, "classAxis") != nullptr) invalid("regression output must not declare classAxis");
+    // Regression / forecasting carry no classification-only field.
+    if (findField(value, "labels") != nullptr) invalid("non-classification output must not declare labels");
+    if (findField(value, "classAxis") != nullptr) invalid("non-classification output must not declare classAxis");
     if (findField(value, "positiveClassIndex") != nullptr) {
-      invalid("regression output must not declare positiveClassIndex");
+      invalid("non-classification output must not declare positiveClassIndex");
     }
   }
 
@@ -899,11 +901,35 @@ TabularSchema parseSchema(std::string_view json, std::string_view what) {
   if (!root.isObject()) invalid("document must be an object");
 
   rejectUnknownKeys(root, {"task", "features", "inputs", "output", "timeColumn", "sortBy",
-                           "rowKey", "calendar"},
+                           "rowKey", "calendar", "windowLength", "horizon", "stride", "target"},
                     "schema root");
 
   TabularSchema schema;
   schema.task = parseTask(requireString(root, "task"));
+
+  // Forecasting sliding-window parameters (§16.4). Required for forecasting;
+  // rejected on other tasks. Values are positive integers; stride defaults to 1.
+  int horizonValue = 0;
+  if (schema.task == Task::Forecasting) {
+    schema.windowLength = parseInt(requireField(root, "windowLength"), "windowLength");
+    horizonValue = parseInt(requireField(root, "horizon"), "horizon");
+    if (schema.windowLength < 1) invalid("windowLength must be >= 1");
+    if (horizonValue < 1) invalid("horizon must be >= 1");
+    if (const auto* st = findField(root, "stride")) {
+      schema.stride = parseInt(*st, "stride");
+      if (schema.stride < 1) invalid("stride must be >= 1");
+    }
+    if (const auto* tgt = findField(root, "target")) {
+      if (!tgt->isString() || tgt->string().empty()) invalid("target must be a non-empty column name");
+      schema.target = tgt->string();
+    }
+  } else {
+    for (const char* key : {"windowLength", "horizon", "stride", "target"}) {
+      if (findField(root, key) != nullptr) {
+        invalid(std::string(key) + " is only valid for the forecasting task");
+      }
+    }
+  }
 
   if (const auto* tc = findField(root, "timeColumn")) {
     if (!tc->isString() || tc->string().empty()) {
@@ -1017,6 +1043,10 @@ TabularSchema parseSchema(std::string_view json, std::string_view what) {
   schema.executionOrder = topologicalOrder(schema);
 
   schema.output = parseOutput(requireField(root, "output"), schema.task);
+  if (schema.task == Task::Forecasting) {
+    schema.output.horizon = horizonValue;
+    validateOutputBinding(schema.output);
+  }
   return schema;
 }
 

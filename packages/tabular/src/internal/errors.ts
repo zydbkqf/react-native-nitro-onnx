@@ -46,6 +46,7 @@ export const TABULAR_ERROR_CODES = [
   "FEATURE_DEPENDENCY_UNSUPPORTED",
   "MODEL_RUN_FAILED",
   "TIMEZONE_UNSUPPORTED",
+  "SERIES_TOO_SHORT",
 ] as const;
 
 export type TabularErrorCode = (typeof TABULAR_ERROR_CODES)[number];

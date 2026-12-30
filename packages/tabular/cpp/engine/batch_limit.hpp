@@ -154,6 +154,9 @@ inline bool inputWithinLimit(std::size_t rowCount,
 // not counted; ORT output-tensor scratch and runtime temps are part ③ and stay
 // deferred.
 inline std::size_t resultDoubleWidth(const schema::OutputBinding& output) noexcept {
+  if (output.task == schema::Task::Forecasting) {
+    return static_cast<std::size_t>(output.horizon);
+  }
   if (output.task == schema::Task::Regression) {
     return 1;
   }

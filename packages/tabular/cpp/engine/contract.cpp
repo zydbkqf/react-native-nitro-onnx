@@ -56,12 +56,14 @@ const core::TensorInfo* findTensor(const std::vector<core::TensorInfo>& infos,
 }
 
 // Validates the metadata entry itself before any axis is read: a non-tensor or a
-// rank that is not 2D must never reach a `shape[0]` access (that would be UB on
-// an empty shape).
-void validateInputMeta(const core::TensorInfo& info, std::string_view name) {
+// rank that is not expected must never reach a shape[axis] access (that would be
+// UB on an empty shape). Forecasting takes a rank-3 [N, L, F] input (§16.4);
+// every other task takes a rank-2 [N, F] input.
+void validateInputMeta(const core::TensorInfo& info, std::string_view name, schema::Task task) {
   if (!info.isTensor) mismatch("input \"" + std::string(name) + "\" is not a tensor");
-  if (info.shape.size() != 2) {
-    mismatch("input \"" + std::string(name) + "\" must be two-dimensional [N, F]");
+  const std::size_t expectedRank = task == schema::Task::Forecasting ? 3 : 2;
+  if (info.shape.size() != expectedRank) {
+    mismatch("input \"" + std::string(name) + "\" rank must be " + std::to_string(expectedRank));
   }
 }
 
@@ -77,9 +79,11 @@ std::int64_t fixedAxis(const std::string& axis) {
 }
 
 void checkInput(const schema::InputBinding& binding, const core::TensorInfo& info,
-                ResolvedContract& contract) {
-  if (binding.shape.size() != 2) {
-    mismatch("input \"" + binding.name + "\" must be two-dimensional [N, F]");
+                schema::Task task, ResolvedContract& contract) {
+  const bool forecasting = task == schema::Task::Forecasting;
+  const std::size_t expectedRank = forecasting ? 3 : 2;
+  if (binding.shape.size() != expectedRank) {
+    mismatch("input \"" + binding.name + "\" rank must be " + std::to_string(expectedRank));
   }
 
   const auto dtype = parseDtype(binding.dtype);
@@ -108,14 +112,26 @@ void checkInput(const schema::InputBinding& binding, const core::TensorInfo& inf
                                std::to_string(batchAxis) + " must be -1 or 1");
   }
 
-  // Feature axis (index 1) must be a fixed extent in P0 (§8.1.1): the metadata
-  // feature dimension cannot be dynamic (-1) and must match the declared count.
-  const std::string& featureAxis = binding.shape[1];
-  if (featureAxis == "N") {
+  // Forecasting [N, L, F]: axis 1 is the fixed history length L, axis 2 the
+  // fixed feature width F. Other tasks [N, F]: axis 1 is the feature width.
+  const std::size_t featureAxis = forecasting ? 2 : 1;
+  if (forecasting) {
+    const std::string& lenAxis = binding.shape[1];
+    if (lenAxis == "N") mismatch("input \"" + binding.name + "\": history dimension must be fixed");
+    const std::int64_t historyLen = fixedAxis(lenAxis);
+    if (info.shape[1] != historyLen) {
+      mismatch("input \"" + binding.name + "\" history dimension does not match metadata");
+    }
+  }
+
+  // Feature axis must be a fixed extent in M1 (§8.1.1): the metadata feature
+  // dimension cannot be dynamic (-1) and must match the declared count.
+  const std::string& featureAxisDecl = binding.shape[featureAxis];
+  if (featureAxisDecl == "N") {
     mismatch("input \"" + binding.name + "\": feature dimension must be fixed");
   }
-  const std::int64_t featureCount = fixedAxis(featureAxis);
-  if (info.shape[1] != featureCount) {
+  const std::int64_t featureCount = fixedAxis(featureAxisDecl);
+  if (info.shape[featureAxis] != featureCount) {
     mismatch("input \"" + binding.name + "\" feature dimension does not match metadata");
   }
   if (binding.columns.size() != static_cast<size_t>(featureCount)) {
@@ -161,6 +177,16 @@ void checkOutput(const schema::OutputBinding& output, const core::ModelMetadata&
   }
   checkQuant(*dtype, output.scale, output.zeroPoint, "output", output.name);
 
+  if (output.task == schema::Task::Forecasting) {
+    // §16.4: direct multi-step output [N, H]; the width must match the declared
+    // horizon and be a fixed extent.
+    if (output.horizon < 1) mismatch("forecasting output must declare a positive horizon");
+    if (info->shape[1] != output.horizon) {
+      mismatch("forecasting output horizon does not match metadata");
+    }
+    return;
+  }
+
   if (output.task == schema::Task::Regression) {
     // M1 requires a fixed output width: the value column cannot be dynamic.
     if (info->shape[1] != 1) {
@@ -195,13 +221,13 @@ ResolvedContract resolveContract(const schema::TabularSchema& schema,
     const auto* info = findTensor(metadata.inputs, binding.name);
     if (info == nullptr) mismatch("input \"" + binding.name + "\" is not in model metadata");
     // Check tensor kind and rank before touching any axis.
-    validateInputMeta(*info, binding.name);
+    validateInputMeta(*info, binding.name, schema.task);
     if (info->shape[0] == -1) {
       sawDynamicBatch = true;
     } else {
       sawStaticBatch = true;
     }
-    checkInput(binding, *info, contract);
+    checkInput(binding, *info, schema.task, contract);
   }
 
   // §8.1.3: one dynamic-batch input and one static-batch input is not allowed.

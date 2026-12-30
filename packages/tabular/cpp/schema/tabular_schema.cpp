@@ -15,6 +15,17 @@ namespace {
 }  // namespace
 
 void validateOutputBinding(const OutputBinding& out) {
+  if (out.task == Task::Forecasting) {
+    // §16.4: direct multi-step regression vector [N, H]; identity activation,
+    // no labels / class axis / positive-class index.
+    if (out.kind != OutputKind::Regression) invalid("forecasting output must use kind: regression");
+    if (out.activation != Activation::Identity) invalid("forecasting output must use activation: identity");
+    if (!out.labels.empty()) invalid("forecasting output must not declare labels");
+    if (out.classAxis.has_value()) invalid("forecasting output must not declare classAxis");
+    if (out.positiveClassIndex.has_value()) invalid("forecasting output must not declare positiveClassIndex");
+    return;
+  }
+
   if (out.task == Task::Regression) {
     // §8.2.2: the regression branch carries no labels / classAxis /
     // positiveClassIndex and no probabilities|logits kind.

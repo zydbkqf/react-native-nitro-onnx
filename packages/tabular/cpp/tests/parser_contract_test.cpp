@@ -226,10 +226,10 @@ static void schemaRejections() {
       R"({"task":"regression","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f0"]}],"output":{"name":"y","dtype":"float32","kind":"regression","activation":"identity","labels":["a"]}})",
       TabularErrorCode::ConfigInvalid, "regression labels");
 
-  // A task outside the M1 set must be rejected.
+  // Forecasting output must not declare the classification task / labels.
   expectSchemaCode(
-      R"({"task":"forecasting","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f0"]}],"output":{"task":"classification","name":"probabilities","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
-      TabularErrorCode::ConfigInvalid, "unknown task");
+      R"({"task":"forecasting","windowLength":3,"horizon":2,"features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",3,1],"columns":["f0"]}],"output":{"task":"classification","name":"probabilities","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      TabularErrorCode::ConfigInvalid, "forecasting classification output");
 
   // probabilities paired with softmax is an illegal combination.
   expectSchemaCode(
@@ -3022,6 +3022,22 @@ static void resultLimitChecks() {
     }
   }
 
+  // Forecasting: one double per horizon step per window.
+  {
+    auto out = makeOutput(schema::Task::Forecasting, schema::OutputKind::Regression,
+                          schema::Activation::Identity, std::nullopt, {});
+    out.horizon = 2;
+    ++checks;
+    if (engine::resultDoubleWidth(out) != 2) {
+      recordFailure("result width forecasting", "expected H doubles per window");
+    }
+    std::size_t bytes = 0;
+    ++checks;
+    if (!engine::resultWithinLimit(1000, out, &bytes) || bytes != 1000 * 2 * sizeof(double)) {
+      recordFailure("result bytes forecasting", "estimated result bytes mismatch");
+    }
+  }
+
   // Binary: two-class probability pair per row.
   {
     const auto out = makeOutput(schema::Task::Classification, schema::OutputKind::Probabilities,
@@ -3311,6 +3327,135 @@ static void fixedEstimateChecks() {
             est.copyBytes + est.groupIndexBytes + est.denomBytes) {
       recordFailure("fixed estimate group keys total", "total should include all fixed slots");
     }
+  }
+}
+
+// Forecasting (§16.4): sliding-window schema parsing, three-dimensional contract
+// alignment and the direct multi-step [N, H] output reader. Pure host TU, no ORT.
+static void forecastingChecks() {
+  const char* kForecastingSchema =
+      R"({"task":"forecasting","windowLength":3,"horizon":2,"stride":2,"target":"y",
+"features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]},{"name":"f1","op":"raw","source":["f1"]}]},
+"inputs":[{"name":"input","dtype":"float32","shape":["N",3,2],"columns":["f0","f1"]}],
+"output":{"task":"forecasting","name":"y","dtype":"float32","kind":"regression","activation":"identity"}})";
+
+  // Valid schema: window length L, horizon H, stride and target parse through.
+  {
+    ++checks;
+    try {
+      auto schema = schema::parseSchema(kForecastingSchema, "schema.json");
+      ++checks;
+      if (schema.task != schema::Task::Forecasting || schema.windowLength != 3 ||
+          schema.stride != 2 || !schema.target.has_value() || *schema.target != "y" ||
+          schema.output.horizon != 2) {
+        recordFailure("forecasting schema fields", "windowLength/horizon/stride/target mismatch");
+      }
+      ++checks;
+      if (schema.inputs[0].shape.size() != 3 || schema.inputs[0].shape[1] != "3" ||
+          schema.inputs[0].shape[2] != "2") {
+        recordFailure("forecasting input rank", "input must be [N, L, F]");
+      }
+    } catch (const TabularException& e) {
+      recordFailure("forecasting valid schema", e.what());
+    }
+  }
+
+  // Slice length / horizon / stride must be positive integers.
+  expectSchemaCode(
+      R"({"task":"forecasting","windowLength":0,"horizon":2,"features":{"continuous":[]},"inputs":[],"output":{"task":"forecasting","name":"y","dtype":"float32","kind":"regression","activation":"identity"}})",
+      TabularErrorCode::ConfigInvalid, "forecasting windowLength zero");
+  expectSchemaCode(
+      R"({"task":"forecasting","windowLength":3,"horizon":0,"features":{"continuous":[]},"inputs":[],"output":{"task":"forecasting","name":"y","dtype":"float32","kind":"regression","activation":"identity"}})",
+      TabularErrorCode::ConfigInvalid, "forecasting horizon zero");
+  expectSchemaCode(
+      R"({"task":"forecasting","windowLength":3,"horizon":2,"stride":0,"features":{"continuous":[]},"inputs":[],"output":{"task":"forecasting","name":"y","dtype":"float32","kind":"regression","activation":"identity"}})",
+      TabularErrorCode::ConfigInvalid, "forecasting stride zero");
+
+  // Required slice parameters are missing on the forecasting task.
+  expectSchemaCode(
+      R"({"task":"forecasting","horizon":2,"features":{"continuous":[]},"inputs":[],"output":{"task":"forecasting","name":"y","dtype":"float32","kind":"regression","activation":"identity"}})",
+      TabularErrorCode::ConfigInvalid, "forecasting missing windowLength");
+  expectSchemaCode(
+      R"({"task":"forecasting","windowLength":3,"features":{"continuous":[]},"inputs":[],"output":{"task":"forecasting","name":"y","dtype":"float32","kind":"regression","activation":"identity"}})",
+      TabularErrorCode::ConfigInvalid, "forecasting missing horizon");
+
+  // Time-series parameters are rejected on every non-forecasting task.
+  expectSchemaCode(
+      R"({"task":"regression","windowLength":3,"horizon":2,"features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f0"]}],"output":{"task":"regression","name":"y","dtype":"float32","kind":"regression","activation":"identity"}})",
+      TabularErrorCode::ConfigInvalid, "regression carries forecasting fields");
+
+  // Forecasting output must be identity regression; labels / non-regression kind
+  // are rejected at load.
+  expectSchemaCode(
+      R"({"task":"forecasting","windowLength":3,"horizon":2,"features":{"continuous":[]},"inputs":[],"output":{"task":"forecasting","name":"y","dtype":"float32","kind":"regression","activation":"identity","labels":["a"]}})",
+      TabularErrorCode::ConfigInvalid, "forecasting labels");
+  expectSchemaCode(
+      R"({"task":"forecasting","windowLength":3,"horizon":2,"features":{"continuous":[]},"inputs":[],"output":{"task":"forecasting","name":"y","dtype":"float32","kind":"logits","activation":"identity"}})",
+      TabularErrorCode::ConfigInvalid, "forecasting logits kind");
+
+  // Contract: a rank-3 [N, L, F] metadata input matching L and F resolves.
+  {
+    auto schema = schema::parseSchema(kForecastingSchema, "schema.json");
+    core::ModelMetadata metadata;
+    metadata.inputs.push_back(tensorInfo("input", core::DType::Float32, {-1, 3, 2}));
+    metadata.outputs.push_back(tensorInfo("y", core::DType::Float32, {-1, 2}));
+    ++checks;
+    try {
+      engine::resolveContract(schema, metadata);
+    } catch (const TabularException& e) {
+      recordFailure("forecasting contract match", e.what());
+    }
+  }
+
+  // Contract: a rank-2 metadata input for a forecasting schema is a mismatch.
+  {
+    auto schema = schema::parseSchema(kForecastingSchema, "schema.json");
+    core::ModelMetadata metadata;
+    metadata.inputs.push_back(tensorInfo("input", core::DType::Float32, {-1, 2}));
+    metadata.outputs.push_back(tensorInfo("y", core::DType::Float32, {-1, 2}));
+    ++checks;
+    try {
+      engine::resolveContract(schema, metadata);
+      recordFailure("forecasting rank-2 input", "did not reject rank-2 metadata input");
+    } catch (const TabularException& e) {
+      checkCode(e, TabularErrorCode::ModelContractMismatch, "forecasting rank-2 input");
+    }
+  }
+
+  // Contract: the output width must match the declared horizon H.
+  {
+    auto schema = schema::parseSchema(kForecastingSchema, "schema.json");
+    core::ModelMetadata metadata;
+    metadata.inputs.push_back(tensorInfo("input", core::DType::Float32, {-1, 3, 2}));
+    metadata.outputs.push_back(tensorInfo("y", core::DType::Float32, {-1, 3}));
+    ++checks;
+    try {
+      engine::resolveContract(schema, metadata);
+      recordFailure("forecasting horizon mismatch", "did not reject output width != H");
+    } catch (const TabularException& e) {
+      checkCode(e, TabularErrorCode::ModelContractMismatch, "forecasting horizon mismatch");
+    }
+  }
+
+  // Reader: a finite [N, H] vector fills one multi-step vector per window.
+  {
+    auto out = makeOutput(schema::Task::Forecasting, schema::OutputKind::Regression,
+                          schema::Activation::Identity, std::nullopt, {});
+    out.horizon = 2;
+    const auto preds = engine::readOutputsBinding(
+        out, std::vector<float>{1.0f, 2.0f, 3.0f, 4.0f}.data(), {2, 2}, 2);
+    ++checks;
+    if (preds.size() != 2 || preds[0].classification || preds[1].classification ||
+        preds[0].forecastValues.size() != 2 || preds[1].forecastValues.size() != 2 ||
+        preds[0].forecastValues[0] != 1.0 || preds[0].forecastValues[1] != 2.0 ||
+        preds[1].forecastValues[0] != 3.0 || preds[1].forecastValues[1] != 4.0) {
+      recordFailure("forecasting finite vector", "forecast value mismatch");
+    }
+    const auto nan = std::numeric_limits<float>::quiet_NaN();
+    expectReaderCode(out, {nan, 2.0f}, {1, 2}, 1, TabularErrorCode::OutOfRangeOutput,
+                     "forecasting NaN step");
+    expectReaderCode(out, {1.0f, 2.0f, 3.0f}, {1, 3}, 1,
+                     TabularErrorCode::ModelContractMismatch, "forecasting width mismatch");
   }
 }
 
@@ -4238,6 +4383,7 @@ int main() {
   templateDateOnlyChecks();
   templateOffsetChecks();
   providerConsistencyChecks();
+  forecastingChecks();
   outputReaderChecks();
   batchLimitChecks();
   inputLimitChecks();

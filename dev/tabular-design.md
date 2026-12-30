@@ -53,7 +53,7 @@ Tabular 是面向 React Native 端侧的结构化数据预测能力包，不是�
 
 ### 2.2 不包含（移至后续阶段）
 
-- Time Series Forecasting（滑窗序列、多步 horizon）：P2，独立契约。
+- Time Series Forecasting（滑窗序列、多步 horizon）：P2，独立契约（§16.4，设计已冻结）。
 - 有状态流式增量预测（跨调用保存窗口状态）：P2；chunk 编排 / 桥接 / TS API 链路已接入（§16.2），JS 侧分块 `processChunk` 与 native pull 式 `runStream` 两条路径，Android 真机与 iOS 模拟器对拍均已通过。
 - 静态 batch>1 分批调度：后续兼容。静态 batch=1 逐行推理已落地（加载期配对静态输出 `1`，运行期行数 guard），静态 batch=1 的 ORT 行为已在 iOS 模拟器 + Android 真机对拍（static_reg / static_clf，单行通过、两行拒绝）。
 - 高维/序列输入（one-hot 展开、embedding 向量作为独立输入）：由 ONNX 图内部完成，绑定层不扩展。
@@ -1401,7 +1401,7 @@ M0 保留以下原始数据，供后续 C++ golden fixtures 生成，不只依�
 | **M2-D 时间序依赖** | 特征级排序、share scope、time 轴、周期重置 | 已落地：timeColumn→sortBy→稳定序号排序底座、history 按目标行时间过滤、share `prefix`/`history_and_self`、`trend_slope` time 轴、`cumsum` day/month/quarter/year/week/fiscal_year 重置；`nearest` 默认仅过去候选，`usesFutureRows: true` 放开双向；DAG 依赖形态加载期校验（batch 输出不可被引用、跨类型拒绝）。host 单测覆盖；share `prefix`/`history_and_self`、time/index 轴 trend、cumsum month/week/fiscal_year 重置（含分组累计）已端侧 Identity fixture 两端贯通 |
 | **M3 闭环** | xlsx 端到端 | 已落地：输出解析抽离为纯逻辑 TU `output_reader`（rank/batch 对齐、dtype、有限、`[0,1]`、概率和、argmax+label 映射，host 单测覆盖正向与拒绝路径）；概率和容差定值 `1e-2`；harness 接入真实模型 clf / clf_multi（双 binding）/ reg / reg_mlp / wide_reg 的 8 行批量逐行对拍、batch 顺序对齐，iOS 模拟器 + Android 真机两端实跑通过；xlsx 读表→推理→回写编排两端贯通；批量安全阀 part ① 输入总量闸 + part ④ 结果上界闸（占位阈值，见 §16）；两端规模基线（§15.1.1，4 列 / 32 列两宽度，多轮 median/p90 + JS 堆 + Android Native 内存 + native 四段计时 `lastRunTiming`）；工厂 `listProviders()` 设备探测与会话 `activeProviders()` IO 端点归因出口，非 CPU provider 两端探测与透传实跑（§16）；量化可行性评估与复核（§16.1）。**仍差**：批量生产阈值定值（part ② 出参拷贝/分组索引/聚合值已补静态观测，分组字符串仍固定系数高估；part ③ ORT scratch 静态不可上界、未建模，宽列大头尚未纳入预算）、长稳 p99（21/11 轮样本；扩展复测见 §15.1.1 增补）、分段内存峰值增量（`processMemory()` 瞬时快照 + feature/tensor/run 段间 RSS 净增量 `*RssBytes` 已落地；分段峰值与段内瞬时水位仍缺细粒度采样）与框架级 marshaling 占用拆分、节点级 EP 落位判定（端点归因已通，缺 profiling / EP 日志级证据）；8/64 列中间宽度 host fixture 已补、真机宽度基线与长稳多轮次回归仍缺，扩展模型族与 16+16 双 binding 已在 k62v1（最低配）与 2607DRA18C（高内存）两台真机复测（§15.1.1 增补）；流式小批路径见 §16.2 |
 | **P1** | 深度模型评估 | TabTransformer/FT-Transformer/TabNet 体积、算子、真机 p99 |
-| **P2** | 时序预测 / 有状态流式 / 路线 A | 滑窗切片、多步 horizon；跨调用窗口状态生命周期与恢复语义（chunk 编排 / 桥接 / API 已接入，含 JS 侧分块 `processChunk` 与 native pull 式 `runStream`，Android 真机与 iOS 模拟器对拍均通过）；路线 A 全通用（任意第三方 ONNX + 下游配 schema）待 §3.0 硬缺口与深度族可行性有数据后再评估 |
+| **P2** | 时序预测 / 有状态流式 / 路线 A | 时序预测（§16.4，引擎内滑窗、多协变量 `[N,L,F]`、direct 多步、MLP/线性头，设计已冻结，分期落地）；跨调用窗口状态生命周期与恢复语义（chunk 编排 / 桥接 / API 已接入，含 JS 侧分块 `processChunk` 与 native pull 式 `runStream`，Android 真机与 iOS 模拟器对拍均通过）；路线 A 全通用（任意第三方 ONNX + 下游配 schema）待 §3.0 硬缺口与深度族可行性有数据后再评估 |
 
 M2 各子阶段用独立参考实现生成 golden fixtures 再验证 C++ 结果；窗口覆盖重复时间戳、缺失值、分组交错、周期边界、history/rows 拼接等情况，不只手工写几条断言。
 
@@ -2428,5 +2428,68 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
    ): Promise<void>;
    ```
    **出口形态取舍**：pull 取值必须能把行带回 worker，因此 `nextRow` 走可 await 的 Promise；裸 `void` JS 回调从 native 调用是 fire-and-forget（`callAndForget`），不等结果，不能用于回传值。native 侧对 `nextRow` 的外层 Promise 与内层行 Promise 双层 `await().get()` 解包，命中 `null` 即数据源耗尽。**线程与锁**：拉取 `nextRow` 与 `onChunk` 回调都在 worker 线程，全程不持 session 互斥锁（否则 JS 线程回调 native 取锁会死锁）；`assertLoaded`、`engine_.processChunk`、计时 / RSS 读取在独立 `unique_lock` 段内完成；准入闸复用 `admitRun` / `SyncRunGuard` / `RunGuard`，结果映射、`BatchValidationCause`→`BatchValidationFailed` envelope、`lastTiming_` 写入与 `processChunk` 同口径。**参数校验**：`chunkSize` 须 finite、≥1、为整数（`trunc(chunkSize)==chunkSize`，拒绝 1.9 / 0.5 这类小数截断）、≤`kMaxBatchRows`；非有限 / 非正整数抛 `ConfigInvalid`，越界抛 `BatchTooLarge`。校验在 worker 闭包内抛出（Promise reject 通道，经 `toTabularError` 映射出 `code`）。同步段直接 throw 的 C++ 异常被 Nitro 转成 `JSError`，不经过 `toTabularError` 映射，JS 侧拿不到 `.code`，故校验不能放在 `callMethod` 同步段。**逐行编组对齐**：worker 逐行拉到的 `Record<string, CellValue>` 先经列对齐桥落进列式 `RawTable`——chunk 内列名取并集，缺失单元格按行填 monostate，后出现的列不为前行补位、不把后行值错赋前行；中间行缺列、后续重现的列同样按行对齐。**端侧验收**：Android 真机（k62v1, arm64-v8a, Android 10）与 iOS 模拟器上，8 个可流式 fixture（cumsum、rows-kind rolling mean/min/max/var_p/std_p、prefix share、分组 rolling）由 `nextRow` 逐行拉出、内部分块聚合，与整批参考值逐格对拍 `maxDev=0`；`chunkSize=0` 被拒为 `CONFIG_INVALID`；无非预期 FAIL/ERROR/崩溃。**已定口径（源 reject / chunk 失败）**：`nextRow` 源 reject 或 chunk 内 feature 解析 / Tensor 构建 / ORT 任一步失败时，异常上抛、Promise reject、当前 chunk 结果丢弃。增量状态停留在上一已提交点：事务式草稿机制保证失败 chunk 的 `draft_` 不提升到持久 `StreamState`，cumsum running / rolling 样本 / prefix 累计不会被部分写入，重试同一 chunk 从上一已提交状态重算、不重复累加；单次 chunk 失败无需调用方显式 `resetStream()`，仅要彻底放弃游标、回到冷启动时才调 `resetStream()`（且须在无 in-flight 任务时）。**已知边界（分组高基数，已设硬上限）**：`StreamState` 的 cumsum / rolling / prefix share 三 map 按分组 key 分桶，条目数 = 去重分组 key 数，随行数 / 去重基数增长；value 内部有界（rolling 样本 ≤ 窗口，cumsum / prefix 为标量）。schema 不带基数字段，加载期无法静态预判；淘汰老 key 会使累计、窗口连续性、前缀分母断裂（key 回归被当新分组），属静默错误，不做 LRU 淘汰。运行期按会话总条目数设占位上限 `kMaxStreamGroupEntries`（250k）：已有槽位复用不计入，新增槽位达上限抛 `BATCH_TOO_LARGE` fail-closed，不清空、不淘汰。**条目静态字节口径**（64 位，短 SSO key ≤22 字符）：节点 64/88/72 B（cumsum/rolling/prefix）+ 8 B 桶摊销 = 72/96/80 B/条；超 22 字符的 key 另加字符字节与堆块开销；rolling 窗口样本有界（≤ window size）另计。250k 槽位条目本体约 24–44 MB 常驻，对照最低配 3.8GB 属保守。该阈值仍是占位安全阀：bionic 实测堆开销与最低配流式长留 headroom 未单独标定，高基数真机采样并入 P2 末轮容量基线（与 part③、长稳 p99 一起），不在本轮定值。
+
+### 16.4 Time Series Forecasting（P2 独立子契约，设计冻结）
+
+> 状态：P2 首发设计，host 纯逻辑 → engine 编排 → TS/桥接 → fixture 双端对拍分期落地。本节冻结契约取舍；实现细节以本节为准，与 §2.2 / §15 里程碑互引。
+
+**定位**：端侧有序时间序列 → 引擎内滑窗切片 → 直接多步（direct multi-step）预测。首发收口：多协变量输入 `[N, L, F]`、小 MLP / 线性头（core ops Gemm）、direct 一次出 H 步；递归（recursive）多步、树模型时序、特征层滞后（lag）算子后续增强。
+
+**已拍板取舍（2026-12-30）**
+
+| 维度 | 首发口径 | 后续增强 |
+|---|---|---|
+| 切片责任 | **引擎内滑窗展开**：调用方传按 `timeColumn` 排序的有序序列，schema 声明 `windowLength`/`horizon`/`stride`，引擎切窗堆叠 | 调用方自行切窗的透传模式（后续） |
+| 输入形态 | 多协变量 `[N, L, F]`（F = 目标滞后列 + 协变量，列序对齐 `columns`） | 单变量 `[N, L, 1]` 窄口径 |
+| 多步方式 | **Direct**：模型一次输出 `[N, H]` 向量，不回灌 | Recursive 递归（预测回灌，与流式游标耦合） |
+| 模型族 | 小 MLP / 线性头（core ops） | TreeEnsemble 序列输入时序 |
+
+**Schema 扩展**
+
+- `task: "forecasting"`（新增枚举成员，与 `classification` / `regression` 判别并列）。
+- 时序参数（schema 级，加载期校验正整数）：
+  - `windowLength`（L，回看步长，≥1）；
+  - `horizon`（H，预测步长，≥1）；
+  - `stride`（窗滑动步长，≥1，缺省 1）；
+  - `target`（监督标签列名；训练导出侧用于对齐未来 H 行标签，推理输入窗不含未来行，首发推理不校验该列）。
+- 输入绑定：shape 形如 `["N", L, F]`，`N` 为动态窗批量轴，L 为固定整数回看维，F 固定整数协变量维；`columns.length === F`，列序对齐 F 维。输入 rank=3（首发收口，不接受高于 3 维）。
+- 输出绑定：`task: "forecasting"`，`kind: "regression"`，`activation: "identity"`，shape `[N, H]`；不携带 `labels` / `classAxis` / `positiveClassIndex`。H 由 schema `horizon` 定值，加载期与 metadata 核对。
+
+**切片与样本口径**
+
+- 序列按 `timeColumn`（复用现有排序契约）排序后长度 T；分组（`groupBy`）后每组独立成窗，复用现有 grouping 语义。
+- 窗 i 输入区间 `[i·stride, i·stride+L)`；direct 训练口径标签区间 `[i·stride+L, i·stride+L+H)`（标签列由导出/fixture 侧对齐，不进推理输入）。
+- 训练口径可生成样本数 `N = max(0, floor((T − L − H)/stride) + 1)`；推理口径：序列 T ≥ L 至少出尾部一个窗，预测未来 H 步。T < L 拒绝（序列长度不足，错误码见下）。
+- 窗内 L 步顺序与时间序一致；特征层先对序列每个位置算位置级特征（现有 `raw` / `time_component` / `rolling` / `cumsum` 等复用），产出 `[T, F']`，再按窗重排堆叠为 `[N, L, F']`。滞后阶数（t−k）首发由调用方在 source 列 / 训练侧提供，特征层 lag 算子挂后续。
+
+**特征与绑定层落点**
+
+- 位置级矩阵 `[T, F']` 复用现有 `FeatureEngine` 输出；切片堆叠是时序专属编排层，落在 `FeatureEngine` 之后、`buildInputs` 之前。
+- 绑定层按 schema 声明的三维 shape 排布张量；ORT 图内部按需 flatten `[batch, L·F]`，绑定层不假设图内 reshape 细节。
+- 输出解析：每窗一条 `[H]` 回归向量，有限性校验沿用回归口径；不做概率/标签映射。
+
+**API 形态（实现前评审冻结）**
+
+- 预测结果判别联合新增 `ForecastingPrediction { task: "forecasting"; values: number[] }`（每窗 H 步，顺序与窗序一致）。
+- 入口二选一：复用 `predict`（task=forecasting 时返回向量预测，桥接面最小）或新增 `forecast(series, options?)`（序列语义独立，签名清晰）。首发收口倾向复用 `predict`，评审时定；不向调用方暴露内部窗索引。
+
+**校验与错误**
+
+- 加载期：L/H/stride 须为 ≥1 整数；forecasting 输出不得带分类字段；输入 rank=3、输出 rank=2；metadata 维度与 schema 不符 → `MODEL_CONTRACT_MISMATCH`。
+- 运行期：序列长度不足 L → 新增 `SERIES_TOO_SHORT`（顶层码，不走批次 envelope）；窗内任一位置特征缺失/非有限，沿用 `FEATURE_INVALID` / `NON_FINITE_VALUE` envelope 口径；输出元素非有限 → `OUT_OF_RANGE_OUTPUT`。
+- 准入闸：样本数 N、元素总量 `N·L·F` 纳入现有 batch/预算闸；时序常驻状态不跨调用（与 P0 一次性口径一致，跨会话序列状态另走流式 §16.2）。
+
+**分期实现**
+
+1. host 纯逻辑 TU：schema parser 接受 forecasting task / 时序参数 / 三维输入 / 多步输出；`output_reader` 支持 `[N,H]` 向量回归；parser 单测覆盖正向与拒绝路径（不链接 ORT）。**已落地**：schema/contract/reader/结果宽度闸 host 侧，`SERIES_TOO_SHORT` 三端登记；输入侧 `N·L·F` 元素总量估算随分期 2 三维 `buildInputs` 接入。
+2. engine：序列切片堆叠编排、三维 `buildInputs`、多步 `readOutputs`；准入闸与计时/RSS 出口复用现有三段。
+3. TS spec 类型 + Nitro 桥接 / codegen 产物 + 错误码三端一致核对。
+4. fixture：本机构造小 MLP（`[batch, L·F]` → `[batch, H]`）导出 ONNX，reference 对拍；harness Android 真机 + iOS 模拟器双端对拍。
+5. 台账回填双机型基线；阈值/常驻水位纳入 §11.4 既有标定口径，不单独定值。
+
+**挂账（不在首发）**
+
+- 特征层 lag 滞后算子、外生协变量未来已知性校验、递归多步、树模型时序、跨会话序列状态（复用 §16.2 流式）；树模型 / 深度族时序可行性待真机数据。
+
 
 
