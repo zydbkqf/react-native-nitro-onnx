@@ -1311,7 +1311,7 @@ P0 保留 `Record` 行 API；测量从 JS 参数进入 C++ 到推理完成的总
 | 64 列 250k | 16.0M | 307.1 | 1101.9 | 1087.9 | 933.9 |
 
   - 残差 = 外部水位峰 − 静态 part①②④（HeapAlloc 列再扣空载常驻 104/100MB）。残差随 N×F 增长、且占实测大头（64×250k 静态仅 307MB，Native 残差 ~1.1GB），但**单项不可拆**：混有 part③ ORT scratch、part② 未估中间件、JS/Hermes 堆、ORT 分配器 arena 保留与碎片。段间 RSS（tensor+run 段）在 1s GC 粒度下多为 0/负值，亦无法把 part③ 单独拎出。残差不能直接当作 part③ lump 值——lump 取最大批整批增量会严重高估小批，取小则大批覆盖不住；需在 part③ 可分离或路线 (a) 工具链就位后定值。
-  - 前提：路线 (b) lump-sum 的 part③ 预留系数 + 更宽特征 / 多 binding 分段 RSS 覆盖后，结合最低机型稳态水位与峰值增量完成定值（§15.1.1 / §16）。**三档机型分档阈值初值（按 MemTotal，标定参考、非运行时探测）**：Low ≤ ~4 GB（k62v1 3.96GB 实测落点）、Mid ~4–8 GB、High > ~8 GB（iolite 11.67GB 实测落点）；Mid 档当前无机型基线，边界与对应常驻 / headroom 取值待真机校准。仍挡生产封值的缺口：① 单进程 Native PSS / HeapAlloc 安全水位上界（LMK 触发阈值未独立标定，崩点只作验收上界）；② part③ 单项系数（残差不可拆，见上表）；③ Mid 机型基线；④ 多分类 >2 labels 的 part④ 宽度上限（现 fixture 仅回归 W=1、二分类 W=2 小批对拍）；⑤ 双 binding 分段 RSS；⑥ 宽列长稳 p99 与跨机型长尾。
+  - 前提：路线 (b) lump-sum 的 part③ 预留系数 + 更宽特征 / 多 binding 分段 RSS 覆盖后，结合最低机型稳态水位与峰值增量完成定值（§15.1.1 / §16）。**三档机型分档阈值初值（按 MemTotal，标定参考、非运行时探测）**：Low ≤ ~4 GB（k62v1 3.96GB 实测落点）、Mid ~4–8 GB、High > ~8 GB（iolite 11.67GB 实测落点）；Mid 档当前无机型基线，边界与对应常驻 / headroom 取值待真机校准。仍挡生产封值的缺口：① 单进程 Native PSS / HeapAlloc 安全水位上界（LMK 触发阈值未独立标定，崩点只作验收上界）；② part③ 单项系数（残差不可拆，见上表）；③ Mid 机型基线；④ 多分类 >2 labels 的 part④ 宽度上限（现 fixture 仅回归 W=1、二分类 W=2 小批对拍）；⑤ 双 binding 分段 RSS；⑥ 宽列长稳 p99（k62v1 150 轮已补，见 §15.1.1 复测小节）与跨机型长尾（iolite 离线未采）。
 - 词表为模型包加载期常驻（§16 词表行）：常驻结构可静态估上界；端侧驻留内存与加载耗时需真机/模拟器采样，不在批内 part ② 预算闸内。
 
 ## 12. 校验与错误处理
@@ -2166,7 +2166,7 @@ predict 路径上同一批单元格被表示为以下几份，生命周期叠加
 - 全程峰值（64×250k 段）Total 2533 / Native 1409 / HeapAlloc 1345 MB，与 #319 r2（Total 3173.3 / Native 1415.7 / HeapAlloc 1443.5）量级接近；3.96GB 低内存机上 64×250k 余量极薄，64×500k 仍不可行（见 #319 增补）。逐档完整水位见 `summary.md`。
 - 口径限制：1s 采样粒度 + 跨档回收残留 + run2 重复启动叠加，单档峰值为区间上界，存在相邻档尾巴混入，不拆单档精确水位；低内存机数值不外推高内存机。
 - **双 binding 段间 RSS 出口（已补）**：harness `runModels` 原逐模型段不读 `lastRunTiming()`，已补为 predict 后读取并随汇总行带出 native 四段计时 + `feature`/`tensor`/`run` RSS 净增量 + JS 堆；`clf_multi` / `wide_multi` 双 binding 与其余 models 用例同口径出口。复测（`console3.log`，HEAD `5b7307e` 基线，全链绿、仅 2 条 DST 预期拒绝）双 binding 读数：`clf_multi` tot 1.53ms / heap 17.8MB、`wide_multi` tot 3.47ms / heap 17.0MB，8 行对拍体量小段间 RSS 净增量观测≈0（小批量分配回收在采样粒度内抵消）；段间 RSS 增量的有效观测仍在大档位 bench/benchWide 段（`tiers.csv` f/t/r 列）。
-- 仍未覆盖：part③ ORT scratch 系数本轮只采外部水位 + 段间 RSS 净增量，未做离线图分析反推；宽列长稳（50×10k）、100k 多轮、5 会话跨会话已在下方宽列复测小节补采，宽列 150 轮长轮次 p99 与跨机型宽列长稳长尾仍未覆盖；三档 `memoryTier` 占位同值，各档 BatchLimits 数值待基线回填后定值。
+- 仍未覆盖：part③ ORT scratch 系数本轮只采外部水位 + 段间 RSS 净增量，未做离线图分析反推；宽列长稳（50×10k）、100k 多轮、5 会话跨会话已在下方宽列复测小节补采，k62v1 宽列 150 轮长轮次 p99 已补（见 150 轮复测小节），跨机型（iolite）宽列长稳长尾 p99 对比仍未覆盖；三档 `memoryTier` 占位同值，各档 BatchLimits 数值待基线回填后定值。
 
 #### 15.1.1 增补：k62v1 宽列长稳 / 100k 多轮 / 跨会话堆水位复测（HEAD `5b7307e`）
 
@@ -2183,6 +2183,20 @@ predict 路径上同一批单元格被表示为以下几份，生命周期叠加
 | 64 列 | 2339.0 | 2437.0 | 2554.0 | 2554.0 | 54.7 MB |
 
 - 50 轮短样本下 p99 贴近 max（单轮方差小，样本量不足以把 p99 与 max 拉开一档）；median 随宽度近线性放大（502.0 → 1342.5 → 2339.0 ms）。
+
+**宽列长稳复测（`stable-wide`，150 轮 ×10k，单会话，HEAD `9b5bd52`，APK 仍为 5b7307e debug 包、JS 经 Metro 热更）**
+
+> 本轮 runStable 临时跳过 bulk / heavy / multi 宽列段（50 轮基线已采），仅采 stable 窄列 + stable-wide 150 轮；外部水位 1s `dumpsys meminfo` 轮询。原始数据见 `dev/tabular-baseline/2026-12-30-k62v1-wide150/`（console.log / mem_poll.csv / summary.md / tiers.csv / manifest.json）。
+
+| 宽度 | rounds | median | p90 | p99 | max | JS 堆 | Total PSS 峰 | Native Pss 峰 | HeapAlloc 峰 |
+|---|---|---|---|---|---|---|---|---|---|
+| 8 列 | 150 | 501.0 | 523.0 | 547.0 | 610.0 | 37.6 MB | 1552 MB | 386 MB | 561 MB |
+| 32 列 | 150 | 1287.0 | 1388.0 | 1436.0 | 1452.0 | 34.1 MB | 1564 MB | 402 MB | 561 MB |
+| 64 列 | 150 | 2138.5 | 2280.0 | 2388.0 | 2390.0 | 68.7 MB | 1097 MB | 438 MB | 596 MB |
+
+- 对照 50 轮短样本（上表）：150 轮下三宽度 median 与 p99 均回落（50 轮 p99=max 被偶发抖动轮顶高，样本量不足）；32/64 列 p99 与 max 仍贴近（单轮方差小），8 列 max 610 高于 p99 547（偶发抖动轮）。median 随宽度近线性放大（501.0 → 1287.0 → 2138.5 ms）。
+- 结束态 JS 堆 34–69 MB，三宽度各自新建 session，未见跨轮 / 跨会话单调堆增长；外部 Total/Native/HeapAlloc 峰跑在前序 bench-wide 宽列 250k/500k 残留高水位之后，含相邻档残留叠加，不作干净启动稳态对比。进程全程存活，无 `bad_alloc` / `signal 9` / LMK。
+- 口径限制：单机型（k62v1）150 轮长稳；iolite 高内存机 150 轮宽列长稳未采（设备离线），跨机型长稳长尾 p99 对比仍缺。端内 JS 堆为 `performance.memory` 快照，受 GC 时机影响。
 
 **宽列大批量多轮（`stable-wide-bulk`，100k 行，单会话，按宽度分档轮次）**
 
