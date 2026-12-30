@@ -140,11 +140,12 @@ struct RawTable {
 // Assembles one dense [N, F] input view per declared InputBinding. The scratch
 // buffers hold the borrowed bytes the TensorView references, so they must stay
 // alive and unchanged until the run returns (§13). The boundary dtype follows
-// the schema declaration: float32, float16, int8 or uint8; int8/uint8 carry the
-// schema-declared scale / zero-point quantization parameters.
+// the schema declaration: float32, float16, int8/uint8 quantization, plus an
+// int32/int64 plain integer index for category-id / lookup binding.
 //
-// Throws FEATURE_INVALID when a declared column has no resolved value for a row,
-// and NON_FINITE_VALUE when a resolved value is not finite.
+// Throws FEATURE_INVALID when a declared column has no resolved value for a row
+// or its value is not a valid integer index, and NON_FINITE_VALUE when a
+// resolved value is not finite.
 std::vector<core::TensorView> buildInputs(const schema::TabularSchema& schema,
                                           const FeatureMatrix& rows,
                                           std::vector<std::vector<std::uint8_t>>& scratch);

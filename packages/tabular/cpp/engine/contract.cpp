@@ -16,12 +16,27 @@ namespace core = ::nitro_onnx::core;
   throw TabularException(TabularErrorCode::ModelContractMismatch, "contract: " + message);
 }
 
-// Boundary dtypes the tabular binder can encode / decode. float64, int16/uint16,
-// int32/uint32, int64 and bool are rejected at load (DtypeCastRejected), not
-// surfaced as a Run-stage mismatch: the tabular feature matrix resolves to a
-// float-valued row, and these types carry neither a float-passthrough nor a
-// schema-declared quantization contract the binder can apply.
-std::optional<core::DType> parseDtype(std::string_view value) {
+// Boundary dtypes the tabular binder can encode. Inputs additionally accept a
+// plain integer index (Int32 / Int64) for category-id / lookup binding; the
+// feature matrix still resolves to a double, and the binder narrows it to an
+// integer index with an exact-integer / range check (value_cast.hpp).
+// Outputs stay on the float / quantized boundary: the activation / probability
+// rules decode the tensor back to a float buffer, and a plain integer output
+// carries no usable regression / probability value here.
+std::optional<core::DType> parseInputDtype(std::string_view value) {
+  if (value == "float32") return core::DType::Float32;
+  if (value == "float16") return core::DType::Float16;
+  if (value == "int8") return core::DType::Int8;
+  if (value == "uint8") return core::DType::UInt8;
+  if (value == "int32") return core::DType::Int32;
+  if (value == "int64") return core::DType::Int64;
+  return std::nullopt;
+}
+
+// Output boundary dtypes: float passthrough plus schema-declared int8/uint8
+// quantization. float64, int16/uint16, int32/uint32, int64 and bool are rejected
+// at load (DtypeCastRejected), not surfaced as a Run-stage mismatch.
+std::optional<core::DType> parseOutputDtype(std::string_view value) {
   if (value == "float32") return core::DType::Float32;
   if (value == "float16") return core::DType::Float16;
   if (value == "int8") return core::DType::Int8;
@@ -86,7 +101,7 @@ void checkInput(const schema::InputBinding& binding, const core::TensorInfo& inf
     mismatch("input \"" + binding.name + "\" rank must be " + std::to_string(expectedRank));
   }
 
-  const auto dtype = parseDtype(binding.dtype);
+  const auto dtype = parseInputDtype(binding.dtype);
   if (!dtype) {
     throw TabularException(TabularErrorCode::DtypeCastRejected,
                            "input \"" + binding.name + "\": unsupported dtype \"" + binding.dtype + "\"");
@@ -167,7 +182,7 @@ void checkOutput(const schema::OutputBinding& output, const core::ModelMetadata&
     }
   }
 
-  const auto dtype = parseDtype(output.dtype);
+  const auto dtype = parseOutputDtype(output.dtype);
   if (!dtype) {
     throw TabularException(TabularErrorCode::DtypeCastRejected,
                            "output \"" + output.name + "\": unsupported dtype \"" + output.dtype + "\"");

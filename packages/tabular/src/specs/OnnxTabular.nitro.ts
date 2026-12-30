@@ -266,15 +266,21 @@ export type CastSpec =
   | { kind: "safe_widen" }
   | { kind: "float64_to_float32"; precisionLoss: "allow" };
 
-// Boundary tensor dtype the tabular binder encodes / decodes. int8/uint8 carry
-// schema-declared quantization parameters; the binder does not read scale /
-// zero-point from internal QLinear nodes of the model graph. float64,
-// int16/uint16, int32/uint32, int64 and bool are rejected at load (not listed).
-export type BoundaryDtype = "float32" | "float16" | "int8" | "uint8";
+// Output boundary dtypes: float passthrough plus schema-declared int8/uint8
+// quantization. The output is decoded back to a float buffer before the
+// activation / probability rules apply, so a plain integer output carries no
+// usable regression / probability value here.
+export type OutputDtype = "float32" | "float16" | "int8" | "uint8";
+
+// Input boundary dtypes extend the output boundary with a plain integer index
+// (int32 / int64) for category-id / lookup binding. The JS number carries the
+// index; an int64 outside the safe-integer range (|x| ≤ 2^53) is rejected
+// natively rather than truncated.
+export type InputDtype = OutputDtype | "int32" | "int64";
 
 export interface InputBindingSpec {
   name: string;
-  dtype: BoundaryDtype;
+  dtype: InputDtype;
   /** `N` marks the dynamic batch axis; the remaining dimensions must match metadata. */
   shape: Array<string | number>;
   /** One scalar feature position per column; each entry names an output feature. */
@@ -290,7 +296,7 @@ export type OutputBindingSpec =
   | {
       task: "classification";
       name: string;
-      dtype: BoundaryDtype;
+      dtype: OutputDtype;
       kind: "probabilities" | "logits";
       activation: "identity" | "softmax" | "sigmoid";
       classAxis: 1;
@@ -302,7 +308,7 @@ export type OutputBindingSpec =
   | {
       task: "regression";
       name: string;
-      dtype: BoundaryDtype;
+      dtype: OutputDtype;
       kind: "regression";
       activation: "identity";
       scale?: number;
@@ -311,7 +317,7 @@ export type OutputBindingSpec =
   | {
       task: "forecasting";
       name: string;
-      dtype: BoundaryDtype;
+      dtype: OutputDtype;
       kind: "regression";
       activation: "identity";
       /** Direct multi-step horizon H; the output is [N, H]. */

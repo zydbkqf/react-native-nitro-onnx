@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -363,15 +364,15 @@ static core::TensorInfo tensorInfo(std::string_view name, core::DType dtype,
 
 static void contractDtypeRejection() {
   // The parser stores the dtype string; the contract must reject a dtype outside
-  // the four bindable boundary types at load instead of building a float32
-  // buffer later in Run.
-  const std::pair<std::string, core::DType> rejected[] = {
+  // the boundary whitelist at load instead of building a float32 buffer later in
+  // Run. Inputs accept float / half / quantized int8 / uint8 plus a plain integer
+  // index (int32 / int64); outputs keep the float / quantized boundary only.
+  const std::pair<std::string, core::DType> inputRejected[] = {
       {"int16", core::DType::Int16},   {"uint16", core::DType::UInt16},
-      {"int32", core::DType::Int32},   {"uint32", core::DType::UInt32},
-      {"int64", core::DType::Int64},   {"float64", core::DType::Float64},
+      {"uint32", core::DType::UInt32}, {"float64", core::DType::Float64},
       {"bool", core::DType::Bool},
   };
-  for (const auto& [dtypeStr, metaDtype] : rejected) {
+  for (const auto& [dtypeStr, metaDtype] : inputRejected) {
     const std::string json =
         R"({"task":"classification","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}]},"inputs":[{"name":"input","dtype":")" +
         dtypeStr + R"(","shape":["N",1],"columns":["f0"]}],"output":{"task":"classification","name":"probabilities","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})";
@@ -383,9 +384,56 @@ static void contractDtypeRejection() {
     ++checks;
     try {
       engine::resolveContract(schema, metadata);
-      recordFailure("dtype rejected " + dtypeStr, "did not reject " + dtypeStr + " dtype");
+      recordFailure("input dtype rejected " + dtypeStr, "did not reject " + dtypeStr + " dtype");
     } catch (const TabularException& e) {
-      checkCode(e, TabularErrorCode::DtypeCastRejected, "dtype rejected " + dtypeStr);
+      checkCode(e, TabularErrorCode::DtypeCastRejected, "input dtype rejected " + dtypeStr);
+    }
+  }
+
+  // A plain integer dtype is rejected on the output boundary: the decoder maps
+  // the tensor back to a float buffer before the activation / probability rules.
+  const std::pair<std::string, core::DType> outputRejected[] = {
+      {"int32", core::DType::Int32},
+      {"int64", core::DType::Int64},
+  };
+  for (const auto& [dtypeStr, metaDtype] : outputRejected) {
+    const std::string json =
+        R"({"task":"classification","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f0"]}],"output":{"task":"classification","name":"probabilities","dtype":")" +
+        dtypeStr + R"(","kind":"probabilities","activation":"identity","labels":["否","是"]}})";
+    auto schema = schema::parseSchema(json, "schema.json");
+    core::ModelMetadata metadata;
+    metadata.inputs.push_back(tensorInfo("input", core::DType::Float32, {-1, 1}));
+    metadata.outputs.push_back(tensorInfo("probabilities", metaDtype, {-1, 2}));
+
+    ++checks;
+    try {
+      engine::resolveContract(schema, metadata);
+      recordFailure("output dtype rejected " + dtypeStr, "did not reject output " + dtypeStr);
+    } catch (const TabularException& e) {
+      checkCode(e, TabularErrorCode::DtypeCastRejected, "output dtype rejected " + dtypeStr);
+    }
+  }
+
+  // Plain integer indexes are accepted on the input boundary when the metadata
+  // matches the declared dtype.
+  const std::pair<std::string, core::DType> inputAccepted[] = {
+      {"int32", core::DType::Int32},
+      {"int64", core::DType::Int64},
+  };
+  for (const auto& [dtypeStr, metaDtype] : inputAccepted) {
+    const std::string json =
+        R"({"task":"classification","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}]},"inputs":[{"name":"input","dtype":")" +
+        dtypeStr + R"(","shape":["N",1],"columns":["f0"]}],"output":{"task":"classification","name":"probabilities","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})";
+    auto schema = schema::parseSchema(json, "schema.json");
+    core::ModelMetadata metadata;
+    metadata.inputs.push_back(tensorInfo("input", metaDtype, {-1, 1}));
+    metadata.outputs.push_back(tensorInfo("probabilities", core::DType::Float32, {-1, 2}));
+
+    ++checks;
+    try {
+      engine::resolveContract(schema, metadata);
+    } catch (const TabularException& e) {
+      recordFailure("input dtype accepted " + dtypeStr, e.what());
     }
   }
 
@@ -930,6 +978,55 @@ static void valueCastChecks() {
     if (!engine::tryConvertFloat32(-static_cast<double>(fmax), out) || out != -fmax) {
       recordFailure("cast negative float max", "-float max did not round-trip");
     }
+  }
+
+  // int32 index: an exact integer inside the int32 range round-trips.
+  ++checks;
+  {
+    std::int32_t out = 0;
+    const std::int32_t lo = std::numeric_limits<std::int32_t>::min();
+    const std::int32_t hi = std::numeric_limits<std::int32_t>::max();
+    if (!engine::tryConvertInt32(static_cast<double>(hi), out) || out != hi) {
+      recordFailure("cast int32 max", "int32 max did not round-trip");
+    }
+    if (!engine::tryConvertInt32(static_cast<double>(lo), out) || out != lo) {
+      recordFailure("cast int32 min", "int32 min did not round-trip");
+    }
+  }
+
+  // int32: a non-integer, an out-of-range value, NaN and Infinity are rejected.
+  ++checks;
+  {
+    std::int32_t out = 0;
+    if (engine::tryConvertInt32(1.5, out)) recordFailure("cast int32 fractional", "did not reject non-integer");
+    if (engine::tryConvertInt32(2147483648.0, out)) recordFailure("cast int32 overflow", "did not reject above int32 max");
+    if (engine::tryConvertInt32(-2147483649.0, out)) recordFailure("cast int32 underflow", "did not reject below int32 min");
+    if (engine::tryConvertInt32(std::numeric_limits<double>::quiet_NaN(), out)) recordFailure("cast int32 nan", "did not reject NaN");
+    if (engine::tryConvertInt32(std::numeric_limits<double>::infinity(), out)) recordFailure("cast int32 inf", "did not reject Infinity");
+  }
+
+  // int64 index: exact integers inside the double safe-integer range round-trip.
+  ++checks;
+  {
+    std::int64_t out = 0;
+    const double safeMax = engine::kSafeIntegerMax;
+    if (!engine::tryConvertInt64(safeMax, out) || out != static_cast<std::int64_t>(safeMax)) {
+      recordFailure("cast int64 safe max", "2^53 did not round-trip");
+    }
+    if (!engine::tryConvertInt64(-safeMax, out) || out != -static_cast<std::int64_t>(safeMax)) {
+      recordFailure("cast int64 safe min", "-2^53 did not round-trip");
+    }
+  }
+
+  // int64: beyond the 2^53 safe range, a non-integer and NaN are rejected;
+  // out-of-range int64 values cannot be represented exactly by the double.
+  ++checks;
+  {
+    std::int64_t out = 0;
+    if (engine::tryConvertInt64(9007199254740992.0, out)) recordFailure("cast int64 beyond safe", "did not reject above 2^53-1");
+    if (engine::tryConvertInt64(-9007199254740992.0, out)) recordFailure("cast int64 beyond safe neg", "did not reject below -(2^53-1)");
+    if (engine::tryConvertInt64(2.5, out)) recordFailure("cast int64 fractional", "did not reject non-integer");
+    if (engine::tryConvertInt64(std::numeric_limits<double>::quiet_NaN(), out)) recordFailure("cast int64 nan", "did not reject NaN");
   }
 }
 

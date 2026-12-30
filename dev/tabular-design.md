@@ -121,9 +121,9 @@ Tabular 是面向 React Native 端侧的结构化数据预测能力包，不是�
 > 最小通路可行性验证，不代表完整规模深度模型。fixture `depth_attn`：连续 `[N,3]` + 类别编码标量 `[N,1]` → Cast(int64) → Gather 静态嵌入表 `[V=3,D=4]` → 类别/连续双 token 拼接 `[N,2,D]` → 单头自注意力（Q/K/V MatMul、Q·Kᵀ/√D、Softmax、attn·V、残差 Add）→ Reshape → FFN(MatMul+Relu) → 概率 `[N,2]`。onnx 1.9KB，8 行二分类，种子 42。
 
 - **算子命中（端侧 ORT 1.28.2 CPU 实证）**：Gather、Transpose、Softmax、MatMul、Concat、Unsqueeze、Cast、Reshape、Relu、Add、Mul 加载与推理无裁剪失败，三端对拍全 OK；`LayerNormalization`、`OneHot` 由后续探针 fixture `op_ln` / `op_onehot` 三端实证通过（见 §16.4 算子探针小节）。
-- **绑定层缺口（挂账，本轮未改 binder）**：
-  1. 类别 int 索引输入：core `DType` 已备 Int32/Int64，tabular 边界 dtype 白名单（Float32/Float16/Int8/UInt8）未放开；本轮类别 id 以 float 标量进图、图内 Cast 转 int64 后 Gather 等价查表。
-  2. 特征层 one-hot / 嵌入向量宽槽展开：现有 schema 一个 column 对应一个标量槽位，多维向量展开在图内；宽槽展开契约未建模。
+- **绑定层缺口（本轮收口①，②仍挂账）**：
+  1. 类别 int 索引输入（已收口）：输入 binding 边界白名单放开 `int32` / `int64` 纯整数索引（输出边界仍维持 float/half/int8/uint8）。FeatureMatrix 仍解析为 double，binder 在编码前做精确整数 + 范围校验：int32 查 `[-2^31, 2^31-1]`，int64 限 double 安全整数区间 `|x| ≤ 2^53-1`，越界 / 非整数 / NaN 抛 `FEATURE_INVALID`；超安全区间的完整 int64 仍待专用整数 / 字符串传输通道（§8.1.4）。类别 id 可直传整数索引张量，图内 `Cast(int64)` 变为可选而非必须。
+  2. 特征层 one-hot / 嵌入向量宽槽展开：现有 schema 一个 column 对应一个标量槽位，多维向量展开在图内；宽槽展开契约未建模，边界与路线 A 归属见 §8.1.1。
 - **体积口径**：嵌入表静态体积 = `V·D·4B`，随词表规模 / 嵌入维线性增长；本 spike 维度极小（D=4/H=16），权重与激活内存不代表工业规模深度模型。
 - **延迟 / 内存基线**：见 §16.4 端侧实跑表后新增的深度族 / 树时序小节；spike 为单批 8 行短样本，p99 不代表量产长尾。
 
@@ -823,6 +823,7 @@ inputs:
 - P0 输入限定二维 `[N, F]`；`columns.length` 必须与 `F` 完全一致。
 - **一个 `columns` 项对应一个标量特征位置**；one-hot 展开、embedding 向量等多元素展开在 ONNX 图内部完成，InputBinder 不猜测一个语义特征如何展开成多维。column 名是语义特征名（矩阵槽位），不是特征的原始 source 列。
 - 高维/序列输入（`[N, 2, 6]` 等）不在 P0 绑定范围。
+- **宽槽展开契约（one-hot / embedding 向量）**：P0 边界张量仍是标量槽位；类别 id 经 vocab 查表后作为整数索引标量进图（int32/int64 输入校验见 §3.2.1），Gather / OneHot / 嵌入拼接等多维展开全部留在图内。schema 层不声明"一个语义特征 → 多维向量槽位"的展开映射，`columns` 仍按标量槽位逐一列出。把宽槽（向量槽位分组、向量维度声明、绑定层物化多维向量）纳入 schema 建模属路线 A 输入形态缺口（§3.0），不在首发绑定层扩展；当前深度族 spike 的嵌入表查表即在图内完成（§3.2.1）。
 
 #### 8.1.2 dtype 转换白名单
 
@@ -2384,9 +2385,11 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 - **[EP，仍挂账]** XNNPACK 宽 TreeEnsemble batch 塌缩上游归因；core `executionByNodes` 内部留存暂无消费点（未来加诊断出口时按 target 接线）；节点级 Profiler 在非 CPU 子图被编译成单节点时粒度受限。QNN 实跑链路已在 SM8750/v79 harness 探通（见上；跨机型无可行 QNN 设备，#392 已收口）。
 - **B 类边界 dtype 图（half/int8 直接作为输入或输出张量，非图内权重量化）**：host ORT CPU 已用 `probe_boundary.py` 跑通四类——half 输入（Cast→float 计算）、int8 输入（Cast→float×scale）、half 输出（Cast→FLOAT16）、int8 输出（QuantizeLinear→INT8），边界张量 dtype 被 ORT 接受、输出有限；half 往返 rel ≈ 2e-5~2e-4，int8 边界受量化步长约束（回归小分母放大相对误差，int8 边界输出不适合承载连续回归值）。core `dtypeFromOrt` 已覆盖 Float16/Int8/UInt8，binder 输入编码 / 输出解码分支与白名单对齐。**端侧 Android 真机已验收**：四类边界图（`bd_half_in` / `bd_int8_in` / `bd_half_out` / `bd_int8_out`，由 `export_boundary_fixtures.py` 生成入 harness）在 iolite Android 17 arm64-v8a CPU 上加载 / 推理通过——half/int8 输入编码与 half/int8 输出解码往返 OK，分类标签 + 概率、回归值逐格对拍落在放宽容差内（分类 probTol 0.05、half 回归 abs 0.02、int8 回归 abs 0.06），输出有限；int8 输出为 0.05 量化台阶，反量化值与 host 参考一致。**iOS 模拟器已验收**：同样四类边界图在 iPhone 16 Pro（iOS 18.1）模拟器 CPU 上加载 / 推理往返 OK，分类标签 + 概率、回归值逐格对拍落在同一放宽容差内，无非预期 FAIL/ERROR/崩溃。`verify_contract.py` 已放宽为 schema 声明 dtype 与 metadata 一致比对，不再强制 `tensor(float)`。
 - **TreeEnsemble ML 域 INT8 不可实例化（host 实证，`probe_tree_int8.py`）**：9 个树 fixture（RF/XGB/LGB/HistGB/ExtraTrees/gbm）的 TreeEnsembleClassifier/Regressor 权重全部是节点 **attribute**（分裂阈值 `nodes_values`、叶值 `class_weights`/`target_weights`、`nodes_hitrates` 为 FLOATS；id 类为 INTS），不在 initializer 张量里；标准 ONNX ML schema 没有 int8 属性槽位。ORT 动态量化注册表只含 Add/Conv/Gemm/MatMul/Attention/LSTM 等 core 域算子，不含 TreeEnsemble*；显式把 TreeEnsemble 加入 `op_types_to_quantize` 后 initializer diff 为空、无 int8 initializer 产出（被静默跳过）。`skl2onnx` 的 `dtype` 参数已弃用移除，`convert_xgboost`/`convert_lightgbm` 无树权重量化选项。结论：GBDT 减量只能走模型侧剪枝/限深/限树数，ONNX 标准树算子不支持 int8 权重；不在绑定层做 TreeEnsemble INT8 开放。
-- **其余 dtype 已收口拒绝**：int16/uint16、int32/uint32、int64、float64、bool 不进绑定层白名单，加载期 `DtypeCastRejected`（host 表驱动断言覆盖七类）；TS `BoundaryDtype` 联合类型与 contract `parseDtype` 双份对齐，binder 不另设静默回退。
+- **其余 dtype 收口**：int16/uint16/uint32/float64/bool 不进绑定层白名单，加载期 `DtypeCastRejected`；`int32`/`int64` 仅放开在**输入**边界（纯整数索引，校验见 §3.2.1），输出边界仍拒绝。TS 契约拆 `InputDtype` / `OutputDtype`，contract 拆 `parseInputDtype` / `parseOutputDtype`，binder 不另设静默回退。
 
 **复核记录（本轮）**：绑定层四 dtype 编码 / 解码、schema 量化参数、contract 校验与 host 往返 / 拒绝断言均已落地；core `DType`/`elementSize` 覆盖 Float16/Int8/UInt8 不构成阻塞。CPU 端侧量化 fixture 已入 harness 并两端对拍通过；B 类边界四类图 host CPU 可行性已探查（`probe_boundary.py`），Android 真机与 iOS 模拟器往返均已通过（`export_boundary_fixtures.py` 生成 fixture）；TreeEnsemble ML 域 INT8 已经 host 实证不可实例化（`probe_tree_int8.py`）；非 CPU EP 量化实跑本轮部分落地（Android XNNPACK/NNAPI、iOS CoreML/XNNPACK，见 §16.1 表）；QNN 链路已于 SM8750/v79 harness 探通（三族 + int8/fp16 量化图，见 dev/ep-analysis/），不据 host 纯逻辑断言承诺端侧数值。
+
+**增补（2026-12-30，整数索引输入）**：输入 binding 边界放开 `int32`/`int64` 纯整数索引（输出边界维持 float/half/int8/uint8）。`value_cast.hpp` 新增 `tryConvertInt32` / `tryConvertInt64`：编码前校验 finite + 精确整数 + 范围，int64 限 double 安全整数 `|x| ≤ 2^53-1`，越界 / 非整数 / NaN 抛 `FEATURE_INVALID`；host 单测覆盖 int32 边界、非整数 / 溢出 / NaN/Infinity、int64 安全区间与越界。契约层拆分输入 / 输出白名单，TS 拆 `InputDtype`/`OutputDtype`。本轮仅 host 契约 + 纯函数单测覆盖；binder int 索引编码分支尚缺端侧 int-index fixture 三端复测，挂账后续补 fixture。
 
 ### 16.3 Hugging Face 取模普查与可补模型族（调研 + 本机导出族三端对拍）
 

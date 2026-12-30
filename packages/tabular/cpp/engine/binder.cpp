@@ -37,6 +37,8 @@ core::DType parseBoundaryDtype(std::string_view value) noexcept {
   if (value == "float16") return core::DType::Float16;
   if (value == "int8") return core::DType::Int8;
   if (value == "uint8") return core::DType::UInt8;
+  if (value == "int32") return core::DType::Int32;
+  if (value == "int64") return core::DType::Int64;
   return core::DType::Float32;
 }
 
@@ -67,6 +69,16 @@ void encodeElement(std::vector<std::uint8_t>& bytes, std::size_t byteOffset,
       const std::int32_t code = quantizeInt(value, scale, zeroPoint, 0, 255);
       const auto q = static_cast<std::uint8_t>(code);
       std::memcpy(bytes.data() + byteOffset, &q, sizeof(q));
+      break;
+    }
+    case core::DType::Int32: {
+      const auto code = static_cast<std::int32_t>(value);
+      std::memcpy(bytes.data() + byteOffset, &code, sizeof(code));
+      break;
+    }
+    case core::DType::Int64: {
+      const auto code = static_cast<std::int64_t>(value);
+      std::memcpy(bytes.data() + byteOffset, &code, sizeof(code));
       break;
     }
     default:
@@ -139,6 +151,22 @@ std::vector<core::TensorView> buildInputs(const schema::TabularSchema& schema,
             if (!tryConvertFloat32(value, converted)) {
               reject(TabularErrorCode::NonFiniteValue,
                      "feature \"" + feature + "\" is not finite in float32 for row " +
+                         std::to_string(sourceRow),
+                     ctx);
+            }
+          } else if (dtype == core::DType::Int32) {
+            std::int32_t converted = 0;
+            if (!tryConvertInt32(value, converted)) {
+              reject(TabularErrorCode::FeatureInvalid,
+                     "feature \"" + feature + "\" is not a valid int32 index for row " +
+                         std::to_string(sourceRow),
+                     ctx);
+            }
+          } else if (dtype == core::DType::Int64) {
+            std::int64_t converted = 0;
+            if (!tryConvertInt64(value, converted)) {
+              reject(TabularErrorCode::FeatureInvalid,
+                     "feature \"" + feature + "\" is not a valid int64 index for row " +
                          std::to_string(sourceRow),
                      ctx);
             }
