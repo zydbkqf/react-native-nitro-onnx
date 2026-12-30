@@ -1311,7 +1311,7 @@ P0 保留 `Record` 行 API；测量从 JS 参数进入 C++ 到推理完成的总
 | 64 列 250k | 16.0M | 307.1 | 1101.9 | 1087.9 | 933.9 |
 
   - 残差 = 外部水位峰 − 静态 part①②④（HeapAlloc 列再扣空载常驻 104/100MB）。残差随 N×F 增长、且占实测大头（64×250k 静态仅 307MB，Native 残差 ~1.1GB），但**单项不可拆**：混有 part③ ORT scratch、part② 未估中间件、JS/Hermes 堆、ORT 分配器 arena 保留与碎片。段间 RSS（tensor+run 段）在 1s GC 粒度下多为 0/负值，亦无法把 part③ 单独拎出。残差不能直接当作 part③ lump 值——lump 取最大批整批增量会严重高估小批，取小则大批覆盖不住；需在 part③ 可分离或路线 (a) 工具链就位后定值。
-  - 前提：路线 (b) lump-sum 的 part③ 预留系数 + 更宽特征 / 多 binding 分段 RSS 覆盖后，结合最低机型稳态水位与峰值增量完成定值（§15.1.1 / §16）。**三档机型分档阈值初值（按 MemTotal，标定参考、非运行时探测）**：Low ≤ ~4 GB（k62v1 3.96GB 实测落点）、Mid ~4–8 GB、High > ~8 GB（iolite 11.67GB 实测落点）；Mid 档当前无机型基线，边界与对应常驻 / headroom 取值待真机校准。仍挡生产封值的缺口：① 单进程 Native PSS / HeapAlloc 安全水位上界（LMK 触发阈值未独立标定，崩点只作验收上界）；② part③ 单项系数（残差不可拆，见上表）；③ Mid 机型基线；④ 多分类 >2 labels 的 part④ 宽度上限（现 fixture 仅回归 W=1、二分类 W=2 小批对拍）；⑤ 双 binding 分段 RSS；⑥ 宽列长稳 p99（k62v1 / iolite 各 150 轮已补，见 §15.1.1 复测小节跨机型对比）。
+  - 前提：路线 (b) lump-sum 的 part③ 预留系数 + 更宽特征 / 多 binding 分段 RSS 覆盖后，结合最低机型稳态水位与峰值增量完成定值（§15.1.1 / §16）。**三档机型分档阈值初值（按 MemTotal，标定参考、非运行时探测）**：Low ≤ ~4 GB（k62v1 3.96GB 实测落点）、Mid ~4–8 GB、High > ~8 GB（iolite 11.67GB 实测落点）；Mid 档当前无机型基线，边界与对应常驻 / headroom 取值待真机校准。仍挡生产封值的缺口：① 单进程 Native PSS / HeapAlloc 安全水位上界（LMK 触发阈值未独立标定，崩点只作验收上界）；② part③ 单项系数（残差不可拆，见上表）；③ Mid 机型基线；④ 多分类 >2 labels 的 part④ 宽度绑定（C=5 / C=10 MLP softmax fixture 已在 k62v1 / iolite 两台真机 8 行窄列对拍 OK，输出宽度 5/10、argmax 标签映射与概率和校验通过，见 §15.1.1 本轮增补；part④ 大批量结果向量字节上限仍随 part③ 不可拆口径挂账，未定值）；⑤ 双 binding 分段 RSS（本轮未接多分类 / 双 binding 大档位）；⑥ 宽列长稳 p99（k62v1 / iolite 各 150 轮已补，见 §15.1.1 复测小节跨机型对比）。
 - 词表为模型包加载期常驻（§16 词表行）：常驻结构可静态估上界；端侧驻留内存与加载耗时需真机/模拟器采样，不在批内 part ② 预算闸内。
 
 ## 12. 校验与错误处理
@@ -2252,11 +2252,24 @@ predict 路径上同一批单元格被表示为以下几份，生命周期叠加
 - 边界补充：本轮 bench-wide 段在前面多档残留高水位下，64×250k 仍 2 轮跑通（median 50.7s/轮，堆 654.6MB），补充 #319"内存紧张未收尾"的边界证据；两次条件（系统回收状态、前序档位残留）不同，不单方归因到代码基线或机型。
 - 口径限制：本轮未起独立外部 `dumpsys meminfo` 1s 轮询，外部 PSS / Native / HeapAlloc 峰沿用 #317/#319 与上方全链小节合并峰；端内 JS 堆为 `performance.memory` 快照，受 GC 时机与前序档位残留影响，不作跨轮稳态对比。低内存机数值不外推高内存机，基线不构成量产长尾延迟承诺。
 
+#### 15.1.1 增补：多分类 C=5 / C=10 fixture 双机型端到端对拍（part④ 宽度路径）
+
+> 缺口④ 真机端到端闭环：补 C=5（`mc5`）、C=10（`mc10`）多分类 MLP softmax fixture（spike `export_models.py` 本机构造，4 特征 = 3 continuous raw + 1 categorical，输出 `[N,5]` / `[N,10]`，概率张量名 `out_activations_result`，无二分类的 Concat 头）。两个模型各自训练在独立合成 X，harness 对拍输入行取各自 X 前 8 行——不复用二分类 `CLF_ROWS`（首轮误用 CLF_ROWS，端侧输入与参考 X 错位、8 行全 FAIL；已修正为各自输入行常量 `MC5_ROWS` / `MC10_ROWS`，参考 argmax 与概率随之对齐）。host parser 单测 `resultLimitChecks()` 已覆盖 C=3 宽度/字节断言，本轮不补 host；端侧经 Metro 热更 JS 常量，APK 模型 / schema / 词表不变。
+
+| 机型 | 档位 | 系统 / ABI | mc5（结果向量 8×5） | mc10（结果向量 8×10） |
+|---|---|---|---|---|
+| k62v1 `210701202612` | Low 3.96 GB | Android 10 arm64-v8a | 8/8 OK，tot 1.35 ms，heap 8.0 MB，run 段 RSS 净增 0.0 KB | 8/8 OK，tot 2.04 ms，heap 11.4 MB，run 段 RSS 净增 4.0 KB |
+| iolite `2607DRA18C` | High 11.67 GB | Android 17 arm64-v8a | 8/8 OK，tot 0.32 ms，heap 14.4 MB，run 段 RSS 净增 56.0 KB | 8/8 OK，tot 0.35 ms，heap 9.1 MB，run 段 RSS 净增 52.0 KB |
+
+- 对拍口径：概率长度 = `labels.size()`、argmax 索引 → label 映射、概率和 ≈1（容差 `1e-2`）、概率有限且 `[0,1]`，probTol `1e-2`；行序对齐。mc10 row4 为边界行（类5 0.350303 对 类9 0.331267，余量 ~0.019），两台端侧 FP32 均未翻转、对拍 OK。
+- part④ 宽度路径：Native 结果向量 = `rows × width × sizeof(double)`，mc5 = 8×5×8 B = 320 B、mc10 = 8×10×8 B = 640 B；label 字符串与 JS 编组对象不计入，ORT 输出 tensor scratch 属 part③。窄列小批量 part④ 向量字节很小；上表 run 段 RSS 为进程级净增量（1s GC 粒度、可负），part④ 单项与 part③ 均不可从残差中拆出（既定口径）。
+- 口径限制：本轮仅窄列 8 行小批量对拍，未接多分类 / 双 binding 大批量段；part④ 大批量结果向量水位、label 字符串与 JS 编组占用在现有端内口径下不可拆，三档 `BatchLimits` 数值仍待 part③ lump-sum 系数 + 更多宽度 / 机型基线后按 §11.4 分项倒推。host 复核：`packages/tabular` `npm run test:parser` 744 checks 0 failures、`npm run typecheck` 绿；harness `npx tsc --noEmit` 绿。
+
 | 层 | 命令 | 覆盖范围 | 依赖 |
 |---|---|---|---|
 | 错误码映射 | `npm run test:errors` | TS/JS 错误码 wire 名与枚举一致性 | node:test |
 | Host C++ 回归 | `npm run test:parser` | schema/manifest/contract 解析拒绝、路径 containment、排他物化目录、会话状态机竞态、输出解析纯逻辑（`output_reader`：rank/batch/dtype/有限/`[0,1]`/概率和/label 映射的正向与拒绝路径）；纯逻辑 TU，不链接 ONNX Runtime | 核心头文件 |
-| 端到端 harness | Android 真机 + iOS 模拟器 | Tensor 构造、激活、概率/范围校验、batch 一致性等依赖 ORT 实现的正向路径；真实模型 clf / clf_multi（cont+cat 双 binding）/ reg / reg_mlp / wide_reg，外加扩展族 lin_reg / knn_reg / gbm_reg / svr / log_reg / knn_clf / gnb / svc / wide_multi（16+16 双 binding）8 行批量 label/概率/回归值对拍，行序对齐 | 两端 runtime |
+| 端到端 harness | Android 真机 + iOS 模拟器 | Tensor 构造、激活、概率/范围校验、batch 一致性等依赖 ORT 实现的正向路径；真实模型 clf / clf_multi（cont+cat 双 binding）/ reg / reg_mlp / wide_reg，外加扩展族 lin_reg / knn_reg / gbm_reg / svr / log_reg / knn_clf / gnb / svc / wide_multi（16+16 双 binding）/ mc5 / mc10（C=5 / C=10 多分类 softmax）8 行批量 label/概率/回归值对拍，行序对齐 | 两端 runtime |
 
 Host 测试落盘在 `packages/tabular/cpp/tests/`，不进 npm 包（`files` 白名单与 podspec `exclude_files` 均排除）。
 
@@ -2358,7 +2371,7 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 
 **本机可补模型族（`skl2onnx` 探针已验证可转 ONNX；仅证明可导出，不等于已过 harness 输出重绑 / 概率 / 有限性契约）**：
 
-- 已覆盖：RF clf/reg/sig、GBM reg、XGB clf、LGB reg、MLP clf/reg/wide8/wide64/multi、KNN clf/reg、lin_reg、log_reg、gnb、svc、svr；本轮补入 HistGradientBoosting clf/reg、ExtraTrees clf/reg、Ridge、ElasticNet、BernoulliNB；另补入 GradientBoostingClassifier（`zipmap=False`）、MultinomialNB（非负词袋样本）（三端 8 行批量对拍 OK，见 §15.1.1 本轮增补）。
+- 已覆盖：RF clf/reg/sig、GBM reg、XGB clf、LGB reg、MLP clf/reg/wide8/wide64/multi、mc5/mc10（C=5 / C=10 多分类 softmax）、KNN clf/reg、lin_reg、log_reg、gnb、svc、svr；本轮补入 HistGradientBoosting clf/reg、ExtraTrees clf/reg、Ridge、ElasticNet、BernoulliNB；另补入 GradientBoostingClassifier（`zipmap=False`）、MultinomialNB（非负词袋样本）（三端 8 行批量对拍 OK，见 §15.1.1 本轮增补）。
 - 原暂缓两族缺口已解：`GradientBoostingClassifier` 不再用默认 `zipmap=True`（概率张量 `proba_output` + ZipMap seq(map)，既有按 `probabilities` 查找的重绑找不到），改 `zipmap=False` 导出，Identity 改名 `probabilities` 出 `[N,2]` 张量后复用既有重绑；`MultinomialNB` 另出 clip 到零的独立非负样本（连续列非负、非严格整数计数），不再喂含负特征的通用合成样本。两族经既有链路对拍通过，TreeEnsembleClassifier 域覆盖补齐。
 - 补入 harness 时仍须走既有链路：输出重绑（分类概率列 / 单正类列）、host 参考值提取、有限性与 `[0,1]` / 概率和校验、8 行批量对拍；本机 `onnxruntime.quantization` 动态量化与 `onnxmltools` xgb/lgb 转换器可用，`torch` 缺失（训练期半精度导出路径不可用）。
 
