@@ -61,12 +61,23 @@ std::vector<Prediction> TabularEngine::predict(const RawTable& rows,
     throw TabularException(TabularErrorCode::BatchEmpty, "predict received an empty batch");
   }
   const bool forecasting = schema_.task == schema::Task::Forecasting;
+  const std::size_t seriesLen = rows.size();
+  // A series shorter than the window cannot form any window; reject before the
+  // static-extent check so the error code does not depend on the model batch
+  // type (a static batch=1 model must not surface MODEL_CONTRACT_MISMATCH here).
+  if (forecasting &&
+      seriesLen < static_cast<std::size_t>(schema_.windowLength)) {
+    throw TabularException(TabularErrorCode::SeriesTooShort,
+                           "forecasting series of " + std::to_string(seriesLen) +
+                               " rows is shorter than windowLength " +
+                               std::to_string(schema_.windowLength));
+  }
   // Forecasting batches over the derived window count, not the sequence length;
   // the static-extent pair check applies to the actual result batch in both cases.
   const std::size_t outputRows = forecasting
-      ? forecastingWindowCount(rows.size(), static_cast<std::size_t>(schema_.windowLength),
+      ? forecastingWindowCount(seriesLen, static_cast<std::size_t>(schema_.windowLength),
                                static_cast<std::size_t>(schema_.stride))
-      : rows.size();
+      : seriesLen;
   if (!contract_.dynamicBatch && outputRows != contract_.fixedBatch) {
     throw TabularException(TabularErrorCode::ModelContractMismatch,
                            forecasting

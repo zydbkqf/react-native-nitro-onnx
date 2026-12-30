@@ -3505,6 +3505,32 @@ static void forecastingChecks() {
     }
   }
 
+  // checkedMul: ordinary product, zero factors and overflow all stay arithmetic-safe.
+  {
+    constexpr std::size_t max = std::numeric_limits<std::size_t>::max();
+    std::size_t out = 0;
+    ++checks;
+    if (!engine::checkedMul(3, 4, out) || out != 12) {
+      recordFailure("checkedMul", "ordinary product mismatch");
+    }
+    ++checks;
+    if (!engine::checkedMul(0, max, out) || out != 0) {
+      recordFailure("checkedMul", "zero left factor not zero");
+    }
+    ++checks;
+    if (!engine::checkedMul(max, 0, out) || out != 0) {
+      recordFailure("checkedMul", "zero right factor not zero");
+    }
+    ++checks;
+    if (!engine::checkedMul(max, 1, out) || out != max) {
+      recordFailure("checkedMul", "multiply by one boundary mismatch");
+    }
+    ++checks;
+    if (engine::checkedMul(max, 2, out)) {
+      recordFailure("checkedMul", "overflow not reported");
+    }
+  }
+
   // Time ordinals must be non-decreasing before windowing; equal stamps allowed.
   {
     const long long asc[] = {1, 2, 2, 3};

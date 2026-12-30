@@ -2478,8 +2478,8 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 **校验与错误**
 
 - 加载期：L/H/stride 须为 ≥1 整数；forecasting 必须声明 `timeColumn`（缺列 → `MISSING_TIME_COLUMN`）；forecasting 输出不得带分类字段；输入 rank=3、输出 rank=2；metadata 维度与 schema 不符 → `MODEL_CONTRACT_MISMATCH`。
-- 运行期：序列长度不足 L → 新增 `SERIES_TOO_SHORT`（顶层码，不走批次 envelope）；`timeColumn` 缺失值 / 不可解析 / 非降序 → `INVALID_TIME`；forecasting 传入 `history` → `CONFIG_INVALID`；静态 batch 模型的派生窗数与 `fixedBatch` 不符 → `MODEL_CONTRACT_MISMATCH`（调 ORT 前拒绝，不等 Runtime 报错）；窗内任一位置特征缺失/非有限，沿用 `FEATURE_INVALID` / `NON_FINITE_VALUE` envelope 口径；输出元素非有限 → `OUT_OF_RANGE_OUTPUT`。
-- 准入闸：样本数 N、元素总量 `N·L·F` 纳入现有 batch/预算闸；预算接口区分输入序列长度 T 与结果窗数 N——part① 按 T 反推 `N·L·F`，part④ 结果按 `N·H`（不按 `T·H`，避免过度估算误拒合法批次）；时序常驻状态不跨调用（与 P0 一次性口径一致，跨会话序列状态另走流式 §16.2）。
+- 运行期：序列长度不足 L → 新增 `SERIES_TOO_SHORT`（顶层码，不走批次 envelope）；该短序列判定在静态 batch 校验之前执行，错误码不随模型 batch 类型改变（静态 batch=1 模型短序列同样返回 `SERIES_TOO_SHORT`，不回退 `MODEL_CONTRACT_MISMATCH`）；`timeColumn` 缺失值 / 不可解析 / 非降序 → `INVALID_TIME`；forecasting 传入 `history` → `CONFIG_INVALID`；静态 batch 模型的派生窗数与 `fixedBatch` 不符 → `MODEL_CONTRACT_MISMATCH`（调 ORT 前拒绝，不等 Runtime 报错）；窗内任一位置特征缺失/非有限，沿用 `FEATURE_INVALID` / `NON_FINITE_VALUE` envelope 口径；输出元素非有限 → `OUT_OF_RANGE_OUTPUT`。
+- 准入闸：样本数 N、元素总量 `N·L·F` 纳入现有 batch/预算闸；预算接口区分输入序列长度 T 与结果窗数 N——part① 按 T 反推 `N·L·F`，part④ 结果按 `N·H`（不按 `T·H`，避免过度估算误拒合法批次）；容量估算的乘法分步 checked（因子先判除再相乘，公共 `checkedMul` helper），任一乘积溢出即 fail-closed 拒绝，不依赖上游整数范围保证算术安全；时序常驻状态不跨调用（与 P0 一次性口径一致，跨会话序列状态另走流式 §16.2）。
 
 **分期实现**
 
@@ -2498,7 +2498,7 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 | Android k62v1 | 10 / arm64-v8a / 3.8GB | 1.47 | 12.2 | 0.0 / 0.0 / 0.0 | OK |
 
 - 三窗 reference（H=2）：win0 `[-0.12800787,-0.08146162]`、win1 `[0.03651442,-0.07064871]`、win2 `[0.15817302,-0.18117811]`；三端回读逐格一致（容差内），无 FAIL / 非有限 / 崩溃。
-- host 复核：`npm run test:parser` 779 checks 0 failures；harness `npx tsc --noEmit` 绿。
+- host 复核：`npm run test:parser` 784 checks 0 failures；harness `npx tsc --noEmit` 绿。
 - 口径：推理窗数按 `(T−L)/stride+1`（不扣 H），T<L 抛 `SERIES_TOO_SHORT`；输入元素总量按 `N·L·F` 入 part① 闸，结果按 `N·H` 入 part④。
 
 **挂账（不在首发）**

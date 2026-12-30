@@ -13,6 +13,22 @@ namespace nitro::onnx::tabular::engine {
 
 namespace schema = ::nitro::onnx::tabular::schema;
 
+// Safe product of two size_t factors: returns false on overflow and leaves `out`
+// untouched; a zero factor yields a zero product. Kept shared so every capacity
+// estimate multiplies without relying on upstream integer ranges for arithmetic
+// safety.
+inline bool checkedMul(std::size_t a, std::size_t b, std::size_t& out) noexcept {
+  if (a == 0 || b == 0) {
+    out = 0;
+    return true;
+  }
+  if (a > std::numeric_limits<std::size_t>::max() / b) {
+    return false;
+  }
+  out = a * b;
+  return true;
+}
+
 // §11.4 capacity tiers. Tiers are chosen statically during baseline calibration;
 // at runtime the session only picks a constant group, it does not derive the cap
 // from live available memory (available bytes fluctuate with load and part ③ ORT
@@ -126,10 +142,14 @@ inline bool inputWithinLimit(std::size_t rowCount,
     if (featureCount == 0 || windowCount == 0) {
       continue;
     }
-    if (windowCount > std::numeric_limits<std::size_t>::max() / (historyLen * featureCount)) {
+    std::size_t elementsPerWindow;
+    if (!checkedMul(historyLen, featureCount, elementsPerWindow)) {
       return false;
     }
-    const std::size_t elements = windowCount * historyLen * featureCount;
+    std::size_t elements;
+    if (!checkedMul(windowCount, elementsPerWindow, elements)) {
+      return false;
+    }
     if (elements > limits.maxInputElementsTotal) {
       return false;
     }
@@ -141,7 +161,10 @@ inline bool inputWithinLimit(std::size_t rowCount,
   if (totalElements > limits.maxInputElementsTotal) {
     return false;
   }
-  const std::size_t totalBytes = totalElements * sizeof(float);
+  std::size_t totalBytes;
+  if (!checkedMul(totalElements, sizeof(float), totalBytes)) {
+    return false;
+  }
   if (totalBytes > limits.maxInputElementsTotal * sizeof(float)) {
     return false;
   }
@@ -166,14 +189,15 @@ inline bool inputWithinLimit(std::size_t rowCount,
   for (const auto& binding : bindings) {
     const std::size_t featureCount = binding.columns.size();
     if (featureCount == 0 || rowCount == 0) continue;
-    if (rowCount > std::numeric_limits<std::size_t>::max() / featureCount) return false;
-    const std::size_t elements = rowCount * featureCount;
+    std::size_t elements;
+    if (!checkedMul(rowCount, featureCount, elements)) return false;
     if (elements > limits.maxInputElementsTotal) return false;
     if (totalElements > limits.maxInputElementsTotal - elements) return false;
     totalElements += elements;
   }
   if (totalElements > limits.maxInputElementsTotal) return false;
-  const std::size_t totalBytes = totalElements * sizeof(float);
+  std::size_t totalBytes;
+  if (!checkedMul(totalElements, sizeof(float), totalBytes)) return false;
   if (totalBytes > limits.maxInputElementsTotal * sizeof(float)) return false;
   if (bytesOut != nullptr) *bytesOut = totalBytes;
   return true;
@@ -215,14 +239,14 @@ inline bool resultWithinLimit(std::size_t rowCount,
     if (bytesOut != nullptr) *bytesOut = 0;
     return true;
   }
-  if (rowCount > std::numeric_limits<std::size_t>::max() / width) {
+  std::size_t elements;
+  if (!checkedMul(rowCount, width, elements)) {
     return false;
   }
-  const std::size_t elements = rowCount * width;
-  if (elements > std::numeric_limits<std::size_t>::max() / sizeof(double)) {
+  std::size_t resultBytes;
+  if (!checkedMul(elements, sizeof(double), resultBytes)) {
     return false;
   }
-  const std::size_t resultBytes = elements * sizeof(double);
   if (resultBytes > limits.maxResultBytesTotal) {
     return false;
   }
@@ -391,12 +415,13 @@ inline FeatureFixedEstimate estimateFixedFeatureBytes(std::size_t rowCount,
     ++groupKeyParts;
   }
 
+  // Sentinel-adapted wrapper around the shared checkedMul: overflow falls back
+  // to max so the estimate-wide sentinel check below still applies.
   auto checkedMul = [](std::size_t a, std::size_t b) -> std::size_t {
-    if (a == 0 || b == 0) return 0;
-    if (a > std::numeric_limits<std::size_t>::max() / b) {
-      return std::numeric_limits<std::size_t>::max();
-    }
-    return a * b;
+    std::size_t v;
+    return ::nitro::onnx::tabular::engine::checkedMul(a, b, v)
+               ? v
+               : std::numeric_limits<std::size_t>::max();
   };
 
   FeatureFixedEstimate est{};
