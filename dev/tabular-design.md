@@ -2562,6 +2562,27 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 - 导出链路：sklearn RF → skl2onnx（opset 18）→ 重绑内部 `probabilities`/回归张量为图输出；schema 连续列 `source` 为数组口径。host 复核 `test:parser` 789 checks 0 failures、`test:errors` 12/0、tabular typecheck 与 harness `tsc --noEmit` 绿。
 - HF 现成 ONNX 表格模型稀缺：foundation/ICL 模型（TabPFN/TabFM/Kumo 等）为 `.ckpt`/PyTorch 且输入带 support set，与现行行级 `[N,F]` 契约不匹配；经典深度族（TabTransformer/FT-Transformer/TabNet）无公开预训练权重，需自训；sklearn/树模型在 HF 多以 skops/pickle 托管。本轮真实数据基线走「内置 UCI + skl2onnx」，未引入 HF 权重（见 §3.0 / §3.2）。
 
+**`real_pima`（UCI Pima 二分类，8 特征，RandomForest 12 树深 4，onnx 13.1KB；500/268 类别不平衡，0 值为缺失编码，RF 原生处理，无插补节点进图）**
+
+| 端 | 机型 | tot ms | b / f / t / run ms | heap MB | rss f / t / r KB | 状态 |
+|---|---|---|---|---|---|---|
+| iOS 模拟器 | iPhone 16 Pro（iOS 18.1） | — | 0.07 / 2.14 / 0.48 / 0.09 | — | — | OK |
+| Android iolite | 2607DRA18C（17 / arm64-v8a / 11.6GB） | 0.30 | 0.01 / 0.04 / 0.04 / 0.23 | 10.5 | 0.0 / 0.0 / 24.0 | OK |
+| Android k62v1 | 10 / arm64-v8a / 3.8GB | 0.91 | 0.02 / 0.13 / 0.13 / 0.63 | 11.7 | 0.0 / 0.0 / 0.0 | OK |
+
+**`torch_mlp`（PyTorch → `torch.onnx.export` 通路最小验证，8 特征 MLP：Linear(8,6)→ReLU→Linear(6,2)→Softmax，onnx 792B；标准化后的 Pima 特征上 300 步 Adam 训练）**
+
+| 端 | 机型 | tot ms | b / f / t / run ms | heap MB | rss f / t / r KB | 状态 |
+|---|---|---|---|---|---|---|
+| iOS 模拟器 | iPhone 16 Pro（iOS 18.1） | 0.29 | 0.02 / 0.13 / 0.03 / 0.11 | 20.6 | 32.0 / 0.0 / 32.0 | OK |
+| Android iolite | 2607DRA18C（17 / arm64-v8a / 11.6GB） | 0.32 | 0.01 / 0.04 / 0.05 / 0.23 | 14.9 | 0.0 / 4.0 / 24.0 | OK |
+| Android k62v1 | 10 / arm64-v8a / 3.8GB | 1.29 | 0.02 / 0.28 / 0.28 / 0.71 | 16.1 | 0.0 / 0.0 / 0.0 | OK |
+
+- **torch→ONNX 通路结论**：legacy TorchScript tracer（`dynamo=False`）导出的 Gemm/Relu/Gemm/Softmax 图，端侧 ORT 1.28.2 加载、推理、逐行对拍三端全 OK；所用算子均为端侧已实证算子，未引入 LayerNorm / OneHot。
+- **动态 batch 必须显式声明**：tracer 否则把导出样本的 batch 维固化；`dynamic_axes={"input": {0: "N"}, "probs": {0: "N"}}` 后输入/输出 batch 轴为符号维，C++ 侧经 ORT 映射为 -1 走动态批路径。torch 导出的符号维带显式名（`N`），spike 校验器原先只识别无名/`unk` 前缀轴，已放宽为任意非空符号参数。
+- 标准化在数据侧完成（训练集 mean/std 不写进图），fixture 参考行与 harness 输入均为标准化值；图内无 Sub/Div 节点。MLP 在 768 行小数据上 300 步偏过拟合，概率近 0/1 极端值，仅作通路验证，不代表判别质量。
+- 导出框架差异：sklearn 路径产出 `TreeEnsembleClassifier/Regressor` 节点；torch 路径产出 `Gemm`（等价全连接权重直挂）。两条路径的概率张量出口均重绑为图输出，schema 口径一致（kind=probabilities / identity / classAxis=1）。
+
 **挂账（不在首发）**
 
 - 特征层 lag 滞后算子、外生协变量未来已知性校验、递归多步、跨会话序列状态（复用 §16.2 流式）；逐时间步树聚合未实现。树模型时序最小通路（RF 吃展平窗 `[N,L·F]`）三端已跑通（见上表 `ts_tree`），宽批 / 宽特征下的 XNNPACK batch 塌缩复现与完整树时序形态仍挂账；深度族本轮仅验证二维分类通路（§3.2.1），深度族时序（注意力作用于序列 token）未建模。
