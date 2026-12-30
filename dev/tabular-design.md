@@ -1311,7 +1311,7 @@ P0 保留 `Record` 行 API；测量从 JS 参数进入 C++ 到推理完成的总
 | 64 列 250k | 16.0M | 307.1 | 1101.9 | 1087.9 | 933.9 |
 
   - 残差 = 外部水位峰 − 静态 part①②④（HeapAlloc 列再扣空载常驻 104/100MB）。残差随 N×F 增长、且占实测大头（64×250k 静态仅 307MB，Native 残差 ~1.1GB），但**单项不可拆**：混有 part③ ORT scratch、part② 未估中间件、JS/Hermes 堆、ORT 分配器 arena 保留与碎片。段间 RSS（tensor+run 段）在 1s GC 粒度下多为 0/负值，亦无法把 part③ 单独拎出。残差不能直接当作 part③ lump 值——lump 取最大批整批增量会严重高估小批，取小则大批覆盖不住；需在 part③ 可分离或路线 (a) 工具链就位后定值。
-  - 前提：路线 (b) lump-sum 的 part③ 预留系数 + 更宽特征 / 多 binding 分段 RSS 覆盖后，结合最低机型稳态水位与峰值增量完成定值（§15.1.1 / §16）。**三档机型分档阈值初值（按 MemTotal，标定参考、非运行时探测）**：Low ≤ ~4 GB（k62v1 3.96GB 实测落点）、Mid ~4–8 GB、High > ~8 GB（iolite 11.67GB 实测落点）；Mid 档当前无机型基线，边界与对应常驻 / headroom 取值待真机校准。仍挡生产封值的缺口：① 单进程 Native PSS / HeapAlloc 安全水位上界（LMK 触发阈值未独立标定，崩点只作验收上界）；② part③ 单项系数（残差不可拆，见上表）；③ Mid 机型基线；④ 多分类 >2 labels 的 part④ 宽度绑定（C=5 / C=10 MLP softmax fixture 已在 k62v1 / iolite 两台真机 8 行窄列对拍 OK，输出宽度 5/10、argmax 标签映射与概率和校验通过，见 §15.1.1 本轮增补；part④ 大批量结果向量字节上限仍随 part③ 不可拆口径挂账，未定值）；⑤ 双 binding 分段 RSS（本轮未接多分类 / 双 binding 大档位）；⑥ 宽列长稳 p99（k62v1 / iolite 各 150 轮已补，见 §15.1.1 复测小节跨机型对比）。
+  - 前提：路线 (b) lump-sum 的 part③ 预留系数 + 更宽特征 / 多 binding 分段 RSS 覆盖后，结合最低机型稳态水位与峰值增量完成定值（§15.1.1 / §16）。**三档机型分档阈值初值（按 MemTotal，标定参考、非运行时探测）**：Low ≤ ~4 GB（k62v1 3.96GB 实测落点）、Mid ~4–8 GB、High > ~8 GB（iolite 11.67GB 实测落点）；Mid 档当前无机型基线，边界与对应常驻 / headroom 取值待真机校准。仍挡生产封值的缺口：① 单进程 Native PSS / HeapAlloc 安全水位上界（LMK 触发阈值未独立标定，崩点只作验收上界）；② part③ 单项系数（残差不可拆，见上表）；③ Mid 机型基线；④ 多分类 >2 labels 的 part④ 宽度绑定（C=5 / C=10 MLP softmax fixture 已在 k62v1 / iolite 两台真机 8 行窄列对拍 OK，输出宽度 5/10、argmax 标签映射与概率和校验通过，见 §15.1.1 本轮增补；100k 档 mc5 / mc10 结果向量 4.00 / 8.00 MB 已观测，见 §15.1.1 bench-multi 小节；part④ 大批量 / 宽分类字节上限与 label 字符串、JS 编组占用仍随 part③ 不可拆口径挂账，未定值）；⑤ 双 binding 分段 RSS（clf_multi 3+1、wide_multi 32 列 16+16 双 binding 大批次段两台 1k/10k/100k 分段 RSS 已观测，见 §15.1.1 bench-multi 小节；段间残差含双 binding 张量物化、part③ scratch 与 part④ 向量，单项系数不可拆，仍挂账）；⑥ 宽列长稳 p99（k62v1 / iolite 各 150 轮已补，见 §15.1.1 复测小节跨机型对比）。
 - 词表为模型包加载期常驻（§16 词表行）：常驻结构可静态估上界；端侧驻留内存与加载耗时需真机/模拟器采样，不在批内 part ② 预算闸内。
 
 ## 12. 校验与错误处理
@@ -2264,6 +2264,28 @@ predict 路径上同一批单元格被表示为以下几份，生命周期叠加
 - 对拍口径：概率长度 = `labels.size()`、argmax 索引 → label 映射、概率和 ≈1（容差 `1e-2`）、概率有限且 `[0,1]`，probTol `1e-2`；行序对齐。mc10 row4 为边界行（类5 0.350303 对 类9 0.331267，余量 ~0.019），两台端侧 FP32 均未翻转、对拍 OK。
 - part④ 宽度路径：Native 结果向量 = `rows × width × sizeof(double)`，mc5 = 8×5×8 B = 320 B、mc10 = 8×10×8 B = 640 B；label 字符串与 JS 编组对象不计入，ORT 输出 tensor scratch 属 part③。窄列小批量 part④ 向量字节很小；上表 run 段 RSS 为进程级净增量（1s GC 粒度、可负），part④ 单项与 part③ 均不可从残差中拆出（既定口径）。
 - 口径限制：本轮仅窄列 8 行小批量对拍，未接多分类 / 双 binding 大批量段；part④ 大批量结果向量水位、label 字符串与 JS 编组占用在现有端内口径下不可拆，三档 `BatchLimits` 数值仍待 part③ lump-sum 系数 + 更多宽度 / 机型基线后按 §11.4 分项倒推。host 复核：`packages/tabular` `npm run test:parser` 744 checks 0 failures、`npm run typecheck` 绿；harness `npx tsc --noEmit` 绿。
+
+#### 15.1.1 增补：双 binding / 多分类大批次段分段 RSS 观测（缺口⑤ / 缺口④ 大批量路径）
+
+> 缺口⑤ 双 binding 大批次段分段 RSS、缺口④ 多分类大批量结果向量水位：harness 新增 `runBenchMulti` 观测段，标准三档 1k / 10k / 100k、每档 11 轮，覆盖 `clf_multi`（3 cont + 1 cat，W=2）、`wide_multi`（32 列 16+16 双 binding，W=1）、`mc5`（C=5，W=5）、`mc10`（C=10，W=10）四个模型族，在 k62v1（Low 3.96 GB）与 iolite（High 11.67 GB）两台真机各跑通 12 档。合成行不在参考集，只校验 `returned === n` 与概率有限性，不做参考概率对拍；段间 RSS 取 `lastRunTiming()` 的 feature / tensor / run 三段进程级净增量（1s GC 粒度、可负）。原始日志与分项表归档 `dev/tabular-baseline/2026-12-30-multi-bench/`（本地、不入库）。
+
+**100k 档观测（median ms / heap MB / 段间 RSS f·t·r KB）**
+
+| 机型 | 模型（W） | median ms | p99 ms | heap MB | rss f / t / r | 状态 |
+|---|---|---|---|---|---|---|
+| k62v1 Low | clf_multi x4 (W=2) | 1909.0 | 1973.0 | 70.9 | 2900 / 0 / -8928 | OK |
+| k62v1 Low | wide_multi x32 (W=1) | 10635.0 | 10803.0 | 156.7 | -91892 / 12672 / 0 | OK |
+| k62v1 Low | mc5 x4 (W=5) | 2815.0 | 2931.0 | 67.5 | 2900 / 0 / 1752 | OK |
+| k62v1 Low | mc10 x4 (W=10) | 3438.0 | 3536.0 | 77.8 | 2900 / 0 / -1136 | OK |
+| iolite High | clf_multi x4 (W=2) | 382.0 | 443.0 | 70.7 | 8 / 0 / 788 | OK |
+| iolite High | wide_multi x32 (W=1) | 2083.0 | 2097.0 | 145.3 | 25060 / 12512 / 396 | OK |
+| iolite High | mc5 x4 (W=5) | 465.0 | 491.0 | 58.7 | 4 / 4 / 0 | OK |
+| iolite High | mc10 x4 (W=10) | 593.0 | 636.0 | 76.8 | 8 / 0 / 1584 | OK |
+
+- 三档趋势：1k / 10k 档两台全部 OK，段间 RSS 多数为 0 或负值；耗时与 heap 随行数线性上升。k62v1 32 列 100k 11 轮存活，进程 RSS 峰值约 795 MB，未触发 LMK。
+- part④ 结果向量 = `rows × width × sizeof(double)`，100k 档：clf_multi W=2 ≈ 1.60 MB、wide_multi W=1 ≈ 0.80 MB、mc5 W=5 ≈ 4.00 MB、mc10 W=10 ≈ 8.00 MB；多分类 part④ 随 C 线性增长。label 字符串与 JS 编组对象不计入，ORT 输出 tensor scratch 属 part③。
+- 不可拆口径（既定）：段间 RSS 残差同时含双 binding 张量物化、part③ ORT scratch 与 part④ 向量，1s GC 粒度下单项系数无法从净增量拆出；仅 wide_multi 100k 见明显 feature / tensor 段增量（iolite f=25060 KB、t=12512 KB），不可据此反推 part③ / part④ 单项上限。
+- 口径限制：本轮只到标准三档 1k / 10k / 100k，未跑 heavy 250k / 500k（低内存机 LMK 风险）；part④ 大批量 / 宽分类字节上限、label 与 JS 编组占用仍挂账。三档 `BatchLimits` 生产常量待 part③ lump-sum 系数 + Mid 机型基线 + 更多宽度后分项倒推。host 复核：`npm run test:parser` 744 checks 0 failures、`npm run typecheck` 绿；harness `npx tsc --noEmit` 绿。
 
 | 层 | 命令 | 覆盖范围 | 依赖 |
 |---|---|---|---|
