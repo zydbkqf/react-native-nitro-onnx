@@ -2499,6 +2499,7 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 
 - 三窗 reference（H=2）：win0 `[-0.12800787,-0.08146162]`、win1 `[0.03651442,-0.07064871]`、win2 `[0.15817302,-0.18117811]`；三端回读逐格一致（容差内），无 FAIL / 非有限 / 崩溃。
 - host 复核：`npm run test:parser` 784 checks 0 failures；harness `npx tsc --noEmit` 绿。
+- Android 双机标准回归（749e8f8 短序列错误顺序 + 预算乘法 checkedMul 收口后）：k62v1（Android 10 / arm64-v8a / 3.8GB）与 iolite（Android 17 / arm64-v8a / 11.6GB）同一套标准链——派生算子 31、流式 chunk、dst/缺失策略、38 个真实模型（含 ts_mlp 三窗、量化 q 系列、bd 边界 dtype、mc5/mc10）、static batch 单行通过 + 两行拒绝、xlsx 回写、XNNPACK/NNAPI 探针透传——两台均 0 FAIL / 无非有限 / 崩溃；providers 为 CPU/XNNPACK/NNAPI，无 QNN。heavy 长稳 / 探界档本轮未重跑（基线挂账，见 §15.1.1）。
 - 口径：推理窗数按 `(T−L)/stride+1`（不扣 H），T<L 抛 `SERIES_TOO_SHORT`；输入元素总量按 `N·L·F` 入 part① 闸，结果按 `N·H` 入 part④。
 
 **挂账（不在首发）**
