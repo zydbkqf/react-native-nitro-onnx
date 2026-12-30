@@ -98,7 +98,7 @@ Tabular 是面向 React Native 端侧的结构化数据预测能力包，不是�
 | 输出形态契约窄 | 仅分类概率 / 回归值（§8.2） | 多任务输出、排序打分、序列/稀疏输出不支持 |
 | 通用 schema 注入链未建 | 现状 schema 随模型包、字节 hash 绑定（§5.2） | 运行时 schema 注入、canonical JSON、模型-schema 配对校验、不可控分发下的背书钩子均未做；属路线 A 专属工作量 |
 
-深度族（TabTransformer / FT-Transformer / TabNet）体积、算力、算子与 p99 见 §3.2，未取得真机数据前不作为通用假设。路线 A 待上述缺口与深度族可行性有数据后再评估，预留 P2。
+深度族（TabTransformer / FT-Transformer / TabNet）体积、算力、算子与 p99 见 §3.2；最小注意力通路已取三端真机基线（§3.2.1 / §16.4 表），但维度极小、非完整规模模型，仍不作为通用假设。路线 A 待上述缺口与深度族完整规模可行性有数据后再评估，预留 P2。
 
 ### 3.1 P0 可用模型
 
@@ -115,6 +115,18 @@ Tabular 是面向 React Native 端侧的结构化数据预测能力包，不是�
 |---|---|---|
 | TabTransformer / FT-Transformer | 类别嵌入 + 注意力，类别多/迁移场景更强 | 嵌入表与注意力带来体积、算力开销；需真机测 p99 |
 | TabNet | 带可解释特征掩码，分类/回归/多任务 | 决策步堆叠在端侧偏重；INT8 量化收益有限 |
+
+#### 3.2.1 深度族最小 spike 端侧实测（2026-12-30，§15.1.1 基线）
+
+> 最小通路可行性验证，不代表完整规模深度模型。fixture `depth_attn`：连续 `[N,3]` + 类别编码标量 `[N,1]` → Cast(int64) → Gather 静态嵌入表 `[V=3,D=4]` → 类别/连续双 token 拼接 `[N,2,D]` → 单头自注意力（Q/K/V MatMul、Q·Kᵀ/√D、Softmax、attn·V、残差 Add）→ Reshape → FFN(MatMul+Relu) → 概率 `[N,2]`。onnx 1.9KB，8 行二分类，种子 42。
+
+- **算子命中（端侧 ORT 1.28.2 CPU 实证）**：Gather、Transpose、Softmax、MatMul、Concat、Unsqueeze、Cast、Reshape、Relu、Add、Mul 加载与推理无裁剪失败，三端对拍全 OK。
+- **本轮未使用、端侧尚未实证的算子**：`LayerNormalization`、`OneHot`（现有端侧 fixture 清单未出现）。spike 用残差 Add 绕开 LayerNorm；完整 TabTransformer/FT-Transformer 若需 LayerNorm / OneHot，需补端侧 kernel 实证后再纳入。`Gather` 已在既有 text/vision 模型端侧实证（60 处），本轮复测通过。
+- **绑定层缺口（挂账，本轮未改 binder）**：
+  1. 类别 int 索引输入：core `DType` 已备 Int32/Int64，tabular 边界 dtype 白名单（Float32/Float16/Int8/UInt8）未放开；本轮类别 id 以 float 标量进图、图内 Cast 转 int64 后 Gather 等价查表。
+  2. 特征层 one-hot / 嵌入向量宽槽展开：现有 schema 一个 column 对应一个标量槽位，多维向量展开在图内；宽槽展开契约未建模。
+- **体积口径**：嵌入表静态体积 = `V·D·4B`，随词表规模 / 嵌入维线性增长；本 spike 维度极小（D=4/H=16），权重与激活内存不代表工业规模深度模型。
+- **延迟 / 内存基线**：见 §16.4 端侧实跑表后新增的深度族 / 树时序小节；spike 为单批 8 行短样本，p99 不代表量产长尾。
 
 ### 3.3 接入前的通路验证（spike，先于包骨架）
 
@@ -2502,9 +2514,33 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 - Android 双机标准回归（749e8f8 短序列错误顺序 + 预算乘法 checkedMul 收口后）：k62v1（Android 10 / arm64-v8a / 3.8GB）与 iolite（Android 17 / arm64-v8a / 11.6GB）同一套标准链——派生算子 31、流式 chunk、dst/缺失策略、38 个真实模型（含 ts_mlp 三窗、量化 q 系列、bd 边界 dtype、mc5/mc10）、static batch 单行通过 + 两行拒绝、xlsx 回写、XNNPACK/NNAPI 探针透传——两台均 0 FAIL / 无非有限 / 崩溃；providers 为 CPU/XNNPACK/NNAPI，无 QNN。heavy 长稳 / 探界档本轮未重跑（基线挂账，见 §15.1.1）。
 - 口径：推理窗数按 `(T−L)/stride+1`（不扣 H），T<L 抛 `SERIES_TOO_SHORT`；输入元素总量按 `N·L·F` 入 part① 闸，结果按 `N·H` 入 part④。
 
+**深度族 / 树时序最小 spike 端侧实跑（2026-12-30，§3.2.1）**
+
+> 对照基线 ts_mlp（上表）。spike 为单批短样本，延迟 / 内存不代表量产长尾；rss 为端内三段净增量（feature/tensor/run 段后减前，观测-only，可为负），heap 为 Hermes JS 堆口径。
+
+`depth_attn`（分类 8 行 C=2，onnx 1914B，嵌入 Gather + 单头自注意力）：
+
+| 端 | 机型 | tot ms | b / f / t / run ms | heap MB | rss f / t / r KB | 状态 |
+|---|---|---|---|---|---|---|
+| iOS 模拟器 | iPhone 16 Pro（iOS 18.1） | 4.75 | 0.02 / 0.25 / 1.40 / 3.09 | 15.1 | 0.0 / 320.0 / 752.0 | OK |
+| Android iolite | 2607DRA18C（17 / arm64-v8a / 11.6GB） | 0.46 | 0.00 / 0.02 / 0.04 / 0.39 | 16.1 | 0.0 / 0.0 / 60.0 | OK |
+| Android k62v1 | 10 / arm64-v8a / 3.8GB | 1.40 | 0.02 / 0.11 / 0.17 / 1.11 | 16.9 | 0.0 / 0.0 / 0.0 | OK |
+
+`ts_tree`（时序回归 3 窗 H=1，onnx 1946B，RandomForest 12 树深 4 + 图内 Flatten，展平窗宽 L·F=6）：
+
+| 端 | 机型 | tot ms | b / f / t / run ms | heap MB | rss f / t / r KB | 状态 |
+|---|---|---|---|---|---|---|
+| iOS 模拟器 | iPhone 16 Pro（iOS 18.1） | 0.27 | 0.02 / 0.10 / 0.04 / 0.11 | 19.5 | 0.0 / 0.0 / 160.0 | OK |
+| Android iolite | 2607DRA18C（17 / arm64-v8a / 11.6GB） | 0.29 | 0.00 / 0.01 / 0.05 / 0.22 | 18.7 | 0.0 / 0.0 / 44.0 | OK |
+| Android k62v1 | 10 / arm64-v8a / 3.8GB | 3.78 | 0.03 / 1.98 / 0.48 / 1.29 | 9.5 | −936.0 / 0.0 / 0.0 | OK |
+
+- 深度族注意力主干在三端均加载 / 推理通过，无算子裁剪失败；绝对延迟随模型规模（嵌入维、头数、FFN 宽、token 数）增长，本 spike 维度极小，仅证通路可行。
+- 树时序：TreeEnsemble 吃展平窗 `[N,L·F]` 端侧可跑通；本轮训练样本仅 3 窗，树极小，基线参考有限；批大小 N=1，未复现已知 XNNPACK 宽 TreeEnsemble batch 塌缩（挂账仍在，宽批 / 宽特征复现待后续）。
+- `ts_tree` 特征段（f=1.98ms，k62v1）受最低配瞬时负载影响；rss f=−936KB 为段间净变化负值，观测-only，不代表内存回落上界。
+
 **挂账（不在首发）**
 
-- 特征层 lag 滞后算子、外生协变量未来已知性校验、递归多步、树模型时序、跨会话序列状态（复用 §16.2 流式）；树模型 / 深度族时序可行性待真机数据。
+- 特征层 lag 滞后算子、外生协变量未来已知性校验、递归多步、跨会话序列状态（复用 §16.2 流式）；逐时间步树聚合未实现。树模型时序最小通路（RF 吃展平窗 `[N,L·F]`）三端已跑通（见上表 `ts_tree`），宽批 / 宽特征下的 XNNPACK batch 塌缩复现与完整树时序形态仍挂账；深度族本轮仅验证二维分类通路（§3.2.1），深度族时序（注意力作用于序列 token）未建模。
 - 多序列分组成窗：首发按整条有序序列全局滑窗（单序列口径）；按序列 ID 分组、每组独立成窗的编排未建模，schema 也未提供序列 ID 绑定，后续增强。
 
 
