@@ -332,6 +332,13 @@ export interface CalendarSpec {
 
 export type TabularTask = "classification" | "regression";
 
+/**
+ * Device capacity tier for the batch admission caps. The tier only selects a
+ * static constant group; thresholds are back-derived offline against the on-device
+ * baseline (design §11.4), never from a crash point. Omitted defaults to `mid`.
+ */
+export type MemoryTier = "low" | "mid" | "high";
+
 export interface TabularSchema {
   task: TabularTask;
   timeColumn?: string;
@@ -373,6 +380,11 @@ export interface TabularConfig {
   profilingFilePrefix?: string;
   /** External schema override; may resolve to a file path or in-memory bytes. */
   schemaSource?: SchemaSource;
+  /**
+   * Capacity tier selecting the static admission-cap group. Omitted defaults to
+   * `mid`; caps are placeholders pending the on-device baseline (§11.4).
+   */
+  memoryTier?: MemoryTier;
 }
 
 export interface ClassificationPrediction {

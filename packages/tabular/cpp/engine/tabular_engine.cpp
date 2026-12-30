@@ -65,36 +65,37 @@ std::vector<Prediction> TabularEngine::predict(const RawTable& rows,
                                " rows does not match the static batch of " +
                                std::to_string(contract_.fixedBatch));
   }
-  if (!batchWithinLimit(rows.size())) {
+  const BatchLimits& limits = limitsForTier(tier_);
+  if (!batchWithinLimit(rows.size(), limits)) {
     throw TabularException(TabularErrorCode::BatchTooLarge,
                            "predict batch of " + std::to_string(rows.size()) +
                                " rows exceeds the limit of " +
-                               std::to_string(kMaxBatchRows));
+                               std::to_string(limits.maxBatchRows));
   }
 
   // History rows are prepended to the combined candidate matrix, so the row
   // safeguard and feature-matrix budget cover rows + history together; the
   // input tensor and result vectors still cover the predict rows only.
   const std::size_t historySize = history ? history->size() : 0;
-  if (historySize > kMaxHistoryRows) {
+  if (historySize > limits.maxHistoryRows) {
     throw TabularException(TabularErrorCode::BatchTooLarge,
                            "history of " + std::to_string(historySize) +
                                " rows exceeds the limit of " +
-                               std::to_string(kMaxHistoryRows));
+                               std::to_string(limits.maxHistoryRows));
   }
   if (rows.size() > std::numeric_limits<std::size_t>::max() - historySize) {
     throw TabularException(TabularErrorCode::BatchTooLarge,
                            "rows + history row count overflows");
   }
   const std::size_t combinedRows = rows.size() + historySize;
-  if (!batchWithinLimit(combinedRows)) {
+  if (!batchWithinLimit(combinedRows, limits)) {
     throw TabularException(TabularErrorCode::BatchTooLarge,
                            "combined batch (rows + history) of " +
                                std::to_string(combinedRows) +
                                " rows exceeds the limit of " +
-                               std::to_string(kMaxBatchRows));
+                               std::to_string(limits.maxBatchRows));
   }
-  if (!batchWithinBudget(rows.size(), schema_, nullptr)) {
+  if (!batchWithinBudget(rows.size(), schema_, nullptr, limits)) {
     throw TabularException(TabularErrorCode::BatchTooLarge,
                            "input batch exceeds the placeholder total input-size limit");
   }
@@ -169,13 +170,14 @@ std::vector<Prediction> TabularEngine::processChunk(const RawTable& rows) {
                                " rows does not match the static batch of " +
                                std::to_string(contract_.fixedBatch));
   }
-  if (!batchWithinLimit(rows.size())) {
+  const BatchLimits& limits = limitsForTier(tier_);
+  if (!batchWithinLimit(rows.size(), limits)) {
     throw TabularException(TabularErrorCode::BatchTooLarge,
                            "streaming chunk of " + std::to_string(rows.size()) +
                                " rows exceeds the limit of " +
-                               std::to_string(kMaxBatchRows));
+                               std::to_string(limits.maxBatchRows));
   }
-  if (!batchWithinBudget(rows.size(), schema_, nullptr)) {
+  if (!batchWithinBudget(rows.size(), schema_, nullptr, limits)) {
     throw TabularException(TabularErrorCode::BatchTooLarge,
                            "streaming chunk exceeds the placeholder total input-size limit");
   }
@@ -185,7 +187,7 @@ std::vector<Prediction> TabularEngine::processChunk(const RawTable& rows) {
   if (!streamEngine_) {
     streamEngine_ = std::make_unique<StreamingFeatureEngine>(
         schema_, vocabs_, tzProvider_ ? tzProvider_.get() : nullptr,
-        manifest_.usesFutureRows);
+        manifest_.usesFutureRows, limits);
   }
   const FeatureMatrix featureRows = streamEngine_->processChunk(rows);
   const auto outcome = runFeatureMatrix(featureRows, featureStart, memBeforeFeature, rows.size());

@@ -59,6 +59,10 @@ class TabularEngine {
   // Releases the core session and cached schema/manifest. Idempotent.
   void unload();
 
+  // Selects the static admission-cap group (design §11.4). Defaults to the
+  // mid-tier; called once from the load path before any predict/processChunk.
+  void setAdmissionTier(MemoryTier tier) noexcept { tier_ = tier; }
+
   bool isLoaded() const { return static_cast<bool>(model_.session); }
 
   // Runs one batch. Throws BATCH_EMPTY on an empty batch, BATCH_TOO_LARGE when
@@ -122,6 +126,8 @@ class TabularEngine {
   mutable StageNanos lastStage_;
   mutable StageRssDelta lastRss_{};
   mutable FeatureFixedEstimate lastFixed_{};
+  // Capacity tier selecting the static admission-cap group; mid-tier by default.
+  MemoryTier tier_ = kDefaultTier;
   // Streaming state machine, lazily built on the first `processChunk`; released
   // with the one-shot resources on `unload()`.
   std::unique_ptr<engine::StreamingFeatureEngine> streamEngine_;

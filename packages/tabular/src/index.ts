@@ -37,6 +37,7 @@ export type {
   OutputBindingSpec,
   CalendarSpec,
   TabularTask,
+  MemoryTier,
   TabularSchema,
   TabularConfig,
   ClassificationPrediction,

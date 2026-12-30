@@ -42,6 +42,18 @@ std::string baseName(ModelPathBase base) {
   return "absolute";
 }
 
+// Maps the public capacity tier onto the engine's static cap group; omitted
+// defaults to the mid-tier (design §11.4).
+engine::MemoryTier resolveEngineTier(const std::optional<MemoryTier>& tier) {
+  if (!tier.has_value()) return engine::kDefaultTier;
+  switch (*tier) {
+    case MemoryTier::LOW: return engine::MemoryTier::Low;
+    case MemoryTier::MID: return engine::MemoryTier::Mid;
+    case MemoryTier::HIGH: return engine::MemoryTier::High;
+  }
+  return engine::kDefaultTier;
+}
+
 EvidenceState mapEvidenceState(::nitro_onnx::core::EpExecutionState state) {
   using S = ::nitro_onnx::core::EpExecutionState;
   switch (state) {
@@ -185,6 +197,7 @@ std::shared_ptr<Promise<void>> NitroTabularSession::load(const TabularConfig& co
        modelPath = config.modelPackage.path, base = baseName(config.modelPackage.base),
        provider = config.provider, providerOptions = config.providerOptions,
        profilingPrefix = config.profilingFilePrefix,
+       memoryTier = config.memoryTier,
        externalSchema = std::move(externalSchema)]() {
         try {
           auto loaded = ::nitro::onnx::tabular::platform::loadPackage(
@@ -193,6 +206,7 @@ std::shared_ptr<Promise<void>> NitroTabularSession::load(const TabularConfig& co
           self->engine_.attach(std::move(loaded.model), std::move(loaded.schema),
                                std::move(loaded.manifest), std::move(loaded.contract),
                                std::move(loaded.vocabs), std::move(loaded.tzProvider));
+          self->engine_.setAdmissionTier(resolveEngineTier(memoryTier));
           self->state_ = state::TabularLoadState::Loaded;
         } catch (...) {
           // No resource was attached on this path; the failed load can return to

@@ -32,12 +32,15 @@
 namespace margelo::nitro::onnx::tabular { struct ModelPath; }
 // Forward declaration of `SchemaSource` to properly resolve imports.
 namespace margelo::nitro::onnx::tabular { struct SchemaSource; }
+// Forward declaration of `MemoryTier` to properly resolve imports.
+namespace margelo::nitro::onnx::tabular { enum class MemoryTier; }
 
 #include "ModelPath.hpp"
 #include <string>
 #include <optional>
 #include <unordered_map>
 #include "SchemaSource.hpp"
+#include "MemoryTier.hpp"
 
 namespace margelo::nitro::onnx::tabular {
 
@@ -51,10 +54,11 @@ namespace margelo::nitro::onnx::tabular {
     std::optional<std::unordered_map<std::string, std::string>> providerOptions     SWIFT_PRIVATE;
     std::optional<std::string> profilingFilePrefix     SWIFT_PRIVATE;
     std::optional<SchemaSource> schemaSource     SWIFT_PRIVATE;
+    std::optional<MemoryTier> memoryTier     SWIFT_PRIVATE;
 
   public:
     TabularConfig() = default;
-    explicit TabularConfig(ModelPath modelPackage, std::optional<std::string> provider, std::optional<std::unordered_map<std::string, std::string>> providerOptions, std::optional<std::string> profilingFilePrefix, std::optional<SchemaSource> schemaSource): modelPackage(modelPackage), provider(provider), providerOptions(providerOptions), profilingFilePrefix(profilingFilePrefix), schemaSource(schemaSource) {}
+    explicit TabularConfig(ModelPath modelPackage, std::optional<std::string> provider, std::optional<std::unordered_map<std::string, std::string>> providerOptions, std::optional<std::string> profilingFilePrefix, std::optional<SchemaSource> schemaSource, std::optional<MemoryTier> memoryTier): modelPackage(modelPackage), provider(provider), providerOptions(providerOptions), profilingFilePrefix(profilingFilePrefix), schemaSource(schemaSource), memoryTier(memoryTier) {}
 
   public:
     friend bool operator==(const TabularConfig& lhs, const TabularConfig& rhs) = default;
@@ -74,7 +78,8 @@ namespace margelo::nitro {
         JSIConverter<std::optional<std::string>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "provider"))),
         JSIConverter<std::optional<std::unordered_map<std::string, std::string>>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "providerOptions"))),
         JSIConverter<std::optional<std::string>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "profilingFilePrefix"))),
-        JSIConverter<std::optional<margelo::nitro::onnx::tabular::SchemaSource>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "schemaSource")))
+        JSIConverter<std::optional<margelo::nitro::onnx::tabular::SchemaSource>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "schemaSource"))),
+        JSIConverter<std::optional<margelo::nitro::onnx::tabular::MemoryTier>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "memoryTier")))
       );
     }
     static inline jsi::Value toJSI(jsi::Runtime& runtime, const margelo::nitro::onnx::tabular::TabularConfig& arg) {
@@ -84,6 +89,7 @@ namespace margelo::nitro {
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "providerOptions"), JSIConverter<std::optional<std::unordered_map<std::string, std::string>>>::toJSI(runtime, arg.providerOptions));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "profilingFilePrefix"), JSIConverter<std::optional<std::string>>::toJSI(runtime, arg.profilingFilePrefix));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "schemaSource"), JSIConverter<std::optional<margelo::nitro::onnx::tabular::SchemaSource>>::toJSI(runtime, arg.schemaSource));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "memoryTier"), JSIConverter<std::optional<margelo::nitro::onnx::tabular::MemoryTier>>::toJSI(runtime, arg.memoryTier));
       return obj;
     }
     static inline bool canConvert(jsi::Runtime& runtime, const jsi::Value& value) {
@@ -99,6 +105,7 @@ namespace margelo::nitro {
       if (!JSIConverter<std::optional<std::unordered_map<std::string, std::string>>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "providerOptions")))) return false;
       if (!JSIConverter<std::optional<std::string>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "profilingFilePrefix")))) return false;
       if (!JSIConverter<std::optional<margelo::nitro::onnx::tabular::SchemaSource>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "schemaSource")))) return false;
+      if (!JSIConverter<std::optional<margelo::nitro::onnx::tabular::MemoryTier>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "memoryTier")))) return false;
       return true;
     }
   };

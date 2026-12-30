@@ -4,6 +4,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "engine/batch_limit.hpp"
 #include "engine/binder.hpp"
 #include "engine/calendar.hpp"
 #include "engine/streaming_state.hpp"
@@ -54,7 +55,8 @@ class StreamingFeatureEngine {
   StreamingFeatureEngine(const schema::TabularSchema& schema,
                          const std::unordered_map<std::string, engine::VocabLookup>& vocabs,
                          const engine::ITimezoneProvider* tz = nullptr,
-                         [[maybe_unused]] bool usesFutureRows = false);
+                         [[maybe_unused]] bool usesFutureRows = false,
+                         const BatchLimits& limits = kDefaultLimits);
 
   // Feeds one chunk in arrival order; returns the feature matrix for this chunk
   // only. The incremental pass runs against a copied draft of the carried state;
@@ -76,6 +78,7 @@ class StreamingFeatureEngine {
   const schema::TabularSchema& schema_;
   const std::unordered_map<std::string, engine::VocabLookup>& vocabs_;
   const engine::ITimezoneProvider& tz_;
+  const BatchLimits& limits_;
   std::vector<std::string> names_;
   std::unordered_map<std::string, std::size_t> index_;
   StreamState state_;

@@ -30,15 +30,15 @@ namespace {
 template <typename State>
 State& streamGroupSlot(std::unordered_map<std::string, State>& groups,
                        const std::string& key, StreamState& state,
-                       ErrorContext context) {
+                       const BatchLimits& limits, ErrorContext context) {
   auto existing = groups.find(key);
   if (existing != groups.end()) {
     return existing->second;
   }
-  if (!streamEntryWithinLimit(state.entryCount)) {
+  if (!streamEntryWithinLimit(state.entryCount, limits)) {
     reject(TabularErrorCode::BatchTooLarge,
            "streaming grouping cardinality exceeds the entry limit of " +
-               std::to_string(kMaxStreamGroupEntries),
+               std::to_string(limits.maxStreamGroupEntries),
            std::move(context));
   }
   ++state.entryCount;
@@ -1402,10 +1402,12 @@ bool streamingSupported(const schema::ContinuousFeature& f) {
 StreamingFeatureEngine::StreamingFeatureEngine(
     const schema::TabularSchema& schema,
     const std::unordered_map<std::string, engine::VocabLookup>& vocabs,
-    const engine::ITimezoneProvider* tz, [[maybe_unused]] bool usesFutureRows)
+    const engine::ITimezoneProvider* tz, [[maybe_unused]] bool usesFutureRows,
+    const BatchLimits& limits)
     : schema_(schema),
       vocabs_(vocabs),
-      tz_(tz != nullptr ? *tz : defaultUtcProvider()) {
+      tz_(tz != nullptr ? *tz : defaultUtcProvider()),
+      limits_(limits) {
   names_.reserve(schema.continuous.size() + schema.categorical.size());
   for (const auto& feature : schema.continuous) {
     index_.emplace(feature.name, names_.size());
@@ -1547,7 +1549,8 @@ void StreamingFeatureEngine::resolveChunkRows(const RawTable& rows,
 namespace {
 
 void streamingCumsum(const schema::TabularSchema& schema, const RawTable& rows,
-                      FeatureMatrix& matrix, StreamState& state, const ITimezoneProvider& tz) {
+                      FeatureMatrix& matrix, StreamState& state, const ITimezoneProvider& tz,
+                      const BatchLimits& limits) {
   for (const auto& feature : schema.continuous) {
     if (feature.op != "cumsum") continue;
     const auto& grouping = *feature.grouping;
@@ -1571,7 +1574,7 @@ void streamingCumsum(const schema::TabularSchema& schema, const RawTable& rows,
           resolveDependency(dep, rows, i, matrix, i, feature.name, rowContext(i, 0, feature.name));
       if (source && !std::isfinite(*source)) source = std::nullopt;
 
-      CumSumState& st = streamGroupSlot(groups, *key, state, rowContext(i, 0, feature.name));
+      CumSumState& st = streamGroupSlot(groups, *key, state, limits, rowContext(i, 0, feature.name));
       if (resetPeriod) {
         if (const auto td = rowDate(schema, rows, i, tz, rowContext(i, 0, ""))) {
           const long long pk = cumsumPeriodKey(*td, *feature.resetPeriod, cal);
@@ -1635,7 +1638,7 @@ std::optional<double> rollingAggregateState(const schema::ContinuousFeature& fea
 }
 
 void streamingRolling(const schema::TabularSchema& schema, const RawTable& rows,
-                      FeatureMatrix& matrix, StreamState& state) {
+                      FeatureMatrix& matrix, StreamState& state, const BatchLimits& limits) {
   for (const auto& feature : schema.continuous) {
     if (feature.op.rfind("rolling_", 0) != 0) continue;
     const auto& grouping = *feature.grouping;
@@ -1661,7 +1664,7 @@ void streamingRolling(const schema::TabularSchema& schema, const RawTable& rows,
           resolveDependency(dep, rows, i, matrix, i, feature.name, rowContext(i, 0, feature.name));
       if (source && !std::isfinite(*source)) source = std::nullopt;
 
-      RollingState& st = streamGroupSlot(groups, *key, state, rowContext(i, 0, feature.name));
+      RollingState& st = streamGroupSlot(groups, *key, state, limits, rowContext(i, 0, feature.name));
       std::optional<double> value;
       if (includeCurrent) {
         if (source) st.samples.push_back({st.nextOrdinal++, *source});
@@ -1715,7 +1718,7 @@ std::optional<double> prefixDenominator(schema::ShareAggregate aggregate,
 }
 
 void streamingPrefixShare(const schema::TabularSchema& schema, const RawTable& rows,
-                          FeatureMatrix& matrix, StreamState& state) {
+                          FeatureMatrix& matrix, StreamState& state, const BatchLimits& limits) {
   for (const auto& feature : schema.continuous) {
     if (feature.op != "share") continue;
     const auto scope = feature.scope.value_or(schema::ShareScope::Batch);
@@ -1749,7 +1752,7 @@ void streamingPrefixShare(const schema::TabularSchema& schema, const RawTable& r
         else participants.hasMissing = true;
         denom = aggregateShareWithPolicy(*feature.denominatorAggregate, missingPolicy, participants);
       } else {
-        PrefixShareState& st = streamGroupSlot(groups, *key, state, rowContext(i, 0, feature.name));
+        PrefixShareState& st = streamGroupSlot(groups, *key, state, limits, rowContext(i, 0, feature.name));
         if (numerator) {
           st.sum += *numerator;
           ++st.count;
@@ -1793,9 +1796,9 @@ void streamingPrefixShare(const schema::TabularSchema& schema, const RawTable& r
 void StreamingFeatureEngine::applyStreamingIncremental(const RawTable& rows,
                                                       FeatureMatrix& matrix,
                                                       StreamState& draft) {
-  streamingCumsum(schema_, rows, matrix, draft, tz_);
-  streamingRolling(schema_, rows, matrix, draft);
-  streamingPrefixShare(schema_, rows, matrix, draft);
+  streamingCumsum(schema_, rows, matrix, draft, tz_, limits_);
+  streamingRolling(schema_, rows, matrix, draft, limits_);
+  streamingPrefixShare(schema_, rows, matrix, draft, limits_);
 }
 
 }  // namespace nitro::onnx::tabular::engine
