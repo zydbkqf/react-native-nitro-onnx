@@ -373,16 +373,20 @@ inline FeatureFixedEstimate estimateFixedFeatureBytes(std::size_t rowCount,
 // session still gates on the static `BatchLimits` caps above. This back-derives a
 // row / entry ceiling from the per-device in-batch budget and per-part byte
 // coefficients, to be run against the on-device baseline. Part ③ ORT scratch has
-// no static coefficient and is carved out as lump-sum headroom before the budget
-// is computed; the coefficients below are pending that baseline.
+// no static per-row coefficient and is carved out as a fixed lump-sum reservation
+// (part③ scratch ceiling + other batch-internal items that cannot be estimated
+// statically) before the per-row budget is divided; the coefficients below are
+// pending that baseline.
 struct BudgetRowCoefficients {
   std::size_t bytesPerRowInput;    // part ①: features × sizeof(float)
   std::size_t bytesPerRowResult;   // part ④: result width × sizeof(double)
   std::size_t bytesPerRowFeature;  // part ② fixed slots per row (observation)
+  std::size_t lumpSumHeadroom;     // part ③ + un-estimatable batch-internal lump sum
 };
 
-// Max rows fitting `batchBudgetBytes` after the fixed per-row cost. Returns 0
-// when the per-row cost overflows, is zero, or the budget cannot cover one row.
+// Max rows fitting `batchBudgetBytes` after the fixed per-row cost and the
+// part③ lump-sum reservation. Returns 0 when the per-row cost overflows, is
+// zero, the reservation exceeds the budget, or the budget cannot cover one row.
 inline std::size_t rowsFromBudget(std::size_t batchBudgetBytes,
                                   const BudgetRowCoefficients& coeff) noexcept {
   if (coeff.bytesPerRowInput > std::numeric_limits<std::size_t>::max() - coeff.bytesPerRowResult ||
@@ -392,10 +396,14 @@ inline std::size_t rowsFromBudget(std::size_t batchBudgetBytes,
   }
   const std::size_t perRow =
       coeff.bytesPerRowInput + coeff.bytesPerRowResult + coeff.bytesPerRowFeature;
-  if (perRow == 0 || batchBudgetBytes < perRow) {
+  if (perRow == 0 || batchBudgetBytes < coeff.lumpSumHeadroom) {
     return 0;
   }
-  return batchBudgetBytes / perRow;
+  const std::size_t remaining = batchBudgetBytes - coeff.lumpSumHeadroom;
+  if (remaining < perRow) {
+    return 0;
+  }
+  return remaining / perRow;
 }
 
 // Max distinct group entries fitting `batchBudgetBytes` at `bytesPerEntry`.

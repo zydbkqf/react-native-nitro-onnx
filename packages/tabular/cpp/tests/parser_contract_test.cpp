@@ -3128,7 +3128,7 @@ static void budgetTierChecks() {
 
   // Back-derivation: rows = budget / per-row cost; zero-cost or sub-one-row
   // budgets yield 0, and per-row overflow yields 0.
-  engine::BudgetRowCoefficients perRow{10, 0, 0};
+  engine::BudgetRowCoefficients perRow{10, 0, 0, 0};
   ++checks;
   if (engine::rowsFromBudget(1000, perRow) != 100) {
     recordFailure("rows from budget", "expected 100 rows for 1000B / 10B-per-row");
@@ -3137,13 +3137,28 @@ static void budgetTierChecks() {
   if (engine::rowsFromBudget(5, perRow) != 0) {
     recordFailure("rows sub-one-row", "budget below one row should yield 0");
   }
+  // part③ lump-sum headroom is carved out before the per-row division: 1000B
+  // budget, 300B reservation, 10B-per-row leaves 70 rows.
+  engine::BudgetRowCoefficients withLump{10, 0, 0, 300};
   ++checks;
-  if (engine::rowsFromBudget(100, {0, 0, 0}) != 0) {
+  if (engine::rowsFromBudget(1000, withLump) != 70) {
+    recordFailure("rows lump-sum", "expected 70 rows after the 300B reservation");
+  }
+  ++checks;
+  if (engine::rowsFromBudget(1000, {10, 0, 0, 1000}) != 0) {
+    recordFailure("rows lump-sum equals budget", "reservation consuming the budget yields 0");
+  }
+  ++checks;
+  if (engine::rowsFromBudget(1000, {10, 0, 0, 1001}) != 0) {
+    recordFailure("rows lump-sum over budget", "reservation above the budget yields 0");
+  }
+  ++checks;
+  if (engine::rowsFromBudget(100, {0, 0, 0, 0}) != 0) {
     recordFailure("rows zero per-row", "zero per-row cost should yield 0");
   }
   ++checks;
   if (engine::rowsFromBudget(std::numeric_limits<std::size_t>::max(),
-                             {std::numeric_limits<std::size_t>::max(), 1, 0}) != 0) {
+                             {std::numeric_limits<std::size_t>::max(), 1, 0, 0}) != 0) {
     recordFailure("rows overflow", "per-row overflow should yield 0");
   }
 
