@@ -120,8 +120,7 @@ Tabular 是面向 React Native 端侧的结构化数据预测能力包，不是�
 
 > 最小通路可行性验证，不代表完整规模深度模型。fixture `depth_attn`：连续 `[N,3]` + 类别编码标量 `[N,1]` → Cast(int64) → Gather 静态嵌入表 `[V=3,D=4]` → 类别/连续双 token 拼接 `[N,2,D]` → 单头自注意力（Q/K/V MatMul、Q·Kᵀ/√D、Softmax、attn·V、残差 Add）→ Reshape → FFN(MatMul+Relu) → 概率 `[N,2]`。onnx 1.9KB，8 行二分类，种子 42。
 
-- **算子命中（端侧 ORT 1.28.2 CPU 实证）**：Gather、Transpose、Softmax、MatMul、Concat、Unsqueeze、Cast、Reshape、Relu、Add、Mul 加载与推理无裁剪失败，三端对拍全 OK。
-- **本轮未使用、端侧尚未实证的算子**：`LayerNormalization`、`OneHot`（现有端侧 fixture 清单未出现）。spike 用残差 Add 绕开 LayerNorm；完整 TabTransformer/FT-Transformer 若需 LayerNorm / OneHot，需补端侧 kernel 实证后再纳入。`Gather` 已在既有 text/vision 模型端侧实证（60 处），本轮复测通过。
+- **算子命中（端侧 ORT 1.28.2 CPU 实证）**：Gather、Transpose、Softmax、MatMul、Concat、Unsqueeze、Cast、Reshape、Relu、Add、Mul 加载与推理无裁剪失败，三端对拍全 OK；`LayerNormalization`、`OneHot` 由后续探针 fixture `op_ln` / `op_onehot` 三端实证通过（见 §16.4 算子探针小节）。
 - **绑定层缺口（挂账，本轮未改 binder）**：
   1. 类别 int 索引输入：core `DType` 已备 Int32/Int64，tabular 边界 dtype 白名单（Float32/Float16/Int8/UInt8）未放开；本轮类别 id 以 float 标量进图、图内 Cast 转 int64 后 Gather 等价查表。
   2. 特征层 one-hot / 嵌入向量宽槽展开：现有 schema 一个 column 对应一个标量槽位，多维向量展开在图内；宽槽展开契约未建模。
@@ -2582,6 +2581,26 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 - **动态 batch 必须显式声明**：tracer 否则把导出样本的 batch 维固化；`dynamic_axes={"input": {0: "N"}, "probs": {0: "N"}}` 后输入/输出 batch 轴为符号维，C++ 侧经 ORT 映射为 -1 走动态批路径。torch 导出的符号维带显式名（`N`），spike 校验器原先只识别无名/`unk` 前缀轴，已放宽为任意非空符号参数。
 - 标准化在数据侧完成（训练集 mean/std 不写进图），fixture 参考行与 harness 输入均为标准化值；图内无 Sub/Div 节点。MLP 在 768 行小数据上 300 步偏过拟合，概率近 0/1 极端值，仅作通路验证，不代表判别质量。
 - 导出框架差异：sklearn 路径产出 `TreeEnsembleClassifier/Regressor` 节点；torch 路径产出 `Gemm`（等价全连接权重直挂）。两条路径的概率张量出口均重绑为图输出，schema 口径一致（kind=probabilities / identity / classAxis=1）。
+
+**算子探针：`LayerNormalization` / `OneHot` 端侧实证（2026-12-30）**
+
+> 此前两算子只在 host ORT 1.32 探针通过、端侧 1.28.2 未实证。静态 strings 已见两端二进制编译进 `core/providers/cpu/tensor/onehot.cc` 与 `GetOpSchema<LayerNormalization_Onnx_ver17>`；本轮用两个最小分类图在三端实际加载 + 推理 + 对拍闭环。
+>
+> `op_ln`（单 binding `[N,4]`）：Gemm → LayerNormalization → Relu → Gemm → Softmax，onnx 533B。
+> `op_onehot`（双 binding：cont `[N,3]` + cat `[N,1]`）：cat → Reshape 降一维 → Cast(int64) → OneHot(depth=4) → 与 cont 投影 Add → Gemm → Softmax，onnx 560B。类别索引仍以 float 标量进图、图内 Cast（binder int 索引准入仍是独立缺口，见 §3.2.1 挂账①）；探针只验证 OneHot / LayerNorm kernel 在端侧可跑。
+
+| fixture | 端 | 机型 | tot ms | b / f / t / run ms | heap MB | rss f / t / r KB | 状态 |
+|---|---|---|---|---|---|---|---|
+| `op_ln` | iOS 模拟器 | iPhone 16 Pro（iOS 18.1） | — | — | — | — | OK |
+| `op_ln` | Android iolite | 2607DRA18C（17 / arm64-v8a / 11.6GB） | — | — | — | — | OK |
+| `op_ln` | Android k62v1 | 10 / arm64-v8a / 3.8GB | 2.12 | 0.02 / 0.20 / 0.58 / 1.32 | 17.3 | 0.0 / 0.0 / 0.0 | OK |
+| `op_onehot` | iOS 模拟器 | iPhone 16 Pro（iOS 18.1） | 7.21 | 0.02 / 0.59 / 0.02 / 6.58 | 14.6 | 464.0 / 0.0 / −8384.0 | OK |
+| `op_onehot` | Android iolite | 2607DRA18C（17 / arm64-v8a / 11.6GB） | 0.33 | 0.00 / 0.02 / 0.04 / 0.27 | 17.0 | 4.0 / 0.0 / 44.0 | OK |
+| `op_onehot` | Android k62v1 | 10 / arm64-v8a / 3.8GB | 1.00 | 0.02 / 0.09 / 0.15 / 0.74 | 18.8 | 0.0 / 0.0 / 0.0 | OK |
+
+- 两算子三端加载、推理、逐行对拍全 OK；概率和=1、argmax 标签映射通过。`op_ln` 在 iolite / iOS 的分段计时与 heap 被 UI 滚动 / 调试横幅挤出未取到，只记标签 OK；`op_onehot` iOS 的 rss r=−8384KB 为段间净变化负值（观测-only，不代表内存回落上界）。
+- OneHot 输入索引为一维张量：`[N,1]` 二维索引经 Reshape 降维后再 OneHot，否则输出 rank 3 与后续 Gemm 秩不匹配。
+- 仍未实证的深度族算子：自注意力之外的规范化变体（Embed/Skip/Simplified LayerNorm）、以及嵌入宽槽在 schema 层的展开契约（挂账，非 kernel 问题）。
 
 **挂账（不在首发）**
 
