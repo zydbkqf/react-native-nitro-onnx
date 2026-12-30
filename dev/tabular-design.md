@@ -2468,10 +2468,10 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 - 绑定层按 schema 声明的三维 shape 排布张量；ORT 图内部按需 flatten `[batch, L·F]`，绑定层不假设图内 reshape 细节。
 - 输出解析：每窗一条 `[H]` 回归向量，有限性校验沿用回归口径；不做概率/标签映射。
 
-**API 形态（实现前评审冻结）**
+**API 形态**
 
 - 预测结果判别联合新增 `ForecastingPrediction { task: "forecasting"; values: number[] }`（每窗 H 步，顺序与窗序一致）。
-- 入口二选一：复用 `predict`（task=forecasting 时返回向量预测，桥接面最小）或新增 `forecast(series, options?)`（序列语义独立，签名清晰）。首发收口倾向复用 `predict`，评审时定；不向调用方暴露内部窗索引。
+- 入口：**首发复用 `predict`**（task=forecasting 时返回 `values` 向量预测，桥接面最小）；独立 `forecast(series, options?)` 序列语义入口挂后续增强。不向调用方暴露内部窗索引。
 
 **校验与错误**
 
@@ -2482,10 +2482,22 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 **分期实现**
 
 1. host 纯逻辑 TU：schema parser 接受 forecasting task / 时序参数 / 三维输入 / 多步输出；`output_reader` 支持 `[N,H]` 向量回归；parser 单测覆盖正向与拒绝路径（不链接 ORT）。**已落地**：schema/contract/reader/结果宽度闸 host 侧，`SERIES_TOO_SHORT` 三端登记；输入侧 `N·L·F` 元素总量估算随分期 2 三维 `buildInputs` 接入。
-2. engine：序列切片堆叠编排、三维 `buildInputs`、多步 `readOutputs`；准入闸与计时/RSS 出口复用现有三段。**已落地**（本机 host 语法检查通过，端侧构建待验）：`forecast.hpp` 窗起点/窗数纯逻辑；`buildInputs` 三维 `[N,L,F]` 布局；预算闸 `N·L·F`；`predict` 按窗数取输出批次。
-3. TS spec 类型 + Nitro 桥接 / codegen 产物 + 错误码三端一致核对。**已落地**：`ForecastingPrediction{task,values}` 入判别联合，三处桥接循环映射 `forecastValues`，codegen 重生成；端侧 JSI 构建待验。
-4. fixture：本机构造小 MLP（`[batch, L·F]` → `[batch, H]`）导出 ONNX，reference 对拍；harness Android 真机 + iOS 模拟器双端对拍。**本机已落地**：`dev/tabular-spike/export_forecasting.py` 产出 `ts_mlp.onnx` + schema/reference/metadata/manifest，`verify_contract` 三维分支通过；端侧双端对拍待 MBP harness + 设备。
-5. 台账回填双机型基线；阈值/常驻水位纳入 §11.4 既有标定口径，不单独定值。
+2. engine：序列切片堆叠编排、三维 `buildInputs`、多步 `readOutputs`；准入闸与计时/RSS 出口复用现有三段。**已落地并端侧验证**：`forecast.hpp` 窗起点/窗数纯逻辑；`buildInputs` 三维 `[N,L,F]` 布局；预算闸 `N·L·F`；`predict` 按窗数取输出批次。
+3. TS spec 类型 + Nitro 桥接 / codegen 产物 + 错误码三端一致核对。**已落地并端侧验证**：`ForecastingPrediction{task,values}` 入判别联合，三处桥接循环映射 `forecastValues`，codegen 重生成；iOS / Android JSI 构建与对拍通过。
+4. fixture：本机构造小 MLP（`[batch, L·F]` → `[batch, H]`）导出 ONNX，reference 对拍；harness Android 真机 + iOS 模拟器双端对拍。**已落地**：`dev/tabular-spike/export_forecasting.py` 产出 `ts_mlp.onnx` + schema/reference/metadata/manifest，`verify_contract` 三维分支通过；iOS 模拟器（iPhone 16 Pro）+ Android iolite（2607DRA18C，17 / 11.6GB）+ Android k62v1（10 / 3.8GB）三端三窗逐格对拍 OK，数值一致。
+5. 台账回填双机型基线；阈值/常驻水位纳入 §11.4 既有标定口径，不单独定值。**已回填**：见下端侧实跑表；ts_mlp 为 3 窗 × H=2 小 fixture，不单独定值，水位随既有 clf/reg 基线口径观察。
+
+**端侧实跑（ts_mlp：L=3 / F=2 / H=2 / stride=2 / T=8 → 3 窗，direct MLP `[N,3,2]`→Flatten→Gemm→`[N,2]`，CPU）**
+
+| 端 | 机型 | tot ms | heap MB | rss f / t / r KB | 状态 |
+|---|---|---|---|---|---|
+| iOS 模拟器 | iPhone 16 Pro（iOS 18.1） | 0.13 | 10.1 | 0.0 / 0.0 / 16.0 | OK |
+| Android iolite | 2607DRA18C（17 / arm64-v8a / 11.6GB） | 0.29 | 13.5 | 4.0 / 0.0 / 44.0 | OK |
+| Android k62v1 | 10 / arm64-v8a / 3.8GB | 1.47 | 12.2 | 0.0 / 0.0 / 0.0 | OK |
+
+- 三窗 reference（H=2）：win0 `[-0.12800787,-0.08146162]`、win1 `[0.03651442,-0.07064871]`、win2 `[0.15817302,-0.18117811]`；三端回读逐格一致（容差内），无 FAIL / 非有限 / 崩溃。
+- host 复核：`npm run test:parser` 774 checks 0 failures；harness `npx tsc --noEmit` 绿。
+- 口径：推理窗数按 `(T−L)/stride+1`（不扣 H），T<L 抛 `SERIES_TOO_SHORT`；输入元素总量按 `N·L·F` 入 part① 闸，结果按 `N·H` 入 part④。
 
 **挂账（不在首发）**
 

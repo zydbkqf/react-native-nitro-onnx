@@ -3459,7 +3459,7 @@ static void forecastingChecks() {
                      TabularErrorCode::ModelContractMismatch, "forecasting width mismatch");
   }
 
-  // Sliding-window slicing (inference inference): starts are every L-length
+  // Sliding-window slicing (inference-only): starts are every L-length
   // window that fits in the ordered sequence; stride slides the start.
   {
     const auto one = engine::forecastingWindowStarts(5, 3, 1);
