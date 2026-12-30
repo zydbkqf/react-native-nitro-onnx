@@ -3092,6 +3092,75 @@ static void resultLimitChecks() {
   }
 }
 
+// §11.4 tier framework: tier selection, limits-aware overloads and the offline
+// budget back-derivation helpers. Tier caps are still placeholders pending the
+// on-device baseline; this pins the wiring and the overflow/zero-edge math.
+static void budgetTierChecks() {
+  // Default tier sources the backward-compatible global constants.
+  ++checks;
+  if (engine::kDefaultLimits.maxBatchRows != engine::limitsForTier(engine::MemoryTier::Mid).maxBatchRows) {
+    recordFailure("default tier", "default limits must be the mid-tier group");
+  }
+  ++checks;
+  if (engine::kMaxBatchRows != engine::kDefaultLimits.maxBatchRows ||
+      engine::kMaxStreamGroupEntries != engine::kDefaultLimits.maxStreamGroupEntries) {
+    recordFailure("default limits parity", "global constants must source the default tier");
+  }
+
+  // Limits-aware row/entry overloads honor the selected tier's boundary.
+  const auto& low = engine::limitsForTier(engine::MemoryTier::Low);
+  ++checks;
+  if (!engine::batchWithinLimit(low.maxBatchRows, low)) {
+    recordFailure("tier row boundary", "tier cap rows should be admitted");
+  }
+  ++checks;
+  if (engine::batchWithinLimit(low.maxBatchRows + 1, low)) {
+    recordFailure("tier row over", "tier cap+1 should be rejected");
+  }
+  ++checks;
+  if (!engine::streamEntryWithinLimit(low.maxStreamGroupEntries - 1, low)) {
+    recordFailure("tier entry boundary", "tier entry cap-1 should admit");
+  }
+  ++checks;
+  if (engine::streamEntryWithinLimit(low.maxStreamGroupEntries, low)) {
+    recordFailure("tier entry cap", "tier entry cap should reject");
+  }
+
+  // Back-derivation: rows = budget / per-row cost; zero-cost or sub-one-row
+  // budgets yield 0, and per-row overflow yields 0.
+  engine::BudgetRowCoefficients perRow{10, 0, 0};
+  ++checks;
+  if (engine::rowsFromBudget(1000, perRow) != 100) {
+    recordFailure("rows from budget", "expected 100 rows for 1000B / 10B-per-row");
+  }
+  ++checks;
+  if (engine::rowsFromBudget(5, perRow) != 0) {
+    recordFailure("rows sub-one-row", "budget below one row should yield 0");
+  }
+  ++checks;
+  if (engine::rowsFromBudget(100, {0, 0, 0}) != 0) {
+    recordFailure("rows zero per-row", "zero per-row cost should yield 0");
+  }
+  ++checks;
+  if (engine::rowsFromBudget(std::numeric_limits<std::size_t>::max(),
+                             {std::numeric_limits<std::size_t>::max(), 1, 0}) != 0) {
+    recordFailure("rows overflow", "per-row overflow should yield 0");
+  }
+
+  ++checks;
+  if (engine::entriesFromBudget(1000, 50) != 20) {
+    recordFailure("entries from budget", "expected 20 entries for 1000B / 50B-entry");
+  }
+  ++checks;
+  if (engine::entriesFromBudget(1000, 0) != 0) {
+    recordFailure("entries zero cost", "zero per-entry cost should yield 0");
+  }
+  ++checks;
+  if (engine::entriesFromBudget(5, 50) != 0) {
+    recordFailure("entries sub-one", "budget below one entry should yield 0");
+  }
+}
+
 // Fixed-width part-② observation upper bound: only schema-derived slots are
 // counted; map nodes, strings, ORT scratch and JS marshaling stay excluded.
 static void fixedEstimateChecks() {
@@ -4158,6 +4227,7 @@ int main() {
   batchLimitChecks();
   inputLimitChecks();
   resultLimitChecks();
+  budgetTierChecks();
   fixedEstimateChecks();
   zonefileHistoryAndFooterChecks();
   footerFailClosedChecks();

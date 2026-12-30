@@ -12,72 +12,91 @@ namespace nitro::onnx::tabular::engine {
 
 namespace schema = ::nitro::onnx::tabular::schema;
 
-// Fail-closed safeguard against an out-of-control batch, not a performance or
-// capacity commitment. The production threshold is still pending the §15.1
-// on-device memory/latency baseline; this placeholder sits well above the 100k
-// baseline scale so it does not block the benchmark runs.
-constexpr std::size_t kMaxBatchRows = 1'000'000;
+// §11.4 capacity tiers. Tiers are chosen statically during baseline calibration;
+// at runtime the session only picks a constant group, it does not derive the cap
+// from live available memory (available bytes fluctuate with load and part ③ ORT
+// scratch cannot be bounded statically). The real per-tier numbers are back-
+// derived from the per-part byte coefficients and the per-device budget
+// (available memory − resident baseline − headroom), never from a crash point.
+enum class MemoryTier { Low, Mid, High };
 
-// History is a reference context prepended to the batch for window / period /
-// share matching; it is admitted under the same combined row ceiling as the
-// predict rows, and also has this independent upper bound. Placeholder pending
-// the on-device baseline.
-constexpr std::size_t kMaxHistoryRows = kMaxBatchRows;
+// Per-tier static admission caps. All values below are placeholders pending the
+// §15.1.1 on-device baseline; the three tiers currently carry the same baseline
+// so the safeguard does not reject the already-measured workloads. Low is
+// expected to be narrowed and High relaxed after the baseline back-derivation;
+// they must not be filled from a measured crash point.
+struct BatchLimits {
+  std::size_t maxBatchRows;
+  std::size_t maxHistoryRows;
+  std::size_t maxInputElementsTotal;
+  std::size_t maxResultBytesTotal;
+  std::size_t maxStreamGroupEntries;
+};
+
+// Placeholder tier table. Values are the fail-closed baseline kept above the
+// 100k benchmark scale; see the BatchLimits note above.
+constexpr BatchLimits kLowLimits{
+    1'000'000, 1'000'000, std::size_t(2) << 28, std::size_t(1) << 30, 250'000};
+constexpr BatchLimits kMidLimits = kLowLimits;
+constexpr BatchLimits kHighLimits = kLowLimits;
+
+constexpr const BatchLimits& limitsForTier(MemoryTier tier) noexcept {
+  switch (tier) {
+    case MemoryTier::Low: return kLowLimits;
+    case MemoryTier::High: return kHighLimits;
+    case MemoryTier::Mid:
+    default: return kMidLimits;
+  }
+}
+
+// The runtime session currently runs the mid-tier constant group; wiring a tier
+// choice from the load configuration is a separate step once the baseline is in.
+constexpr MemoryTier kDefaultTier = MemoryTier::Mid;
+inline constexpr const BatchLimits& kDefaultLimits = limitsForTier(kDefaultTier);
+
+// Backward-compatible global constants, sourced from the default tier so there is
+// a single source of truth. New admission checks take a `const BatchLimits&`.
+constexpr std::size_t kMaxBatchRows = kDefaultLimits.maxBatchRows;
+constexpr std::size_t kMaxHistoryRows = kDefaultLimits.maxHistoryRows;
+constexpr std::size_t kMaxStreamGroupEntries = kDefaultLimits.maxStreamGroupEntries;
+constexpr std::size_t kMaxInputElementsTotal = kDefaultLimits.maxInputElementsTotal;
+constexpr std::size_t kMaxInputBytesTotal = kMaxInputElementsTotal * sizeof(float);
+constexpr std::size_t kMaxResultBytesTotal = kDefaultLimits.maxResultBytesTotal;
+constexpr std::size_t kMaxCombinedBytesTotal = kMaxInputBytesTotal + kMaxResultBytesTotal;
 
 // §16.2 streaming session: total distinct grouping-key slots carried across
 // chunks (cumsum + rolling + prefix-share maps, all features). A high-cardinality
 // groupBy (user/device id) grows these slots without bound; an existing slot is
-// reused, a new one is counted against this placeholder ceiling. Reaching it
-// fails closed with BatchTooLarge rather than evicting old keys (eviction would
-// break running totals, windows and prefix denominators for returning groups).
-// Per-slot static footprint (64-bit, short SSO key ≤22 chars, no char heap):
-// node 64/88/72 B (cumsum/rolling/prefix) + 8 B bucket amortization = 72/96/80 B;
-// a key over 22 chars adds its char bytes plus a heap-block overhead. Rolling
-// window samples are bounded separately (≤ window size). At 250k slots the
-// entry body stays roughly 24–44 MB resident; this is an order-of-magnitude
-// estimate, the on-device bionic footprint and headroom are calibrated against
-// the lowest-tier baseline (§15.1.1), not pinned here. Placeholder pending that
-// baseline; not a calibrated memory ceiling.
-constexpr std::size_t kMaxStreamGroupEntries = 250'000;
+// reused, a new one is counted against the ceiling. Reaching it fails closed with
+// BatchTooLarge rather than evicting old keys (eviction would break running
+// totals, windows and prefix denominators for returning groups).
+inline bool streamEntryWithinLimit(std::size_t currentEntries,
+                                   const BatchLimits& limits) noexcept {
+  return currentEntries < limits.maxStreamGroupEntries;
+}
 
-// True when a new group slot may be added to the streaming session without
-// reaching the entry ceiling. An existing slot is reused and is not counted.
 inline bool streamEntryWithinLimit(std::size_t currentEntries) noexcept {
-  return currentEntries < kMaxStreamGroupEntries;
+  return streamEntryWithinLimit(currentEntries, kDefaultLimits);
 }
 
 // True when the requested row count is within the safeguard limit. An empty
 // batch is admitted here and rejected separately as BATCH_EMPTY.
+inline bool batchWithinLimit(std::size_t rowCount, const BatchLimits& limits) noexcept {
+  return rowCount <= limits.maxBatchRows;
+}
+
 inline bool batchWithinLimit(std::size_t rowCount) noexcept {
-  return rowCount <= kMaxBatchRows;
+  return batchWithinLimit(rowCount, kDefaultLimits);
 }
 
 // §16 memory budget, part ① (input data only): the total float32 elements /
 // bytes the dense input tensors would occupy, summed across every binding.
 // FeatureEngine intermediates, ORT scratch and the result buffers are NOT
-// estimated here; they remain deferred (§16). The totals below are fail-closed
-// placeholder caps, not a calibrated on-device memory ceiling; the production
-// threshold is set after wider-feature and multi-binding coverage.
-constexpr std::size_t kMaxInputElementsTotal = std::size_t(2) << 28;
-constexpr std::size_t kMaxInputBytesTotal = kMaxInputElementsTotal * sizeof(float);
-
-// Part ④ (native result doubles) has its own byte ceiling, independent of the
-// input tensor cap: a wide-classifier probability array can be large even when
-// the dense input stays small. These are fail-closed placeholder caps, not a
-// calibrated on-device memory ceiling; the production thresholds are set after
-// the §15.1.1 wider-feature / multi-class coverage.
-constexpr std::size_t kMaxResultBytesTotal = std::size_t(1) << 30;  // 1 GiB
-constexpr std::size_t kMaxCombinedBytesTotal = kMaxInputBytesTotal + kMaxResultBytesTotal;
-
-// Estimates the dense input tensor bytes for `rowCount` rows across `bindings`.
-// Returns false when any per-binding element product overflows, or the summed
-// elements / bytes exceed the placeholder total caps. A binding with an empty
-// column list contributes nothing here; the empty-binding contract rejection
-// stays in the binder / contract layer. On success, `bytesOut` receives the
-// estimated input bytes (part ① only).
+// estimated here; they remain deferred (§16).
 inline bool inputWithinLimit(std::size_t rowCount,
                              const std::vector<schema::InputBinding>& bindings,
-                             std::size_t* bytesOut) {
+                             std::size_t* bytesOut,
+                             const BatchLimits& limits) {
   std::size_t totalElements = 0;
   for (const auto& binding : bindings) {
     const std::size_t featureCount = binding.columns.size();
@@ -88,25 +107,31 @@ inline bool inputWithinLimit(std::size_t rowCount,
       return false;
     }
     const std::size_t elements = rowCount * featureCount;
-    if (elements > kMaxInputElementsTotal) {
+    if (elements > limits.maxInputElementsTotal) {
       return false;
     }
-    if (totalElements > kMaxInputElementsTotal - elements) {
+    if (totalElements > limits.maxInputElementsTotal - elements) {
       return false;
     }
     totalElements += elements;
   }
-  if (totalElements > kMaxInputElementsTotal) {
+  if (totalElements > limits.maxInputElementsTotal) {
     return false;
   }
   const std::size_t totalBytes = totalElements * sizeof(float);
-  if (totalBytes > kMaxInputBytesTotal) {
+  if (totalBytes > limits.maxInputElementsTotal * sizeof(float)) {
     return false;
   }
   if (bytesOut != nullptr) {
     *bytesOut = totalBytes;
   }
   return true;
+}
+
+inline bool inputWithinLimit(std::size_t rowCount,
+                             const std::vector<schema::InputBinding>& bindings,
+                             std::size_t* bytesOut) {
+  return inputWithinLimit(rowCount, bindings, bytesOut, kDefaultLimits);
 }
 
 // §16 budget part ④ (result objects only): doubles held per result row in the
@@ -129,7 +154,8 @@ inline std::size_t resultDoubleWidth(const schema::OutputBinding& output) noexce
 // is static from the schema.
 inline bool resultWithinLimit(std::size_t rowCount,
                               const schema::OutputBinding& output,
-                              std::size_t* bytesOut) {
+                              std::size_t* bytesOut,
+                              const BatchLimits& limits) {
   const std::size_t width = resultDoubleWidth(output);
   if (rowCount == 0 || width == 0) {
     if (bytesOut != nullptr) *bytesOut = 0;
@@ -143,7 +169,7 @@ inline bool resultWithinLimit(std::size_t rowCount,
     return false;
   }
   const std::size_t resultBytes = elements * sizeof(double);
-  if (resultBytes > kMaxResultBytesTotal) {
+  if (resultBytes > limits.maxResultBytesTotal) {
     return false;
   }
   if (bytesOut != nullptr) {
@@ -152,32 +178,45 @@ inline bool resultWithinLimit(std::size_t rowCount,
   return true;
 }
 
+inline bool resultWithinLimit(std::size_t rowCount,
+                              const schema::OutputBinding& output,
+                              std::size_t* bytesOut) {
+  return resultWithinLimit(rowCount, output, bytesOut, kDefaultLimits);
+}
+
 // Combined admission estimate: part ① input tensors + part ④ native result
 // doubles, with a summed byte ceiling on top of the per-part caps. ORT scratch,
 // FeatureEngine intermediates, label strings and JS marshaling are not included.
 // Returns false on any overflow or cap violation.
 inline bool batchWithinBudget(std::size_t rowCount,
                               const schema::TabularSchema& schema,
-                              std::size_t* bytesOut) {
+                              std::size_t* bytesOut,
+                              const BatchLimits& limits) {
   std::size_t inputBytes = 0;
   std::size_t resultBytes = 0;
-  if (!inputWithinLimit(rowCount, schema.inputs, &inputBytes)) {
+  if (!inputWithinLimit(rowCount, schema.inputs, &inputBytes, limits)) {
     return false;
   }
-  if (!resultWithinLimit(rowCount, schema.output, &resultBytes)) {
+  if (!resultWithinLimit(rowCount, schema.output, &resultBytes, limits)) {
     return false;
   }
   if (inputBytes > std::numeric_limits<std::size_t>::max() - resultBytes) {
     return false;
   }
   const std::size_t totalBytes = inputBytes + resultBytes;
-  if (totalBytes > kMaxCombinedBytesTotal) {
+  if (totalBytes > limits.maxInputElementsTotal * sizeof(float) + limits.maxResultBytesTotal) {
     return false;
   }
   if (bytesOut != nullptr) {
     *bytesOut = totalBytes;
   }
   return true;
+}
+
+inline bool batchWithinBudget(std::size_t rowCount,
+                              const schema::TabularSchema& schema,
+                              std::size_t* bytesOut) {
+  return batchWithinBudget(rowCount, schema, bytesOut, kDefaultLimits);
 }
 
 // Fixed-width feature-engine slots derivable statically from the schema. This is
@@ -328,6 +367,44 @@ inline FeatureFixedEstimate estimateFixedFeatureBytes(std::size_t rowCount,
   est.totalBytes = est.matrixBytes + est.auxBytes + est.windowBytes + est.groupKeyBytes +
                    est.copyBytes + est.groupIndexBytes + est.denomBytes;
   return est;
+}
+
+// §11.4 offline calibration helper. NOT on the runtime admission path: the
+// session still gates on the static `BatchLimits` caps above. This back-derives a
+// row / entry ceiling from the per-device in-batch budget and per-part byte
+// coefficients, to be run against the on-device baseline. Part ③ ORT scratch has
+// no static coefficient and is carved out as lump-sum headroom before the budget
+// is computed; the coefficients below are pending that baseline.
+struct BudgetRowCoefficients {
+  std::size_t bytesPerRowInput;    // part ①: features × sizeof(float)
+  std::size_t bytesPerRowResult;   // part ④: result width × sizeof(double)
+  std::size_t bytesPerRowFeature;  // part ② fixed slots per row (observation)
+};
+
+// Max rows fitting `batchBudgetBytes` after the fixed per-row cost. Returns 0
+// when the per-row cost overflows, is zero, or the budget cannot cover one row.
+inline std::size_t rowsFromBudget(std::size_t batchBudgetBytes,
+                                  const BudgetRowCoefficients& coeff) noexcept {
+  if (coeff.bytesPerRowInput > std::numeric_limits<std::size_t>::max() - coeff.bytesPerRowResult ||
+      coeff.bytesPerRowInput + coeff.bytesPerRowResult >
+          std::numeric_limits<std::size_t>::max() - coeff.bytesPerRowFeature) {
+    return 0;
+  }
+  const std::size_t perRow =
+      coeff.bytesPerRowInput + coeff.bytesPerRowResult + coeff.bytesPerRowFeature;
+  if (perRow == 0 || batchBudgetBytes < perRow) {
+    return 0;
+  }
+  return batchBudgetBytes / perRow;
+}
+
+// Max distinct group entries fitting `batchBudgetBytes` at `bytesPerEntry`.
+inline std::size_t entriesFromBudget(std::size_t batchBudgetBytes,
+                                      std::size_t bytesPerEntry) noexcept {
+  if (bytesPerEntry == 0 || batchBudgetBytes < bytesPerEntry) {
+    return 0;
+  }
+  return batchBudgetBytes / bytesPerEntry;
 }
 
 }  // namespace nitro::onnx::tabular::engine
