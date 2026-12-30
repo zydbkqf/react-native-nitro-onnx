@@ -228,7 +228,7 @@ static void schemaRejections() {
 
   // Forecasting output must not declare the classification task / labels.
   expectSchemaCode(
-      R"({"task":"forecasting","windowLength":3,"horizon":2,"features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",3,1],"columns":["f0"]}],"output":{"task":"classification","name":"probabilities","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
+      R"({"task":"forecasting","timeColumn":"t","windowLength":3,"horizon":2,"features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",3,1],"columns":["f0"]}],"output":{"task":"classification","name":"probabilities","dtype":"float32","kind":"probabilities","activation":"identity","labels":["否","是"]}})",
       TabularErrorCode::ConfigInvalid, "forecasting classification output");
 
   // probabilities paired with softmax is an illegal combination.
@@ -3335,7 +3335,7 @@ static void fixedEstimateChecks() {
 // alignment and the direct multi-step [N, H] output reader. Pure host TU, no ORT.
 static void forecastingChecks() {
   const char* kForecastingSchema =
-      R"({"task":"forecasting","windowLength":3,"horizon":2,"stride":2,"target":"y",
+      R"({"task":"forecasting","timeColumn":"t","windowLength":3,"horizon":2,"stride":2,"target":"y",
 "features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]},{"name":"f1","op":"raw","source":["f1"]}]},
 "inputs":[{"name":"input","dtype":"float32","shape":["N",3,2],"columns":["f0","f1"]}],
 "output":{"task":"forecasting","name":"y","dtype":"float32","kind":"regression","activation":"identity"}})";
@@ -3388,11 +3388,16 @@ static void forecastingChecks() {
   // Forecasting output must be identity regression; labels / non-regression kind
   // are rejected at load.
   expectSchemaCode(
-      R"({"task":"forecasting","windowLength":3,"horizon":2,"features":{"continuous":[]},"inputs":[],"output":{"task":"forecasting","name":"y","dtype":"float32","kind":"regression","activation":"identity","labels":["a"]}})",
+      R"({"task":"forecasting","timeColumn":"t","windowLength":3,"horizon":2,"features":{"continuous":[]},"inputs":[],"output":{"task":"forecasting","name":"y","dtype":"float32","kind":"regression","activation":"identity","labels":["a"]}})",
       TabularErrorCode::ConfigInvalid, "forecasting labels");
   expectSchemaCode(
-      R"({"task":"forecasting","windowLength":3,"horizon":2,"features":{"continuous":[]},"inputs":[],"output":{"task":"forecasting","name":"y","dtype":"float32","kind":"logits","activation":"identity"}})",
+      R"({"task":"forecasting","timeColumn":"t","windowLength":3,"horizon":2,"features":{"continuous":[]},"inputs":[],"output":{"task":"forecasting","name":"y","dtype":"float32","kind":"logits","activation":"identity"}})",
       TabularErrorCode::ConfigInvalid, "forecasting logits kind");
+
+  // Forecasting requires a timeColumn: window order follows the declared time.
+  expectSchemaCode(
+      R"({"task":"forecasting","windowLength":3,"horizon":2,"features":{"continuous":[]},"inputs":[],"output":{"task":"forecasting","name":"y","dtype":"float32","kind":"regression","activation":"identity"}})",
+      TabularErrorCode::MissingTimeColumn, "forecasting missing timeColumn");
 
   // Contract: a rank-3 [N, L, F] metadata input matching L and F resolves.
   {
@@ -3500,6 +3505,24 @@ static void forecastingChecks() {
     }
   }
 
+  // Time ordinals must be non-decreasing before windowing; equal stamps allowed.
+  {
+    const long long asc[] = {1, 2, 2, 3};
+    const long long desc[] = {1, 3, 2};
+    ++checks;
+    if (!engine::isNonDecreasingTime(4, asc)) {
+      recordFailure("forecasting time order", "non-decreasing sequence rejected");
+    }
+    ++checks;
+    if (engine::isNonDecreasingTime(3, desc)) {
+      recordFailure("forecasting time order", "descending sequence accepted");
+    }
+    ++checks;
+    if (!engine::isNonDecreasingTime(1, desc)) {
+      recordFailure("forecasting time order", "single row rejected");
+    }
+  }
+
   // Part ① input estimate for forecasting charges N·L·F, not T·F.
   {
     schema::TabularSchema fcSchema;
@@ -3513,6 +3536,26 @@ static void forecastingChecks() {
     if (!engine::inputWithinLimit(5, fcSchema, &bytes) ||
         bytes != 2 * 3 * 2 * sizeof(float)) {
       recordFailure("forecasting input budget", "expected N·L·F input bytes");
+    }
+  }
+
+  // Part ④ result estimate for forecasting charges N·H, not T·H: the budget
+  // separates the T-length input sequence from the N derived result windows.
+  {
+    schema::TabularSchema fcSchema;
+    fcSchema.task = schema::Task::Forecasting;
+    fcSchema.windowLength = 3;
+    fcSchema.stride = 2;
+    fcSchema.inputs.push_back(makeTestBinding({"f0", "f1"}));
+    fcSchema.output = makeOutput(schema::Task::Forecasting, schema::OutputKind::Regression,
+                                 schema::Activation::Identity, std::nullopt, {});
+    fcSchema.output.horizon = 2;
+    std::size_t bytes = 0;
+    // T=5 -> N=2 windows; result bytes = N·H·sizeof(double) = 2·2·8 = 32.
+    ++checks;
+    if (!engine::batchWithinBudget(5, 2, fcSchema, &bytes) ||
+        bytes != 2 * 3 * 2 * sizeof(float) + 2 * 2 * sizeof(double)) {
+      recordFailure("forecasting result budget", "expected N·H result bytes, not T·H");
     }
   }
 }

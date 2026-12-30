@@ -937,6 +937,12 @@ TabularSchema parseSchema(std::string_view json, std::string_view what) {
     }
     schema.timeColumn = tc->string();
   }
+  // Forecasting slices one ordered sequence: the window order is the timeColumn
+  // order, never the input row order. Reject a schema that omits it at load.
+  if (schema.task == Task::Forecasting && !schema.timeColumn) {
+    throw TabularException(TabularErrorCode::MissingTimeColumn,
+                           "forecasting requires a timeColumn");
+  }
   if (const auto* sb = findField(root, "sortBy")) {
     if (!sb->isArray()) invalid("sortBy must be an array");
     for (const auto& item : sb->items()) {

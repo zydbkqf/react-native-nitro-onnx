@@ -352,13 +352,17 @@ export type MemoryTier = "low" | "mid" | "high";
 
 export interface TabularSchema {
   task: TabularTask;
+  /** Date/time column. Required for forecasting: window order follows this
+   *  column's non-decreasing order; the engine does not re-sort the series. */
   timeColumn?: string;
   calendar?: CalendarSpec;
   sortBy?: string[];
   rowKey?: string;
   /** Forecasting (§16.4): history length L, prediction horizon H, window slide
    *  stride (default 1) and optional supervised target column. Required when
-   *  task is "forecasting". */
+   *  task is "forecasting". Forecasting consumes one complete ordered series:
+   *  multi-series grouping is not supported, and the one-shot `history` option
+   *  is rejected for this task. */
   windowLength?: number;
   horizon?: number;
   stride?: number;
@@ -406,28 +410,31 @@ export interface TabularConfig {
 }
 
 export interface ClassificationPrediction {
-  task: TabularTask;
+  task: "classification";
   label: string;
   classIndex: number;
   probabilities: number[];
 }
 
 export interface RegressionPrediction {
-  task: TabularTask;
+  task: "regression";
   value: number;
 }
 
 /** Forecasting direct multi-step prediction: one H-step vector per window, in
  *  window order (§16.4). */
 export interface ForecastingPrediction {
-  task: TabularTask;
+  task: "forecasting";
   values: number[];
 }
 
 export type TabularPrediction = ClassificationPrediction | RegressionPrediction | ForecastingPrediction;
 
 export interface PredictOptions {
-  /** 显式历史行；P0 keeps no cross-call state. */
+  /** Explicit history rows for row-per-sample tasks only. Rejected when the
+   *  schema task is "forecasting": that task consumes the complete ordered
+   *  series in `rows` and does not extend its window from history. P0 keeps no
+   *  cross-call state. */
   history?: Record<string, CellValue[]>;
 }
 
@@ -518,6 +525,12 @@ export interface ExecutionEvidence {
  */
 export interface TabularSession extends HybridObject<TabularPlatforms> {
   load(config: TabularConfig): Promise<void>;
+  /**
+   * Run one-shot inference. For forecasting the caller passes a single complete
+   * ordered series: rows must be non-decreasing on `timeColumn`, multi-series
+   * grouping is unsupported, and `options.history` is rejected (the history
+   * rows cannot extend the forecasting window).
+   */
   predict(rows: Record<string, CellValue[]>, options?: PredictOptions): Promise<TabularPrediction[]>;
   /**
    * §16.2 streaming counterpart of `predict`. Feeds one chunk in arrival order;

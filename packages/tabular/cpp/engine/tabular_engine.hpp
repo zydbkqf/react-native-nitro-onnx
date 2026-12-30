@@ -119,6 +119,10 @@ class TabularEngine {
       std::chrono::steady_clock::time_point featureStart,
       const platform::ProcessMemory& memBeforeFeature, std::size_t estimateRows) const;
 
+  // Resolves the forecasting timeColumn and rejects a series that is not
+  // non-decreasing; windows follow the declared time order, not row arrival order.
+  void validateForecastingOrder(const RawTable& rows) const;
+
   LoadedModelSession model_;
   schema::TabularSchema schema_;
   schema::Manifest manifest_;

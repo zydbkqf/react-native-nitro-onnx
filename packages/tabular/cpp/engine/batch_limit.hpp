@@ -242,16 +242,21 @@ inline bool resultWithinLimit(std::size_t rowCount,
 // doubles, with a summed byte ceiling on top of the per-part caps. ORT scratch,
 // FeatureEngine intermediates, label strings and JS marshaling are not included.
 // Returns false on any overflow or cap violation.
-inline bool batchWithinBudget(std::size_t rowCount,
+//
+// `inputRows` is the source sample/sequence count used to size part ①;
+// `resultRows` is the count of native result objects used to size part ④. For
+// forecasting these differ: the input is the T-length sequence (part ① derives
+// N·L·F from T), while the result holds one vector per derived window (N·H).
+inline bool batchWithinBudget(std::size_t inputRows, std::size_t resultRows,
                               const schema::TabularSchema& schema,
                               std::size_t* bytesOut,
                               const BatchLimits& limits) {
   std::size_t inputBytes = 0;
   std::size_t resultBytes = 0;
-  if (!inputWithinLimit(rowCount, schema, &inputBytes, limits)) {
+  if (!inputWithinLimit(inputRows, schema, &inputBytes, limits)) {
     return false;
   }
-  if (!resultWithinLimit(rowCount, schema.output, &resultBytes, limits)) {
+  if (!resultWithinLimit(resultRows, schema.output, &resultBytes, limits)) {
     return false;
   }
   if (inputBytes > std::numeric_limits<std::size_t>::max() - resultBytes) {
@@ -267,10 +272,25 @@ inline bool batchWithinBudget(std::size_t rowCount,
   return true;
 }
 
+// Legacy single-count overload: input and result rows are the same count
+// (regression / classification row-per-sample path).
+inline bool batchWithinBudget(std::size_t rowCount,
+                              const schema::TabularSchema& schema,
+                              std::size_t* bytesOut,
+                              const BatchLimits& limits) {
+  return batchWithinBudget(rowCount, rowCount, schema, bytesOut, limits);
+}
+
+inline bool batchWithinBudget(std::size_t inputRows, std::size_t resultRows,
+                              const schema::TabularSchema& schema,
+                              std::size_t* bytesOut) {
+  return batchWithinBudget(inputRows, resultRows, schema, bytesOut, kDefaultLimits);
+}
+
 inline bool batchWithinBudget(std::size_t rowCount,
                               const schema::TabularSchema& schema,
                               std::size_t* bytesOut) {
-  return batchWithinBudget(rowCount, schema, bytesOut, kDefaultLimits);
+  return batchWithinBudget(rowCount, rowCount, schema, bytesOut, kDefaultLimits);
 }
 
 // Fixed-width feature-engine slots derivable statically from the schema. This is

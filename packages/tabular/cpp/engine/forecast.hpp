@@ -28,4 +28,14 @@ inline std::size_t forecastingWindowCount(std::size_t T, std::size_t L,
   return (T - L) / stride + 1;
 }
 
+// True when the resolved time ordinals are non-decreasing (equal timestamps are
+// allowed; a later row earlier than the previous one is rejected). Inference
+// windows follow this order; the engine does not re-sort the series.
+inline bool isNonDecreasingTime(std::size_t count, const long long* ordinals) noexcept {
+  for (std::size_t i = 1; i < count; ++i) {
+    if (ordinals[i] < ordinals[i - 1]) return false;
+  }
+  return true;
+}
+
 }  // namespace nitro::onnx::tabular::engine

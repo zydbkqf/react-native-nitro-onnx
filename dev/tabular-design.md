@@ -2447,6 +2447,7 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 **Schema 扩展**
 
 - `task: "forecasting"`（新增枚举成员，与 `classification` / `regression` 判别并列）。
+- `timeColumn`：**forecasting 必填**；窗口顺序按该列解析出的非降序日历序，引擎不重新排序；缺列加载期拒绝。时间粒度日级，同日不同时刻判相等。
 - 时序参数（schema 级，加载期校验正整数）：
   - `windowLength`（L，回看步长，≥1）；
   - `horizon`（H，预测步长，≥1）；
@@ -2457,9 +2458,9 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 
 **切片与样本口径**
 
-- 序列按 `timeColumn`（复用现有排序契约）排序后长度 T；分组（`groupBy`）后每组独立成窗，复用现有 grouping 语义。
+- 序列按 `timeColumn` 解析为日历序；**首发收口单条有序序列**：调用方传入整条序列，引擎全局滑窗，不按 `groupBy` / 序列 ID 分组独立成窗（多序列分组见下端挂账）。序列须已按时间非降序；引擎不重新排序。
 - 窗 i 输入区间 `[i·stride, i·stride+L)`；direct 训练口径标签区间 `[i·stride+L, i·stride+L+H)`（标签列由导出/fixture 侧对齐，不进推理输入）。
-- 训练口径可生成样本数 `N = max(0, floor((T − L − H)/stride) + 1)`；推理口径：序列 T ≥ L 至少出尾部一个窗，预测未来 H 步。T < L 拒绝（序列长度不足，错误码见下）。
+- 训练口径可生成样本数 `N = max(0, floor((T − L − H)/stride) + 1)`；推理口径：序列 T ≥ L 至少出尾部一个窗，预测未来 H 步，窗数 `(T−L)/stride+1`（不扣 H）。T < L 拒绝（序列长度不足，错误码见下）。
 - 窗内 L 步顺序与时间序一致；特征层先对序列每个位置算位置级特征（现有 `raw` / `time_component` / `rolling` / `cumsum` 等复用），产出 `[T, F']`，再按窗重排堆叠为 `[N, L, F']`。滞后阶数（t−k）首发由调用方在 source 列 / 训练侧提供，特征层 lag 算子挂后续。
 
 **特征与绑定层落点**
@@ -2470,14 +2471,15 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 
 **API 形态**
 
-- 预测结果判别联合新增 `ForecastingPrediction { task: "forecasting"; values: number[] }`（每窗 H 步，顺序与窗序一致）。
+- 预测结果判别联合新增 `ForecastingPrediction { task: "forecasting"; values: number[] }`（每窗 H 步，顺序与窗序一致）。三个预测类型的 `task` 均为各自字面量（`"classification"` / `"regression"` / `"forecasting"`），供判别联合按 `task` 精确收窄。
 - 入口：**首发复用 `predict`**（task=forecasting 时返回 `values` 向量预测，桥接面最小）；独立 `forecast(series, options?)` 序列语义入口挂后续增强。不向调用方暴露内部窗索引。
+- **history 口径**：`PredictOptions.history` 仅供行级任务做特征上下文派生；forecasting 拒绝传入 `history`（history 行不参与时序窗口切片，无法补足 `windowLength`），调用方须把完整有序序列放进 `rows`。
 
 **校验与错误**
 
-- 加载期：L/H/stride 须为 ≥1 整数；forecasting 输出不得带分类字段；输入 rank=3、输出 rank=2；metadata 维度与 schema 不符 → `MODEL_CONTRACT_MISMATCH`。
-- 运行期：序列长度不足 L → 新增 `SERIES_TOO_SHORT`（顶层码，不走批次 envelope）；窗内任一位置特征缺失/非有限，沿用 `FEATURE_INVALID` / `NON_FINITE_VALUE` envelope 口径；输出元素非有限 → `OUT_OF_RANGE_OUTPUT`。
-- 准入闸：样本数 N、元素总量 `N·L·F` 纳入现有 batch/预算闸；时序常驻状态不跨调用（与 P0 一次性口径一致，跨会话序列状态另走流式 §16.2）。
+- 加载期：L/H/stride 须为 ≥1 整数；forecasting 必须声明 `timeColumn`（缺列 → `MISSING_TIME_COLUMN`）；forecasting 输出不得带分类字段；输入 rank=3、输出 rank=2；metadata 维度与 schema 不符 → `MODEL_CONTRACT_MISMATCH`。
+- 运行期：序列长度不足 L → 新增 `SERIES_TOO_SHORT`（顶层码，不走批次 envelope）；`timeColumn` 缺失值 / 不可解析 / 非降序 → `INVALID_TIME`；forecasting 传入 `history` → `CONFIG_INVALID`；静态 batch 模型的派生窗数与 `fixedBatch` 不符 → `MODEL_CONTRACT_MISMATCH`（调 ORT 前拒绝，不等 Runtime 报错）；窗内任一位置特征缺失/非有限，沿用 `FEATURE_INVALID` / `NON_FINITE_VALUE` envelope 口径；输出元素非有限 → `OUT_OF_RANGE_OUTPUT`。
+- 准入闸：样本数 N、元素总量 `N·L·F` 纳入现有 batch/预算闸；预算接口区分输入序列长度 T 与结果窗数 N——part① 按 T 反推 `N·L·F`，part④ 结果按 `N·H`（不按 `T·H`，避免过度估算误拒合法批次）；时序常驻状态不跨调用（与 P0 一次性口径一致，跨会话序列状态另走流式 §16.2）。
 
 **分期实现**
 
@@ -2496,7 +2498,7 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 | Android k62v1 | 10 / arm64-v8a / 3.8GB | 1.47 | 12.2 | 0.0 / 0.0 / 0.0 | OK |
 
 - 三窗 reference（H=2）：win0 `[-0.12800787,-0.08146162]`、win1 `[0.03651442,-0.07064871]`、win2 `[0.15817302,-0.18117811]`；三端回读逐格一致（容差内），无 FAIL / 非有限 / 崩溃。
-- host 复核：`npm run test:parser` 774 checks 0 failures；harness `npx tsc --noEmit` 绿。
+- host 复核：`npm run test:parser` 779 checks 0 failures；harness `npx tsc --noEmit` 绿。
 - 口径：推理窗数按 `(T−L)/stride+1`（不扣 H），T<L 抛 `SERIES_TOO_SHORT`；输入元素总量按 `N·L·F` 入 part① 闸，结果按 `N·H` 入 part④。
 
 **挂账（不在首发）**
