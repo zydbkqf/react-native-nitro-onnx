@@ -1990,7 +1990,7 @@ predict 路径上同一批单元格被表示为以下几份，生命周期叠加
 
 #### 15.1.1 增补：iolite 12GB Android 17 全链复测（HEAD `5b7307e`，memoryTier 骨架接线基线）
 
-> 机型 `2607DRA18C`（product iolite，Android 17，arm64-v8a，MemTotal 11.67GB，高内存机，峰值不外推 k62v1）。代码基线 HEAD `5b7307e`（含档位常量组 + load config `memoryTier` 选档接线，三档占位同值、本轮未传 config）。arm64-only debug 包，App 挂载自动跑全链：derived→chunk→dst→models→static→xlsx→providers→quantEp→bench→benchWide→stable；无非预期 FAIL/ERROR/`bad_alloc`/原生崩溃，进程全程未被 LMK 杀死。providers：CPU/XNNPACK/NNAPI 可用，XNNPACK/NNAPI predict 8 行 OK，`activeProviders` 回落 `CPUExecutionProvider`（端点归因，非节点落位）；quant-ep 无 CoreML 跳过。原始数据见 `dev/tabular-baseline/2026-12-30-iolite/`（console.log / mem_poll.csv / tiers.csv / summary.md；console-wide-stable.log 为宽列 150 轮长稳复测，console-wide-bulk.log 为宽列 100k×20 大批量多轮 + 5 会话跨会话复测）。
+> 机型 `2607DRA18C`（product iolite，Android 17，arm64-v8a，MemTotal 11.67GB，高内存机，峰值不外推 k62v1）。代码基线 HEAD `5b7307e`（含档位常量组 + load config `memoryTier` 选档接线，三档占位同值、本轮未传 config）。arm64-only debug 包，App 挂载自动跑全链：derived→chunk→dst→models→static→xlsx→providers→quantEp→bench→benchWide→stable；无非预期 FAIL/ERROR/`bad_alloc`/原生崩溃，进程全程未被 LMK 杀死。providers：CPU/XNNPACK/NNAPI 可用，XNNPACK/NNAPI predict 8 行 OK，`activeProviders` 回落 `CPUExecutionProvider`（端点归因，非节点落位）；quant-ep 无 CoreML 跳过。原始数据见 `dev/tabular-baseline/2026-12-30-iolite/`（console.log / mem_poll.csv / tiers.csv / summary.md；console-wide-stable.log 为宽列 150 轮长稳复测，console-wide-bulk.log 为宽列 100k×20 多轮 + 5 会话跨会话复测，console-wide-heavy.log 为 250k/500k heavy 大批量多轮与 500k 单轮探界复测）。
 
 **端内延迟（`predict` 端到端，ms；JS 侧计时，确定性合成行；JS 堆为 `performance.memory` 快照）**
 
@@ -2055,6 +2055,22 @@ predict 路径上同一批单元格被表示为以下几份，生命周期叠加
 
 - 跨会话首末轮 median 持平或略降（64 列 402→394），未见跨会话延迟爬升；JS 堆在会话间随 GC 波动，无单调增长趋势。堆快照口径同上，不作稳态水位对比。
 
+**宽列 heavy 大批量（`stable-wide-heavy`，8/32/64 列 ×250k/500k，`console-wide-heavy.log`）**：250k 档按单轮成本收紧轮次（8 列 20 轮、32/64 列 10 轮）；500k 仅 8 列多轮，32/64 列先单轮探界，未加 withheld 多轮。
+
+| 宽度 | 档位 | rounds | median | p90 | p99 | max | JS 堆 |
+|---|---|---|---|---|---|---|---|
+| 8 列 | 250k | 20 | 1344.5 | 1425.0 | 1435.0 | 1435.0 | 442.4 MB |
+| 8 列 | 500k | 20 | 2858.5 | 2947.0 | 2957.0 | 2957.0 | 405.4 MB |
+| 32 列 | 250k | 10 | 5303.5 | 5333.0 | 5342.0 | 5342.0 | 533.0 MB |
+| 32 列 | 500k | 1 | 10957.0 | — | — | 10957.0 | 868.0 MB |
+| 64 列 | 250k | 10 | 10679.5 | 10759.0 | 10788.0 | 10788.0 | 834.1 MB |
+| 64 列 | 500k | 1 | 22652.0 | — | — | 22652.0 | 1494.0 MB |
+
+- 32/64×500k 单轮在 iolite 12GB 跑通，无 `bad_alloc`/原生崩溃/LMK；64×500k 单轮 22.65s、JS 堆 1494MB，是本机跑通的最大宽列档。单轮探界档 p90/p99/max 与 median 相同（样本=1）。
+- 手动 `dumpsys` 锚点（非 1s 轮询）：32×500k 后 TOTAL PSS 2.98GB；64×500k 后 2.59GB；heavy 段收尾残留 PSS 2.62GB / Native Heap 461MB / SWAP PSS 168MB——heavy 后堆未完全回收，残留作上界，非单档稳态水位。
+- 本轮 `stable-wide-multi` 跑在 heavy 段后残留高水位上，JS 堆读数偏高（8 列 1.52→1.61GB、32 列 0.86→1.09GB、64 列 0.89→1.55GB 区间），不与上轮干净启动的 multi 堆水位对比；首末轮延迟仍持平（32 列 203→205、64 列 411→410 ms），无爬升。
+- 口径：高内存机峰值/堆水位不外推 k62v1；500k 档 32/64 列仅单轮探界，p99 长尾不代表量产延迟。
+
 **外部水位（`dumpsys meminfo`，1s 轮询，按 console 完成时间戳锚定到档位区间；区间上界）**
 
 | 口径 | Total PSS 峰 | Native Pss 峰 | HeapAlloc 峰 |
@@ -2065,7 +2081,7 @@ predict 路径上同一批单元格被表示为以下几份，生命周期叠加
 
 - 全程峰值与 #313 窗口峰（Total 2521.1 / Native 1394.0 / HeapAlloc 1284.0 MB）量级吻合；64×250k 段段间 RSS 净增量 `feature` +121096KB / `tensor` +62184KB / `run` +17636KB（观测-only，可负，进程级净变化非段内累计）。
 - 口径限制：1s 采样粒度 + 跨档回收残留，单档峰值为区间上界，存在相邻档尾巴混入，不拆单档精确水位；高内存机峰值不外推最低配。
-- 仍未覆盖：part③ ORT scratch 系数本轮只采外部水位 + 段间 RSS 净增量，未做离线图分析反推；宽列 150 轮 ×10k 单会话、100k×20 大批量多轮、5 会话跨会话循环均已补（见上表），宽列 250k/500k 大批量多轮与低内存机宽列长轮次堆水位未采；多 binding 仍仅 `clf_multi` 既有对拍。
+- 仍未覆盖：part③ ORT scratch 系数本轮只采外部水位 + 段间 RSS 净增量，未做离线图分析反推；宽列 150 轮 ×10k、100k×20 多轮、5 会话跨会话、250k 多轮、500k（8 列多轮 + 32/64 列单轮探界）均已补（见上表），32/64×500k 多轮与低内存机宽列长轮次堆水位未采；多 binding 仍仅 `clf_multi` 既有对拍。
 
 #### 15.1.1 增补：k62v1 最低配全链复测（HEAD `5b7307e`，memoryTier 骨架接线基线，逐档外部水位锚点）
 
