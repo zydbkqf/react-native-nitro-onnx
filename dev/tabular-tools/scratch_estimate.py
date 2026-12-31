@@ -133,6 +133,11 @@ def _bind_inputs(model, schema, rows: int):
     return bindings
 
 
+def _dtype_bytes(dtype):
+    """固定元素宽度 dtype 的字节数；不可按整字节计量或未知时返回 None（不猜 4 字节）。"""
+    return DTYPE_BYTES.get(dtype)
+
+
 def _bytes_of(shape) -> int:
     if shape is None:
         return 0
@@ -604,7 +609,7 @@ def peak_activation_bytes(model_path: Path, schema: dict, rows: int):
                     continue
             dtype, dims = known.get(name, (0, None))
             size = _bytes_of(dims)
-            elem = DTYPE_BYTES.get(dtype)
+            elem = _dtype_bytes(dtype)
             if size == 0 or elem is None:
                 if name in nontensor:
                     continue
@@ -814,6 +819,16 @@ def _self_test() -> int:
 
     check(fit([(1000, 1 << 20), (2000, 2 << 20)]) is None,
           "two samples must not produce a coefficient")
+
+    # dtype 表自身的回归：补齐的类型算对宽度，打包/变长与未知类型一律 None。
+    check(_dtype_bytes(TensorProto.UINT64) == 8, "UINT64 must be 8 bytes")
+    check(_dtype_bytes(TensorProto.COMPLEX128) == 16, "COMPLEX128 must be 16 bytes")
+    check(_dtype_bytes(TensorProto.FLOAT8E4M3FN) == 1, "FLOAT8E4M3FN must be 1 byte")
+    check(
+        all(_dtype_bytes(dtype) is None for dtype in PACKED_OR_VARIABLE_DTYPES),
+        "packed/variable dtypes must not be sized",
+    )
+    check(_dtype_bytes(999999) is None, "an unknown dtype must not default to 4 bytes")
 
     check(manifest_fragment({"kind": "per-row", "complete": False}) is None,
           "an incomplete estimate must not emit a manifest fragment")

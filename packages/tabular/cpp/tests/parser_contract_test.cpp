@@ -3137,6 +3137,27 @@ static void inputLimitChecks() {
                     "summed elements over cap should be rejected");
     }
   }
+
+  // §16.4 passthrough: input elements follow the same window count part ③ charges.
+  // 25 rows of L=10 hold 2 blocks, so the dense input is 2 × L × F, not the 16
+  // windows `stride` arithmetic would derive — the two budget items must not
+  // disagree about one model's batch.
+  {
+    const auto parsed = schema::parseSchema(
+        R"({"task":"forecasting","timeColumn":"t","windowLength":10,"horizon":2,)"
+        R"("windowing":"passthrough","stride":1,"target":"y",)"
+        R"("features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}]},)"
+        R"("inputs":[{"name":"input","dtype":"float32","shape":["N",10,1],"columns":["f0"]}],)"
+        R"("output":{"task":"forecasting","name":"y","dtype":"float32","kind":"regression",)"
+        R"("activation":"identity"}})",
+        "schema.json");
+    std::size_t bytes = 0;
+    ++checks;
+    if (!engine::inputWithinLimit(25, parsed, &bytes) || bytes != 2 * 10 * sizeof(float)) {
+      recordFailure("input limit passthrough windows",
+                    "passthrough must count T/L blocks, not stride-derived windows");
+    }
+  }
 }
 
 // Result-side upper bound (budget part ④): native result doubles per row.
@@ -5419,6 +5440,47 @@ static void part3AdmissionChecks() {
     std::size_t rows = 0;
     if (engine::part3WindowEffectiveRows(std::numeric_limits<std::size_t>::max(), perStep, rows)) {
       recordFailure("part3 stream windows overflow", "windows × L must fail closed on overflow");
+    }
+  }
+
+  // A chunk that closes no window runs no forward, so it charges nothing even when the
+  // model exports a static batch: the fixed batch must not be billed for a cursor-only
+  // advance, and an oversized fixedBytes must not reject a batch that never runs.
+  ++checks;
+  {
+    const auto charge = engine::part3StreamWindowCharge(0, sequence, false, 4);
+    if (charge.charged || charge.overflow || charge.effectiveRows != 0) {
+      recordFailure("part3 zero windows static", "no window closed must charge nothing");
+    }
+  }
+  ++checks;
+  {
+    const auto charge = engine::part3StreamWindowCharge(0, sequence, true, 0);
+    if (charge.charged || charge.overflow) {
+      recordFailure("part3 zero windows dynamic", "no window closed must charge nothing");
+    }
+  }
+  ++checks;
+  {
+    const auto charge = engine::part3StreamWindowCharge(1, sequence, false, 4);
+    if (!charge.charged || charge.effectiveRows != 4) {
+      recordFailure("part3 windows static batch",
+                    "a closing chunk on a static model must charge the exported batch K");
+    }
+  }
+  ++checks;
+  {
+    const auto charge = engine::part3StreamWindowCharge(2, perStep, true, 0);
+    if (!charge.charged || charge.overflow || charge.effectiveRows != 20) {
+      recordFailure("part3 windows per-step charge", "2 windows × L=10 must charge 20 rows");
+    }
+  }
+  ++checks;
+  {
+    const auto charge =
+        engine::part3StreamWindowCharge(std::numeric_limits<std::size_t>::max(), perStep, true, 0);
+    if (!charge.charged || !charge.overflow) {
+      recordFailure("part3 windows overflow charge", "windows × L overflow must fail closed");
     }
   }
 }

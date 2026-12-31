@@ -212,14 +212,18 @@ void TabularEngine::admitPart3Windows(std::size_t closedWindows) const {
   if (!manifest_.part3Estimate.present) {
     return;
   }
-  std::size_t effectiveRows = 0;
-  if (!contract_.dynamicBatch) {
-    effectiveRows = contract_.fixedBatch;
-  } else if (!part3WindowEffectiveRows(closedWindows, schema_, effectiveRows)) {
+  // No window closed means no forward pass, so nothing is charged — a static-extent
+  // model must not pay its fixed batch for a chunk that only advances the cursor.
+  const auto charge = part3StreamWindowCharge(closedWindows, schema_, contract_.dynamicBatch,
+                                              contract_.fixedBatch);
+  if (!charge.charged) {
+    return;
+  }
+  if (charge.overflow) {
     throw TabularException(TabularErrorCode::BatchTooLarge,
                            "part③ activation estimate: effective batch dimension overflows");
   }
-  admitPart3Effective(effectiveRows);
+  admitPart3Effective(charge.effectiveRows);
 }
 
 void TabularEngine::admitPart3Effective(std::size_t effectiveRows) const {

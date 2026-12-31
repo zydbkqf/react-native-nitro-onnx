@@ -58,7 +58,8 @@ python3 -m venv ~/.venvs/tabular-tools && ~/.venvs/tabular-tools/bin/pip install
    打包 / 变长类型（`INT4`/`UINT4`/`FLOAT4E2M1`/`STRING`）记 unresolved，不猜 4 字节 —— 猜 4 字节会把
    `UINT64`、`COMPLEX64/128` 低估一半到四分之三。影响声明输出即 `complete=false`。
 8. `--self-test` 不读模型，只验判据：线性样本可拟合、1MB/20MB/4MB 被判非线性、两点不产系数、不完整估算
-   不产 manifest 片段（当前 6 条）。
+   不产 manifest 片段，以及 dtype 表本身（`UINT64`=8、`COMPLEX128`=16、`FLOAT8E4M3FN`=1、打包/变长与未知
+   dtype 一律不可计量）——当前 11 条，防以后升级 onnx 依赖时把 dtype 修复退回去。
 
 输出字段：`kind` / `bytesPerRow` / `fixedBytes` / `complete` / `samples` / `unresolvedCount` /
 `unresolvedBlockingCount` / `unsupportedDtypeCount` / `residual` / `peakNode`。`--manifest` 直接给 manifest 片段。
@@ -144,7 +145,10 @@ M3 = fixedBytes + bytesPerRow × effectiveRows
 流式那一行不是「chunk 行数」再推一次窗口：chunk 与保留尾部共同闭合窗口，拿 chunk 行数重新推窗口会
 **低估**（L=10、尾部 9 行、本 chunk 2 行 → 实际闭合 2 个窗口，按 2 行推导得 0 个），闸门等于放过未计费的
 前向。实现在 `processForecastSeriesChunk` 里按 `newWindows` 计费（`admitPart3Windows`），仍在任何 durable
-状态写入之前。一次性 forecasting 走 `part3EffectiveRows`，passthrough 窗口按 L 切块、不按 `stride`。
+状态写入之前。**零窗口不计费**：本 chunk 不闭合窗口就没有前向，固定批模型不能按导出批 K 白收一次，
+`fixedBytes` 超大也不能拒掉一个不会执行的 chunk（裁决在 `part3StreamWindowCharge`）。
+一次性 forecasting 走 `part3EffectiveRows`，passthrough 窗口按 L 切块、不按 `stride`；part①
+（`inputWithinLimit`）用同一个 `forecastWindowCountForSchema`，两个预算项不会对同一模型算两种窗口数。
 
 乘加一律 `checkedMul` / `checkedAdd`，溢出直接拒（`BATCH_TOO_LARGE`）。超预算同样拒，报文里带上
 `fixedBytes`、`bytesPerRow`、`effectiveRows` 与档位上限，便于定位。

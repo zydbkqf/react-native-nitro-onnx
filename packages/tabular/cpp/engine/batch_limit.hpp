@@ -174,6 +174,21 @@ inline bool batchWithinLimit(std::size_t rowCount) noexcept {
   return batchWithinLimit(rowCount, kDefaultLimits);
 }
 
+// Windows a forecasting input can form under the schema's windowing mode. Passthrough
+// cuts non-overlapping blocks of L rows, so its slide is L regardless of `stride`;
+// deriving it with `stride` would overcount and over-reject.
+inline std::size_t forecastWindowCountForSchema(std::size_t totalRows,
+                                               const schema::TabularSchema& schema) noexcept {
+  const std::size_t historyLen = static_cast<std::size_t>(schema.windowLength);
+  if (historyLen == 0 || totalRows < historyLen) {
+    return 0;
+  }
+  if (schema.windowing == schema::TabularSchema::Windowing::Passthrough) {
+    return totalRows / historyLen;
+  }
+  return forecastingWindowCount(totalRows, historyLen, static_cast<std::size_t>(schema.stride));
+}
+
 // §16 memory budget, part ① (input data only): the total float32 elements /
 // bytes the dense input tensors would occupy, summed across every binding.
 // FeatureEngine intermediates, ORT scratch and the result buffers are NOT
@@ -186,9 +201,10 @@ inline bool inputWithinLimit(std::size_t rowCount,
   // elements are N·L·F. Other tasks stay N·F.
   const bool forecasting = schema.task == schema::Task::Forecasting;
   const std::size_t historyLen = forecasting ? static_cast<std::size_t>(schema.windowLength) : 1;
-  const std::size_t windowCount = forecasting
-      ? forecastingWindowCount(rowCount, historyLen, static_cast<std::size_t>(schema.stride))
-      : rowCount;
+  // Same window definition as the part ③ charge: passthrough slides by L, not by
+  // `stride`, so the two budget items cannot disagree about one model's batch.
+  const std::size_t windowCount =
+      forecasting ? forecastWindowCountForSchema(rowCount, schema) : rowCount;
   std::size_t totalElements = 0;
   for (const auto& binding : schema.inputs) {
     const std::size_t featureCount = binding.columns.size();
@@ -357,21 +373,6 @@ inline bool batchWithinBudget(std::size_t inputRows, std::size_t resultRows,
 //   - forecasting per-step layout: N × windowLength (each window is L step rows);
 //   - static-extent models: the exported batch K (the caller of this helper
 //     overrides it, since the schema alone only carries "N").
-// Windows a forecasting input can form under the schema's windowing mode. Passthrough
-// cuts non-overlapping blocks of L rows, so its slide is L regardless of `stride`;
-// deriving it with `stride` would overcount and over-reject.
-inline std::size_t forecastWindowCountForSchema(std::size_t totalRows,
-                                               const schema::TabularSchema& schema) noexcept {
-  const std::size_t historyLen = static_cast<std::size_t>(schema.windowLength);
-  if (historyLen == 0 || totalRows < historyLen) {
-    return 0;
-  }
-  if (schema.windowing == schema::TabularSchema::Windowing::Passthrough) {
-    return totalRows / historyLen;
-  }
-  return forecastingWindowCount(totalRows, historyLen, static_cast<std::size_t>(schema.stride));
-}
-
 // Effective batch dimension for a known window count (streaming forecasting). The
 // chunk's own row count is not usable here in either direction: a chunk forms windows
 // together with the carried tail, so deriving from it undercounts (2-row chunk on a
@@ -388,6 +389,34 @@ inline bool part3WindowEffectiveRows(std::size_t closedWindows,
   }
   out = closedWindows;
   return true;
+}
+
+// Part ③ charge for one streaming forecasting forward. A chunk that closes no window
+// runs no forward at all, so it must charge nothing — including a static-extent model,
+// which would otherwise be billed its whole fixed batch for a state-only advance.
+struct Part3WindowCharge {
+  bool charged = false;
+  bool overflow = false;
+  std::size_t effectiveRows = 0;
+};
+
+inline Part3WindowCharge part3StreamWindowCharge(std::size_t closedWindows,
+                                                const schema::TabularSchema& schema,
+                                                bool dynamicBatch,
+                                                std::size_t fixedBatch) noexcept {
+  Part3WindowCharge charge;
+  if (closedWindows == 0) {
+    return charge;
+  }
+  charge.charged = true;
+  if (!dynamicBatch) {
+    charge.effectiveRows = fixedBatch;
+    return charge;
+  }
+  if (!part3WindowEffectiveRows(closedWindows, schema, charge.effectiveRows)) {
+    charge.overflow = true;
+  }
+  return charge;
 }
 
 // Returns false when the derivation itself overflows.
