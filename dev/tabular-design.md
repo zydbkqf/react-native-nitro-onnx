@@ -847,7 +847,7 @@ type CastSpec =
 
 #### 8.1.3 Batch 维度检查（多输入统一）
 
-- P0 限定 `batchAxis = 0`；接受动态轴 `-1` 或静态 extent `1`（逐行）；其余静态 extent（`>1`、`0`、小于 `-1`）加载期拒绝 → `STATIC_BATCH_UNSUPPORTED`。静态 `=1` 配对静态输出 `1`，运行期校验实际行数 `== fixedBatch`；静态 batch=1 的 ORT 行为已在 iOS 模拟器 + Android 真机对拍（static_reg / static_clf，单行通过、两行拒绝）。
+- P0 限定 `batchAxis = 0`；接受动态轴 `-1` 或静态 extent `K ∈ [1, 64]`（按 K 行分块，见 §16.4.8）；其余静态 extent（`0`、小于 `-1`、`>64`）加载期拒绝 → `STATIC_BATCH_UNSUPPORTED`。静态 K 必须与输出批轴相等，运行期校验实际行数 / 窗数是 `K` 的整数倍；静态 batch=1 的 ORT 行为已在 iOS 模拟器 + Android 真机对拍（static_reg / static_clf 单行与多行分块），K=4 已在 Android 双机对拍（static_batch4）。
 - **加载期对所有 InputBinding 一起检查**：不允许一个输入动态 batch、另一个静态 batch。
 - 运行时所有输入实际 batch 大小必须相同。
 - 输出 batch 轴必须与已解析的输入 batch 契约一致：动态输入配动态输出（`-1`）；不一致 → `MODEL_CONTRACT_MISMATCH`。
@@ -1198,7 +1198,7 @@ export interface OnnxTabular extends HybridObject<{ ios: "c++"; android: "c++" }
 | `ASSET_HASH_MISMATCH` | 资产 / schema / 模型 hash 不匹配 |
 | `ASSET_PATH_ESCAPE` | 路径规范化/符号链接解析后越出模型包根目录 |
 | `MANIFEST_INVALID` | manifest 缺失、JSON 格式错误或字段不全 |
-| `STATIC_BATCH_UNSUPPORTED` | 模型静态 batch extent 除 `1` 外均拒绝（`>1`、`0`、小于 `-1`）；静态 `=1` 已开放逐行路径 |
+| `STATIC_BATCH_UNSUPPORTED` | 模型静态 batch extent 超出 `[1, 64]` 拒绝（`0`、小于 `-1`、`>64`）；`[1, 64]` 内按 K 行分块（§16.4.8） |
 | `DTYPE_CAST_REJECTED` | 非白名单或未声明的 dtype 转换被拒绝 |
 | `OUT_OF_RANGE_OUTPUT` | 概率越界 [0,1] 或多分类概率和偏离 1 超容差 |
 | `FEATURE_DEPENDENCY_CYCLE` | 特征引用真正形成循环依赖 |
@@ -2728,7 +2728,9 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 **挂账（首发时口径；2026-12-31 后大部分已落地，见 §16.4.5）**
 
 - ~~特征层 lag 滞后算子~~ / ~~外生协变量未来已知性校验~~ / ~~递归多步~~ / ~~透传模式~~ / ~~单变量窄口径~~ / ~~独立 forecast 入口~~ / ~~多序列分组~~ —— **已于 §16.4.5 全部落地并双机对拍**。
-- 仍挂账：跨会话序列状态（复用 §16.2 流式）；逐时间步树聚合（完整树时序形态）；XNNPACK 宽批 / 宽特征 TreeEnsemble batch 塌缩复现；深度族时序（注意力作用于序列 token）未建模。树模型时序最小通路（RF 吃展平窗 `[N,L·F]`，`ts_tree`）三端已跑通。
+- ~~逐时间步树聚合（完整树时序形态）~~ —— 已于 §16.4.7 落地（`inputLayout:"perStep"` + `stepAggregation`，`ts_step` / `ts_step_last` 双机对拍）。
+- ~~静态 batch>1~~ —— 已于 §16.4.8 落地（K ∈ [1,64] 分块，`static_batch4` 双机对拍）。
+- 仍挂账：跨会话序列状态（复用 §16.2 流式）；XNNPACK 宽批 / 宽特征 TreeEnsemble batch 塌缩复现；深度族时序（注意力作用于序列 token）未建模；perStep 的 `sum` / `max` 聚合与 perStep+分组缺端侧 fixture。树模型时序最小通路（RF 吃展平窗 `[N,L·F]`，`ts_tree`）三端已跑通。
 
 
 
@@ -2804,4 +2806,59 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 - host 复核：`npm run test:parser` 827 checks / 0 failures（新增 `lagChecks` / `forecastModeChecks`：位置滞后、默认 1、分组不跨界、lagSteps=0、双依赖、流式闸、recursive 合法 schema、未声明未来列被拒、raw feedback 被拒、lag feedback 接受、无 feedbackColumn、recursive+passthrough、direct 带 feedbackColumn、passthrough+stride、非 forecasting 带 inputLayout、passthrough 起点与尾块）；`test:errors` / `build` / `check:spec-sync` 全绿。
 - 同轮回归：两台同一套标准链（派生算子 / 流式 chunk / dst / 全模型 fixture / 静态 batch / xlsx / providers / quant-ep / evidence / 常驻标定 / bench）0 FAIL；顺带修回 `predict` 静态 batch 前置闸（此前两行批次落到 ORT 才报 `MODEL_RUN_FAILED`，现按契约回 `MODEL_CONTRACT_MISMATCH`）。原始日志归档 `TestOnnx/results/2026-12-31-forecast/`（本地、不入库）。
 - fixture 生成脚本 `dev/tabular-spike/export_forecast_extensions.py`（6 个 fixture 的 `models/ schemas/ reference/`，线性头 numpy 参考，无需 onnxruntime）；harness 新增 `runForecastGuards` 七步负向/入口链。
-- 口径边界：本表为单批短样本，延迟 / heap 不代表量产长尾；`ts_rec` 的 feature 段耗时随 H 线性增长（每步全序列重算），大 T / 大 H 需另行标定；树时序仍只有 `ts_tree`（RF 展平窗 H=1）三端基线，完整树时序（逐时间步喂入再聚合）未建模。
+- 口径边界：本表为单批短样本，延迟 / heap 不代表量产长尾；`ts_rec` 的 feature 段耗时随 H 线性增长（每步全序列重算），大 T / 大 H 需另行标定；树时序在本节只有 `ts_tree`（RF 展平窗 H=1）三端基线，**逐时间步树形态见 §16.4.7**。
+
+### 16.4.7 逐时间步布局 perStep 与步聚合（2026-12-31）
+
+**定位**：补齐「完整树时序」形态 —— 让 step 模型（树 / 小网络）只吃**单时间步**特征 `[F]`，由引擎把窗口内 L 步逐个喂入再把 L 步结果聚合回一行 horizon，而不是像 flattened 那样要求模型自己吞下整窗 `[N, L·F]`。树模型（TreeEnsemble）对展平窗的响应在高基数窗口上不稳定，逐时间步喂入是它的自然形态。
+
+**新增 schema 字段**（仅 forecasting）：
+
+| 字段 | 取值 | 语义 |
+|---|---|---|
+| `inputLayout` | `"sequence"`(默认) / `"flattened"` / `"perStep"` | perStep 绑定 rank-2 `[N·L, F]`：N 个窗 × L 步展开成行 |
+| `stepAggregation` | `"last"`(默认) / `"mean"` / `"sum"` / `"max"` | L 步结果如何压成一行 horizon |
+
+**落地口径**：
+
+- binder：perStep 与 sequence 复用同一份行序（n 外层、l 内层），只是把形状从 `[N,L,F]` 改成 `[N·L,F]`；binder 侧零重复编码。
+- 前向：`runFeatureMatrix` 以 `N·L` 行为 `expectedRows` 读输出，得到 `[N·L, H]`；engine `aggregateStepPredictions` 按 last/mean/sum/max 把每窗 L 行压成 `[N, H]`，非数值字段（`sequenceId`）取该窗首行。
+- 准入（加载期闸）：`stepAggregation` 必须与 `inputLayout:"perStep"` 同时出现；perStep 只允许 `multiStep:"direct"`（recursive 每步只前向一个窗口，没有可聚合的步批）；perStep 要求**动态 batch**（K 固定时 `N·L` 与 K 的整除关系语义含糊，直接拒绝为 `MODEL_CONTRACT_MISMATCH`）。
+- 预算：`N·L` 行进现有 batch/预算闸（`estimateRows` 仍按原始 T 传，容量估算不按展开行虚增）。
+- 与 §16.4.3 flattened 的区别：flattened 是「模型吞整窗」（`[N, L·F]`，一批 N 次前向）；perStep 是「模型吞单步、引擎聚合」（`[(N·L), F]`，一次前向 N·L 行）。
+
+**实跑（双机 CPU）**：
+
+| fixture | 形态 | 结果 | k62v1 tot ms | iolite tot ms |
+|---|---|---|---|---|
+| `ts_step` | 树 step 模型 + `stepAggregation:"mean"`（L=4,H=2,5 窗） | 5 窗逐格 OK | 1.93（f=0.09,t=0.60,r=1.22） | 0.26（f=0.01,t=0.04,r=0.21） |
+| `ts_step_last` | 同模型 + 默认 `last` | 5 窗逐格 OK | 1.51（f=0.06,t=0.35,r=1.08） | 0.24（f=0.01,t=0.04,r=0.20） |
+
+- 参考值由 numpy 直接对树求值（两叶单分裂：`x ≤ 0.5` → (1,2)，否则 (3,4)），mean/last 两种聚合逐窗一致，说明聚合与行序都对得上（mean 窗0=[1.5,2.5]、last 窗4=[1,2] 这类区分点被覆盖）。
+- host：`perStepChecks()`（perStep 合法 + 默认 last、`stepAggregation` 脱离 perStep 被拒、recursive+perStep 被拒、perStep+静态 batch 被拒）→ `test:parser` 836 checks / 0 failures。
+- 挂账：perStep 的 `sum` / `max` 只有 host 分支覆盖，端侧只跑 mean / last；perStep + 分组（`sequenceColumn`）未单独建 fixture（分组在 `runForecastSeries` 之前完成，逐组各自聚合，口径已贯通）。
+
+### 16.4.8 静态 batch>1 拆批（2026-12-31）
+
+**定位**：静态导出（export 时固定 batch 形状）此前只认 `[1, …]`，其它静态 extent 加载即 `STATIC_BATCH_UNSUPPORTED`。本轮放开为**任意固定 K ∈ [1, 64]**，由引擎按 K 行分块前向，模型保持导出形状。
+
+**落地口径**：
+
+- contract：batch 轴 `-1` → dynamic；`1..kMaxStaticBatch(=64)` → `fixedBatch=K`；其它（0、负数、>64）仍 `STATIC_BATCH_UNSUPPORTED`。所有输入必须声明同一个 K（不同 K 报 `MODEL_CONTRACT_MISMATCH`），输出批轴必须等于同一个 K（不再只等于 1）。
+- 行级任务（`predict` / `processChunk` 之外的常规路径）：行数必须是 K 的整数倍，否则 `MODEL_CONTRACT_MISMATCH`（在进 ORT 之前给诊断，而不是让它报 `MODEL_RUN_FAILED`）。特征派生**整批算一次**（rolling / 周期 / share 等算子需要完整上下文），每块只切 `FeatureMatrix` 行再各自建张量前向；stage 计时与 RSS 增量按块累加后回填。
+- 时序 direct：静态 K 指**窗数**，窗数必须是 K 的整数倍；每块取 K 个连续窗，映射回位置矩阵的一段连续区间（`(K-1)·stride + L` 行，passthrough 为 `K·L` 行）再交给 binder —— binder 的窗推导在子矩阵内从 0 重新起算，保持 stride 语义不变。
+- recursive：仍要求 `fixedBatch == 1`（每步单窗前向）。
+- K 上限 64：静态 batch 本意是导出期固定形状，超过这个量级属建模错误，加载即拒，不做上万次分块。
+
+**实跑（双机 CPU）**：
+
+| 场景 | 结果 | 说明 |
+|---|---|---|
+| `static_batch4` 8 行 | 8 行两处分块逐格 OK（双机） | `[4,3]→[4,1]`，参考值与 numpy 一致到 1e-2 相对 |
+| `static_batch4` 3 行 | `MODEL_CONTRACT_MISMATCH`（双机） | 非 K 整数倍，进 ORT 前拒绝 |
+| `static_reg` 2 行（K=1） | 2 行逐块 OK（双机） | K=1 模型现在也走分块，不再拒绝多行 |
+| `static_clf` 2 行（K=1） | 2 行逐块概率一致（双机） | 同上 |
+
+- 行为变更：上一轮加的「静态 batch 前置闸」由「行数必须等于 K」改为「行数必须是 K 的整数倍」；`static_reg` / `static_clf` 的两行批次由「拒绝」改为「两块各跑一行」，harness 断言同步改写。
+- host：`test:parser` 里静态 batch 用例改为 K=4 解析（`fixedBatch=4`）、K=65 拒绝、静态输出批轴与 K 不一致拒绝。
+- fixture 生成脚本 `dev/tabular-spike/export_static_and_step.py`（`ts_step`/`ts_step_last`/`static_batch4` 的 `models/ schemas/ reference/`，numpy 参考）；原始日志归档 `TestOnnx/results/2026-12-31-static-step/`（本地、不入库）。

@@ -68,6 +68,58 @@ FeatureMatrix sliceMatrix(const FeatureMatrix& matrix, std::size_t from, std::si
   return out;
 }
 
+// Reduces the L per-window step rows of a per-step (§16.4.7) forward back to one
+// horizon row per window. `steps` holds N*L predictions in window-major order;
+// the first row of each window supplies the non-value fields (sequence id).
+std::vector<Prediction> aggregateStepPredictions(std::vector<Prediction> steps,
+                                                 std::size_t historyLen,
+                                                 schema::TabularSchema::StepAggregation rule) {
+  if (historyLen <= 1) return steps;
+  const std::size_t windows = steps.size() / historyLen;
+  std::vector<Prediction> out;
+  out.reserve(windows);
+  for (std::size_t n = 0; n < windows; ++n) {
+    Prediction merged = steps[n * historyLen];
+    const std::size_t width = merged.forecastValues.size();
+    std::vector<double> values(width, 0.0);
+    for (std::size_t h = 0; h < width; ++h) {
+      switch (rule) {
+        case schema::TabularSchema::StepAggregation::Last: {
+          values[h] = steps[n * historyLen + historyLen - 1].forecastValues[h];
+          break;
+        }
+        case schema::TabularSchema::StepAggregation::Mean: {
+          double sum = 0.0;
+          for (std::size_t l = 0; l < historyLen; ++l) {
+            sum += steps[n * historyLen + l].forecastValues[h];
+          }
+          values[h] = sum / static_cast<double>(historyLen);
+          break;
+        }
+        case schema::TabularSchema::StepAggregation::Sum: {
+          double sum = 0.0;
+          for (std::size_t l = 0; l < historyLen; ++l) {
+            sum += steps[n * historyLen + l].forecastValues[h];
+          }
+          values[h] = sum;
+          break;
+        }
+        case schema::TabularSchema::StepAggregation::Max: {
+          double best = steps[n * historyLen].forecastValues[h];
+          for (std::size_t l = 1; l < historyLen; ++l) {
+            best = std::max(best, steps[n * historyLen + l].forecastValues[h]);
+          }
+          values[h] = best;
+          break;
+        }
+      }
+    }
+    merged.forecastValues = std::move(values);
+    out.push_back(std::move(merged));
+  }
+  return out;
+}
+
 }  // namespace
 
 void TabularEngine::attach(LoadedModelSession model, schema::TabularSchema schema,
@@ -240,14 +292,16 @@ std::vector<Prediction> TabularEngine::predict(const RawTable& rows, const RawTa
     throw TabularException(TabularErrorCode::BatchTooLarge,
                            "input batch exceeds the placeholder total input-size limit");
   }
-  // A static-extent model takes one fixed batch: reject a mismatched row count
-  // here, before the tensor reaches ORT (which would only surface as
+  // A static-extent model keeps its exported batch shape: the engine runs the
+  // rows in K-row chunks, so the row count must be a multiple of K. Reject here
+  // rather than let ORT see a mismatched shape (that would only surface as
   // MODEL_RUN_FAILED and lose the contract diagnosis).
-  if (!contract_.dynamicBatch && rows.size() != contract_.fixedBatch) {
+  const std::size_t chunk = contract_.dynamicBatch ? 0 : contract_.fixedBatch;
+  if (chunk != 0 && rows.size() % chunk != 0) {
     throw TabularException(TabularErrorCode::ModelContractMismatch,
                            "predict batch of " + std::to_string(rows.size()) +
-                               " rows does not match the static batch of " +
-                               std::to_string(contract_.fixedBatch));
+                               " rows is not a multiple of the static batch of " +
+                               std::to_string(chunk));
   }
 
   // RSS snapshots are taken outside the timed stage boundaries so the reading
@@ -258,7 +312,35 @@ std::vector<Prediction> TabularEngine::predict(const RawTable& rows, const RawTa
                                tzProvider_ ? tzProvider_.get() : nullptr,
                                manifest_.usesFutureRows);
   const FeatureMatrix featureRows = features.compute(rows, history);
-  return runFeatureMatrix(featureRows, rows.size(), featureStart, memBeforeFeature, combinedRows);
+  if (chunk == 0 || rows.size() == chunk) {
+    return runFeatureMatrix(featureRows, rows.size(), featureStart, memBeforeFeature, combinedRows);
+  }
+  // Static batch of K rows: one forward per chunk. Feature derivation already ran
+  // over the whole batch (window / period operators need the full context), so
+  // each chunk only slices the resolved matrix and re-runs tensor + inference.
+  std::vector<Prediction> predictions;
+  predictions.reserve(rows.size());
+  std::int64_t stage[3] = {0, 0, 0};
+  std::int64_t rssDelta[3] = {0, 0, 0};
+  for (std::size_t start = 0; start < rows.size(); start += chunk) {
+    const bool first = start == 0;
+    const FeatureMatrix part = sliceMatrix(featureRows, start, chunk);
+    auto partPredictions = runFeatureMatrix(
+        part, chunk, first ? featureStart : std::chrono::steady_clock::now(),
+        first ? memBeforeFeature : platform::readProcessMemory(), combinedRows);
+    stage[0] += lastStage_.feature;
+    stage[1] += lastStage_.tensor;
+    stage[2] += lastStage_.run;
+    rssDelta[0] += lastRss_.feature;
+    rssDelta[1] += lastRss_.tensor;
+    rssDelta[2] += lastRss_.run;
+    predictions.insert(predictions.end(), std::make_move_iterator(partPredictions.begin()),
+                       std::make_move_iterator(partPredictions.end()));
+  }
+  lastStage_ = StageNanos{stage[0], stage[1], stage[2]};
+  lastRss_ = StageRssDelta{rssDelta[0], rssDelta[1], rssDelta[2]};
+  lastFixed_ = estimateFixedFeatureBytes(combinedRows, schema_);
+  return predictions;
 }
 
 std::vector<Prediction> TabularEngine::runForecastSeries(const RawTable& rows,
@@ -289,11 +371,14 @@ std::vector<Prediction> TabularEngine::runForecastSeries(const RawTable& rows,
           : forecastingWindowStarts(seriesLen, historyLen,
                                     static_cast<std::size_t>(schema_.stride));
   const std::size_t outputRows = starts.size();
-  if (!contract_.dynamicBatch && outputRows != contract_.fixedBatch) {
+  // A static-extent model runs K windows per forward, so the derived window count
+  // must be a multiple of K.
+  const std::size_t windowChunk = contract_.dynamicBatch ? 0 : contract_.fixedBatch;
+  if (windowChunk != 0 && outputRows % windowChunk != 0) {
     throw TabularException(TabularErrorCode::ModelContractMismatch,
                            "predict produced " + std::to_string(outputRows) +
-                               " windows, which does not match the static batch of " +
-                               std::to_string(contract_.fixedBatch));
+                               " windows, which is not a multiple of the static batch of " +
+                               std::to_string(windowChunk));
   }
   if (!batchWithinLimit(rows.size(), limits)) {
     throw TabularException(TabularErrorCode::BatchTooLarge,
@@ -313,7 +398,51 @@ std::vector<Prediction> TabularEngine::runForecastSeries(const RawTable& rows,
                                tzProvider_ ? tzProvider_.get() : nullptr,
                                manifest_.usesFutureRows);
   const FeatureMatrix featureRows = features.compute(rows, nullptr);
-  return runFeatureMatrix(featureRows, outputRows, featureStart, memBeforeFeature, rows.size());
+  // §16.4.7 per-step layout: the model sees N*L step rows and the engine reduces
+  // the L steps of each window back to one horizon row. The contract gate keeps
+  // this path on a dynamic batch, so there is no window chunking here.
+  const bool perStep = schema_.inputLayout == schema::TabularSchema::InputLayout::PerStep;
+  const std::size_t forwardRows = perStep ? outputRows * historyLen : outputRows;
+  if (windowChunk == 0 || outputRows == windowChunk) {
+    auto predictions =
+        runFeatureMatrix(featureRows, forwardRows, featureStart, memBeforeFeature, rows.size());
+    if (perStep) {
+      return aggregateStepPredictions(std::move(predictions), historyLen, schema_.stepAggregation);
+    }
+    return predictions;
+  }
+  // Static batch of K windows: each chunk owns K consecutive windows, which span
+  // a contiguous block of positions in the resolved matrix. Slicing that block
+  // keeps the binder's window derivation local (starts restart at 0).
+  const std::size_t windowStride =
+      schema_.windowing == schema::TabularSchema::Windowing::Passthrough
+          ? historyLen
+          : static_cast<std::size_t>(schema_.stride);
+  std::vector<Prediction> predictions;
+  predictions.reserve(outputRows);
+  std::int64_t stage[3] = {0, 0, 0};
+  std::int64_t rssDelta[3] = {0, 0, 0};
+  for (std::size_t first = 0; first < outputRows; first += windowChunk) {
+    const std::size_t base = starts[first];
+    const std::size_t span = (windowChunk - 1) * windowStride + historyLen;
+    const FeatureMatrix part = sliceMatrix(featureRows, base, span);
+    const bool isFirst = first == 0;
+    auto partPredictions = runFeatureMatrix(
+        part, windowChunk, isFirst ? featureStart : std::chrono::steady_clock::now(),
+        isFirst ? memBeforeFeature : platform::readProcessMemory(), rows.size());
+    stage[0] += lastStage_.feature;
+    stage[1] += lastStage_.tensor;
+    stage[2] += lastStage_.run;
+    rssDelta[0] += lastRss_.feature;
+    rssDelta[1] += lastRss_.tensor;
+    rssDelta[2] += lastRss_.run;
+    predictions.insert(predictions.end(), std::make_move_iterator(partPredictions.begin()),
+                       std::make_move_iterator(partPredictions.end()));
+  }
+  lastStage_ = StageNanos{stage[0], stage[1], stage[2]};
+  lastRss_ = StageRssDelta{rssDelta[0], rssDelta[1], rssDelta[2]};
+  lastFixed_ = estimateFixedFeatureBytes(rows.size(), schema_);
+  return predictions;
 }
 
 std::vector<Prediction> TabularEngine::runForecastGrouped(const RawTable& rows,

@@ -524,19 +524,54 @@ static void contractRejections() {
     }
   }
 
-  // A static batch extent greater than one is rejected at load; only the
-  // dynamic axis and static extent 1 are accepted.
+  // A static batch extent in [1, kMaxStaticBatch] resolves; a static extent of K
+  // pairs with a static output of the same K (the engine chunks the rows).
   {
     auto schema = schema::parseSchema(kRegressionSchemaJson, "schema.json");
     core::ModelMetadata metadata;
-    metadata.inputs.push_back(tensorInfo("input", core::DType::Float32, {2, 1}));
+    metadata.inputs.push_back(tensorInfo("input", core::DType::Float32, {4, 1}));
+    metadata.outputs.push_back(tensorInfo("y", core::DType::Float32, {4, 1}));
+    ++checks;
+    try {
+      const auto contract = engine::resolveContract(schema, metadata);
+      if (contract.dynamicBatch || contract.fixedBatch != 4) {
+        recordFailure("static batch 4", "static batch 4 did not resolve to fixedBatch=4");
+      }
+    } catch (const TabularException& e) {
+      recordFailure("static batch 4", e.what());
+    }
+  }
+
+  // A static batch above kMaxStaticBatch is rejected at load.
+  {
+    auto schema = schema::parseSchema(kRegressionSchemaJson, "schema.json");
+    core::ModelMetadata metadata;
+    metadata.inputs.push_back(
+        tensorInfo("input", core::DType::Float32, {engine::kMaxStaticBatch + 1, 1}));
+    metadata.outputs.push_back(
+        tensorInfo("y", core::DType::Float32, {engine::kMaxStaticBatch + 1, 1}));
+    ++checks;
+    try {
+      engine::resolveContract(schema, metadata);
+      recordFailure("static batch too large", "did not reject a static batch above the limit");
+    } catch (const TabularException& e) {
+      checkCode(e, TabularErrorCode::StaticBatchUnsupported, "static batch too large");
+    }
+  }
+
+  // A static output extent that differs from the input static batch is a contract
+  // mismatch: the engine feeds exactly K rows per forward.
+  {
+    auto schema = schema::parseSchema(kRegressionSchemaJson, "schema.json");
+    core::ModelMetadata metadata;
+    metadata.inputs.push_back(tensorInfo("input", core::DType::Float32, {4, 1}));
     metadata.outputs.push_back(tensorInfo("y", core::DType::Float32, {1, 1}));
     ++checks;
     try {
       engine::resolveContract(schema, metadata);
-      recordFailure("static batch >1", "did not reject static batch > 1");
+      recordFailure("static output extent", "did not reject a static output of 1 for batch 4");
     } catch (const TabularException& e) {
-      checkCode(e, TabularErrorCode::StaticBatchUnsupported, "static batch >1");
+      checkCode(e, TabularErrorCode::ModelContractMismatch, "static output extent");
     }
   }
 
@@ -4833,6 +4868,83 @@ static void lagChecks() {
   }
 }
 
+// §16.4.7 per-step layout: rank-2 [(N*L), F] binding, L steps aggregated back to
+// one horizon row, direct-only and dynamic-batch-only.
+static void perStepChecks() {
+  const char* kPerStepSchema =
+      R"({"task":"forecasting","timeColumn":"t","windowLength":2,"horizon":2,
+"inputLayout":"perStep","stepAggregation":"mean",
+"features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}]},
+"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f0"]}],
+"output":{"task":"forecasting","name":"out","dtype":"float32","kind":"regression","activation":"identity"}})";
+
+  {
+    ++checks;
+    try {
+      const auto schema = schema::parseSchema(kPerStepSchema, "schema.json");
+      if (schema.inputLayout != schema::TabularSchema::InputLayout::PerStep ||
+          schema.stepAggregation != schema::TabularSchema::StepAggregation::Mean) {
+        recordFailure("perStep schema", "inputLayout / stepAggregation mismatch");
+      }
+    } catch (const TabularException& e) {
+      recordFailure("perStep schema valid", e.what());
+    }
+  }
+
+  // The aggregation defaults to the last step when the key is omitted.
+  {
+    ++checks;
+    try {
+      const auto schema = schema::parseSchema(
+          R"({"task":"forecasting","timeColumn":"t","windowLength":2,"horizon":2,
+"inputLayout":"perStep",
+"features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}]},
+"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f0"]}],
+"output":{"task":"forecasting","name":"out","dtype":"float32","kind":"regression","activation":"identity"}})",
+          "schema.json");
+      if (schema.stepAggregation != schema::TabularSchema::StepAggregation::Last) {
+        recordFailure("perStep default aggregation", "stepAggregation did not default to last");
+      }
+    } catch (const TabularException& e) {
+      recordFailure("perStep default aggregation", e.what());
+    }
+  }
+
+  // stepAggregation is meaningless without the per-step layout.
+  expectSchemaCode(
+      R"({"task":"forecasting","timeColumn":"t","windowLength":2,"horizon":2,
+"stepAggregation":"mean",
+"features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}]},
+"inputs":[{"name":"input","dtype":"float32","shape":["N",2,1],"columns":["f0"]}],
+"output":{"task":"forecasting","name":"out","dtype":"float32","kind":"regression","activation":"identity"}})",
+      TabularErrorCode::ConfigInvalid, "stepAggregation without perStep");
+
+  // Recursive advances one window per forward, so it has no per-step batch.
+  expectSchemaCode(
+      R"({"task":"forecasting","timeColumn":"t","windowLength":2,"horizon":2,
+"multiStep":"recursive","feedbackColumn":"y","inputLayout":"perStep",
+"features":{"continuous":[{"name":"ylag","op":"lag","source":["y"]}]},
+"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["ylag"]}],
+"output":{"task":"forecasting","name":"out","dtype":"float32","kind":"regression","activation":"identity"}})",
+      TabularErrorCode::ConfigInvalid, "recursive perStep");
+
+  // A per-step model multiplies the batch by L at run time: a fixed batch extent
+  // cannot coexist with it.
+  {
+    auto schema = schema::parseSchema(kPerStepSchema, "schema.json");
+    core::ModelMetadata metadata;
+    metadata.inputs.push_back(tensorInfo("input", core::DType::Float32, {4, 1}));
+    metadata.outputs.push_back(tensorInfo("out", core::DType::Float32, {4, 2}));
+    ++checks;
+    try {
+      engine::resolveContract(schema, metadata);
+      recordFailure("perStep static batch", "did not reject perStep with a static batch");
+    } catch (const TabularException& e) {
+      checkCode(e, TabularErrorCode::ModelContractMismatch, "perStep static batch");
+    }
+  }
+}
+
 static void forecastModeChecks() {
   const char* kRecursiveSchema =
       R"({"task":"forecasting","timeColumn":"t","windowLength":2,"horizon":2,"target":"y",
@@ -4971,6 +5083,7 @@ int main() {
   providerConsistencyChecks();
   forecastingChecks();
   lagChecks();
+  perStepChecks();
   forecastModeChecks();
   outputReaderChecks();
   batchLimitChecks();

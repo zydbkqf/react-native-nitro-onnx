@@ -936,7 +936,7 @@ TabularSchema parseSchema(std::string_view json, std::string_view what) {
   rejectUnknownKeys(root, {"task", "features", "inputs", "output", "timeColumn", "sortBy",
                            "rowKey", "calendar", "windowLength", "horizon", "stride", "target",
                            "windowing", "inputLayout", "multiStep", "sequenceColumn",
-                           "knownFutureColumns", "feedbackColumn"},
+                           "knownFutureColumns", "feedbackColumn", "stepAggregation"},
                     "schema root");
 
   TabularSchema schema;
@@ -966,9 +966,31 @@ TabularSchema parseSchema(std::string_view json, std::string_view what) {
                                                : TabularSchema::Windowing::Engine;
     }
     if (const auto* layout = findField(root, "inputLayout")) {
-      const std::string mode = parseEnumField(*layout, "inputLayout", {"sequence", "flattened"});
-      schema.inputLayout = mode == "flattened" ? TabularSchema::InputLayout::Flattened
-                                               : TabularSchema::InputLayout::Sequence;
+      const std::string mode =
+          parseEnumField(*layout, "inputLayout", {"sequence", "flattened", "perStep"});
+      if (mode == "flattened") {
+        schema.inputLayout = TabularSchema::InputLayout::Flattened;
+      } else if (mode == "perStep") {
+        schema.inputLayout = TabularSchema::InputLayout::PerStep;
+      } else {
+        schema.inputLayout = TabularSchema::InputLayout::Sequence;
+      }
+    }
+    if (const auto* agg = findField(root, "stepAggregation")) {
+      const std::string mode =
+          parseEnumField(*agg, "stepAggregation", {"last", "mean", "sum", "max"});
+      if (schema.inputLayout != TabularSchema::InputLayout::PerStep) {
+        invalid("stepAggregation is only valid with inputLayout perStep");
+      }
+      if (mode == "mean") {
+        schema.stepAggregation = TabularSchema::StepAggregation::Mean;
+      } else if (mode == "sum") {
+        schema.stepAggregation = TabularSchema::StepAggregation::Sum;
+      } else if (mode == "max") {
+        schema.stepAggregation = TabularSchema::StepAggregation::Max;
+      } else {
+        schema.stepAggregation = TabularSchema::StepAggregation::Last;
+      }
     }
     if (const auto* step = findField(root, "multiStep")) {
       const std::string mode = parseEnumField(*step, "multiStep", {"direct", "recursive"});
@@ -1010,6 +1032,11 @@ TabularSchema parseSchema(std::string_view json, std::string_view what) {
       if (schema.windowing == TabularSchema::Windowing::Passthrough) {
         invalid("multiStep recursive does not support windowing passthrough");
       }
+      // Recursive advances one window per forward: there is no per-step batch to
+      // aggregate, so the per-step layout is direct-only.
+      if (schema.inputLayout == TabularSchema::InputLayout::PerStep) {
+        invalid("multiStep recursive does not support inputLayout perStep");
+      }
     } else if (findField(root, "feedbackColumn") != nullptr ||
                findField(root, "knownFutureColumns") != nullptr) {
       invalid("feedbackColumn and knownFutureColumns are only valid for multiStep recursive");
@@ -1017,7 +1044,7 @@ TabularSchema parseSchema(std::string_view json, std::string_view what) {
   } else {
     for (const char* key : {"windowLength", "horizon", "stride", "target", "windowing",
                             "inputLayout", "multiStep", "sequenceColumn",
-                            "knownFutureColumns", "feedbackColumn"}) {
+                            "knownFutureColumns", "feedbackColumn", "stepAggregation"}) {
       if (findField(root, key) != nullptr) {
         invalid(std::string(key) + " is only valid for the forecasting task");
       }

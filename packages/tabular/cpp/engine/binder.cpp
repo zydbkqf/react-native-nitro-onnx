@@ -190,6 +190,11 @@ std::vector<core::TensorView> buildInputs(const schema::TabularSchema& schema,
     if (forecasting && schema.inputLayout == schema::TabularSchema::InputLayout::Sequence) {
       shape = {static_cast<std::int64_t>(windowCount), static_cast<std::int64_t>(historyLen),
                static_cast<std::int64_t>(featureCount)};
+    } else if (forecasting && schema.inputLayout == schema::TabularSchema::InputLayout::PerStep) {
+      // Per-step layout: the same N*L rows the sequence layout builds, but bound as
+      // a flat [(N*L), F] batch so a step model sees one time step per row.
+      shape = {static_cast<std::int64_t>(windowCount * historyLen),
+               static_cast<std::int64_t>(featureCount)};
     } else if (forecasting) {
       // Flattened layout: the model takes [N, L*F] and flattens the window itself.
       shape = {static_cast<std::int64_t>(windowCount),

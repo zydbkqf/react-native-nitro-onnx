@@ -71,10 +71,11 @@ const core::TensorInfo* findTensor(const std::vector<core::TensorInfo>& infos,
 }
 
 // The rank a forecasting input must have: 3 for the sequence layout [N, L, F],
-// 2 for the flattened layout [N, L*F] (§16.4.3). Every other task is rank 2.
+// 2 for the flattened [N, L*F] and per-step [(N*L), F] layouts (§16.4.3, §16.4.7).
+// Every other task is rank 2.
 std::size_t expectedInputRank(const schema::TabularSchema& schema) {
   if (schema.task != schema::Task::Forecasting) return 2;
-  return schema.inputLayout == schema::TabularSchema::InputLayout::Flattened ? 2 : 3;
+  return schema.inputLayout == schema::TabularSchema::InputLayout::Sequence ? 3 : 2;
 }
 
 // Validates the metadata entry itself before any axis is read: a non-tensor or a
@@ -105,6 +106,9 @@ void checkInput(const schema::InputBinding& binding, const core::TensorInfo& inf
   const bool forecasting = schema.task == schema::Task::Forecasting;
   const bool flattened = forecasting &&
                          schema.inputLayout == schema::TabularSchema::InputLayout::Flattened;
+  const bool perStep = forecasting &&
+                       schema.inputLayout == schema::TabularSchema::InputLayout::PerStep;
+  const bool sequenced = forecasting && schema.inputLayout == schema::TabularSchema::InputLayout::Sequence;
   const std::size_t expectedRank = expectedInputRank(schema);
   if (binding.shape.size() != expectedRank) {
     mismatch("input \"" + binding.name + "\" rank must be " + std::to_string(expectedRank));
@@ -120,26 +124,29 @@ void checkInput(const schema::InputBinding& binding, const core::TensorInfo& inf
   }
   checkQuant(*dtype, binding.scale, binding.zeroPoint, "input", binding.name);
 
-  // Batch axis (index 0). A static extent of 1 is accepted for the per-row
-  // (fixedBatch=1) path; extents >1, 0 or below -1 are rejected at load. The
-  // run-time row-count guard for the static path lives in the engine predict.
+  // Batch axis (index 0). A dynamic extent (-1) runs any row count; a fixed
+  // extent K in [1, kMaxStaticBatch] makes the engine run K-row chunks, so the
+  // model keeps the fixed shape it was exported with. Out-of-range extents are
+  // rejected at load.
   const std::int64_t batchAxis = info.shape[0];
   if (batchAxis == -1) {
     contract.dynamicBatch = true;
     contract.fixedBatch = 0;
-  } else if (batchAxis == 1) {
+  } else if (batchAxis >= 1 &&
+             static_cast<std::uint64_t>(batchAxis) <= kMaxStaticBatch) {
     contract.dynamicBatch = false;
-    contract.fixedBatch = 1;
+    contract.fixedBatch = static_cast<std::size_t>(batchAxis);
   } else {
     throw TabularException(TabularErrorCode::StaticBatchUnsupported,
                            "input \"" + binding.name + "\" batch axis " +
-                               std::to_string(batchAxis) + " must be -1 or 1");
+                               std::to_string(batchAxis) + " must be -1 or in [1, " +
+                               std::to_string(kMaxStaticBatch) + "]");
   }
 
   // Forecasting [N, L, F]: axis 1 is the fixed history length L, axis 2 the
   // fixed feature width F. Other tasks [N, F]: axis 1 is the feature width.
-  const std::size_t featureAxis = forecasting && !flattened ? 2 : 1;
-  if (forecasting && !flattened) {
+  const std::size_t featureAxis = sequenced ? 2 : 1;
+  if (sequenced) {
     const std::string& lenAxis = binding.shape[1];
     if (lenAxis == "N") mismatch("input \"" + binding.name + "\": history dimension must be fixed");
     const std::int64_t historyLen = fixedAxis(lenAxis);
@@ -157,6 +164,12 @@ void checkInput(const schema::InputBinding& binding, const core::TensorInfo& inf
   const std::int64_t featureCount = fixedAxis(featureAxisDecl);
   if (info.shape[featureAxis] != featureCount) {
     mismatch("input \"" + binding.name + "\" feature dimension does not match metadata");
+  }
+  if (perStep && !contract.dynamicBatch) {
+    // The step count multiplies the batch at run time (N windows * L steps), so a
+    // per-step model cannot also declare a fixed batch extent.
+    mismatch("input \"" + binding.name +
+             "\": inputLayout perStep requires a dynamic batch axis");
   }
   if (flattened) {
     // Flattened [N, L*F]: the width is the whole window, and the columns list the
@@ -185,8 +198,8 @@ void checkOutput(const schema::OutputBinding& output, const core::ModelMetadata&
   }
 
   // The output batch axis must match the resolved input batch contract: a
-  // dynamic input pairs with a dynamic output (-1), a static batch 1 with a
-  // static output (1).
+  // dynamic input pairs with a dynamic output (-1), a static batch K with a
+  // static output of the same K.
   const std::int64_t outputBatch = info->shape[0];
   if (contract.dynamicBatch) {
     if (outputBatch != -1) {
@@ -194,9 +207,10 @@ void checkOutput(const schema::OutputBinding& output, const core::ModelMetadata&
                " must be -1 to match the dynamic input batch");
     }
   } else {
-    if (outputBatch != 1) {
+    if (outputBatch != static_cast<std::int64_t>(contract.fixedBatch)) {
       mismatch("output \"" + output.name + "\" batch axis " + std::to_string(outputBatch) +
-               " must be 1 to match the static input batch");
+               " must be " + std::to_string(contract.fixedBatch) +
+               " to match the static input batch");
     }
   }
 
@@ -257,6 +271,7 @@ ResolvedContract resolveContract(const schema::TabularSchema& schema,
   ResolvedContract contract;
   bool sawDynamicBatch = false;
   bool sawStaticBatch = false;
+  std::size_t staticBatch = 0;
 
   for (const auto& binding : schema.inputs) {
     const auto* info = findTensor(metadata.inputs, binding.name);
@@ -269,8 +284,19 @@ ResolvedContract resolveContract(const schema::TabularSchema& schema,
       sawStaticBatch = true;
     }
     checkInput(binding, *info, schema, contract);
+    if (!contract.dynamicBatch) {
+      if (staticBatch == 0) {
+        staticBatch = contract.fixedBatch;
+      } else if (staticBatch != contract.fixedBatch) {
+        mismatch("input \"" + binding.name + "\" batch axis " +
+                 std::to_string(contract.fixedBatch) + " disagrees with the static batch of " +
+                 std::to_string(staticBatch) + " declared by an earlier input");
+      }
+    }
   }
 
+  // Every static input must declare the same extent: the engine feeds one K-row
+  // chunk to all bindings together.
   // §8.1.3: one dynamic-batch input and one static-batch input is not allowed.
   if (sawDynamicBatch && sawStaticBatch) {
     mismatch("inputs must agree on a dynamic or static batch axis");

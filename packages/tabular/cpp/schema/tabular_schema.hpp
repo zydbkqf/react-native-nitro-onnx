@@ -287,8 +287,15 @@ struct TabularSchema {
   // `windowLength` positions (no overlap, stride ignored).
   enum class Windowing { Engine, Passthrough };
   // §16.4.3 input layout. Sequence binds rank-3 [N, L, F]; Flattened binds
-  // rank-2 [N, L*F] for models that flatten the window themselves.
-  enum class InputLayout { Sequence, Flattened };
+  // rank-2 [N, L*F] for models that flatten the window themselves; PerStep binds
+  // rank-2 [(N*L), F] for step models (one row per time step, the caller
+  // aggregates the L per-window steps back to one horizon row).
+  enum class InputLayout { Sequence, Flattened, PerStep };
+  // §16.4.7 per-step aggregation: how the L step rows of one window are reduced
+  // to a single horizon row. Last (default) takes the final step, Mean / Sum /
+  // Max reduce over all L steps.
+  enum class StepAggregation { Last, Mean, Sum, Max };
+  StepAggregation stepAggregation = StepAggregation::Last;
   // §16.4.4 multi-step mode. Direct runs all H steps in one forward; Recursive
   // feeds each predicted step back and re-derives features for the next step.
   enum class MultiStep { Direct, Recursive };

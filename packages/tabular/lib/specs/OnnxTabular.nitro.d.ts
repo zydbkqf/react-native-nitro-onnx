@@ -311,8 +311,15 @@ export interface TabularSchema {
     windowing?: "engine" | "passthrough";
     /** §16.4.3 `"sequence"` (default) binds rank-3 `[N, L, F]`; `"flattened"`
      *  binds rank-2 `[N, L*F]` for models that flatten the window themselves, with
-     *  the binding `shape` width declared as `windowLength * columns.length`. */
-    inputLayout?: "sequence" | "flattened";
+     *  the binding `shape` width declared as `windowLength * columns.length`.
+     *  §16.4.7 `"perStep"` binds rank-2 `[N*L, F]` for step models (one row per
+     *  time step); the engine reduces the L steps of each window and returns
+     *  `[N, H]`. Requires a dynamic batch axis and a direct (non-recursive) mode. */
+    inputLayout?: "sequence" | "flattened" | "perStep";
+    /** §16.4.7 (perStep only) how the L step rows of one window collapse into one
+     *  horizon row: `"last"` (default) takes the final step, `"mean"` / `"sum"` /
+     *  `"max"` reduce over all L steps. */
+    stepAggregation?: "last" | "mean" | "sum" | "max";
     /** §16.4.4 `"direct"` (default) runs all H steps in one forward; `"recursive"`
      *  feeds each produced step back into `feedbackColumn` and re-derives the
      *  features for the next step, consuming `futureRows` per horizon step. */
