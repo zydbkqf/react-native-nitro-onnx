@@ -3510,7 +3510,9 @@ static void residentEstimateChecks() {
         prefixBuckets, samples, keyBytesActual);
 
     const auto block = [&](std::size_t entries, std::size_t valueBytes) {
-      return entries * (engine::kKeySlotOverhead + engine::kKeyPartChars + valueBytes);
+      return entries * (engine::kKeySlotOverhead + engine::kKeyPartChars +
+                        engine::kResidentAllocBytes + engine::kResidentBucketBytes +
+                        valueBytes);
     };
     const std::size_t featureMap =
         features * (engine::kKeySlotOverhead + engine::kKeyPartChars +
@@ -3547,7 +3549,8 @@ static void residentEstimateChecks() {
     const std::size_t keyBytesActual = 640;
     const auto est = engine::estimateVocabResidentBytes(entries, buckets, keyBytesActual);
     const std::size_t entryBytes =
-        entries * (engine::kKeySlotOverhead + sizeof(int));
+        entries * (engine::kKeySlotOverhead + engine::kResidentAllocBytes +
+                   engine::kResidentBucketBytes + sizeof(std::string) + sizeof(int));
     const std::size_t keyBytesEstimated = entries * engine::kKeyPartChars;
     ++checks;
     if (est.entryBytes != entryBytes || est.keyBytesEstimated != keyBytesEstimated ||

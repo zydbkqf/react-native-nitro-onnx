@@ -410,7 +410,9 @@ export interface TabularConfig {
   schemaSource?: SchemaSource;
   /**
    * Capacity tier selecting the static admission-cap group. Omitted defaults to
-   * `mid`; caps are placeholders pending the on-device baseline (§11.4).
+   * `mid`. Row / byte caps are placeholders pending the on-device baseline
+   * (§11.4); the streaming group-entry cap is already back-derived from the
+   * 2026-12-31 measured resident cost (`low`/`mid` 250k, `high` 500k).
    */
   memoryTier?: MemoryTier;
 }

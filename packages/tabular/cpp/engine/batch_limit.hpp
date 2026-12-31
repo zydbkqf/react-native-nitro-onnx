@@ -55,11 +55,12 @@ inline bool checkedAdd(std::size_t a, std::size_t b, std::size_t& out) noexcept 
 // time; there is no MemTotal→tier mapping on the admission path.
 enum class MemoryTier { Low, Mid, High };
 
-// Per-tier static admission caps. All values below are placeholders pending the
-// §15.1.1 on-device baseline; the three tiers currently carry the same baseline
-// so the safeguard does not reject the already-measured workloads. Low is
-// expected to be narrowed and High relaxed after the baseline back-derivation;
-// they must not be filled from a measured crash point.
+// Per-tier static admission caps. The row / byte caps stay placeholders pending
+// the §15.1.1 baseline; the three tiers currently carry the same values so the
+// safeguard does not reject the already-measured workloads, and they must not be
+// filled from a measured crash point. `maxStreamGroupEntries` is the exception:
+// it is now back-derived from measured resident cost (2026-12-31 sampling,
+// §15.1.1) instead of a bare placeholder — see the tier table below.
 //
 // Part ③ (ORT tensors / run scratch) is carried as a fixed lump-sum reservation
 // in BudgetRowCoefficients::lumpSumHeadroom (route b: per-tier lump-sum, no
@@ -77,12 +78,21 @@ struct BatchLimits {
   std::size_t maxStreamGroupEntries;
 };
 
-// Placeholder tier table. Values are the fail-closed baseline kept above the
-// 100k benchmark scale; see the BatchLimits note above.
+// Tier table. Row / element / result caps are the fail-closed placeholder
+// baseline kept above the 100k benchmark scale; see the BatchLimits note above.
+//
+// `maxStreamGroupEntries` measured on the low-tier target (k62v1, 3.96 GB):
+// 250,000 distinct cumsum groups with short keys cost +53 MB RSS (217 B/entry,
+// 205 B/entry from the 10k→250k slope), peak process RSS 411 MB, no LMK. The cap
+// stays at that measured point for Low and is doubled for High (iolite measured
+// 370–460 B/entry at the same cardinality, so 500k entries ≈ 180–230 MB on an
+// 11.67 GB device). Mid keeps the Low value: there is no Mid-tier device
+// baseline yet, so it must stay fail-closed rather than be guessed.
 constexpr BatchLimits kLowLimits{
     1'000'000, 1'000'000, std::size_t(2) << 28, std::size_t(1) << 30, 250'000};
 constexpr BatchLimits kMidLimits = kLowLimits;
-constexpr BatchLimits kHighLimits = kLowLimits;
+constexpr BatchLimits kHighLimits{
+    1'000'000, 1'000'000, std::size_t(2) << 28, std::size_t(1) << 30, 500'000};
 
 constexpr const BatchLimits& limitsForTier(MemoryTier tier) noexcept {
   switch (tier) {
@@ -93,8 +103,7 @@ constexpr const BatchLimits& limitsForTier(MemoryTier tier) noexcept {
   }
 }
 
-// The runtime session currently runs the mid-tier constant group; wiring a tier
-// choice from the load configuration is a separate step once the baseline is in.
+// Default tier when the load configuration omits `memoryTier`.
 constexpr MemoryTier kDefaultTier = MemoryTier::Mid;
 inline constexpr const BatchLimits& kDefaultLimits = limitsForTier(kDefaultTier);
 
@@ -358,6 +367,14 @@ constexpr std::size_t kKeyPartChars = 64;
 // Fixed overhead amortized per key slot (std::string object + hash node) beyond
 // the charged character bytes.
 constexpr std::size_t kKeySlotOverhead = 48;
+// Session-resident entries (stream group maps / vocab map) additionally pay the
+// malloc chunk header + size-class rounding and the hash bucket array, which the
+// node-object term above does not cover. Both terms come from the 2026-12-31
+// k62v1 + iolite resident sampling (§15.1.1): a short-key stream entry measured
+// 205–217 B against a 144 B node+key+value sum, and the bucket amortization at
+// 250k entries measured ~13–16 B/entry.
+constexpr std::size_t kResidentAllocBytes = 48;
+constexpr std::size_t kResidentBucketBytes = 16;
 
 inline bool isBatchLevelOp(const std::string& op) {
   return op == "share" || op.rfind("rolling_", 0) == 0 || op == "cumsum" ||
@@ -541,7 +558,11 @@ inline std::size_t entriesFromBudget(std::size_t batchBudgetBytes,
 // state and the loaded category vocabulary.
 //
 // IMPORTANT — the byte fields are a FIXED-COEFFICIENT STRUCTURAL ESTIMATE, NOT a
-// conservative upper bound on actual resident memory:
+// conservative upper bound on actual resident memory. The coefficients carry the
+// 2026-12-31 measured allocator and bucket terms (kResidentAllocBytes /
+// kResidentBucketBytes), which brought the short-key stream estimate from 144 B
+// to 208 B/entry against a measured 205–217 B; the remaining gap to a bound is
+// still the usual:
 //  - the fixed key billing length (`kKeyPartChars`) can be shorter than the real
 //    serialized key, so key bytes may be under-estimated;
 //  - unordered_map bucket arrays, rehash spare capacity, allocator metadata and
@@ -610,11 +631,15 @@ inline StreamResidentEstimate estimateStreamResidentBytes(
 
   const auto entryBlock = [&](std::size_t entries, std::size_t valueBytes,
                               std::size_t& out) {
-    std::size_t node, key, value;
+    std::size_t node = 0, key = 0, alloc = 0, bucket = 0, value = 0;
     ok = ok && checkedMul(entries, kKeySlotOverhead, node) &&
          checkedMul(entries, keyChars, key) &&
+         checkedMul(entries, kResidentAllocBytes, alloc) &&
+         checkedMul(entries, kResidentBucketBytes, bucket) &&
          checkedMul(entries, valueBytes, value) &&
          checkedAdd(node, key, out) &&
+         checkedAdd(out, alloc, out) &&
+         checkedAdd(out, bucket, out) &&
          checkedAdd(out, value, out);
   };
 
@@ -659,7 +684,7 @@ struct VocabResidentEstimate {
   std::size_t bucketCount;
   std::size_t keyBytesActual;  // Σ category-key bytes
   // ── Fixed-coefficient structural estimate (NOT an upper bound) ──
-  std::size_t entryBytes;     // hash node amortization + int value
+  std::size_t entryBytes;     // node + allocator chunk + bucket + stored key + int value
   std::size_t keyBytesEstimated;  // fixed keyChars ceiling per entry
   std::size_t totalBytes;
 };
@@ -672,10 +697,18 @@ inline VocabResidentEstimate estimateVocabResidentBytes(
   est.bucketCount = bucketCount;
   est.keyBytesActual = keyBytesActual;
 
-  std::size_t node, value;
+  std::size_t node = 0, value = 0, alloc = 0, bucket = 0, storedKey = 0;
   bool ok = checkedMul(entryCount, kKeySlotOverhead, node) &&
+            checkedMul(entryCount, kResidentAllocBytes, alloc) &&
+            checkedMul(entryCount, kResidentBucketBytes, bucket) &&
+            // The loader keeps the ordered values vector as well as the index
+            // map, so each entry holds a second std::string object.
+            checkedMul(entryCount, sizeof(std::string), storedKey) &&
             checkedMul(entryCount, sizeof(int), value) &&
-            checkedAdd(node, value, est.entryBytes) &&
+            checkedAdd(node, alloc, est.entryBytes) &&
+            checkedAdd(est.entryBytes, bucket, est.entryBytes) &&
+            checkedAdd(est.entryBytes, storedKey, est.entryBytes) &&
+            checkedAdd(est.entryBytes, value, est.entryBytes) &&
             checkedMul(entryCount, keyChars, est.keyBytesEstimated) &&
             checkedAdd(est.entryBytes, est.keyBytesEstimated, est.totalBytes);
   if (!ok) {
