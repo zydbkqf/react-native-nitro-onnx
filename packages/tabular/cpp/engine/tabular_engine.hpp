@@ -185,38 +185,6 @@ class TabularEngine {
   std::vector<Prediction> runForecastGrouped(const RawTable& rows,
                                              const RawTable* futureRows) const;
 
-  // §16.4.9 streaming forecasting entry: splits the chunk by sequence ID (§16.4.11)
-  // and runs one per-series chunk step per group. Returns the predictions for the
-  // newly closed windows, tagged with their series ID when the schema is grouped.
-  std::vector<Prediction> processForecastChunk(const RawTable& rows);
-
-  // One series' share of a chunk: retains the raw tail or carries resolved feature
-  // rows (per `forecastStreamLookback()`), emits the windows this chunk completed.
-  // `id` is empty on a non-grouped schema.
-  std::vector<Prediction> processForecastSeriesChunk(const std::string& id, const RawTable& rows,
-                                                     std::size_t lookback);
-
-  // Lookback rows the retained tail must keep ahead of the next window start;
-  // throws ConfigInvalid when the schema cannot run on the chunked path.
-  std::size_t forecastStreamLookback() const;
-
-  LoadedModelSession model_;
-  schema::TabularSchema schema_;
-  schema::Manifest manifest_;
-  ResolvedContract contract_;
-  std::unordered_map<std::string, engine::VocabLookup> vocabs_;
-  std::shared_ptr<engine::ITimezoneProvider> tzProvider_;
-  mutable StageNanos lastStage_;
-  mutable StageRssDelta lastRss_{};
-  mutable FeatureFixedEstimate lastFixed_{};
-  // Capacity tier selecting the static admission-cap group; mid-tier by default.
-  MemoryTier tier_ = kDefaultTier;
-  // Streaming state machine, lazily built on the first `processChunk`; released
-  // with the one-shot resources on `unload()`.
-  std::unique_ptr<engine::StreamingFeatureEngine> streamEngine_;
-  // §16.4.9 / §16.4.11 carried forecasting state: one stream per series ID (the
-  // empty string on a non-grouped schema), each holding the raw rows or resolved
-  // feature rows still needed for its next window plus its own window cursor.
   struct ForecastStream {
     RawTable buffer;             // retained rows; `bufferStart` is row 0's global index
     std::size_t bufferStart = 0;
@@ -236,6 +204,49 @@ class TabularEngine {
     engine::FeatureMatrix featureRows;  // rows [featureStartRow, +rowCount())
     std::size_t featureStartRow = 0;
   };
+
+  // §16.4.9 streaming forecasting entry: splits the chunk by sequence ID (§16.4.11)
+  // and runs one per-series chunk step per group. Returns the predictions for the
+  // newly closed windows, tagged with their series ID when the schema is grouped.
+  //
+  // Transactional: every group is processed on its own draft stream and committed
+  // only after all groups finished (and after the forward pass of each succeeded).
+  // A throw leaves the durable streams exactly as they were — no advanced cursor,
+  // no appended tail, and no empty stream left behind for an unseen ID — so the
+  // caller can retry the same chunk.
+  std::vector<Prediction> processForecastChunk(const RawTable& rows);
+
+  // One series' share of a chunk over a *draft* stream: retains the raw tail or
+  // carries resolved feature rows (per `forecastStreamLookback()`), emits the
+  // windows this chunk completed, and mutates nothing but `stream`. `id` is empty
+  // on a non-grouped schema.
+  std::vector<Prediction> processForecastSeriesChunk(const std::string& id, const RawTable& rows,
+                                                     std::size_t lookback,
+                                                     ForecastStream& stream);
+
+  // Lookback rows the retained tail must keep ahead of the next window start;
+  // throws ConfigInvalid when the schema cannot run on the chunked path.
+  std::size_t forecastStreamLookback() const;
+
+  // Deep copy of a carried stream for a transactional draft: the incremental
+  // feature engine holds the running cumsum / rolling / prefix-share state, so a
+  // draft must copy it rather than share it.
+  static ForecastStream cloneStream(const ForecastStream& source);
+
+  LoadedModelSession model_;
+  schema::TabularSchema schema_;
+  schema::Manifest manifest_;
+  ResolvedContract contract_;
+  std::unordered_map<std::string, engine::VocabLookup> vocabs_;
+  std::shared_ptr<engine::ITimezoneProvider> tzProvider_;
+  mutable StageNanos lastStage_;
+  mutable StageRssDelta lastRss_{};
+  mutable FeatureFixedEstimate lastFixed_{};
+  // Capacity tier selecting the static admission-cap group; mid-tier by default.
+  MemoryTier tier_ = kDefaultTier;
+  // Streaming state machine, lazily built on the first `processChunk`; released
+  // with the one-shot resources on `unload()`.
+  std::unique_ptr<engine::StreamingFeatureEngine> streamEngine_;
   std::unordered_map<std::string, ForecastStream> forecastStreams_;
   // First-appearance order of the live streams, so `resetStream()` and the
   // resident report walk them deterministically.

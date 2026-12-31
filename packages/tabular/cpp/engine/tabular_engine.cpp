@@ -21,13 +21,25 @@ namespace core = ::nitro_onnx::core;
 
 namespace {
 
-// Stable string form of a sequence-id cell. The id only groups rows and tags
-// predictions, so the formatting must be deterministic, not pretty.
-std::string sequenceKey(const CellValue& cell) {
-  if (const auto* text = std::get_if<std::string>(&cell)) return *text;
-  if (const auto* number = std::get_if<double>(&cell)) return std::to_string(*number);
-  if (const auto* flag = std::get_if<bool>(&cell)) return *flag ? "true" : "false";
-  return {};
+// Sequence-id cell → group key. The column is a label, not a measurement, so the
+// contract is a non-empty string: formatting a number (std::to_string loses
+// precision past 6 significant digits) or a bool ("true") into the same key space
+// would silently merge distinct series, and 1.0000001 / 1.0000002 would collide.
+// Both the one-shot grouped path and the streaming path go through this check.
+std::string sequenceKey(const CellValue& cell, const std::string& column, ErrorContext ctx) {
+  const auto* text = std::get_if<std::string>(&cell);
+  if (text == nullptr) {
+    throw TabularException(TabularErrorCode::BatchValidationFailed,
+                           "sequenceColumn \"" + column +
+                               "\" must hold a non-empty string; numeric and boolean ids are "
+                               "not accepted",
+                           ctx);
+  }
+  if (text->empty()) {
+    throw TabularException(TabularErrorCode::BatchValidationFailed,
+                           "sequenceColumn \"" + column + "\" is an empty string", ctx);
+  }
+  return *text;
 }
 
 // One row projected out of a columnar table; absent columns stay absent.
@@ -187,6 +199,13 @@ void TabularEngine::unload() {
   model_.materializedDir.reset();
   model_.metadata = {};
   streamEngine_.reset();
+  // The carried forecasting pool is per-model state: leaving it behind would both
+  // hold its memory and let a sequence ID from the previous model hit an old
+  // cursor after the next `load()`. Same for the parsed vocabs, which `attach()`
+  // replaces anyway but which should not outlive the model that declared them.
+  forecastStreams_.clear();
+  forecastStreamOrder_.clear();
+  vocabs_.clear();
 }
 
 std::vector<std::string> TabularEngine::activeProviders() const {
@@ -519,17 +538,17 @@ std::vector<Prediction> TabularEngine::runForecastGrouped(const RawTable& rows,
   std::unordered_map<std::string, std::size_t> groupIndex;
   for (std::size_t i = 0; i < rows.size(); ++i) {
     const CellValue* cell = rows.find(i, column);
+    ErrorContext ctx;
+    ctx.rowIndex = i;
+    ctx.feature = column;
+    ctx.source = RowSource::Rows;
     if (cell == nullptr || std::holds_alternative<std::monostate>(*cell)) {
-      ErrorContext ctx;
-      ctx.rowIndex = i;
-      ctx.feature = column;
-      ctx.source = RowSource::Rows;
       throw TabularException(TabularErrorCode::FeatureInvalid,
                              "sequenceColumn \"" + column + "\" has no value for row " +
                                  std::to_string(i),
                              ctx);
     }
-    const std::string id = sequenceKey(*cell);
+    const std::string id = sequenceKey(*cell, column, ctx);
     auto found = groupIndex.find(id);
     if (found == groupIndex.end()) {
       found = groupIndex.emplace(id, groups.size()).first;
@@ -841,6 +860,22 @@ std::size_t TabularEngine::forecastStreamLookback() const {
   return lookback;
 }
 
+TabularEngine::ForecastStream TabularEngine::cloneStream(const ForecastStream& source) {
+  ForecastStream draft;
+  draft.buffer = source.buffer;
+  draft.bufferStart = source.bufferStart;
+  draft.totalRows = source.totalRows;
+  draft.nextWindow = source.nextWindow;
+  draft.hasLastOrdinal = source.hasLastOrdinal;
+  draft.lastOrdinal = source.lastOrdinal;
+  draft.featureRows = source.featureRows;
+  draft.featureStartRow = source.featureStartRow;
+  if (source.featureStream) {
+    draft.featureStream = std::make_unique<StreamingFeatureEngine>(*source.featureStream);
+  }
+  return draft;
+}
+
 std::vector<Prediction> TabularEngine::processForecastChunk(const RawTable& rows) {
   if (rows.empty()) {
     throw TabularException(TabularErrorCode::BatchEmpty, "streaming chunk is empty");
@@ -859,60 +894,91 @@ std::vector<Prediction> TabularEngine::processForecastChunk(const RawTable& rows
   // Throws when the schema cannot run chunked; done before any state changes.
   const std::size_t lookback = forecastStreamLookback();
 
-  if (!schema_.sequenceColumn) {
-    return processForecastSeriesChunk({}, rows, lookback);
-  }
+  // One job per series in this chunk: the durable stream is never touched while a
+  // chunk is in flight. Each job carries an independent draft (a deep copy of the
+  // carried state, or a cold one for a new ID) and the windows it closed; only
+  // after every job's forward pass succeeded are the drafts promoted. A throw
+  // therefore leaves no advanced cursor, no appended tail and no empty stream.
+  struct Job {
+    std::string id;
+    RawTable rows;  // this group's rows; the non-grouped path reads `rows` directly
+    ForecastStream draft;
+    bool isNew = false;
+    std::vector<Prediction> predictions;
+  };
 
-  // §16.4.11: split the chunk by series ID, preserving each series' relative row
-  // order, and feed every group through its own carried cursor. Groups are
-  // emitted in this chunk's first-appearance order, matching the one-shot
-  // grouped path (§16.4.6).
-  const std::string& column = *schema_.sequenceColumn;
-  std::vector<std::pair<std::string, RawTable>> groups;
-  std::unordered_map<std::string, std::size_t> groupIndex;
-  for (std::size_t i = 0; i < rows.size(); ++i) {
-    const CellValue* cell = rows.find(i, column);
-    if (cell == nullptr || std::holds_alternative<std::monostate>(*cell)) {
+  std::vector<Job> jobs;
+  if (!schema_.sequenceColumn) {
+    Job job;
+    const auto slot = forecastStreams_.find({});
+    job.isNew = slot == forecastStreams_.end();
+    if (!job.isNew) job.draft = cloneStream(slot->second);
+    jobs.push_back(std::move(job));
+  } else {
+    // §16.4.11: split the chunk by series ID, preserving each series' relative row
+    // order. Groups are emitted in this chunk's first-appearance order, matching
+    // the one-shot grouped path (§16.4.6).
+    const std::string& column = *schema_.sequenceColumn;
+    std::unordered_map<std::string, std::size_t> groupIndex;
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+      const CellValue* cell = rows.find(i, column);
       ErrorContext ctx;
       ctx.rowIndex = i;
       ctx.feature = column;
       ctx.source = RowSource::Rows;
-      throw TabularException(TabularErrorCode::FeatureInvalid,
-                             "sequenceColumn \"" + column + "\" has no value for streaming row " +
-                                 std::to_string(i),
-                             ctx);
-    }
-    const std::string id = sequenceKey(*cell);
-    auto found = groupIndex.find(id);
-    if (found == groupIndex.end()) {
-      found = groupIndex.emplace(id, groups.size()).first;
-      groups.emplace_back(id, RawTable{});
-      groups.back().second.rowCount = 0;
-      if (forecastStreams_.find(id) == forecastStreams_.end() &&
-          forecastStreams_.size() >= kMaxForecastStreamSequences) {
-        throw TabularException(TabularErrorCode::BatchTooLarge,
-                               "streaming forecasting already carries " +
-                                   std::to_string(forecastStreams_.size()) +
-                                   " series states; a new series would exceed the limit of " +
-                                   std::to_string(kMaxForecastStreamSequences));
+      if (cell == nullptr || std::holds_alternative<std::monostate>(*cell)) {
+        throw TabularException(TabularErrorCode::FeatureInvalid,
+                               "sequenceColumn \"" + column + "\" has no value for streaming row " +
+                                   std::to_string(i),
+                               ctx);
       }
+      const std::string id = sequenceKey(*cell, column, ctx);
+      auto found = groupIndex.find(id);
+      if (found == groupIndex.end()) {
+        found = groupIndex.emplace(id, jobs.size()).first;
+        Job job;
+        job.id = id;
+        const auto slot = forecastStreams_.find(id);
+        job.isNew = slot == forecastStreams_.end();
+        if (!job.isNew) job.draft = cloneStream(slot->second);
+        jobs.push_back(std::move(job));
+      }
+      appendRow(jobs[found->second].rows, rowFromTable(rows, i));
     }
-    RawTable& series = groups[found->second].second;
-    appendRow(series, rowFromTable(rows, i));
+    std::size_t newStreams = 0;
+    for (const auto& job : jobs) {
+      if (job.isNew) ++newStreams;
+    }
+    if (newStreams != 0 &&
+        forecastStreams_.size() + newStreams > kMaxForecastStreamSequences) {
+      throw TabularException(TabularErrorCode::BatchTooLarge,
+                             "streaming forecasting already carries " +
+                                 std::to_string(forecastStreams_.size()) +
+                                 " series states; this chunk's new series would exceed the limit of " +
+                                 std::to_string(kMaxForecastStreamSequences));
+    }
   }
 
+  for (auto& job : jobs) {
+    const RawTable& jobRows = schema_.sequenceColumn ? job.rows : rows;
+    job.predictions = processForecastSeriesChunk(job.id, jobRows, lookback, job.draft);
+  }
+
+  // Every forward pass succeeded: promote the drafts and emit in group order.
   std::vector<Prediction> all;
-  for (auto& [id, series] : groups) {
-    auto part = processForecastSeriesChunk(id, series, lookback);
-    all.insert(all.end(), std::make_move_iterator(part.begin()),
-               std::make_move_iterator(part.end()));
+  for (auto& job : jobs) {
+    if (job.isNew) forecastStreamOrder_.push_back(job.id);
+    forecastStreams_[job.id] = std::move(job.draft);
+    all.insert(all.end(), std::make_move_iterator(job.predictions.begin()),
+               std::make_move_iterator(job.predictions.end()));
   }
   return all;
 }
 
 std::vector<Prediction> TabularEngine::processForecastSeriesChunk(const std::string& id,
                                                                  const RawTable& rows,
-                                                                 std::size_t lookback) {
+                                                                 std::size_t lookback,
+                                                                 ForecastStream& stream) {
   const BatchLimits& limits = limitsForTier(tier_);
   const bool incremental = lookback == 0;
   const std::size_t historyLen = static_cast<std::size_t>(schema_.windowLength);
@@ -922,12 +988,6 @@ std::vector<Prediction> TabularEngine::processForecastSeriesChunk(const std::str
           ? historyLen
           : static_cast<std::size_t>(schema_.stride);
 
-  auto slot = forecastStreams_.find(id);
-  if (slot == forecastStreams_.end()) {
-    slot = forecastStreams_.emplace(id, ForecastStream{}).first;
-    forecastStreamOrder_.push_back(id);
-  }
-  ForecastStream& stream = slot->second;
   // Arrival order must keep the series time-ordered chunk to chunk, otherwise the
   // windows are formed over a reordered sequence (silently wrong horizon).
   if (schema_.timeColumn) {

@@ -1,6 +1,7 @@
 #include "package/assembler.hpp"
 
 #include <cctype>
+#include <exception>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -31,14 +32,39 @@ namespace {
 
 // §16.4.12: the XNNPACK EP resolves a symbolic extent to 1 when it builds its
 // subgraph, so a dynamic-batch model produces one row whatever the input batch
-// (Android 1.28 trace: fused Gemm `[8,8] -> [1,1]`). Match the wire name and the
-// bare short name, case-insensitively.
-bool isXnnpackProvider(const std::optional<std::string>& provider) {
-  if (!provider.has_value()) return false;
-  std::string name;
-  name.reserve(provider->size());
-  for (const char c : *provider) name.push_back(static_cast<char>(std::tolower(c)));
-  return name.find("xnnpack") != std::string::npos;
+// (Android 1.28 trace: fused Gemm `[8,8] -> [1,1]`).
+//
+// Identity is matched on canonical provider names only — the ORT name
+// `XNNPACKExecutionProvider` or the short form `xnnpack`, case-insensitive — so a
+// string that merely contains "xnnpack" is not treated as this EP.
+bool isXnnpackProviderName(const std::string& name) {
+  std::string lowered;
+  lowered.reserve(name.size());
+  for (const char c : name) lowered.push_back(static_cast<char>(std::tolower(c)));
+  return lowered == "xnnpack" || lowered == "xnnpackexecutionprovider";
+}
+
+// True only when the requested provider is XNNPACK *and* this device really
+// enables it. Core appends an unavailable EP as a no-op and falls back to CPU, so
+// gating on the requested name alone would refuse a dynamic-batch model on a
+// device that would have run it on CPU. The probe answers the built-in,
+// device-level and option-validation questions in one go, which is the same
+// admission core applies when it appends the EP.
+bool xnnpackWillBeEnabled(const std::optional<std::string>& provider,
+                          const std::optional<std::unordered_map<std::string, std::string>>& options) {
+  if (!provider.has_value() || provider->empty()) return false;
+  std::vector<core::ProviderOption> epOptions;
+  if (options.has_value()) {
+    for (const auto& [key, value] : *options) epOptions.push_back(core::ProviderOption{key, value});
+  }
+  try {
+    const core::ProviderInfo info = core::probeProvider(*provider, epOptions);
+    return info.available && isXnnpackProviderName(info.name);
+  } catch (const std::exception&) {
+    // An unknown/broken name is reported by the session construction below with
+    // its own error; it cannot be a silent XNNPACK session.
+    return false;
+  }
 }
 
 // Raw-byte digest check (§14.1): hashes are over the file bytes, never a
@@ -163,9 +189,11 @@ AssemblyResult assemble(PackageReader reader,
   // 6. Contract check against the loaded model's real metadata (§8).
   engine::ResolvedContract contract = engine::resolveContract(schema, loaded.metadata);
 
-  // 6b. §16.4.12: a symbolic batch extent does not survive the XNNPACK EP. Reject
-  //     at load rather than let predict fail later on a row-count mismatch.
-  if (contract.dynamicBatch && isXnnpackProvider(provider)) {
+  // 6b. §16.4.12: a symbolic batch extent does not survive the XNNPACK EP. The
+  //     gate keys on the provider that will actually be enabled, not on the
+  //     requested string: `provider: "xnnpack"` on a build/device without that EP
+  //     runs on CPU and must stay admitted.
+  if (contract.dynamicBatch && xnnpackWillBeEnabled(provider, providerOptions)) {
     throw TabularException(TabularErrorCode::ProviderRequiresStaticBatch,
                            "provider \"" + *provider +
                                "\" resolves the symbolic batch dimension to 1, so a "

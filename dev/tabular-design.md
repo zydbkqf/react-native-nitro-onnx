@@ -3015,3 +3015,41 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 - 行为变更：上一轮加的「静态 batch 前置闸」由「行数必须等于 K」改为「行数必须是 K 的整数倍」；`static_reg` / `static_clf` 的两行批次由「拒绝」改为「两块各跑一行」，harness 断言同步改写。
 - host：`test:parser` 里静态 batch 用例改为 K=4 解析（`fixedBatch=4`）、K=65 拒绝、静态输出批轴与 K 不一致拒绝。
 - fixture 生成脚本 `dev/tabular-spike/export_static_and_step.py`（`ts_step`/`ts_step_last`/`static_batch4` 的 `models/ schemas/ reference/`，numpy 参考）；原始日志归档 `TestOnnx/results/2026-12-31-static-step/`（本地、不入库）。
+
+### 16.4.13 时序流式的事务式提交与状态池收口（2026-12-31，评审 P1 整改）
+
+**定位**：§16.4.9 起 `processChunk()` 的时序分支声称 draft/commit，但只有算子级增量（`lookback == 0`）那条分支真的满足约束。评审提出的三个 P1 全部经代码核实为真，本轮按事务语义重写提交路径，并把 `sequenceColumn` 的键空间与 XNNPACK 闸门判据一并收紧。
+
+**一、缺陷（整改前事实）**
+
+- `processForecastSeriesChunk()` 的 lag / 尾部重算分支在 ORT 前向**之前**就 `appendRawRows(stream.buffer, rows)`。前向失败后 `buffer` 已含本 chunk，而 `totalRows` / `nextWindow` 没动 —— 重试同一 chunk 会重复追加，窗口位置随之错位。
+- 时间游标 `lastOrdinal` / `hasLastOrdinal` 同样在前向之前写入。中途某行时间非法或前向失败时游标不回滚，重试时把本来合法的输入判成 `InvalidTime`。
+- `processForecastChunk()` 按组串行调用：A 前向成功即提交、B 失败使整个 `processChunk()` reject，调用方无法安全重试整批（A 已前进）。
+- `unload()` 只清 `model_` 与 `streamEngine_`，未清 `forecastStreams_` / `forecastStreamOrder_` / `vocabs_`：常驻不释放是次要问题，真正的问题是**跨模型污染** —— 同一 Engine 换模型后同 `sequenceId` 命中旧状态，feature stream 与窗口游标与新 schema 不一致。
+- `sequenceKey()` 用 `std::to_string(double)` / bool 分支把数值型、布尔型 ID 折进同一个键空间：默认 6 位有效数字会让 `1.0000001` 与 `1.0000002` 合并，字符串 `"true"` 与布尔 `true` 同键，`"1.000000"` 与数值同键 —— 静默串组。
+
+**二、落地口径**
+
+- **草稿副本**：`ForecastStream` 结构体上移到首次使用之前，新增 `cloneStream()`（逐字段复制；`featureStream` 用 `std::make_unique<StreamingFeatureEngine>(*source)` 深拷贝）。`processForecastSeriesChunk()` 增第 4 参 `ForecastStream& stream`，只在这份草稿上执行，不再自己查 / 建 map 槽位。
+- **整批统一提交**：`processForecastChunk()` 改为 Job 列表 —— 先按 `sequenceColumn` 切组（已有 ID 取 `cloneStream()` 深拷贝，新 ID 用冷草稿），新增序列上限检查在提交前统一判（超限 `BATCH_TOO_LARGE`，报文改为 “this chunk's new series would exceed the limit”）；全部组前向成功后才 `forecastStreams_[id] = std::move(job.draft)` 并按组序拼接预测。任一组抛出即整批不落盘：不前进游标、不追加尾部、不为未见过 ID 留下空 stream。
+- **`unload()` 收口**：在原有清理后追加 `forecastStreams_.clear()` / `forecastStreamOrder_.clear()` / `vocabs_.clear()`；`attach()` 会重新填 `vocabs_`，故清词表不影响 reload。
+- **`sequenceColumn` 收紧为标签而非度量**（评审方案一）：`sequenceKey(cell, column, ctx)` 只接受非空 `std::string`，其它类型抛 `BATCH_VALIDATION_FAILED`（“must hold a non-empty string; numeric and boolean ids are not accepted”），空串同码但报文区分。一次性分组路径与流式分组路径共用同一函数；流式组 key 只算一次（原实现误算两次）。
+- **XNNPACK 闸门判据由“请求”改为“实际启用”**：`isXnnpackProvider()` → `isXnnpackProviderName()`（小写后精确匹配 `xnnpack` / `xnnpackexecutionprovider`，不再子串匹配）；新增 `xnnpackWillBeEnabled(provider, options)` 走 `core::probeProvider()` 的 `available` 判定，闸门条件改为 `contract.dynamicBatch && xnnpackWillBeEnabled(...)`。这样“请求 XNNPACK 但设备无可用 EP、实际回落 CPU”不再被误拒。刻意**不用** `core::Session::activeProviders()` 作判据：它是 IO 归因，`wide8_reg` 的 trace 里明明有 XNNPACK 节点，它却只报 `[CPUExecutionProvider]`（见 §16.4.12）。
+- **内存档位口径核对**：`batch_limit.hpp` 已符合评审要求（`kMidLimits = kLowLimits`，`maxStreamGroupEntries = 250_000`；`kHighLimits` 500_000；`maxBatchRows` / `maxHistoryRows` / `maxInputElementsTotal` / `maxResultBytesTotal` 保持占位）。Mid 无真机基线，fail-closed 不猜；README 补一句口径，明确「条目档只有 low/mid/high 三档中的两档有实测支撑，其余仍是占位，不构成生产内存安全保证」。
+
+**三、端侧验证（双机 CPU）**
+
+为让失败发生在「尾部已追加之后」，新造 fixture `ts_roll`（`ts_lag` 同模型 + `sid` 分组 + `f0` 挂 `log1p` 变换，域外即 `FeatureInvalid`），坏行走 `log1p domain requires x > -1`，报文回读为 `BATCH_VALIDATION_FAILED cause=FEATURE_INVALID feature=f0`。探针 `runStreamRollback` 五组断言，参考值取同 fixture 三段 chunk 直通拼接：
+
+| 场景 | 修后（iolite / k62v1） | 修前（反向对照，iolite） |
+|---|---|---|
+| 1 lag 尾部已追加后前向失败，重试同一 chunk | 失败码 `FEATURE_INVALID/f0` OK；重试 2/2 窗与参考逐值一致 OK | 失败后重试 `InvalidTime`（游标已泄漏）FAIL |
+| 2 A 成功 / B 失败，整批重试 | 重试 4/4 窗与参考逐值一致 OK | 重试 `InvalidTime`（A 已提交且游标泄漏）FAIL |
+| 3 坏 chunk 中途时间倒序，重试落在泄漏游标之下 | 拒绝 `InvalidTime`；重试被接受并闭 1 窗 OK | 重试被拒绝（`lastOrdinal` 泄漏到 day6）FAIL |
+| 4 `unload()` → 同会话 reload 同 `sequenceId` | reload 后 `sequenceStreams=0`、首 chunk 0 窗 OK | reload 后 `sequenceStreams=2`（旧 A/B 残留）FAIL |
+| 5 `sid` 为数值 / 空串 | 均 `BATCH_VALIDATION_FAILED`（报文分别指名类型与空串）OK | 不报错、静默接受（`std::to_string` / bool 分支）FAIL |
+
+- 反向对照的取法：把三处引擎改动 `git stash` 掉重建 APK，同一探针在基线代码上跑出 4 处 FAIL，恢复后全绿 —— 用例确实能拦住这几类回退。
+- 原始日志：`TestOnnx/results/2026-12-31-rollback/`（`iolite-rollback.log` / `k62v1-rollback.log` / `iolite-rollback-baseline.log`，本地、不入库）。
+- 既有分组 fixture（`ts_group_stream` / `ts_multi` / `ts_step_multi` / `ts_group_lag`）的 `sid` 全为字符串 `"A"`/`"B"`，键空间收紧不影响；`probes` 相位整链复跑确认一次性分组路径无回退。
+- host：`test:parser` 839 checks 0 failures、`test:errors` 12 pass / 0 fail、`check:spec-sync` OK、`tsc` OK。引擎 TU 不在 host 编译列表内（见 §16.1），故回滚语义只能靠端侧 fixture 验证，这也是本轮新增 `ts_roll` + 反向对照的原因。
