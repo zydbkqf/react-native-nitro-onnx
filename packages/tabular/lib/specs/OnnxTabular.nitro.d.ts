@@ -588,16 +588,26 @@ export interface TabularSession extends HybridObject<TabularPlatforms> {
      * `ForecastingPrediction` and only emits a window once the chunk feed has
      * closed it, so the returned length varies per chunk (0..stride-spaced
      * windows) and the concatenation over all chunks equals the one-shot
-     * `forecast()` result for the same series. To reproduce that, the engine keeps
-     * the raw rows a window still needs (`forecastStreamLookback()` rows ahead of
-     * the next window start) and recomputes window features over that tail — it is
-     * not an operator-level incremental state. Schemas whose features or layout
-     * span the series start, period or batch reject on the first chunk with
-     * CONFIG_INVALID: `sequenceColumn` grouping, `inputLayout: "perStep"`,
-     * `multiStep: "recursive"`, `multiStep: "direct"` with static batch, and the
-     * cumsum / yoy / mom / trend_slope / share kernels or a duration windowing.
-     * Arrival order must keep the `timeColumn` non-decreasing, and the lookback
-     * must fit in `kMaxForecastStreamLookback` (4096) rows.
+     * `forecast()` result for the same series.
+     *
+     * Two feature passes are possible, chosen by the schema:
+     * - incremental (default, `forecastStreamLookback() == 0`): every per-row
+     *   feature is evaluated once by the streaming feature engine and the resolved
+     *   rows are carried, so `cumsum`, `rolling_*` (rows kind) and prefix `share`
+     *   continue from their running state across chunks; only the rows the next
+     *   window reaches are retained.
+     * - tail recompute (`lagSteps` / window size > 0): a bounded raw tail is kept
+     *   and the window features are rebuilt over it on each chunk, because `lag`
+     *   reads positions before the window start.
+     *
+     * Schemas whose features or layout span the period / batch / time axis reject
+     * on the first chunk with CONFIG_INVALID: `sequenceColumn` grouping,
+     * `inputLayout: "perStep"`, `multiStep: "recursive"`, `multiStep: "direct"` with
+     * static batch, `yoy` / `mom`, batch-scope `share`, `trend_slope`, duration
+     * windowing, and `lag` mixed with `cumsum` / prefix `share` (neither pass can
+     * rebuild a series-start aggregate while also stepping back positions).
+     * Arrival order must keep the `timeColumn` non-decreasing, and a tail-recompute
+     * lookback must fit in `kMaxForecastStreamLookback` (4096) rows.
      */
     processChunk(rows: Record<string, CellValue[]>): Promise<TabularPrediction[]>;
     /**

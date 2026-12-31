@@ -203,6 +203,14 @@ class TabularEngine {
     // non-decreasing rule the one-shot path applies to the whole series.
     bool hasLastOrdinal = false;
     long long lastOrdinal = 0;
+    // Operator-level incremental mode (forecastStreamLookback() == 0): every
+    // per-row feature value is computed once by a streaming feature engine and
+    // kept here, so a window slice reads carried values instead of recomputing a
+    // raw tail. cumsum / prefix share stay correct across chunks because their
+    // running state lives in that engine, not in the retained rows.
+    std::unique_ptr<engine::StreamingFeatureEngine> featureStream;
+    engine::FeatureMatrix featureRows;  // rows [featureStartRow, +rowCount())
+    std::size_t featureStartRow = 0;
   };
   std::optional<ForecastStream> forecastStream_;
 };

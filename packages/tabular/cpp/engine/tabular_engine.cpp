@@ -68,6 +68,17 @@ FeatureMatrix sliceMatrix(const FeatureMatrix& matrix, std::size_t from, std::si
   return out;
 }
 
+// Appends the rows of `src` onto `dst`, keeping the slot table; both matrices
+// come from the same feature engine, so the column sets match.
+void appendFeatureRows(FeatureMatrix& dst, const FeatureMatrix& src) {
+  if (src.rowCount() == 0) return;
+  if (dst.names.empty()) {
+    dst = src;
+    return;
+  }
+  dst.data.insert(dst.data.end(), src.data.begin(), src.data.end());
+}
+
 // Appends `rows` onto `buffer`, widening the column set on the fly; rows that
 // predate a newly seen column read as missing. Used only by the §16.4.9
 // forecasting stream, where the retained tail and the incoming chunk may carry
@@ -751,28 +762,58 @@ std::size_t TabularEngine::forecastStreamLookback() const {
     throw TabularException(TabularErrorCode::ConfigInvalid,
                            "inputLayout perStep cannot run on the streaming chunk path");
   }
-  // A window needs its own L rows, and a feature needs its own lookback ahead of
-  // the window start; the tail keeps the max of the two.
+
+  bool hasLag = false;
+  bool closesOverStart = false;
   std::size_t lookback = static_cast<std::size_t>(schema_.windowLength) - 1;
   for (const auto& feature : schema_.continuous) {
     if (feature.op == "lag") {
+      hasLag = true;
       lookback = std::max(lookback, static_cast<std::size_t>(feature.lagSteps));
-    } else if (feature.op.rfind("rolling_", 0) == 0 && feature.window) {
+      continue;
+    }
+    if (feature.op == "cumsum") {
+      closesOverStart = true;
+      continue;
+    }
+    if (feature.op == "share") {
+      const auto scope = feature.scope.value_or(schema::ShareScope::Batch);
+      if (scope == schema::ShareScope::Batch) {
+        throw TabularException(TabularErrorCode::ConfigInvalid,
+                               "feature \"" + feature.name +
+                                   "\": a batch-scope share needs the closed batch denominator");
+      }
+      if (scope == schema::ShareScope::Prefix) closesOverStart = true;
+      continue;
+    }
+    if (feature.op == "yoy" || feature.op == "mom") {
+      throw TabularException(TabularErrorCode::ConfigInvalid,
+                             "feature \"" + feature.name + "\" op \"" + feature.op +
+                                 "\": aligned-period features need the period slice");
+    }
+    if (feature.op == "trend_slope") {
+      throw TabularException(TabularErrorCode::ConfigInvalid,
+                             "feature \"" + feature.name +
+                                 "\": trend_slope is not ported to the chunk path");
+    }
+    if (feature.op.rfind("rolling_", 0) == 0 && feature.window) {
       if (feature.window->kind != schema::WindowKind::Rows) {
         throw TabularException(TabularErrorCode::ConfigInvalid,
                                "feature \"" + feature.name +
                                    "\": a duration window cannot run on the streaming chunk path");
       }
       lookback = std::max(lookback, static_cast<std::size_t>(feature.window->size));
-    } else if (feature.op == "cumsum" || feature.op == "yoy" || feature.op == "mom" ||
-               feature.op == "trend_slope" || feature.op == "share") {
-      // These close over the series start (cumsum), the aligned period (yoy /
-      // mom), the whole time axis (trend_slope) or the batch denominator (share):
-      // a bounded tail cannot reproduce them, so they stay on the one-shot path.
-      throw TabularException(TabularErrorCode::ConfigInvalid,
-                             "feature \"" + feature.name + "\" op \"" + feature.op +
-                                 "\" cannot run on the streaming chunk path");
     }
+  }
+
+  // No lag: every feature is evaluated once per row by the incremental engine and
+  // the resolved values are carried, so the raw tail can stay empty.
+  if (!hasLag) return 0;
+  if (closesOverStart) {
+    throw TabularException(TabularErrorCode::ConfigInvalid,
+                           "streaming forecasting cannot mix lag with cumsum / prefix "
+                           "share: the tail-recompute path cannot rebuild a "
+                           "series-start aggregate");
   }
   if (lookback > kMaxForecastStreamLookback) {
     throw TabularException(TabularErrorCode::ConfigInvalid,
@@ -800,6 +841,9 @@ std::vector<Prediction> TabularEngine::processForecastChunk(const RawTable& rows
   }
   // Throws when the schema cannot run chunked; done before any state changes.
   const std::size_t lookback = forecastStreamLookback();
+  // A zero lookback means every feature is evaluated per row and carried, so the
+  // raw tail stays empty and only the resolved rows are retained.
+  const bool incremental = lookback == 0;
   const std::size_t historyLen = static_cast<std::size_t>(schema_.windowLength);
   // A passthrough schema cuts non-overlapping blocks, so its slide equals L.
   const std::size_t stride =
@@ -842,19 +886,67 @@ std::vector<Prediction> TabularEngine::processForecastChunk(const RawTable& rows
       stream.hasLastOrdinal = true;
     }
   }
-  appendRawRows(stream.buffer, rows);
-  stream.totalRows += rows.size();
 
+  // Nothing below mutates the durable carried state before the forward pass
+  // succeeds: the chunk is drafted, then committed.
+  const std::size_t totalRows = stream.totalRows + rows.size();
   const std::size_t windowCount =
-      stream.totalRows < historyLen
+      totalRows < historyLen
           ? 0
           : (schema_.windowing == schema::TabularSchema::Windowing::Passthrough
-                 ? stream.totalRows / historyLen
-                 : (stream.totalRows - historyLen) / stride + 1);
+                 ? totalRows / historyLen
+                 : (totalRows - historyLen) / stride + 1);
   const std::size_t newWindows = windowCount - stream.nextWindow;
+  const std::size_t firstStart = stream.nextWindow * stride;
+  const std::size_t lastEnd = newWindows == 0 ? 0 : (windowCount - 1) * stride + historyLen;
   const auto memBeforeFeature = platform::readProcessMemory();
   const auto featureStart = std::chrono::steady_clock::now();
   std::vector<Prediction> predictions;
+
+  if (incremental) {
+    if (!stream.featureStream) {
+      stream.featureStream = std::make_unique<StreamingFeatureEngine>(
+          schema_, vocabs_, tzProvider_ ? tzProvider_.get() : nullptr,
+          manifest_.usesFutureRows, limits);
+    }
+    // One incremental pass over the new rows only: rolling / cumsum / prefix
+    // share continue from the carried state instead of being rebuilt.
+    FeatureMatrix chunk = stream.featureStream->processChunk(rows);
+    if (newWindows != 0) {
+      if (newWindows > limits.maxBatchRows) {
+        throw TabularException(TabularErrorCode::BatchTooLarge,
+                               "streaming chunk closed " + std::to_string(newWindows) +
+                                   " windows, which exceeds the limit of " +
+                                   std::to_string(limits.maxBatchRows));
+      }
+      FeatureMatrix combined = stream.featureRows;
+      appendFeatureRows(combined, chunk);
+      const FeatureMatrix windows =
+          sliceMatrix(combined, firstStart - stream.featureStartRow, lastEnd - firstStart);
+      predictions = runFeatureMatrix(windows, newWindows, featureStart, memBeforeFeature,
+                                     totalRows);
+    }
+    appendFeatureRows(stream.featureRows, chunk);
+    stream.featureStream->commitDraft();
+    stream.totalRows = totalRows;
+    stream.nextWindow = windowCount;
+    // Only the rows the next window still reaches are kept.
+    const std::size_t nextStart = windowCount * stride;
+    if (nextStart >= stream.featureStartRow + stream.featureRows.rowCount()) {
+      stream.featureRows = FeatureMatrix{};
+      stream.featureStartRow = nextStart;
+    } else if (nextStart > stream.featureStartRow) {
+      const std::size_t drop = nextStart - stream.featureStartRow;
+      stream.featureRows =
+          sliceMatrix(stream.featureRows, drop, stream.featureRows.rowCount() - drop);
+      stream.featureStartRow = nextStart;
+    }
+    return predictions;
+  }
+
+  // lag-bearing schemas: a bounded raw tail is retained and the window features
+  // are rebuilt over it on every chunk (lag reads positions before the window).
+  appendRawRows(stream.buffer, rows);
   if (newWindows != 0) {
     if (newWindows > limits.maxBatchRows) {
       throw TabularException(TabularErrorCode::BatchTooLarge,
@@ -862,8 +954,6 @@ std::vector<Prediction> TabularEngine::processForecastChunk(const RawTable& rows
                                  " windows, which exceeds the limit of " +
                                  std::to_string(limits.maxBatchRows));
     }
-    const std::size_t firstStart = stream.nextWindow * stride;
-    const std::size_t lastEnd = (windowCount - 1) * stride + historyLen;
     // Feature lookback rows sit ahead of the first window; keep them in the slice
     // so window / lag operators resolve exactly like the one-shot path.
     const std::size_t fromGlobal = firstStart >= lookback ? firstStart - lookback : 0;
@@ -877,9 +967,10 @@ std::vector<Prediction> TabularEngine::processForecastChunk(const RawTable& rows
     // exactly the rows the new windows cover, starting at the lookback offset.
     const FeatureMatrix windows = sliceMatrix(matrix, firstStart - fromGlobal, lastEnd - firstStart);
     predictions = runFeatureMatrix(windows, newWindows, featureStart, memBeforeFeature,
-                                   stream.totalRows);
-    stream.nextWindow = windowCount;
+                                   totalRows);
   }
+  stream.totalRows = totalRows;
+  stream.nextWindow = windowCount;
   // Retain only what the next window (or the next chunk's partial row) needs.
   const std::size_t nextStart = windowCount * stride;
   const std::size_t keepFrom = nextStart >= lookback ? nextStart - lookback : 0;

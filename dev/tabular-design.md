@@ -2732,7 +2732,9 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 - ~~静态 batch>1~~ —— 已于 §16.4.8 落地（K ∈ [1,64] 分块，`static_batch4` 双机对拍）。
 - ~~跨会话序列状态~~ —— 已于 §16.4.9 落地（forecasting 接入 `processChunk` / `resetStream`，`stream-ts_lag` / `stream-ts_pass` 双机对拍）；按序列 ID 各自保留独立状态仍未做（分组在场流式被闸拒）。
 - ~~深度族时序~~（模型侧）—— 已于 §16.4.9 打通：`ts_attn` 用 core ops 手搓自注意力 + token 池化，走既有 `[N,L,F]` sequence 绑定；训练侧 torch → ONNX 导出仍是挂账。
-- 仍挂账：XNNPACK 宽批 / 宽特征 TreeEnsemble batch 塌缩复现；按序列 ID 分组的流式状态；§16.2 里 lag / cumsum 等算子的真正增量状态（当前流式时序是尾部整段重算）。树模型时序两条形态均已跑通：展平窗 `[N,L·F]`（`ts_tree`）与逐时间步 `[(N·L),F]` + 聚合（`ts_step*`，§16.4.7）。
+- ~~§16.2 里 lag / cumsum 等算子的真正增量状态~~ —— 已于 §16.4.10 落地：流式时序默认走算子级增量（`cumsum` / `rolling_*` / prefix `share` 跨 chunk 续算），只有含 `lag` 的 schema 仍走尾部重算。
+- ~~深度族时序训练侧导出~~ —— 已于 §16.4.10 打通（torch 训练 → ONNX 导出 → 现有 `[N,L,F]` 绑定，`ts_torch` 双机对拍）。
+- 仍挂账：XNNPACK 宽批 / 宽特征 TreeEnsemble batch 塌缩复现；按序列 ID 分组的流式状态。树模型时序两条形态均已跑通：展平窗 `[N,L·F]`（`ts_tree`）与逐时间步 `[(N·L),F]` + 聚合（`ts_step*`，§16.4.7）。
 
 
 
@@ -2842,6 +2844,36 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 - 参考值由 numpy 直接对树求值（两叶单分裂：`x ≤ 0.5` → (1,2)，否则 (3,4)）。输入序列刻意构造为「w0 全低叶、w1–w4 高叶位置不同」，四种聚合在同一批行上给出四套不同图案（mean `[1,1.5,1.5,2,2.5]`、last `[1,3,1,3,3]`、sum `[4,6,6,8,10]`、max `[1,3,3,3,3]` 的首列），因此聚合规则与行序都无法互相掩盖；分组 fixture 两个序列的窗内高叶数分别为 0/1/2 与 2/1/0，`sequenceId` 按首现顺序 A×3、B×3 输出。
 - host：`perStepChecks()`（perStep 合法 + 默认 last、`stepAggregation` 脱离 perStep 被拒、recursive+perStep 被拒、perStep+静态 batch 被拒）→ `test:parser` 836 checks / 0 failures。
 - 覆盖收口：`last` / `mean` / `sum` / `max` 四档聚合与 `sequenceColumn` 分组均已端侧 fixture 覆盖（双机各 26 条 `ts_step*` 断言 0 FAIL）；分组路径逐序列各自聚合（`runForecastGrouped` → `runForecastSeries`），`sequenceId` 取该窗首行。
+
+### 16.4.10 算子级增量状态与 torch 导出通路（2026-12-31）
+
+**定位**：§16.4.9 的流式时序把「尾部原始行整段重算」当唯一实现，因此 `cumsum` / `share` 这类以序列起点为基准的算子只能被闸拒。本轮把流式时序拆成两条特征通道，默认走**算子级增量**；同时补上深度族时序缺的**训练侧 torch → ONNX 导出通路**。
+
+**一、两条特征通道**
+
+| 通道 | 触发条件 | 特征怎么算 | 保留什么 |
+|---|---|---|---|
+| incremental（默认） | 无 `lag` 特征（`forecastStreamLookback() == 0`） | `StreamingFeatureEngine::processChunk` 只算新行，`cumsum` / `rolling_*`（rows）/ prefix `share` 从跨 chunk 的 `StreamState` 续算 | 已解析的特征行 `FeatureMatrix`，只留下一窗还够得着的行 |
+| tail recompute | 有 `lag`（`lagSteps` 或窗口 size > 0） | 保留有限原始尾部，每 chunk 在该尾部上重建窗口特征 | 原始行 `RawTable`，保留 `nextStart - lookback` 起的行 |
+
+- 增量通道的窗口切片直接从特征行缓冲取：`firstStart = nextWindow*stride` 对 `featureStartRow` 求偏移后 `sliceMatrix`，不再重算任何算子。
+- 提交语义沿用既有 draft/commit：特征行与 `commitDraft()` 一起生效，前向失败时 draft 丢弃、durable 状态不动，同一 chunk 可重试。
+- `resetStream()` 销毁 `featureStream`，`StreamState` 与新缓冲一起清空。
+- 混合闸：`lag` 与 `cumsum` / prefix `share` 同时出现直接 `CONFIG_INVALID` —— 两条通道都不能既回看位置又重建起点聚合。`yoy` / `mom`、batch-scope `share`、`trend_slope`、duration 窗口仍然拒绝（分别需要对齐周期、闭批分母、时间轴或变长行窗）。
+
+**二、torch → ONNX 导出通路**
+
+- `dev/tabular-spike/export_torch_ts.py`：`nn.Linear` token 投影 + 单头 Q/K/V 自注意力 + token 均值池化 + horizon 头，在 26 点合成序列上训 400 步（loss 0.173），`torch.onnx.export(opset 18, dynamic_axes) `导出，再把 torch 2.x 自动拆出的 `.onnx.data` 折回单文件（端侧从 assets 只读一个模型文件）。
+- 参考值取 torch 自身输出（同一份权重），导出图与 torch 的偏差 2.4e-7；端侧对拍 12 个窗全 OK，说明深度族时序可以完全走「训练框架导出 → 现有 `[N,L,F]` 绑定」这条路，不需要引擎侧改动。
+
+**实跑（双机 CPU）**：
+
+| 场景 | 结果 | 说明 |
+|---|---|---|
+| `ts_cumsum` 一次性 | 3 窗与 numpy 参考一致（双机） | `cumsum` 以序列首行为基准，参考值可闭式算出 |
+| `stream-ts_cumsum` 3/3/2 行 | 1/1/1 窗，三窗与 numpy 参考一致（双机） | 只有跨 chunk 携带 running sum 才可能对上 —— 尾部重算会从 chunk 起点重新累加 |
+| `ts_torch` 一次性 | 12 窗与 torch 参考一致（双机） | torch 训练后导出，误差 1e-2 容差内 |
+| `stream-ts_torch` 7/7/6/6 行 | 2/4/3/3 窗，12 窗全一致（双机） | 同一个增量通道跑训练导出的注意力模型 |
 
 ### 16.4.9 流式时序与深度族序列模型（2026-12-31）
 
