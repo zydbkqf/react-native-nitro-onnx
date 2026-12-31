@@ -64,12 +64,18 @@ enum class MemoryTier { Low, Mid, High };
 //
 // Part ③ (ORT tensors / run scratch) is carried as a fixed lump-sum reservation
 // in BudgetRowCoefficients::lumpSumHeadroom (route b: per-tier lump-sum, no
-// per-row static coefficient); the offline protobuf graph-analysis toolchain
-// (route a) stays P2. The lump value itself is not yet back-derived: on-device
-// external peaks and segment RSS deltas cannot isolate part ③ from the
-// part② unestimated slots, JS/Hermes heap, allocator arena retention and
-// fragmentation, so the per-tier caps stay placeholder until the single-process
-// RSS safety headroom, part③ share and a Mid-tier device baseline are in.
+// per-row static coefficient on this path). Route (a) — the offline graph
+// toolchain — now exists: dev/tabular-tools/scratch_estimate.py reads the .onnx
+// at packaging time, runs onnx shape inference over a concrete batch shape and
+// takes the topological peak of the live-tensor set, giving a per-model bytes-per
+// -row coefficient (wide64_reg 320 B/row predicts 76.3 MB at 250k rows against
+// ~78 MB measured segment delta, 2% apart; see dev/tabular-part3-scratch.md).
+// That coefficient is per model, not per schema (clf 64 B/row vs knn_clf
+// 3216 B/row), so it cannot gate admission from the schema alone: using it needs
+// the model package to carry the value in its manifest, which is not implemented.
+// The row / element / result caps therefore stay placeholder until the per-device
+// usable budget (LMK threshold is not independently calibrated; a crash point is
+// only an acceptance upper bound) and a Mid-tier device baseline are in.
 struct BatchLimits {
   std::size_t maxBatchRows;
   std::size_t maxHistoryRows;

@@ -96,6 +96,8 @@ sleep 80 && xcrun simctl io $UDID screenshot /tmp/ios-shot.png # 相位结果只
 
 - `simctl launch --console` 基本只有启动噪音（RN `console.log` 不走该通道）；`log stream --predicate 'subsystem == "com.facebook.react.log"'` 与本轮过滤也抓不到 `[rollback]` 行。截图是可靠手段，本次 iOS 证据即截图（归档 `TestOnnx/results/2026-12-31-rollback/ios-sim-rollback.png`、`ios-sim-xnn-guard.png`，本地、不入库）。
 - iOS 顶部汇总行出现 `diag:export:NO_BRIDGE` 属预期，不代表断言失败：9 条子项全 `OK` 即为通过。
+- **全量 `probes` 相位在 iOS 上怎么读**：先把 fixture 全量拉平（`rsync -a --ignore-existing android/app/src/main/assets/fixtures/ ios/fixtures/`，两侧都是 110 个目录），再重新 `xcodebuild`（folder reference 才会进 bundle）。summary 有 500+ 条，屏幕装不下，临时把渲染切成「只摆非 OK 项 + 计数」——判据是 `ALL=<条数> OK=<n> INFO=<观测项> FAIL=<n>`，只有值是 `FAIL` / `FAIL(...)` 的才算失败；`stream-res-*:rss=…` / `vocab_*:entries=…` 这类是观测读数，`diag:export:NO_BRIDGE` 是通道缺失，都不算失败。本轮结果：`ALL=128 OK=101 INFO=27 FAIL=0`（110 个 fixture 全量在 iOS 加载/推理，含 `ts_*` 全族、`index_i32/i64`、`onehot_i32/i64`、`bd_*`、`q_*`、`mc5/mc10`、`real_*`）。
+  注意别用 `grep FAIL` 数日志：拒绝用例的报文本身含 `BATCH_VALIDATION_FAILED`，会误计（本轮 naive 计数得到 15，全是这类文本）。
 
 ## 四、反向对照（证明用例有牙）
 
