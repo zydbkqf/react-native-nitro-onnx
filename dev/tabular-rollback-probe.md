@@ -120,5 +120,5 @@ git stash pop && cd TestOnnx/android && ./gradlew assembleDebug -PreactNativeArc
 
 ## 五、边界
 
-- 这条探针**不**覆盖 `provider: "xnnpack"` 在本机不可用时的放行分支：手上两台 Android 真机与 iOS 模拟器的 `listProviders()` 都报 XNNPACK 可用（iOS = CPU / XNNPACK / CoreML），三端都造不出"请求了但装不上"的环境。该分支由 host 的 `providerGateChecks()`（`test:parser`）覆盖，见 §16.4.13。若要端侧覆盖，找一台 ORT 构建里不带 XNNPACK EP 的 iOS/Android runtime 复跑 `xnn` 相位即可。
+- 这条探针**不**覆盖 `provider: "xnnpack"` 在本机不可用时的放行分支：手上两台 Android 真机与 iOS 模拟器的 `listProviders()` 都报 XNNPACK 可用（iOS = CPU / XNNPACK / CoreML），三端都造不出"请求了但装不上"的环境。而且**用 providerOptions 也造不出来**：`core` 的 `xnnpackAvailability()` 是静态探针——往一次性 session options 里 append 一次 `XNNPACK`，不看任何选项，结果按 static 缓存；只要 runtime 编进了该 EP 就恒为可用。唯一能翻成不可用的条件是换一个不带 XNNPACK EP 的 ORT 构建。该分支因此由 host 的 `providerGateChecks()`（`test:parser`，6 条裁决表含"请求 + 探测不可用 + 动态批必须放行"）覆盖，见 §16.4.13。
 - `ts_roll` 只对 `log1p` 域敏感；若将来特征算子集合变化，换一个"派生阶段必拒"的算子即可，探针逻辑不变。
