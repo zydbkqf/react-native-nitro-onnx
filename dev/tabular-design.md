@@ -2730,7 +2730,7 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 - ~~特征层 lag 滞后算子~~ / ~~外生协变量未来已知性校验~~ / ~~递归多步~~ / ~~透传模式~~ / ~~单变量窄口径~~ / ~~独立 forecast 入口~~ / ~~多序列分组~~ —— **已于 §16.4.5 全部落地并双机对拍**。
 - ~~逐时间步树聚合（完整树时序形态）~~ —— 已于 §16.4.7 落地（`inputLayout:"perStep"` + `stepAggregation`，`ts_step` / `ts_step_last` 双机对拍）。
 - ~~静态 batch>1~~ —— 已于 §16.4.8 落地（K ∈ [1,64] 分块，`static_batch4` 双机对拍）。
-- 仍挂账：跨会话序列状态（复用 §16.2 流式）；XNNPACK 宽批 / 宽特征 TreeEnsemble batch 塌缩复现；深度族时序（注意力作用于序列 token）未建模；perStep 的 `sum` / `max` 聚合与 perStep+分组缺端侧 fixture。树模型时序最小通路（RF 吃展平窗 `[N,L·F]`，`ts_tree`）三端已跑通。
+- 仍挂账：跨会话序列状态（复用 §16.2 流式）；XNNPACK 宽批 / 宽特征 TreeEnsemble batch 塌缩复现；深度族时序（注意力作用于序列 token）未建模。树模型时序两条形态均已跑通：展平窗 `[N,L·F]`（`ts_tree`）与逐时间步 `[(N·L),F]` + 聚合（`ts_step*`，§16.4.7）。
 
 
 
@@ -2831,12 +2831,15 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 
 | fixture | 形态 | 结果 | k62v1 tot ms | iolite tot ms |
 |---|---|---|---|---|
-| `ts_step` | 树 step 模型 + `stepAggregation:"mean"`（L=4,H=2,5 窗） | 5 窗逐格 OK | 1.93（f=0.09,t=0.60,r=1.22） | 0.26（f=0.01,t=0.04,r=0.21） |
-| `ts_step_last` | 同模型 + 默认 `last` | 5 窗逐格 OK | 1.51（f=0.06,t=0.35,r=1.08） | 0.24（f=0.01,t=0.04,r=0.20） |
+| `ts_step` | 树 step 模型 + `stepAggregation:"mean"`（L=4,H=2,5 窗） | 5 窗逐格 OK | 1.41 | 0.26（f=0.01,t=0.04,r=0.21） |
+| `ts_step_last` | 同模型 + 默认 `last` | 5 窗逐格 OK | 1.29 | 0.28 |
+| `ts_step_sum` | 同模型 + `sum` | 5 窗逐格 OK | 0.99 | 0.29 |
+| `ts_step_max` | 同模型 + `max` | 5 窗逐格 OK | 0.67 | 0.26 |
+| `ts_step_multi` | 同模型 + `sequenceColumn`（L=3，A/B 各 3 窗） | 6 窗逐格 + `sequenceId` A/B 全 OK | 1.41 | 0.12 |
 
-- 参考值由 numpy 直接对树求值（两叶单分裂：`x ≤ 0.5` → (1,2)，否则 (3,4)），mean/last 两种聚合逐窗一致，说明聚合与行序都对得上（mean 窗0=[1.5,2.5]、last 窗4=[1,2] 这类区分点被覆盖）。
+- 参考值由 numpy 直接对树求值（两叶单分裂：`x ≤ 0.5` → (1,2)，否则 (3,4)）。输入序列刻意构造为「w0 全低叶、w1–w4 高叶位置不同」，四种聚合在同一批行上给出四套不同图案（mean `[1,1.5,1.5,2,2.5]`、last `[1,3,1,3,3]`、sum `[4,6,6,8,10]`、max `[1,3,3,3,3]` 的首列），因此聚合规则与行序都无法互相掩盖；分组 fixture 两个序列的窗内高叶数分别为 0/1/2 与 2/1/0，`sequenceId` 按首现顺序 A×3、B×3 输出。
 - host：`perStepChecks()`（perStep 合法 + 默认 last、`stepAggregation` 脱离 perStep 被拒、recursive+perStep 被拒、perStep+静态 batch 被拒）→ `test:parser` 836 checks / 0 failures。
-- 挂账：perStep 的 `sum` / `max` 只有 host 分支覆盖，端侧只跑 mean / last；perStep + 分组（`sequenceColumn`）未单独建 fixture（分组在 `runForecastSeries` 之前完成，逐组各自聚合，口径已贯通）。
+- 覆盖收口：`last` / `mean` / `sum` / `max` 四档聚合与 `sequenceColumn` 分组均已端侧 fixture 覆盖（双机各 26 条 `ts_step*` 断言 0 FAIL）；分组路径逐序列各自聚合（`runForecastGrouped` → `runForecastSeries`），`sequenceId` 取该窗首行。
 
 ### 16.4.8 静态 batch>1 拆批（2026-12-31）
 
