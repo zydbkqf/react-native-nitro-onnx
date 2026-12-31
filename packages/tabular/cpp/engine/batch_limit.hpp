@@ -8,6 +8,7 @@
 #include "calendar.hpp"
 #include "forecast.hpp"
 #include "schema/tabular_schema.hpp"
+#include "streaming_state.hpp"
 
 namespace nitro::onnx::tabular::engine {
 
@@ -531,6 +532,112 @@ inline std::size_t entriesFromBudget(std::size_t batchBudgetBytes,
     return 0;
   }
   return batchBudgetBytes / bytesPerEntry;
+}
+
+// ── Session-resident observation estimates (observation-only, NOT admission) ──
+//
+// Unlike the per-batch part ② fixed slots above, these cover memory that stays
+// resident for the whole session lifetime: the streaming cross-chunk group
+// state and the loaded category vocabulary. They are conservative fixed-coefficient
+// upper bounds for harness RSS/HeapAlloc comparison, not admission caps and not
+// whole-process memory upper bounds. The unordered_map bucket arrays, allocator
+// arena retention, fragmentation, JS/Hermes heap and ORT scratch are NOT counted;
+// the real resident baseline is read externally on-device (§15.1.1 / §16).
+
+// Streaming state carried across chunks (§16.2): `features` map plus the cumsum /
+// rolling / prefix-share group maps. Each entry is a serialized grouping-key
+// string + its state value + a hash node; keys are variable-length, so a fixed
+// character ceiling is charged (over-estimate, see kKeyPartChars).
+struct StreamResidentEstimate {
+  std::size_t featureMapBytes;  // feature-name keys + FeatureStreamState objects
+  std::size_t cumsumBytes;
+  std::size_t rollingBytes;     // RollingState objects + retained samples
+  std::size_t prefixBytes;
+  std::size_t totalBytes;
+};
+
+// Estimates the resident bytes of a streaming session. `featureCount` is the
+// number of features holding stream state; the `*Entries` counts are the current
+// distinct grouping-key slots in each map; `rollingSamples` is the retained
+// sample total across all rolling groups (Σ per-group window size). Entry counts
+// are runtime cardinality (high-cardinality groupBy grows these without bound),
+// so they cannot be derived statically from the schema.
+inline StreamResidentEstimate estimateStreamResidentBytes(
+    std::size_t featureCount,
+    std::size_t cumsumEntries,
+    std::size_t rollingEntries,
+    std::size_t prefixEntries,
+    std::size_t rollingSamples,
+    std::size_t keyChars = kKeyPartChars) noexcept {
+  StreamResidentEstimate est{};
+  bool ok = true;
+
+  const auto entryBlock = [&](std::size_t entries, std::size_t valueBytes,
+                              std::size_t& out) {
+    std::size_t node, key, value;
+    ok = ok && checkedMul(entries, kKeySlotOverhead, node) &&
+         checkedMul(entries, keyChars, key) &&
+         checkedMul(entries, valueBytes, value) &&
+         checkedAdd(node, key, out) &&
+         checkedAdd(out, value, out);
+  };
+
+  std::size_t featureNode, featureKey, featureValue;
+  ok = checkedMul(featureCount, kKeySlotOverhead, featureNode) &&
+       checkedMul(featureCount, keyChars, featureKey) &&
+       checkedMul(featureCount, sizeof(FeatureStreamState), featureValue) &&
+       checkedAdd(featureNode, featureKey, est.featureMapBytes) &&
+       checkedAdd(est.featureMapBytes, featureValue, est.featureMapBytes);
+
+  entryBlock(cumsumEntries, sizeof(CumSumState), est.cumsumBytes);
+  entryBlock(rollingEntries, sizeof(RollingState), est.rollingBytes);
+  entryBlock(prefixEntries, sizeof(PrefixShareState), est.prefixBytes);
+
+  std::size_t sampleBytes;
+  ok = ok && checkedMul(rollingSamples, sizeof(RollingSample), sampleBytes) &&
+       checkedAdd(est.rollingBytes, sampleBytes, est.rollingBytes);
+
+  auto overflow = [&]() {
+    est.featureMapBytes = est.cumsumBytes = est.rollingBytes = est.prefixBytes =
+        est.totalBytes = std::numeric_limits<std::size_t>::max();
+  };
+  if (!ok) {
+    overflow();
+    return est;
+  }
+
+  ok = checkedAdd(est.featureMapBytes, est.cumsumBytes, est.totalBytes) &&
+       checkedAdd(est.totalBytes, est.rollingBytes, est.totalBytes) &&
+       checkedAdd(est.totalBytes, est.prefixBytes, est.totalBytes);
+  if (!ok) {
+    overflow();
+  }
+  return est;
+}
+
+// Category vocabulary resident for the session lifetime (§5.1 / §16 vocab row):
+// one `unordered_map<string,int>` per categorical feature. The value is an int;
+// the key string is variable-length, charged at a fixed character ceiling.
+struct VocabResidentEstimate {
+  std::size_t entryBytes;  // hash node + string object + int value
+  std::size_t keyBytes;
+  std::size_t totalBytes;
+};
+
+inline VocabResidentEstimate estimateVocabResidentBytes(
+    std::size_t entries, std::size_t keyChars = kKeyPartChars) noexcept {
+  VocabResidentEstimate est{};
+  std::size_t node, value;
+  bool ok = checkedMul(entries, kKeySlotOverhead, node) &&
+            checkedMul(entries, sizeof(int), value) &&
+            checkedAdd(node, value, est.entryBytes) &&
+            checkedMul(entries, keyChars, est.keyBytes) &&
+            checkedAdd(est.entryBytes, est.keyBytes, est.totalBytes);
+  if (!ok) {
+    est.entryBytes = est.keyBytes = est.totalBytes =
+        std::numeric_limits<std::size_t>::max();
+  }
+  return est;
 }
 
 }  // namespace nitro::onnx::tabular::engine

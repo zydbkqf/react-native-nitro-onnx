@@ -3477,6 +3477,84 @@ static void fixedEstimateChecks() {
   }
 }
 
+// Session-resident observation estimates: streaming cross-chunk group state and
+// the loaded vocab map. Observation-only pure functions; no admission gating.
+static void residentEstimateChecks() {
+  // Zero cardinality: every resident term is zero.
+  {
+    const auto est = engine::estimateStreamResidentBytes(0, 0, 0, 0, 0);
+    ++checks;
+    if (est.featureMapBytes != 0 || est.cumsumBytes != 0 || est.rollingBytes != 0 ||
+        est.prefixBytes != 0 || est.totalBytes != 0) {
+      recordFailure("resident stream empty", "zero-cardinality resident bytes must be 0");
+    }
+  }
+
+  // Fixed-coefficient build: two stream features, cumsum/rolling/prefix groups and
+  // a retained rolling sample total. Each entry charges node overhead + key chars +
+  // state value; rolling adds the per-sample payload on top of the RollingState.
+  {
+    const std::size_t features = 2;
+    const std::size_t cumsum = 10;
+    const std::size_t rolling = 8;
+    const std::size_t prefix = 5;
+    const std::size_t samples = 24;
+    const auto est = engine::estimateStreamResidentBytes(features, cumsum, rolling, prefix, samples);
+
+    const auto block = [&](std::size_t entries, std::size_t valueBytes) {
+      return entries * (engine::kKeySlotOverhead + engine::kKeyPartChars + valueBytes);
+    };
+    const std::size_t featureMap =
+        features * (engine::kKeySlotOverhead + engine::kKeyPartChars +
+                    sizeof(engine::FeatureStreamState));
+    const std::size_t cumsumBytes = block(cumsum, sizeof(engine::CumSumState));
+    const std::size_t rollingBytes =
+        block(rolling, sizeof(engine::RollingState)) + samples * sizeof(engine::RollingSample);
+    const std::size_t prefixBytes = block(prefix, sizeof(engine::PrefixShareState));
+
+    ++checks;
+    if (est.featureMapBytes != featureMap || est.cumsumBytes != cumsumBytes ||
+        est.rollingBytes != rollingBytes || est.prefixBytes != prefixBytes) {
+      recordFailure("resident stream blocks", "stream resident per-map bytes mismatch");
+    }
+    ++checks;
+    if (est.totalBytes != featureMap + cumsumBytes + rollingBytes + prefixBytes) {
+      recordFailure("resident stream total", "stream total must sum all resident maps");
+    }
+  }
+
+  // Vocab map: entries × (node overhead + int value) plus fixed character ceiling.
+  {
+    const std::size_t entries = 100;
+    const auto est = engine::estimateVocabResidentBytes(entries);
+    const std::size_t entryBytes =
+        entries * (engine::kKeySlotOverhead + sizeof(int));
+    const std::size_t keyBytes = entries * engine::kKeyPartChars;
+    ++checks;
+    if (est.entryBytes != entryBytes || est.keyBytes != keyBytes ||
+        est.totalBytes != entryBytes + keyBytes) {
+      recordFailure("resident vocab", "vocab resident bytes mismatch");
+    }
+  }
+
+  // Overflow falls back to sentinel max on every field instead of wrapping.
+  {
+    const std::size_t max = std::numeric_limits<std::size_t>::max();
+    const std::size_t huge = max / engine::kKeySlotOverhead + 1;
+    const auto stream = engine::estimateStreamResidentBytes(huge, huge, huge, huge, huge);
+    ++checks;
+    if (stream.featureMapBytes != max || stream.cumsumBytes != max ||
+        stream.rollingBytes != max || stream.prefixBytes != max || stream.totalBytes != max) {
+      recordFailure("resident stream overflow", "stream overflow did not fall back to sentinel");
+    }
+    const auto vocab = engine::estimateVocabResidentBytes(huge);
+    ++checks;
+    if (vocab.entryBytes != max || vocab.keyBytes != max || vocab.totalBytes != max) {
+      recordFailure("resident vocab overflow", "vocab overflow did not fall back to sentinel");
+    }
+  }
+}
+
 // Forecasting (§16.4): sliding-window schema parsing, three-dimensional contract
 // alignment and the direct multi-step [N, H] output reader. Pure host TU, no ORT.
 static void forecastingChecks() {
@@ -4681,6 +4759,7 @@ int main() {
   resultLimitChecks();
   budgetTierChecks();
   fixedEstimateChecks();
+  residentEstimateChecks();
   zonefileHistoryAndFooterChecks();
   footerFailClosedChecks();
   tzdbRealRuleChecks();
