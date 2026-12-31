@@ -430,7 +430,15 @@ export interface SchemaSource {
 export interface TabularConfig {
   /** Model package root (manifest / schema / vocab / model resolve under it). */
   modelPackage: ModelPath;
-  /** Shorthand EP preference, forwarded to core; omitted defaults to CPU. */
+  /**
+   * Shorthand EP preference, forwarded to core; omitted defaults to CPU.
+   *
+   * A dynamic-batch model (the usual schema shape) is refused with
+   * `PROVIDER_REQUIRES_STATIC_BATCH` when the provider is XNNPACK: that EP
+   * resolves a symbolic extent to 1 when it builds its subgraph, so a fused
+   * Gemm returns one row for an N-row batch (design §16.4.12). Declare a
+   * static-batch schema or use another provider.
+   */
   provider?: string;
   /** Key/value options for the EP named by `provider`, forwarded to core. */
   providerOptions?: Record<string, string>;

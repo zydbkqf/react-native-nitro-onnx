@@ -2491,8 +2491,8 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 - **[EP，量化实跑]** 非 CPU 量化 EP 已在 Android k62v1 实跑 XNNPACK / NNAPI、iOS 模拟器实跑 CoreML / XNNPACK（weight-only INT8 与 Cast-half 图，结果见上表）；QNN 先前延后（bring-your-own QAIRT SDK / HTP）。**SM8750/v79 追加（2026-12-29）**：4 个 weight-only 量化 fixture 经 QNN EP 全部加载/推理 OK、数值在量化容差内——int8 两图 evidence `mixed`（部分节点上 HTP：q_lr_int8 7/7、q_ridge_int8 6/6），fp16 两图 `cpu-only`（QNN 未接管：q_lr_fp16 2/2、q_ridge_fp16 2/2）。CoreML 侧拒绝原因已按源码闸门定位（算子注册缺失：DQL/MatMulInteger；NN 路径 dtype/Cast 闸：half 与非 ArgMax-Cast，见上归因）。
 - **[EP，节点级落位 Profiler #351，已接入]** core 接 ORT session profiling（默认关，诊断开）：`SessionOptions.profilingFilePrefix` 传绝对可写前缀（core 不自行解析 / 创建目录）；`EnableProfiling` → 析构 `finishProfiling`（noexcept，全程 try/catch 静默降级）→ `SessionEndProfiling` 取分配器返回的文件名 → ifstream 读回 → JSON reader（下沉 core/common，`nitro_onnx::core`，Error 解耦 ORT-free）解析 trace 事件 → 节点分桶分类。端侧 1.28.2 trace JSON 字段已在 iOS 模拟器与 Android iolite 实证，与 host 1.32 同构：顶层为 array，节点事件 `cat=="Node"`，归属在 `args.provider`（规范 EP 名），另有 `args.op_name` / `args.node_index` / 顶层 `dur`(µs) / `ts`。分类器 `classifyExecutionByNodes`：total==0 → `AssignmentNotVerified`；target 计数==0 → `CpuOnly`；==total → `EpOnly`；否则 `Mixed`；target 名按规范名精确匹配。SessionImpl 按请求的非 CPU EP 规范名回填 `executionByNodes` 内部留存；tabular session 已对外暴露 `executionEvidence()` 公共回读出口（先幂等结束 profiling 再读回 trace，`packages/tabular/src/specs/OnnxTabular.nitro.ts` 598）。harness 已在 iOS 模拟器与 Android iolite 端侧 readback 验证：未传 `profilingFilePrefix` 时条目为 `not-collected`（profiling is disabled）；传入裸文件名前缀后跑一次前向，读回节点并按分类器给出 `cpu-only/ep-only/mixed` 判定（当前窄 reg 模型两端均落 `cpu-only[1/1]`，探针验证的是 readback 链路与开关语义，非 EP 接管）。`activeProviders()` 仍是 IO 端点归因，不等于节点落位，口径不变。CoreML / NNAPI 把子图编译成单节点，子图内部逐算子不可见，分类只能按"EP 子图节点 + CPU 兜底节点"计数分桶；同一节点多次 run 重复出现，计数重复不影响 0 / 非 0 / 全占判定。
 - **[EP，CoreML MLProgram flags #352，已开放]** core EpRegistry 解析 CoreML `ModelFormat` 键：`MLProgram` → 置位 `COREML_FLAG_CREATE_MLPROGRAM(0x10)`；`NeuralNetwork` / 空 → 0；其他键或非法值返回 false 带原因。iOS legacy 工厂翻译 flags，macOS name-based 路径 verbatim 透传；tabular spec `providerOptions: Record<string,string>` 打通透传。iOS 模拟器 `ModelFormat=MLProgram` 加载 reg 对拍 OK，证明 flags 翻译链路生效；Android 无 CoreML（`mlprogram:no-coreml`）。
-- **[EP，非 CPU 长稳 + 宽模型族 #353，已回归]** 长稳（单会话 20 轮 × 1000 行 + 3 会话重建）：iOS 模拟器 XNNPACK / CoreML 存活无崩；Android iolite（17 / arm64-v8a / 11.6GB）XNNPACK OK（median 13.5ms，heap 13.0MB）、NNAPI OK（median 11.0ms，heap 16.7MB），3 会话重建全 OK。宽模型族（wide8 / wide / wide64 TreeEnsemble reg 对拍）：iOS 模拟器 CoreML 三 OK；Android iolite NNAPI 三 OK；两端 XNNPACK 三全 `FAIL(MODEL_CONTRACT_MISMATCH): output batch count (1) does not match input rows (8)`——XNNPACK 后端对宽 TreeEnsemble 输出 batch 塌缩为 1，绑定层 output_reader 契约 fail-closed 拒绝，定位为 EP 后端行为差异、非绑定层 / 契约 bug（窄模型 reg 在 XNNPACK 正常）；上游根因（算子 / 分区策略）未深挖，挂账。
-- **[EP，仍挂账]** XNNPACK 宽 TreeEnsemble batch 塌缩上游归因；节点级 Profiler 在非 CPU 子图被编译成单节点时粒度受限。`executionByNodes` 已由 tabular `executionEvidence()` 出口消费（见 §16.1 #351 段）；core 层独立 TS 回读出口未单独暴露，当前消费点在 tabular session。QNN 实跑链路已在 SM8750/v79 harness 探通（见上；跨机型无可行 QNN 设备，#392 已收口）。
+- **[EP，非 CPU 长稳 + 宽模型族 #353，已回归]** 长稳（单会话 20 轮 × 1000 行 + 3 会话重建）：iOS 模拟器 XNNPACK / CoreML 存活无崩；Android iolite（17 / arm64-v8a / 11.6GB）XNNPACK OK（median 13.5ms，heap 13.0MB）、NNAPI OK（median 11.0ms，heap 16.7MB），3 会话重建全 OK。宽模型族（wide8 / wide / wide64 reg 对拍）：iOS 模拟器 CoreML 三 OK；Android iolite NNAPI 三 OK；两端 XNNPACK 三全 `FAIL(MODEL_CONTRACT_MISMATCH): output batch count (1) does not match input rows (8)`。**2026-12-31 更正与收口**：这些 wide fixture 不是 TreeEnsemble 而是 MLP（`… MatMul → Add → Relu → MatMul → Add → Reshape([-1,1])`），真正含 `TreeEnsembleRegressor` 的是窄模型 `reg`（XNNPACK 无 kernel、整图回退 CPU，所以它不塌缩）。根因已由真机 trace 定位：XNNPACK 把符号批维解析成 1，Gemm 拿到 `[8,8]` 真实输入却输出 `[1,1]`，其余行在 EP 内丢弃；固定批模型同 EP 正确（`[4,3] → [4,1]`）。已在载入期加闸门 `PROVIDER_REQUIRES_STATIC_BATCH`（动态批 + XNNPACK 组合直接拒），详见 §16.4.12。
+- ~~**[EP]** XNNPACK 宽模型 batch 塌缩上游归因~~ —— 已于 §16.4.12 收口（真机 trace 定位到符号维被解析为 1 + 载入期闸门）；节点级 Profiler 在非 CPU 子图被编译成单节点时粒度受限。`executionByNodes` 已由 tabular `executionEvidence()` 出口消费（见 §16.1 #351 段）；core 层独立 TS 回读出口未单独暴露，当前消费点在 tabular session。QNN 实跑链路已在 SM8750/v79 harness 探通（见上；跨机型无可行 QNN 设备，#392 已收口）。
 - **B 类边界 dtype 图（half/int8 直接作为输入或输出张量，非图内权重量化）**：host ORT CPU 已用 `probe_boundary.py` 跑通四类——half 输入（Cast→float 计算）、int8 输入（Cast→float×scale）、half 输出（Cast→FLOAT16）、int8 输出（QuantizeLinear→INT8），边界张量 dtype 被 ORT 接受、输出有限；half 往返 rel ≈ 2e-5~2e-4，int8 边界受量化步长约束（回归小分母放大相对误差，int8 边界输出不适合承载连续回归值）。core `dtypeFromOrt` 已覆盖 Float16/Int8/UInt8，binder 输入编码 / 输出解码分支与白名单对齐。**端侧 Android 真机已验收**：四类边界图（`bd_half_in` / `bd_int8_in` / `bd_half_out` / `bd_int8_out`，由 `export_boundary_fixtures.py` 生成入 harness）在 iolite Android 17 arm64-v8a CPU 上加载 / 推理通过——half/int8 输入编码与 half/int8 输出解码往返 OK，分类标签 + 概率、回归值逐格对拍落在放宽容差内（分类 probTol 0.05、half 回归 abs 0.02、int8 回归 abs 0.06），输出有限；int8 输出为 0.05 量化台阶，反量化值与 host 参考一致。**iOS 模拟器已验收**：同样四类边界图在 iPhone 16 Pro（iOS 18.1）模拟器 CPU 上加载 / 推理往返 OK，分类标签 + 概率、回归值逐格对拍落在同一放宽容差内，无非预期 FAIL/ERROR/崩溃。`verify_contract.py` 已放宽为 schema 声明 dtype 与 metadata 一致比对，不再强制 `tensor(float)`。
 - **TreeEnsemble ML 域 INT8 不可实例化（host 实证，`probe_tree_int8.py`）**：9 个树 fixture（RF/XGB/LGB/HistGB/ExtraTrees/gbm）的 TreeEnsembleClassifier/Regressor 权重全部是节点 **attribute**（分裂阈值 `nodes_values`、叶值 `class_weights`/`target_weights`、`nodes_hitrates` 为 FLOATS；id 类为 INTS），不在 initializer 张量里；标准 ONNX ML schema 没有 int8 属性槽位。ORT 动态量化注册表只含 Add/Conv/Gemm/MatMul/Attention/LSTM 等 core 域算子，不含 TreeEnsemble*；显式把 TreeEnsemble 加入 `op_types_to_quantize` 后 initializer diff 为空、无 int8 initializer 产出（被静默跳过）。`skl2onnx` 的 `dtype` 参数已弃用移除，`convert_xgboost`/`convert_lightgbm` 无树权重量化选项。结论：GBDT 减量只能走模型侧剪枝/限深/限树数，ONNX 标准树算子不支持 int8 权重；不在绑定层做 TreeEnsemble INT8 开放。
 - **其余 dtype 收口**：int16/uint16/uint32/float64/bool 不进绑定层白名单，加载期 `DtypeCastRejected`；`int32`/`int64` 仅放开在**输入**边界（纯整数索引，校验见 §3.2.1），输出边界仍拒绝。TS 契约拆 `InputDtype` / `OutputDtype`，contract 拆 `parseInputDtype` / `parseOutputDtype`，binder 不另设静默回退。
@@ -2735,7 +2735,7 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 - ~~§16.2 里 lag / cumsum 等算子的真正增量状态~~ —— 已于 §16.4.10 落地：流式时序默认走算子级增量（`cumsum` / `rolling_*` / prefix `share` 跨 chunk 续算），只有含 `lag` 的 schema 仍走尾部重算。
 - ~~深度族时序训练侧导出~~ —— 已于 §16.4.10 打通（torch 训练 → ONNX 导出 → 现有 `[N,L,F]` 绑定，`ts_torch` 双机对拍）。
 - ~~按序列 ID 分组的流式状态~~ —— 已于 §16.4.11 落地（每序列独立游标与算子级增量状态，`stream-ts_group` / `stream-ts_multi` 双机对拍），并把 `sequenceStreams` / `featureRowBytes` 补进常驻估算。
-- 仍挂账：XNNPACK 宽批 / 宽特征 TreeEnsemble batch 塌缩复现。树模型时序两条形态均已跑通：展平窗 `[N,L·F]`（`ts_tree`）与逐时间步 `[(N·L),F]` + 聚合（`ts_step*`，§16.4.7）。
+- ~~XNNPACK 宽批 / 宽特征 batch 塌缩复现~~ —— 已于 §16.4.12 收口（命名本身就是错的：fixture 是 MLP 不是 TreeEnsemble；根因是 XNNPACK 把符号批维解析成 1，已加载入期闸门）。树模型时序两条形态均已跑通：展平窗 `[N,L·F]`（`ts_tree`）与逐时间步 `[(N·L),F]` + 聚合（`ts_step*`，§16.4.7）。
 
 
 
@@ -2883,7 +2883,52 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 | `stream-grouped-perstep-unsupported`（`ts_step_multi`） | `CONFIG_INVALID` | 分组放开后，perStep 与分组的组合仍拒 |
 | `stream-ts_group` / `stream-ts_multi` 常驻探针 | 分块后 `sequenceStreams=2`、`featureRowBytes>0`、`totalBytes` 非零；`resetStream()` 后 `sequenceStreams=0` / `featureRowBytes=0`（双机） | 时序通道的常驻估算确实反映池状态与携带特征行，冷启动清零 |
 
+### 16.4.12 XNNPACK 动态批塌缩的上游归因与载入期闸门（2026-12-31）
+
+**定位**：§16.1 #353 把 Android XNNPACK 上三张宽模型的 `MODEL_CONTRACT_MISMATCH` 记成「宽 TreeEnsemble batch 塌缩」，并要求 `-g` 重编二进制复现根因。本轮用真机 trace 把这条挂账做完，结论是该命名与手段都错了。
+
+**一、症状复核（推翻两个前提）**
+
+- 这些 fixture **不是 TreeEnsemble**：`wide8_reg` / `wide_reg` / `wide64_reg` 是 `Cast → MatMul → Add → Relu → MatMul → Add → Reshape([-1,1])` 的 MLP（`wide_multi` 前面多一层 `Concat`）。真正含 `TreeEnsembleRegressor` 的是窄模型 `reg` —— XNNPACK 不支持该算子、整图回退 CPU，所以它「在 XNNPACK 下正常」，与宽窄无关。
+- 塌缩与「首次运行形状冻结」无关：全新会话直接喂 8 行即塌缩（`D-only8`），`1→1` 则正常；同一会话按 `1,2,4,8,16` 递增或按 `8,16,1,2` 都是 N≥2 全塌缩。
+
+**二、节点级证据（iolite / Android 17 / arm64-v8a / runtime 1.28）**
+
+`profilingFilePrefix` 打开后读 ORT trace（归档 `TestOnnx/results/2026-12-31-xnn-collapse/trace-*.json`）：
+
+| 模型 | 节点 | provider | 输入形状 | 输出形状 |
+|---|---|---|---|---|
+| `wide8_reg` | `fused MatMul/MatMulAddFusion` | CPUExecutionProvider | `[8,8]` | `[8,8]` |
+| `wide8_reg` | `MatMul1/MatMulAddFusion`（Gemm） | XnnpackExecutionProvider | `[8,8]` | **`[1,1]`** |
+| `wide8_reg` | `Reshape` | CPUExecutionProvider | `[1,1]` | `[1,1]` |
+| `xnn_nr`（去掉尾部 Reshape） | `MatMul1/MatMulAddFusion`（Gemm） | XnnpackExecutionProvider | `[8,8]` | **`[1,1]`** |
+| `static_batch4`（固定批 4） | `/MatMulAddFusion`（Gemm） | XnnpackExecutionProvider | `[4,3]` | `[4,1]` |
+
+读法：XNNPACK 分区拿到的**真实输入是 8 行**，却按 1 行给出输出 —— 它在构建子图时把 ONNX 的符号维（`dim_param`）解析成 1，于是输出外部张量被钉成 `[1,1]`，其余 7 行的结果在 EP 内被丢掉。去掉尾部 `Reshape` 也一样塌缩，说明**责任在 XNNPACK 的 Gemm 节点本身**，`Reshape` 只是把已塌缩的张量原样搬运。固定批模型（全静态形状）同一 EP 输出 `[4,1]` 且与 CPU 逐值一致（maxDev 3e-8），反证问题只在符号维。
+
+- 为什么窄模型不塌缩：`reg` 是 TreeEnsembleRegressor，XNNPACK 无 kernel，整图 CPU；`activeProviders()` 也如实返回 `[CPUExecutionProvider]`。
+- 上游定性：EP 侧缺陷（应为「输出含符号维的节点不接受分区」），不是绑定层 / 契约 bug。绑定层 `output_reader` 原有行数契约已 fail-closed 拦住，没有产生静默错误结果 —— 但报错只呈现「1 vs 8」的形状事实，看不出根因。
+
+**三、载入期闸门**
+
+在 `assembler.cpp` 契约解析之后加一道判据：**`contract.dynamicBatch` 与 XNNPACK 类 provider 同时成立即拒**，错误码 `PROVIDER_REQUIRES_STATIC_BATCH`（`TabularErrors.def` + `errors.ts` 双登记），消息直接写明「该 provider 把符号批维解析成 1，动态批模型只返回一行；请改用静态批 schema 或换 provider」。
+
+- 判据取「provider 名含 `xnnpack`（不分大小写）」，不取 `activeProviders()`：后者是 IO 归因、加载期拿不到，且 EP 是否真吃到某个节点由 ORT 分区决定（见 §16.1 #351 段的口径）。
+- 这是**保守拒绝**：`reg_mlp` 这类同样动态批的 MLP 本来也会塌缩，一并拒；而 `reg` 那种「恰好没被 XNNPACK 吃到」的模型也会被挡 —— 代价是放弃一个依赖 ORT 内部融合细节才成立的宽松，换来跨版本稳定（升级 ORT 后某节点被吃进 EP 就可能静默截断）。
+- 闸门只在 `dynamicBatch` 时触发；固定批 schema 走 §16.4.8 的静态批通道，XNNPACK 可用且值正确。
+
+**四、双机实跑（`AUTO_PHASE="xnn"`）**
+
+| 用例 | iolite（Android 17 / 11.6GB） | k62v1（Android 10 / 3.8GB） |
+|---|---|---|
+| A：`wide8_reg` / `xnn_nr` / `wide_reg` / `wide64_reg` / `wide_multi` / `reg_mlp` + XNNPACK | 6/6 载入即拒 `PROVIDER_REQUIRES_STATIC_BATCH` | 同 |
+| B：`wide8_reg` CPU 对照 | 8 行 OK | 同 |
+| C：`static_batch4` + XNNPACK 对拍 CPU | 4 行、maxDev 3e-8、evidence `XNNPACK/1of1` | 同 |
+
+`providers` 探针里 `fixtures/reg`（动态批）对 XNNPACK 改为按闸门跳过并记 `skip`，不再把它当失败。
+
 ### 16.4.10 算子级增量状态与 torch 导出通路（2026-12-31）
+
 
 **定位**：§16.4.9 的流式时序把「尾部原始行整段重算」当唯一实现，因此 `cumsum` / `share` 这类以序列起点为基准的算子只能被闸拒。本轮把流式时序拆成两条特征通道，默认走**算子级增量**；同时补上深度族时序缺的**训练侧 torch → ONNX 导出通路**。
 

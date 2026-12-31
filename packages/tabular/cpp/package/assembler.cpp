@@ -1,5 +1,6 @@
 #include "package/assembler.hpp"
 
+#include <cctype>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -27,6 +28,18 @@ namespace core = ::nitro_onnx::core;
 namespace ns = ::nitro_onnx::session;
 
 namespace {
+
+// §16.4.12: the XNNPACK EP resolves a symbolic extent to 1 when it builds its
+// subgraph, so a dynamic-batch model produces one row whatever the input batch
+// (Android 1.28 trace: fused Gemm `[8,8] -> [1,1]`). Match the wire name and the
+// bare short name, case-insensitively.
+bool isXnnpackProvider(const std::optional<std::string>& provider) {
+  if (!provider.has_value()) return false;
+  std::string name;
+  name.reserve(provider->size());
+  for (const char c : *provider) name.push_back(static_cast<char>(std::tolower(c)));
+  return name.find("xnnpack") != std::string::npos;
+}
 
 // Raw-byte digest check (§14.1): hashes are over the file bytes, never a
 // re-serialized JSON object. A recorded digest that is not a valid 64-char
@@ -149,6 +162,16 @@ AssemblyResult assemble(PackageReader reader,
 
   // 6. Contract check against the loaded model's real metadata (§8).
   engine::ResolvedContract contract = engine::resolveContract(schema, loaded.metadata);
+
+  // 6b. §16.4.12: a symbolic batch extent does not survive the XNNPACK EP. Reject
+  //     at load rather than let predict fail later on a row-count mismatch.
+  if (contract.dynamicBatch && isXnnpackProvider(provider)) {
+    throw TabularException(TabularErrorCode::ProviderRequiresStaticBatch,
+                           "provider \"" + *provider +
+                               "\" resolves the symbolic batch dimension to 1, so a "
+                               "dynamic-batch model returns one row; declare a static "
+                               "batch schema or use another provider");
+  }
 
   return AssemblyResult{std::move(loaded), std::move(schema), std::move(manifest),
                         std::move(contract), std::move(vocabs)};
