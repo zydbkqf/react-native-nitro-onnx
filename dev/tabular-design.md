@@ -1323,7 +1323,7 @@ P0 保留 `Record` 行 API；测量从 JS 参数进入 C++ 到推理完成的总
 | 64 列 250k | 16.0M | 307.1 | 1101.9 | 1087.9 | 933.9 |
 
   - 残差 = 外部水位峰 − 静态 part①②④（HeapAlloc 列再扣空载常驻 104/100MB）。残差随 N×F 增长、且占实测大头（64×250k 静态仅 307MB，Native 残差 ~1.1GB），但**单项不可拆**：混有 part③ ORT scratch、part② 未估中间件、JS/Hermes 堆、ORT 分配器 arena 保留与碎片。段间 RSS（tensor+run 段）在 1s GC 粒度下多为 0/负值，亦无法把 part③ 单独拎出。残差不能直接当作 part③ lump 值——lump 取最大批整批增量会严重高估小批，取小则大批覆盖不住；需在 part③ 可分离或路线 (a) 工具链就位后定值。
-  - 前提：路线 (b) lump-sum 的 part③ 预留系数 + 更宽特征 / 多 binding 分段 RSS 覆盖后，结合最低机型稳态水位与峰值增量完成定值（§15.1.1 / §16）。**三档机型分档阈值初值（按 MemTotal，标定参考、非运行时探测）**：Low ≤ ~4 GB（k62v1 3.96GB 实测落点）、Mid ~4–8 GB、High > ~8 GB（iolite 11.67GB 实测落点）；Mid 档当前无机型基线，边界与对应常驻 / headroom 取值待真机校准。仍挡生产封值的缺口：① 单进程 Native PSS / HeapAlloc 安全水位上界（LMK 触发阈值未独立标定，崩点只作验收上界）；② part③ 单项系数（残差不可拆，见上表）；③ Mid 机型基线；④ 多分类 >2 labels 的 part④ 宽度绑定（C=5 / C=10 MLP softmax fixture 已在 k62v1 / iolite 两台真机 8 行窄列对拍 OK，输出宽度 5/10、argmax 标签映射与概率和校验通过，见 §15.1.1 本轮增补；100k 档 mc5 / mc10 结果向量 4.00 / 8.00 MB 已观测，见 §15.1.1 bench-multi 小节；part④ 大批量 / 宽分类字节上限与 label 字符串、JS 编组占用仍随 part③ 不可拆口径挂账，未定值）；⑤ 双 binding 分段 RSS（clf_multi 3+1、wide_multi 32 列 16+16 双 binding 大批次段两台 1k/10k/100k 分段 RSS 已观测，见 §15.1.1 bench-multi 小节；段间残差含双 binding 张量物化、part③ scratch 与 part④ 向量，单项系数不可拆，仍挂账）；⑥ 宽列长稳 p99（k62v1 / iolite 各 150 轮已补，见 §15.1.1 复测小节跨机型对比）。
+  - 前提：路线 (b) lump-sum 的 part③ 预留系数 + 更宽特征 / 多 binding 分段 RSS 覆盖后，结合最低机型稳态水位与峰值增量完成定值（§15.1.1 / §16）。**三档机型分档阈值初值（按 MemTotal，标定参考、非运行时探测）**：Low ≤ ~4 GB（k62v1 3.96GB 实测落点）、Mid ~4–8 GB、High > ~8 GB（iolite 11.67GB 实测落点）；Mid 档当前无机型基线，边界与对应常驻 / headroom 取值待真机校准。仍挡生产封值的缺口：① 单进程 Native PSS / HeapAlloc 安全水位上界（LMK 触发阈值未独立标定，崩点只作验收上界）；② part③ 单项系数（残差不可拆，见上表）；③ Mid 机型基线（6GB Android 模拟器 AVD 中档规模趋势已采，§15.1.1 末节；模拟器口径不进生产基线，仍待 4–8GB 真机校准）；④ 多分类 >2 labels 的 part④ 宽度绑定（C=5 / C=10 MLP softmax fixture 已在 k62v1 / iolite 两台真机 8 行窄列对拍 OK，输出宽度 5/10、argmax 标签映射与概率和校验通过，见 §15.1.1 本轮增补；100k 档 mc5 / mc10 结果向量 4.00 / 8.00 MB 已观测，见 §15.1.1 bench-multi 小节；part④ 大批量 / 宽分类字节上限与 label 字符串、JS 编组占用仍随 part③ 不可拆口径挂账，未定值）；⑤ 双 binding 分段 RSS（clf_multi 3+1、wide_multi 32 列 16+16 双 binding 大批次段两台 1k/10k/100k 分段 RSS 已观测，见 §15.1.1 bench-multi 小节；段间残差含双 binding 张量物化、part③ scratch 与 part④ 向量，单项系数不可拆，仍挂账）；⑥ 宽列长稳 p99（k62v1 / iolite 各 150 轮已补，见 §15.1.1 复测小节跨机型对比）。
 - 词表为模型包加载期常驻（§16 词表行）：常驻结构可静态估上界；端侧驻留内存与加载耗时需真机/模拟器采样，不在批内 part ② 预算闸内。
 
 ## 12. 校验与错误处理
@@ -2298,6 +2298,70 @@ predict 路径上同一批单元格被表示为以下几份，生命周期叠加
 - part④ 结果向量 = `rows × width × sizeof(double)`，100k 档：clf_multi W=2 ≈ 1.60 MB、wide_multi W=1 ≈ 0.80 MB、mc5 W=5 ≈ 4.00 MB、mc10 W=10 ≈ 8.00 MB；多分类 part④ 随 C 线性增长。label 字符串与 JS 编组对象不计入，ORT 输出 tensor scratch 属 part③。
 - 不可拆口径（既定）：段间 RSS 残差同时含双 binding 张量物化、part③ ORT scratch 与 part④ 向量，1s GC 粒度下单项系数无法从净增量拆出；仅 wide_multi 100k 见明显 feature / tensor 段增量（iolite f=25060 KB、t=12512 KB），不可据此反推 part③ / part④ 单项上限。
 - 口径限制：本轮只到标准三档 1k / 10k / 100k，未跑 heavy 250k / 500k（低内存机 LMK 风险）；part④ 大批量 / 宽分类字节上限、label 与 JS 编组占用仍挂账。三档 `BatchLimits` 生产常量待 part③ lump-sum 系数 + Mid 机型基线 + 更多宽度后分项倒推。host 复核：`npm run test:parser` 744 checks 0 failures、`npm run typecheck` 绿；harness `npx tsc --noEmit` 绿。
+
+#### 15.1.1 增补：6GB Android 模拟器（AVD）中档规模观测（趋势方向，不进生产基线）
+
+> 本轮用一个 6GB RAM 的 Android 模拟器充当 Mid（4–8GB 档）方向观测：验证中档规模下 harness 探针不崩、记录延迟 / JS 堆趋势。**口径必须先声明**：模拟器 Guest RAM ≠ 真机物理内存，LMK / ashmem / ART 堆水位、共享映射与虚拟化 CPU 口径都和真机不同；下表数据**只作功能可跑通与趋势参考，不并入真机基线表、不用于拍 Mid 档 `BatchLimits` 生产常数**。Mid 档定值仍待 4–8GB 真机基线。
+
+**环境**：AVD `mid_arm64_6g`，Android 35（google_apis arm64-v8a system-image），`hw.ramSize=6G`、`vm.heapSize=2048M`；`MemTotal 6,069,180 kB`。harness debug APK 经 Metro 加载（模拟器侧 `adb reverse tcp:8081 tcp:8081`），本轮精简自动链到 `runModels` + `runBench` + `runBenchWide` + `runBenchMulti`，未跑长稳 / EP 清单 / 宽列 heavy 500k。
+
+**8 行全模型对拍**：`runModels` 全绿（含 clf / reg / 树族 / 宽列 / 双 binding / mc5 / mc10 / 量化 / 边界 dtype / ts_mlp / depth_attn / torch_mlp / real_wine / real_diabetes / real_pima / index_i32/i64 / onehot_i32/i64）；index / onehot 拒绝与越界探针全 OK。
+
+**延迟（`predict` 端到端 ms，harness JS 侧计时；窄列 21 轮、宽列 / multi 11 轮；heap 为 Hermes JS 堆 gauge，MB，GC 口径、不等于原生 RSS）**
+
+窄列 4 列（reg）：
+
+| 档位 | median | p90 | p99 | max | JS 堆 | 状态 |
+|---|---|---|---|---|---|---|
+| 1,000 | 1.0 | 2.0 | 3.0 | 3.0 | 13.7 | OK |
+| 10,000 | 12.0 | 19.0 | 119.0 | 119.0 | 17.1 | OK |
+| 100,000 | 122.0 | 213.0 | 507.0 | 507.0 | 33.5 | OK |
+| 250,000 | 418.0 | 520.0 | 520.0 | 520.0 | 73.5 | OK |
+| 500,000 | 771.0 | 1,136.0 | 1,136.0 | 1,136.0 | 177.5 | OK |
+
+宽列（8 / 32 / 64 列，reg）：
+
+| 宽度 | 档位 | median | p90 | p99 | max | JS 堆 | 状态 |
+|---|---|---|---|---|---|---|---|
+| 8 | 1,000 | 3.0 | 4.0 | 4.0 | 4.0 | 139.1 | OK |
+| 8 | 10,000 | 23.0 | 38.0 | 228.0 | 228.0 | 189.9 | OK |
+| 8 | 100,000 | 305.0 | 362.0 | 410.0 | 410.0 | 79.7 | OK |
+| 8 | 250,000 | 651.0 | 852.0 | 852.0 | 852.0 | 135.2 | OK |
+| 8 | 500,000 | 1,397.0 | 3,558.0 | 3,558.0 | 3,558.0 | 361.4 | OK |
+| 32 | 1,000 | 9.0 | 15.0 | 17.0 | 17.0 | 265.3 | OK |
+| 32 | 10,000 | 92.0 | 126.0 | 271.0 | 271.0 | 85.6 | OK |
+| 32 | 100,000 | 965.0 | 1,080.0 | 1,236.0 | 1,236.0 | 163.2 | OK |
+| 32 | 250,000 | 3,393.0 | 4,210.0 | 4,210.0 | 4,210.0 | 384.1 | OK |
+| 64 | 1,000 | 17.0 | 24.0 | 39.0 | 39.0 | 380.5 | OK |
+| 64 | 10,000 | 179.0 | 198.0 | 341.0 | 341.0 | 216.8 | OK |
+| 64 | 100,000 | 2,282.0 | 2,599.0 | 2,682.0 | 2,682.0 | 286.5 | OK |
+| 64 | 250,000 | 10,974.0 | 14,828.0 | 14,828.0 | 14,828.0 | 654.6 | OK |
+
+双 binding / 多分类（1k / 10k / 100k）：
+
+| 模型（W） | 档位 | median | p99 | max | JS 堆 | 状态 |
+|---|---|---|---|---|---|---|
+| clf_multi x4 (W=2) | 1,000 | 3.0 | 4.0 | 4.0 | 656.7 | OK |
+| clf_multi x4 (W=2) | 10,000 | 20.0 | 259.0 | 259.0 | 687.1 | OK |
+| clf_multi x4 (W=2) | 100,000 | 187.0 | 339.0 | 339.0 | 167.1 | OK |
+| wide_multi x32 (W=1) | 1,000 | 12.0 | 15.0 | 15.0 | 178.8 | OK |
+| wide_multi x32 (W=1) | 10,000 | 102.0 | 282.0 | 282.0 | 348.7 | OK |
+| wide_multi x32 (W=1) | 100,000 | 1,129.0 | 3,348.0 | 3,348.0 | 165.4 | OK |
+| mc5 x4 (W=5) | 1,000 | 3.0 | 6.0 | 6.0 | 170.7 | OK |
+| mc5 x4 (W=5) | 10,000 | 25.0 | 295.0 | 295.0 | 21.6 | OK |
+| mc5 x4 (W=5) | 100,000 | 222.0 | 397.0 | 397.0 | 65.0 | OK |
+| mc10 x4 (W=10) | 1,000 | 4.0 | 8.0 | 8.0 | 69.6 | OK |
+| mc10 x4 (W=10) | 10,000 | 28.0 | 285.0 | 285.0 | 47.1 | OK |
+| mc10 x4 (W=10) | 100,000 | 289.0 | 531.0 | 531.0 | 91.4 | OK |
+
+**跑完后残留水位（外部 `dumpsys meminfo`，非峰值采样点）**：`MemAvailable 3.13 GB`；app `TOTAL PSS 1,364,315 KB`、`TOTAL RSS 1,505,140 KB`，Native Heap 508,380 KB、Dalvik Heap 7,544 KB。模拟器 PSS 含宿主共享映射，残留水位不等于真机稳态。
+
+**观测结论与未采项**：
+
+- 全部已测档位（窄列到 500k、宽列 8/32 到 250k、64 到 250k、multi 到 100k）跑完未崩溃、未被 LMK 回收、返回行数与档位一致；趋势上延迟 / 内存随行数与宽度上升，64×250k 是本轮最重档。
+- 趋势与真机既有归因一致：宽列 / 双 binding 的大头仍在特征与编组段，ORT Run 不是瓶颈；但模拟器延迟跑在虚拟化宿主 CPU 上，p99 不代表量产机型。
+- 本轮**未采**：EP 清单（精简链未跑 `runProviders`）、长稳 150 轮跨轮 / 跨会话堆水位、32/64 列 500k heavy 档；原生段间 RSS 净增量本轮未从 UI 取到（逐行 log 的不可见节点未挂载，summary 只聚合 heap / timing）。
+- 高 JS 堆读数（如 clf_multi×10k 687.1MB、wide64×1k 380.5MB）为 Hermes GC 前瞬时 gauge，模拟器 GC 回收节奏与真机不同，**不得当作原生堆 / RSS 峰值引用**。
 
 | 层 | 命令 | 覆盖范围 | 依赖 |
 |---|---|---|---|
