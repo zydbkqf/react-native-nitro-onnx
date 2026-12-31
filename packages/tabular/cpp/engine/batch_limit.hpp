@@ -81,13 +81,13 @@ struct BatchLimits {
 // Tier table. Row / element / result caps are the fail-closed placeholder
 // baseline kept above the 100k benchmark scale; see the BatchLimits note above.
 //
-// `maxStreamGroupEntries` measured on the low-tier target (k62v1, 3.96 GB):
-// 250,000 distinct cumsum groups with short keys cost +53 MB RSS (217 B/entry,
-// 205 B/entry from the 10k→250k slope), peak process RSS 411 MB, no LMK. The cap
-// stays at that measured point for Low and is doubled for High (iolite measured
-// 370–460 B/entry at the same cardinality, so 500k entries ≈ 180–230 MB on an
-// 11.67 GB device). Mid keeps the Low value: there is no Mid-tier device
-// baseline yet, so it must stay fail-closed rather than be guessed.
+// `maxStreamGroupEntries` is measured, not extrapolated. Low-tier target (k62v1,
+// 3.96 GB): 250,000 distinct cumsum groups with short keys cost +53–92 MB RSS
+// (warm / cold process), peak process RSS 411 MB, no LMK. High-tier target
+// (iolite, 11.67 GB): 500,000 groups cost +155 MB RSS, peak 493 MB, and the
+// non-grouping control over the same 500k rows grows +235 MB by itself — the
+// churn, not the state, dominates. Mid keeps the Low value: there is no Mid-tier
+// device baseline yet, so it must stay fail-closed rather than be guessed.
 constexpr BatchLimits kLowLimits{
     1'000'000, 1'000'000, std::size_t(2) << 28, std::size_t(1) << 30, 250'000};
 constexpr BatchLimits kMidLimits = kLowLimits;
