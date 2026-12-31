@@ -313,6 +313,24 @@ struct TabularSchema {
   std::optional<std::string> feedbackColumn;
 };
 
+// §11.4 part ③, manifest-carried model-level activation estimate. It describes
+// the peak of the *ONNX graph's* live intermediate tensors for a given batch —
+// a model-level coefficient, NOT an upper bound on ORT run memory (kernel
+// scratch, EP-fused workspace, the thread pool and session-resident weights are
+// outside it). Optional: `present=false` means "unknown", never "zero", and
+// leaves the pre-existing admission behaviour unchanged.
+struct Part3Estimate {
+  // "per-row": peak ≈ fixedBytes + bytesPerRow × batch rows (dynamic batch).
+  // "fixed": a static export shape, so the peak is the single fixedBytes value.
+  enum class Kind { PerRow, Fixed };
+  bool present = false;
+  int version = 0;               // estimation-algorithm version, currently 1
+  std::string method;            // "onnx-live-tensor-v1"
+  Kind kind = Kind::PerRow;
+  std::size_t bytesPerRow = 0;
+  std::size_t fixedBytes = 0;
+};
+
 // §14.1 manifest. Hashes are computed over raw file bytes.
 struct Manifest {
   std::string schemaRevision;
@@ -322,6 +340,7 @@ struct Manifest {
   std::string modelFile;
   bool usesFutureRows = false;
   std::vector<std::pair<std::string, std::string>> assets;  // path -> sha256
+  Part3Estimate part3Estimate;
 };
 
 // Load-time checks that need only the parsed schema (§8.2.1 labels / kind ×

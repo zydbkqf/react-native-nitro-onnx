@@ -71,17 +71,22 @@ enum class MemoryTier { Low, Mid, High };
 // -row coefficient (wide64_reg 320 B/row predicts 76.3 MB at 250k rows against
 // ~78 MB measured segment delta, 2% apart; see dev/tabular-part3-scratch.md).
 // That coefficient is per model, not per schema (clf 64 B/row vs knn_clf
-// 3216 B/row), so it cannot gate admission from the schema alone: using it needs
-// the model package to carry the value in its manifest, which is not implemented.
-// The row / element / result caps therefore stay placeholder until the per-device
-// usable budget (LMK threshold is not independently calibrated; a crash point is
-// only an acceptance upper bound) and a Mid-tier device baseline are in.
+// 3216 B/row), so it cannot gate admission from the schema alone: the model
+// package carries it in its manifest (`part3Estimate`, §11.4) and the gate below
+// charges it against `maxPart3Bytes`. Models without it keep the old behaviour —
+// absent means unknown, not zero. The row / element / result caps therefore stay
+// placeholder until the per-device usable budget (LMK threshold is not
+// independently calibrated; a crash point is only an acceptance upper bound) and
+// a Mid-tier device baseline are in.
 struct BatchLimits {
   std::size_t maxBatchRows;
   std::size_t maxHistoryRows;
   std::size_t maxInputElementsTotal;
   std::size_t maxResultBytesTotal;
   std::size_t maxStreamGroupEntries;
+  // Part ③ ceiling for the manifest-carried model-level activation estimate.
+  // PROVISIONAL POLICY, not a calibrated per-device budget: see the tier table.
+  std::size_t maxPart3Bytes;
 };
 
 // Tier table. Row / element / result caps are the fail-closed placeholder
@@ -94,11 +99,32 @@ struct BatchLimits {
 // non-grouping control over the same 500k rows grows +235 MB by itself — the
 // churn, not the state, dominates. Mid keeps the Low value: there is no Mid-tier
 // device baseline yet, so it must stay fail-closed rather than be guessed.
-constexpr BatchLimits kLowLimits{
-    1'000'000, 1'000'000, std::size_t(2) << 28, std::size_t(1) << 30, 250'000};
+//
+// `maxPart3Bytes` is a PROVISIONAL part ③ ceiling derived from the measured
+// activation-estimate cross-checks, not from a calibrated per-device budget:
+//   - verified pass: 32 × 500k rows (wide_reg, part③ ≈ 96 MB) on both k62v1 and
+//     iolite; 64 × 250k rows (wide64_reg, ≈ 76 MB) on iolite;
+//   - known kill: 64 × 500k rows (≈ 152 MB) was LMK-recycled on iolite.
+// A crash point is only an acceptance upper bound, so High stays below it with
+// margin instead of being placed at it, and Low/Mid share one conservative value
+// (no Mid device baseline). This gate is meant to stop the gross mismatches the
+// schema-only caps cannot see (knn_clf 3216 B/row → 3067 MB of activations at the
+// 1M-row cap, versus svc 8 B/row → 8 MB); it is NOT a device memory safety proof.
+constexpr std::size_t kProvisionalLowPart3Bytes = std::size_t(96) << 20;
+constexpr std::size_t kProvisionalHighPart3Bytes = std::size_t(128) << 20;
+constexpr BatchLimits kLowLimits{1'000'000,
+                                 1'000'000,
+                                 std::size_t(2) << 28,
+                                 std::size_t(1) << 30,
+                                 250'000,
+                                 kProvisionalLowPart3Bytes};
 constexpr BatchLimits kMidLimits = kLowLimits;
-constexpr BatchLimits kHighLimits{
-    1'000'000, 1'000'000, std::size_t(2) << 28, std::size_t(1) << 30, 500'000};
+constexpr BatchLimits kHighLimits{1'000'000,
+                                  1'000'000,
+                                  std::size_t(2) << 28,
+                                  std::size_t(1) << 30,
+                                  500'000,
+                                  kProvisionalHighPart3Bytes};
 
 constexpr const BatchLimits& limitsForTier(MemoryTier tier) noexcept {
   switch (tier) {
@@ -321,6 +347,79 @@ inline bool batchWithinBudget(std::size_t inputRows, std::size_t resultRows,
     *bytesOut = totalBytes;
   }
   return true;
+}
+
+// §16 budget part ③ (model-level activation estimate only). The effective batch
+// dimension the coefficient multiplies is the batch axis ORT actually sees, which
+// is not the caller's row count for every task:
+//   - classification / regression / per-row tasks: the input row count;
+//   - forecasting sequence layout: the derived window count N;
+//   - forecasting per-step layout: N × windowLength (each window is L step rows);
+//   - static-extent models: the exported batch K (the caller of this helper
+//     overrides it, since the schema alone only carries "N").
+// Returns false when the derivation itself overflows.
+inline bool part3EffectiveRows(std::size_t inputRows, const schema::TabularSchema& schema,
+                               std::size_t& out) noexcept {
+  if (schema.task != schema::Task::Forecasting) {
+    out = inputRows;
+    return true;
+  }
+  const std::size_t historyLen = static_cast<std::size_t>(schema.windowLength);
+  if (historyLen == 0) {
+    return false;
+  }
+  const std::size_t windowCount =
+      forecastingWindowCount(inputRows, historyLen, static_cast<std::size_t>(schema.stride));
+  if (schema.inputLayout == schema::TabularSchema::InputLayout::PerStep) {
+    return checkedMul(windowCount, historyLen, out);
+  }
+  out = windowCount;
+  return true;
+}
+
+// Outcome of the part ③ gate. `estimated == false` means the manifest carried no
+// coefficient: the pre-existing budget decision stands unchanged (unknown is not
+// treated as zero, and no model is retroactively narrowed), and the diagnostic
+// layer reports it as "no part ③ estimate".
+struct Part3Admission {
+  bool estimated = false;
+  bool withinLimit = true;
+  bool overflow = false;
+  std::size_t bytes = 0;
+};
+
+// Charges the model-level activation estimate: peak ≈ fixedBytes + bytesPerRow ×
+// effectiveRows, with both operations checked so a manifest that fits size_t can
+// still not wrap into a small, passing number. Overflow fails closed.
+//
+// Scope reminder: this is the ONNX graph's live intermediate-tensor peak, not an
+// upper bound on ORT run memory — kernel scratch, EP workspace, the thread pool,
+// session-resident weights and tensors the shape inference could not resolve are
+// outside the number.
+inline Part3Admission part3Admission(std::size_t effectiveRows,
+                                     const schema::Part3Estimate& estimate,
+                                     const BatchLimits& limits) noexcept {
+  Part3Admission result;
+  if (!estimate.present) {
+    return result;
+  }
+  result.estimated = true;
+  std::size_t scaled = 0;
+  std::size_t total = 0;
+  if (!checkedMul(estimate.bytesPerRow, effectiveRows, scaled) ||
+      !checkedAdd(estimate.fixedBytes, scaled, total)) {
+    result.overflow = true;
+    result.withinLimit = false;
+    return result;
+  }
+  result.bytes = total;
+  result.withinLimit = total <= limits.maxPart3Bytes;
+  return result;
+}
+
+inline Part3Admission part3Admission(std::size_t effectiveRows,
+                                     const schema::Part3Estimate& estimate) noexcept {
+  return part3Admission(effectiveRows, estimate, kDefaultLimits);
 }
 
 // Legacy single-count overload: input and result rows are the same count

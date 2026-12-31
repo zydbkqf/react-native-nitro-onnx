@@ -5147,6 +5147,237 @@ static void providerGateChecks() {
                  "dynamic batch + non-canonical xnnpack-ish name");
 }
 
+
+// §11.4 part ③: the manifest-carried model-level activation estimate. Absence is
+// "unknown" (present == false), and every field that is present must be valid —
+// a silently ignored typo would otherwise turn an estimate into a missing one.
+static std::string manifestWithPart3(const std::string& body) {
+  return std::string(R"({"schemaRevision":"v1",)") +
+         R"("schemaSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",)" +
+         R"("modelSha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",)" +
+         R"("usesFutureRows":false,"assets":{},"part3Estimate":)" + body + "}";
+}
+
+static void part3ManifestChecks() {
+  auto parsed = package::parseManifest(
+      manifestWithPart3(R"({"version":1,"method":"onnx-live-tensor-v1","kind":"per-row",)"
+                        R"("bytesPerRow":3216,"fixedBytes":0})"),
+      "manifest.json");
+  ++checks;
+  if (!parsed.part3Estimate.present ||
+      parsed.part3Estimate.kind != schema::Part3Estimate::Kind::PerRow ||
+      parsed.part3Estimate.version != 1 ||
+      parsed.part3Estimate.method != "onnx-live-tensor-v1" ||
+      parsed.part3Estimate.bytesPerRow != 3216 || parsed.part3Estimate.fixedBytes != 0) {
+    recordFailure("part3 per-row parse", "per-row estimate did not parse as recorded");
+  }
+
+  // The other term defaults to 0, so a purely linear estimate stays short.
+  parsed = package::parseManifest(manifestWithPart3(
+      R"({"version":1,"method":"onnx-live-tensor-v1","kind":"per-row","bytesPerRow":8})"),
+      "manifest.json");
+  ++checks;
+  if (!parsed.part3Estimate.present || parsed.part3Estimate.fixedBytes != 0) {
+    recordFailure("part3 fixedBytes default", "omitted fixedBytes should default to 0");
+  }
+
+  // A static export shape carries one fixed value and no row term.
+  parsed = package::parseManifest(
+      manifestWithPart3(R"({"version":1,"method":"onnx-live-tensor-v1","kind":"fixed",)"
+                        R"("fixedBytes":1048576})"),
+      "manifest.json");
+  ++checks;
+  if (!parsed.part3Estimate.present ||
+      parsed.part3Estimate.kind != schema::Part3Estimate::Kind::Fixed ||
+      parsed.part3Estimate.fixedBytes != 1048576 || parsed.part3Estimate.bytesPerRow != 0) {
+    recordFailure("part3 fixed parse", "fixed estimate did not parse as recorded");
+  }
+
+  // Missing and explicit null both mean "unknown", not zero.
+  parsed = package::parseManifest(kValidManifest, "manifest.json");
+  ++checks;
+  if (parsed.part3Estimate.present) {
+    recordFailure("part3 absent", "a manifest without the field must report unknown");
+  }
+  parsed = package::parseManifest(manifestWithPart3("null"), "manifest.json");
+  ++checks;
+  if (parsed.part3Estimate.present) {
+    recordFailure("part3 null", "an explicit null must report unknown");
+  }
+
+  const auto rejects = [](const std::string& body, const std::string& label) {
+    expectManifestCode(manifestWithPart3(body), TabularErrorCode::ManifestInvalid, label);
+  };
+  rejects(R"({"version":2,"method":"onnx-live-tensor-v1","kind":"per-row","bytesPerRow":64})",
+          "part3 unsupported version");
+  rejects(R"({"version":1,"method":"scratch-guess-v0","kind":"per-row","bytesPerRow":64})",
+          "part3 unsupported method");
+  rejects(R"({"version":1,"method":"onnx-live-tensor-v1","kind":"per-chunk","bytesPerRow":64})",
+          "part3 unknown kind");
+  rejects(R"({"version":1,"method":"onnx-live-tensor-v1","kind":"per-row"})",
+          "part3 missing bytesPerRow");
+  rejects(R"({"version":1,"method":"onnx-live-tensor-v1","kind":"fixed"})",
+          "part3 missing fixedBytes");
+  rejects(R"({"version":1,"method":"onnx-live-tensor-v1","kind":"per-row","bytesPerRow":-64})",
+          "part3 negative bytesPerRow");
+  rejects(R"({"version":1,"method":"onnx-live-tensor-v1","kind":"per-row","bytesPerRow":64.5})",
+          "part3 fractional bytesPerRow");
+  rejects(R"({"version":1,"method":"onnx-live-tensor-v1","kind":"per-row","bytesPerRow":1e6})",
+          "part3 exponent bytesPerRow");
+  rejects(
+      R"({"version":1,"method":"onnx-live-tensor-v1","kind":"per-row","bytesPerRow":99999999999999999999999})",
+      "part3 overflow bytesPerRow");
+  rejects(R"({"version":1,"method":"onnx-live-tensor-v1","kind":"per-row","bytesPerRow":64,)"
+          R"("fixedBytes":-1})",
+          "part3 negative fixedBytes");
+  rejects(R"({"version":1,"method":"onnx-live-tensor-v1","kind":"fixed",)"
+          R"("fixedBytes":1024,"bytesPerRow":64})",
+          "part3 row term on fixed kind");
+  rejects(R"({"version":1,"method":"onnx-live-tensor-v1","kind":"per-row","bytesPerRows":64})",
+          "part3 misspelled field");
+  rejects(R"({"version":1,"method":"onnx-live-tensor-v1","kind":"per-row","bytesPerRow":"64"})",
+          "part3 string bytesPerRow");
+  rejects(R"({"version":1,"method":"onnx-live-tensor-v1","kind":"per-row","bytesPerRow":64,)"
+          R"("extra":1})",
+          "part3 unknown field");
+  rejects(R"([1,2,3])", "part3 not an object");
+}
+
+// §11.4 part ③ admission math: peak = fixedBytes + bytesPerRow × effectiveRows,
+// checked, against the provisional per-tier ceiling. The KNN / SVC pair is the
+// motivating case: the same schema caps admit both, but their activation cost
+// differs by 400×, so only the model-level coefficient can separate them.
+static void part3AdmissionChecks() {
+  const auto& low = engine::limitsForTier(engine::MemoryTier::Low);
+  const auto& high = engine::limitsForTier(engine::MemoryTier::High);
+
+  schema::Part3Estimate knn;
+  knn.present = true;
+  knn.version = 1;
+  knn.method = "onnx-live-tensor-v1";
+  knn.kind = schema::Part3Estimate::Kind::PerRow;
+  knn.bytesPerRow = 3216;
+
+  schema::Part3Estimate svc = knn;
+  svc.bytesPerRow = 8;
+
+  // KNN at the row cap would need ~3 GB of activations and is rejected; a small
+  // batch of the same model still runs.
+  auto admission = engine::part3Admission(1'000'000, knn, low);
+  ++checks;
+  if (!admission.estimated || admission.withinLimit) {
+    recordFailure("part3 knn large rejected", "3216 B/row at 1M rows must exceed the ceiling");
+  }
+  ++checks;
+  if (admission.bytes != std::size_t(3216) * 1'000'000) {
+    recordFailure("part3 knn bytes", "estimate should be bytesPerRow × rows");
+  }
+  ++checks;
+  if (!engine::part3Admission(10'000, knn, low).withinLimit) {
+    recordFailure("part3 knn small admitted", "32 MB of activations should be admitted");
+  }
+  // SVC shares the schema caps and stays admitted at the same scale.
+  ++checks;
+  if (!engine::part3Admission(1'000'000, svc, low).withinLimit) {
+    recordFailure("part3 svc same scale", "8 B/row at 1M rows should stay admitted");
+  }
+
+  // No coefficient: the gate reports unknown and changes nothing.
+  schema::Part3Estimate absent;
+  admission = engine::part3Admission(1'000'000, absent, low);
+  ++checks;
+  if (admission.estimated || !admission.withinLimit || admission.bytes != 0) {
+    recordFailure("part3 absent neutral", "a missing estimate must not gate or charge bytes");
+  }
+
+  // Fixed export shape: fixedBytes only, no row scaling.
+  schema::Part3Estimate fixed;
+  fixed.present = true;
+  fixed.version = 1;
+  fixed.method = "onnx-live-tensor-v1";
+  fixed.kind = schema::Part3Estimate::Kind::Fixed;
+  fixed.fixedBytes = 8u << 20;
+  ++checks;
+  if (!engine::part3Admission(4, fixed, low).withinLimit ||
+      engine::part3Admission(4, fixed, low).bytes != fixed.fixedBytes) {
+    recordFailure("part3 fixed admitted", "8 MB fixed estimate should admit at any batch");
+  }
+  fixed.fixedBytes = 200u << 20;
+  ++checks;
+  if (engine::part3Admission(4, fixed, low).withinLimit) {
+    recordFailure("part3 fixed rejected", "200 MB fixed estimate must exceed a 96 MB ceiling");
+  }
+
+  // Overflow fails closed: bytesPerRow × rows wraps into a small number, and the
+  // fixed term can also overflow the sum.
+  schema::Part3Estimate huge = knn;
+  huge.bytesPerRow = std::numeric_limits<std::size_t>::max();
+  admission = engine::part3Admission(2, huge, low);
+  ++checks;
+  if (!admission.overflow || admission.withinLimit) {
+    recordFailure("part3 product overflow", "wrapping bytesPerRow × rows must fail closed");
+  }
+  huge = knn;
+  huge.fixedBytes = std::numeric_limits<std::size_t>::max();
+  huge.bytesPerRow = 1;
+  admission = engine::part3Admission(1, huge, low);
+  ++checks;
+  if (!admission.overflow || admission.withinLimit) {
+    recordFailure("part3 sum overflow", "wrapping fixedBytes + row term must fail closed");
+  }
+
+  // Tier independence: an estimate between the two ceilings separates Low/Mid from
+  // High without touching the placeholder row/result caps.
+  schema::Part3Estimate middle = knn;
+  middle.bytesPerRow = 120u << 20;
+  ++checks;
+  if (engine::part3Admission(1, middle, low).withinLimit ||
+      !engine::part3Admission(1, middle, high).withinLimit) {
+    recordFailure("part3 tier split", "120 MB should fail the low ceiling and pass the high one");
+  }
+
+  // Effective batch dimension: rows for regular tasks, derived windows for
+  // forecasting, N × L for the per-step layout.
+  const auto schema = [](const char* json) {
+    return schema::parseSchema(json, "schema.json");
+  };
+  ++checks;
+  {
+    std::size_t rows = 0;
+    const auto classification = schema(kValidClassificationSchema);
+    if (!engine::part3EffectiveRows(1234, classification, rows) || rows != 1234) {
+      recordFailure("part3 effective rows regular", "a row task must use the row count");
+    }
+  }
+  ++checks;
+  {
+    std::size_t rows = 0;
+    const auto sequence = schema(
+        R"({"task":"forecasting","timeColumn":"t","windowLength":10,"horizon":2,"stride":1,)"
+        R"("target":"y","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}]},)"
+        R"("inputs":[{"name":"input","dtype":"float32","shape":["N",10,1],"columns":["f0"]}],)"
+        R"("output":{"task":"forecasting","name":"y","dtype":"float32","kind":"regression",)"
+        R"("activation":"identity"}})");
+    if (!engine::part3EffectiveRows(100, sequence, rows) || rows != 91) {
+      recordFailure("part3 effective rows forecast", "100 rows of L=10 must derive 91 windows");
+    }
+  }
+  ++checks;
+  {
+    std::size_t rows = 0;
+    const auto perStep = schema(
+        R"({"task":"forecasting","timeColumn":"t","windowLength":10,"horizon":2,"stride":1,)"
+        R"("inputLayout":"perStep","target":"y",)"
+        R"("features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}]},)"
+        R"("inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f0"]}],)"
+        R"("output":{"task":"forecasting","name":"y","dtype":"float32","kind":"regression",)"
+        R"("activation":"identity"}})");
+    if (!engine::part3EffectiveRows(100, perStep, rows) || rows != 910) {
+      recordFailure("part3 effective rows per-step", "per-step must charge windows × L rows");
+    }
+  }
+}
+
 int main() {
   validSamplesParse();
   schemaRejections();
@@ -5177,6 +5408,8 @@ int main() {
   perStepChecks();
   forecastModeChecks();
   outputReaderChecks();
+  part3ManifestChecks();
+  part3AdmissionChecks();
   batchLimitChecks();
   inputLimitChecks();
   resultLimitChecks();

@@ -150,7 +150,23 @@ class TabularEngine {
   // zero before the first chunk. Not an admission cap.
   StreamResidentEstimate streamResident() const;
 
+  // True when the loaded manifest carries the §11.4 part ③ model-level activation
+  // estimate. False is the "no part ③ estimate" state: the admission gate then
+  // charges parts ① + ④ only, which is the pre-existing behaviour, and it must not
+  // be read as "part ③ is zero" or as a passed full memory budget.
+  bool hasPart3Estimate() const { return manifest_.part3Estimate.present; }
+  const schema::Part3Estimate& part3Estimate() const { return manifest_.part3Estimate; }
+
  private:
+  // §11.4 part ③ admission: charges the manifest's model-level activation estimate
+  // against the tier ceiling (peak ≈ fixedBytes + bytesPerRow × effectiveRows).
+  // The effective batch dimension is the one ORT sees — derived windows for
+  // forecasting, N × windowLength for the per-step layout, the exported batch K on
+  // a static-extent model — not necessarily the caller's row count. Throws
+  // BATCH_TOO_LARGE when the estimate overflows or exceeds the provisional ceiling;
+  // a manifest without the field changes nothing.
+  void admitPart3(std::size_t inputRows) const;
+
   // Builds dense inputs from `matrix`, runs the core session, parses the output
   // and records stage timings, RSS deltas and the fixed-slot observation estimate.
   // `outputRows` is the model output batch axis: row count for regular tasks,

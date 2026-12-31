@@ -1,16 +1,21 @@
-# part ③（ORT run scratch）离线估算：路线 (a) 最小工具链（§11.4）
+# part ③（模型级激活估算）离线工具链与 manifest 系数（§11.4）
 
-## 一、为什么做这件事
+> 2026-12-31 第二版：工具从「给一个 rows 的峰值」升级为「给模型级系数」，并把系数接进
+> manifest 与准入。第一版的峰值表、真机对账、占位上限分析保留在下面（数字按新方法重出）。
 
-§11.4 把批量内存预算拆成四部分，part ③（ORT 输入/输出张量 + run scratch）一直是「静态不可上界」：
-运行期拿不到主图（ORT C API 1.28 无 `Session→Graph` 入口，core 只暴露边界张量 dtype/shape），
-真机段间 RSS 残差又拆不出单项（两台机型 31 档里 21 档 ≤1MB、多为 0/负值）。
+## 一、口径（先定名，避免误读）
 
-结论因此一直挂着：**三档 `BatchLimits` 的 row / element / result 上限只能占位**。
+这里算的是 **ONNX 图的活中间张量集峰值**，即「模型级激活估算」。它不是 ORT 运行期内存上界：
+以下都不在这个数里 ——
 
-路线 (a) 是把这件事挪到打包期：模型图在仓库里是文件，不需要运行期接口。本工具直接读 `.onnx`，
-用 onnx 自身做形状推断，再按拓扑序模拟张量存活取峰值 —— 得到的是**单次推理的激活峰值上界**
-（BFC arena 会复用已释放块，真实占用不会更高；碎片与 arena 预留仍另算）。
+- ORT 算子内部 workspace / kernel scratch；
+- EP 自身额外分配（XNNPACK / CoreML / QNN 融合后的执行图与本图不同）；
+- 线程池与执行器开销；
+- 模型权重与 session 常驻；
+- 形状推断（含本轮补全规则）解不出来的张量 —— 这类不是算成 0，而是把该模型标成
+  **估算不完整**，不产出可准入系数。
+
+所以对外措辞一律是「模型级激活估算系数」，禁止写成 ORT scratch upper bound / 运行期内存硬上界。
 
 ## 二、工具
 
@@ -18,106 +23,154 @@
 
 ```bash
 python3 -m venv ~/.venvs/tabular-tools && ~/.venvs/tabular-tools/bin/pip install onnx numpy
+
+# 全量系数 + 基线
 ~/.venvs/tabular-tools/bin/python dev/tabular-tools/scratch_estimate.py \
-  --fixtures TestOnnx/android/app/src/main/assets/fixtures --rows 1000
+  --fixtures TestOnnx/android/app/src/main/assets/fixtures \
+  --json dev/tabular-tools/part3-baseline.json
 
-# 只看几个模型、输出 markdown 表
-... --rows 250000 --models wide64_reg,mc10 --table
+# 看几个模型、打印可进 manifest 的片段
+... --models wide64_reg,knn_reg,svc --manifest
 
-# 留基线供日后 diff
-... --rows 1000 --json dev/tabular-tools/part3-baseline.json
+# 打包期直接写回 <name>/manifest.json（模型发布工具该做的事）
+... --write-manifests
 ```
 
-做法：按 `schema.json` 把输入形状钉成具体值（`"N"` → 行数，其余维度原样）→ `onnx.shape_inference` →
-拓扑序上「先产出、后释放已耗尽消费者的输入」→ 每一步记活张量总和 → 取峰值。
-`schema.output.name` 那个张量若推不出形状（`reg` 这类把输出写成符号维的图），按 schema 的
-任务/宽度兜底，免得把 part ④ 的输出 tensor 漏在 part ③ 之外。
+流程：
 
-用 `rows=1000` 与 `rows=2000` 两次结果相减即得**每行系数**（绝大多数图对 batch 是线性的）。
+1. 按 `schema.json` 把模型的批次维钉成具体值（`"N"` → 行/窗口数，其余维度原样）。
+2. `onnx.shape_inference` 跑一遍。
+3. **形状补全**：对 onnx 自身推不出的主干算子按规则补 —— `Cast` / `Identity` / `Relu` 等保形算子的
+   形状、`Reduce*` 的 axes+keepdims、按常量或张量形状求 `ArrayFeatureExtractor` / `Reshape` /
+   `Concat` / `Transpose` / `Flatten` / `TopK` / 广播逐元素算子、以及 `ai.onnx.ml` 的
+   `TreeEnsemble*` / `SVM*` / `Linear*Classifier|Regressor`（label `[N]`、概率/得分 `[N, C]`）。
+   这些是 ML 图主干，漏掉等于把激活峰值漏掉。`ZipMap` 的输出是 map 序列不是张量，不参与统计。
+4. 拓扑序模拟存活：先产出、再释放已耗尽消费者的输入，逐节点记活张量总和取峰值。
+5. **可达性判定**：从声明输出反向传播得到「能影响输出的张量集」。推不出形状的张量只要落在这个
+   集合里，该模型 `complete=false`（不静默算零）；不可达分支单独计数（`unresolvedDeadCount`），
+   忽略它是安全的。
+6. 同一张图在 base、2×、4× 三个批次规模各跑一次，线性拟合
+   `peak ≈ fixedBytes + bytesPerRow × rows`；残差 > 2% 判为非线性，**不硬拟合**，同样 `complete=false`。
+   固定批次导出的模型（输入首维是具体整数）只给 `fixedBytes`，标 `kind: "fixed"`。
 
-## 三、语料结果（109 个 fixture，rows=1000）
+输出字段：`kind` / `bytesPerRow` / `fixedBytes` / `complete` / `samples` / `unresolvedCount` /
+`unresolvedBlockingCount` / `residual` / `peakNode`。`--manifest` 直接给 manifest 片段。
 
-| 模型 | 节点 | 峰值@1k | B/行 | 外推 250k |
-|---|---|---|---|---|
-| `wide64_reg` | 7 | 312.5 KB | 320 | **76.3 MB** |
-| `ts_torch` | 12 | 500.0 KB | 512 | 122.1 MB |
-| `knn_clf` / `knn_reg` | 24 / 11 | 3140.6 KB | **3216** | **766.8 MB** |
-| `ts_attn` | 11 | 250.0 KB | 256 | 61.0 MB |
-| `wide_multi` | 8 | 250.0 KB | 256 | 61.0 MB |
-| `wide_reg` | 7 | 187.5 KB | 192 | 45.8 MB |
-| `depth_attn` | 21 | 156.2 KB | 160 | 38.1 MB |
-| `mc5` / `mc10` | 13 | 125.0 KB | 128 | 30.5 MB |
-| `clf` / `clf_multi` / `reg_mlp` / `wide8_reg` | 7–16 | 62.5 KB | 64 | 15.3 MB |
-| `ts_mlp` / `ts_lag` | 3 | 31.2 KB | 32 | 7.6 MB |
-| `q_lr_int8` / `q_lr_fp16` | 7 / 4 | 15.6 KB | 16 | 3.8 MB |
-| `onehot_i64` / `bd_half_in` | 4 | 23.4 KB | 24 | 5.7 MB |
-| `static_batch4`（固定批 4） | 2 | 3.9 KB | 4 | 1.0 MB（按批固定，不外推） |
+## 三、语料结果（本机 74 个模型，base rows=1000）
 
-完整 109 个模型的 `peak_bytes` / `peak_node` 落在 `dev/tabular-tools/part3-baseline.json`。
+73 个模型 `complete=true`，1 个不完整（见 §四）。B/行 = 拟合斜率：
 
-## 四、与真机实测对账
+| 模型 | B/行 | fixedBytes | @250k 外推 |
+|---|---|---|---|
+| `knn_reg` | **3216** | 0 | 766.8 MB |
+| `wide_multi` | 256 | 0 | 61.0 MB |
+| `wide_reg` | 192 | 0 | 45.8 MB |
+| `wide64_reg` | 320 | 0 | 76.3 MB |
+| `gnb` / `clf` / `clf_multi` / `reg_mlp` / `wide8_reg` | 64 | 0 | 15.3 MB |
+| `bern_nb` | 32 | 32 | 7.6 MB |
+| `bd_int8_in` | 32 | 0 | 7.6 MB |
+| `svc` / `gbc_clf` / `et_clf` / `histgbm_clf` / `log_reg` / `sig_clf` / `static_clf` / `multinomial_nb` | 24 | 0 | 5.7 MB |
+| `q_lr` / `q_lr_fp16` | 16 | 0 / 4 | 3.8 MB |
+| `logit_clf` | 12 | 0 | 2.9 MB |
+| `bd_half_in` | 24 | 0 | 5.7 MB |
+| `q_ridge_fp16` | 10 | 0 | 2.4 MB |
+| `svr` / `lgb_reg` / `q_ridge` / `q_ridge_int8` | 8 | 0 / 5 | 1.9 MB |
+| 绝大多数时序/特征 fixture（`cumsum*` / `roll*` / `share*` / `yoy` / `trend*` / `time` …） | 4 | 0 | 1.0 MB |
 
-`wide64_reg` 估 320 B/行 → 250k 行 = **76.3 MB**。真机侧同档（64 列 × 250k）唯一看得见的段间净增量是
-**~78 MB**（§11.4 part③ 复核段：两台机型 31 档里只有这一档超 1MB）。两者差 2%，且方向、量级、斜率都对上。
+完整 74 条的 `samples` / `bytesPerRow` / `fixedBytes` / `residual` 落在
+`dev/tabular-tools/part3-baseline.json`（`method = onnx-live-tensor-v1`）。
 
-这是 part ③ 第一次和真机残差对上号 —— 之前只能定性说「残差不可拆」，现在是「残差主要就是激活峰值，
-静态可算、误差 2%」。注意这不等于把 RSS 完全解释清：段间 RSS 还含 allocator arena 保留与碎片，
-所以工具给的是**下界意义上的激活上界**（真实占用 ≥ 激活峰值，arena 只会把已释放块留住）。
+**语料差异**：本机 harness 的 fixture 目录是 82 个（可解析 74 个），第一版在另一台机器上跑的是
+109/110 个，多出的 `ts_*`（时序深度族）、`mc5/mc10`（多分类）、`onehot_*`、`depth_attn`、
+`static_batch4` 等不在这里。系数是按图算的，`onnx-live-tensor-v1` 方法不变，缺的那些必须在
+有完整 harness 的机器上用同一条命令重跑，不能拿第一版的旧数字拼进来（旧数字是「只算已解析张量」
+的口径，与本版不可混）。
 
-## 五、怎么用它定 part③ 系数（还缺什么）
+## 四、不完整的模型：`knn_clf`
 
-单行预算方程（每行 N、每行元素 E、结果宽度 W）：
+`knn_clf` 的距离矩阵由 `Scan`（子图循环）算出来，`Transpose` / `TopK` / `Where` 一路下游都依赖它。
+`Scan` 的输出形状取决于 body 的迭代语义（这里 num_scan_inputs=2，两个输入的扫描长度还不一致），
+工具选择的处理是**不猜**：`Scan` / `Loop` / `If` 的输出留空，可达性判定把它标成
+「估算不完整」，于是 `knn_clf` 没有 `part3Estimate`。
+
+这不是「算不出就算了」：把第一版那种「只算已解析张量」的 3216 B/行发给 `knn_clf` 就等于把
+`Scan` 整块漏掉、还标成完整，所以宁可没有系数。`knn_reg` 同样是 KNN，但图里没有 `Scan`，系数完整（3216 B/行）。
+
+后续如果要覆盖 `Scan`，正确做法是按 body 的语义把扫描长度与单步形状推出来，而不是给一个保守常数。
+
+## 五、manifest 字段（准入侧）
+
+```json
+"part3Estimate": {
+  "version": 1,
+  "method": "onnx-live-tensor-v1",
+  "kind": "per-row",
+  "bytesPerRow": 3216,
+  "fixedBytes": 0
+}
+```
+
+- 整段可选：缺失 = **未知**，不是 0。旧 manifest 行为不变（仍只走 part①+④ 的闸），但文档与诊断
+  必须标成「没有 part③ 估算」，不能算作通过了完整内存预算。
+- `kind: "per-row"` 要求 `bytesPerRow`（`fixedBytes` 可省，默认 0）；`kind: "fixed"` 要求
+  `fixedBytes`，且**不允许**出现 `bytesPerRow`（固定导出形状没有行项，写进来只会污染准入）。
+- 校验（`MANIFEST_INVALID`）：未知 `version`、不支持的 `method`、未知 `kind`、未知字段、
+  负数 / 小数 / 指数记法 / 超出 64 位、缺必填项；「字段缺失（未知）」与「字段错误（拒绝）」分开处理。
+- 值由发布工具写入（`--write-manifests`），不要求模型作者手填。
+
+准入数学（`engine::part3Admission`）：
 
 ```
-bytes(N) ≈ 4·E·N        (part① 输入 float32)
-         + 8·W·N        (part④ 结果 double)
-         + f·N          (part② 定长槽，estimateFixedFeatureBytes 已给)
-         + c·N          (part③，本工具给 c)  + lumpSum(固定项 + 碎片 + arena)
+M3 = fixedBytes + bytesPerRow × effectiveRows
 ```
 
-本工具解决的是 `c` 与 `lumpSum` 里「激活」那一半。仍然缺两个外部输入，缺了就只能继续占位：
+`effectiveRows` = 实际送进 ORT 的批次维，不是用户输入行数：
 
-1. **每机型可用预算**（可用内存 − 稳态常驻 − 安全余量）。崩点只能当验收上界（LMK 阈值未独立标定），
-   不能反推 —— 这是原有口径，本轮不改变。
-2. **Mid 档机型基线**（4–8 GB 真机）。6 GB AVD 不进生产样本。
+| 场景 | effectiveRows |
+|---|---|
+| 分类 / 回归 | 输入行数 |
+| Forecasting sequence | 派生窗口数 N = (T−L)/stride + 1 |
+| Forecasting perStep | N × windowLength |
+| 固定批模型 | 导出批 K（每 chunk 都喂 K） |
+| 流式 forecast chunk | 该 chunk 行数（近似：一次前向闭合的窗口数上界由保留尾部 + chunk 决定，尾部已被 `kMaxForecastStreamLookback` 限住） |
 
-`c` 是**模型级**系数（同一个 schema 换个模型就变：表里 `clf` 64 B/行 vs `knn_clf` 3216 B/行，差 50 倍），
-所以它进不了「只看 schema」的准入闸。要用它，得让模型包携带该系数（manifest 扩展字段，构建期由本工具写入），
-准入时读 manifest。这是接口改动，尚未落地 —— 目前这一步产出的是一条**可复现的系数来源**，
-不是运行时闸门。
+乘加一律 `checkedMul` / `checkedAdd`，溢出直接拒（`BATCH_TOO_LARGE`）。超预算同样拒，报文里带上
+`fixedBytes`、`bytesPerRow`、`effectiveRows` 与档位上限，便于定位。
 
-## 六、顺手发现的两件事
+每档上限（**provisional policy，未完成设备标定**）：
 
-- `knn_clf` / `knn_reg` 的 3216 B/行意味着 250k 行光激活就要 767 MB。KNN 在端侧大批量不现实，
-  这个数字本该由准入拦下，现在只靠 part①/part④ 的占位上限（等价于不拦）。要不要给 KNN 这类
-  「激活随 N×训练集规模」的模型单独设上限，需要另行决定。
-- 固定批模型（`static_batch4`）的激活与外推行数无关，按 schema 的 K 计算即可；工具对这类图
-  会把 batch 维钉成 schema 里的固定值，不受 `--rows` 影响。
+| 档位 | `maxPart3Bytes` | 依据 |
+|---|---|---|
+| Low | 96 MiB | 32×500k（`wide_reg`，part③≈96 MB）在 k62v1 与 iolite 均通过 |
+| Mid | 96 MiB | 无 Mid 真机基线，沿用 Low 的保守值 |
+| High | 128 MiB | 64×250k（≈76 MB）iolite 通过；64×500k（≈152 MB）被 LMK 回收，取崩点下方留余量 |
 
-## 七、占位上限现在到底拦不拦得住
+崩点只能当验收上界，所以 High 不贴 152 MB；这不是「每机型可用预算」，row / element / result 三项
+仍是占位。公开文档与版本说明不得把这套 caps 描述成完整的生产内存安全保证。
 
-三档 caps 现行值是 `maxBatchRows = 1,000,000`、`maxInputElementsTotal = 2^28`（268M 元素 = 1 GB 输入）、
-`maxResultBytesTotal = 1 GB`。用上面的系数把「按占位上限能放进来」的配置算一遍（rows 取 row 上限与
-element 上限的较小者，part① 按 float32、part③ 按本工具的 B/行）：
+## 六、与真机实测对账
 
-| 模型 | F | 放进来的行数 | part① | part③ | 合计 |
-|---|---|---|---|---|---|
-| `clf` | 4 | 1,000,000 | 15 MB | 61 MB | 76 MB |
-| `wide8_reg` | 8 | 1,000,000 | 31 MB | 61 MB | 92 MB |
-| `mc10` | 4 | 1,000,000 | 15 MB | 122 MB | 137 MB |
-| `ts_attn` | 2 | 1,000,000 | 31 MB | 244 MB | 275 MB |
-| `wide_reg` | 32 | 1,000,000 | 122 MB | 183 MB | 305 MB |
-| `wide64_reg` | 64 | 1,000,000 | 244 MB | 305 MB | 549 MB |
-| `knn_clf` / `knn_reg` | 4 | 1,000,000 | 15 MB | **3067 MB** | **3082 MB** |
-| `svc` | 4 | 1,000,000 | 15 MB | 8 MB | 23 MB |
+`wide64_reg` 估 320 B/行 → 250k 行 = **76.3 MB**。真机侧同档（64 列 × 250k）唯一看得见的段间净增量
+是 **~78 MB**（§11.4 part③ 复核段）。差 2%，方向、量级、斜率都对上。
 
-结论很直接：**占位上限不是「保守」而是「等于不拦」**。`knn_*` 在 row 上限处光激活就要 3.0 GB，
-低档机（3.96 GB 总内存）必崩；`wide64_reg` 549 MB 在高档机还行、低档机要压着走。也就是说
-现行 caps 挡不住已知必崩的配置，这与「fail-closed 兜底」的初衷相反 —— 不是定值定高了，而是
-part③ 这一半此前根本不在闸门里。
+段间 RSS 还含 allocator arena 保留与碎片，所以激活估算 ≤ 实际段间增量是正常的；
+这条对账证明系数可用，不证明所有 EP / 所有模型同误差（EP 融合与本图的差异见 §一）。
 
-这也是「让模型包携带 `c`」的理由：同一套 caps 下不同模型的真实开销差 50 倍以上，只看 schema
-的闸门无法同时做到「不误拒 `svc`」与「拦住 `knn`」。
+## 七、占位上限 + 新闸门之后
+
+三档 caps 的 row / element / result 现行值仍是 `maxBatchRows = 1,000,000`、`maxInputElementsTotal = 2^28`
+（1 GB 输入）、`maxResultBytesTotal = 1 GB`。加上 part③ 闸后，同一批配置的结果：
+
+| 模型 | 放进来的行数（旧） | part③ 估算 | 新闸门（Low/Mid 96 MiB） |
+|---|---|---|---|
+| `knn_reg`（3216 B/行） | 1,000,000 | 3067 MB | 1M 行被拒；31k 行以内可跑 |
+| `wide64_reg`（320 B/行） | 1,000,000 | 305 MB | 1M 行被拒；314k 行以内可跑 |
+| `wide_reg`（192 B/行） | 1,000,000 | 183 MB | 1M 行被拒；524k 行可跑 |
+| `svc`（24 B/行） | 1,000,000 | 23 MB | 1M 行照旧通过 |
+| `clf`（64 B/行） | 1,000,000 | 61 MB | 1M 行通过 |
+
+差异来自模型级系数：同 schema、同 caps 下 `knn_reg` 与 `svc` 相差 130 倍，只看 schema 的闸门无法
+同时做到「不误拒 svc」与「拦住 knn」，这正是让模型包携带系数的理由。
 
 ## 八、维护
 
@@ -125,9 +178,11 @@ fixture 集新增/替换模型后：
 
 ```bash
 ~/.venvs/tabular-tools/bin/python dev/tabular-tools/scratch_estimate.py \
-  --fixtures TestOnnx/android/app/src/main/assets/fixtures --rows 1000 \
+  --fixtures TestOnnx/android/app/src/main/assets/fixtures \
   --json dev/tabular-tools/part3-baseline.json
-git diff dev/tabular-tools/part3-baseline.json   # 看峰值/系数是否变了
+git diff dev/tabular-tools/part3-baseline.json
 ```
 
-基线变动本身不是失败，但**峰值涨了要能说清为什么**（换模型 / 加节点 / 改布局），否则说明 fixture 被无意替换。
+基线变动本身不是失败，但系数或 `complete` 变了要能说清为什么（换模型 / 加节点 / 改布局 /
+补全规则变化），否则说明 fixture 被无意替换。补全规则本身是工具的一部分：新增规则要连带把
+受影响的模型系数变化写进提交说明。

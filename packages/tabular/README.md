@@ -88,11 +88,21 @@ await session.unload();
   FeatureEngine intermediates (group maps, strings) or ORT scratch (part ②/③).
   A separate observation-only fixed-slot upper bound (`estimateFixedFeatureBytes`)
   does not enforce admission. `memoryTier` sizes the streaming group-entry ceiling
-  only: `low` 250k (low-tier device baseline), `mid` 250k carried over from `low`
-  as a conservative stand-in with no independent device calibration, `high` 500k
-  (high-memory device baseline). The row, element and result ceilings plus the
-  part-③ lump-sum headroom stay placeholders, so none of this is a complete
-  production memory-safety guarantee. Feature/contract failures return
+  and the part-③ ceiling: group entries `low` 250k (low-tier device baseline),
+  `mid` 250k carried over from `low` as a conservative stand-in with no independent
+  device calibration, `high` 500k (high-memory device baseline); part-③ activation
+  estimate `low`/`mid` 96 MiB, `high` 128 MiB — a provisional policy derived from
+  the measured activation cross-checks, not a calibrated per-device budget. The
+  row, element and result ceilings plus the part-③ lump-sum headroom stay
+  placeholders, so none of this is a complete production memory-safety guarantee.
+  A package manifest may carry an optional `part3Estimate` — the model-level
+  activation estimate produced at packaging time by
+  `dev/tabular-tools/scratch_estimate.py` — and the gate then charges
+  `fixedBytes + bytesPerRow × effectiveRows` against that ceiling. It is the ONNX
+  graph's live-intermediate-tensor peak, **not** an ORT run-memory upper bound
+  (kernel scratch, EP workspace, the thread pool and session-resident weights stay
+  outside it). A manifest without the field keeps the previous behaviour: absent
+  means unknown, not zero, and is not a passed full memory budget. Feature/contract failures return
   a `BATCH_VALIDATION_FAILED` envelope with a `cause` reused from the top-level
   code set, plus optional `rowIndex` (original rows index), `feature` and
   `source` (`rows`/`history`) parsed from the packed prefix.

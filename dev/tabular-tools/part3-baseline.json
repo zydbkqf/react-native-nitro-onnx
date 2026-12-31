@@ -1,1200 +1,2003 @@
 {
-  "rows": 1000,
+  "method": "onnx-live-tensor-v1",
+  "version": 1,
+  "baseRows": 1000,
   "results": [
     {
-      "rows": 1000,
-      "peak_bytes": 24000,
-      "peak_node": "MatMul",
-      "graph_nodes": 4,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 24000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 48000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 96000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 4,
+      "peakNode": "MatMul",
+      "complete": true,
+      "bytesPerRow": 24,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "bd_half_in",
       "task": "classification"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 8000,
-      "peak_node": "Add",
-      "graph_nodes": 3,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 8000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 16000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 32000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 3,
+      "peakNode": "Add",
+      "complete": true,
+      "bytesPerRow": 8,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "bd_half_out",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 32000,
-      "peak_node": "Mul",
-      "graph_nodes": 5,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 32000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 64000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 128000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 6,
+      "peakNode": "Mul",
+      "complete": true,
+      "bytesPerRow": 32,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "bd_int8_in",
       "task": "classification"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 8000,
-      "peak_node": "Add",
-      "graph_nodes": 3,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 8000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 16000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 32000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 3,
+      "peakNode": "Add",
+      "complete": true,
+      "bytesPerRow": 8,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "bd_int8_out",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 32032,
-      "peak_node": "Add",
-      "graph_nodes": 22,
-      "unresolved_outputs": [
-        "ArrayFeatureExtractor:array_feature_extractor_result",
-        "Cast1:cast2_result",
-        "Reshape1:reshaped_result",
-        "Cast2:label",
-        "ZipMap:output_probability",
-        "Cast3:output_label"
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 32032
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 64032
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 128032
+        }
       ],
-      "unresolved_count": 6,
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 22,
+      "peakNode": "Add",
+      "complete": true,
+      "bytesPerRow": 32,
+      "fixedBytes": 32,
+      "residual": 0.0,
       "model": "bern_nb",
       "task": "classification"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 64000,
-      "peak_node": "Add",
-      "graph_nodes": 15,
-      "unresolved_outputs": [
-        "ZipMap:output_probability",
-        "ArrayFeatureExtractor:array_feature_extractor_result",
-        "Reshape:reshaped_result",
-        "Cast1:label",
-        "Cast2:output_label"
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 64000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 128000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 256000
+        }
       ],
-      "unresolved_count": 5,
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 15,
+      "peakNode": "Add",
+      "complete": true,
+      "bytesPerRow": 64,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "clf",
       "task": "classification"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 64000,
-      "peak_node": "Add",
-      "graph_nodes": 16,
-      "unresolved_outputs": [
-        "ZipMap:output_probability",
-        "ArrayFeatureExtractor:array_feature_extractor_result",
-        "Reshape:reshaped_result",
-        "Cast1:label",
-        "Cast2:output_label"
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 64000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 128000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 256000
+        }
       ],
-      "unresolved_count": 5,
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 16,
+      "peakNode": "Add",
+      "complete": true,
+      "bytesPerRow": 64,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "clf_multi",
       "task": "classification"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 4000,
-      "peak_node": "Identity",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 4000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 8000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 16000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 1,
+      "peakNode": "Identity",
+      "complete": true,
+      "bytesPerRow": 4,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "cumsum",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 4000,
-      "peak_node": "Identity",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 4000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 8000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 16000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 1,
+      "peakNode": "Identity",
+      "complete": true,
+      "bytesPerRow": 4,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "cumsum_fiscal",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 4000,
-      "peak_node": "Identity",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 4000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 8000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 16000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 1,
+      "peakNode": "Identity",
+      "complete": true,
+      "bytesPerRow": 4,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "cumsum_reset",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 4000,
-      "peak_node": "Identity",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 4000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 8000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 16000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 1,
+      "peakNode": "Identity",
+      "complete": true,
+      "bytesPerRow": 4,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "cumsum_week",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 160000,
-      "peak_node": "Transpose",
-      "graph_nodes": 21,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
-      "model": "depth_attn",
-      "task": "classification"
-    },
-    {
-      "rows": 1000,
-      "peak_bytes": 4000,
-      "peak_node": "Identity",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 4000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 8000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 16000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 1,
+      "peakNode": "Identity",
+      "complete": true,
+      "bytesPerRow": 4,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "diff",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 4000,
-      "peak_node": "Identity",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 4000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 8000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 16000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 1,
+      "peakNode": "Identity",
+      "complete": true,
+      "bytesPerRow": 4,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "dst",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 4000,
-      "peak_node": "Identity",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 4000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 8000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 16000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 1,
+      "peakNode": "Identity",
+      "complete": true,
+      "bytesPerRow": 4,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "duration",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 4000,
-      "peak_node": "LinearRegressor",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 4000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 8000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 16000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 1,
+      "peakNode": "LinearRegressor",
+      "complete": true,
+      "bytesPerRow": 4,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "elastic_net",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 8000,
-      "peak_node": "TreeEnsembleClassifier",
-      "graph_nodes": 3,
-      "unresolved_outputs": [
-        "TreeEnsembleClassifier:label",
-        "Cast:output_label",
-        "ZipMap:output_probability"
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 24000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 48000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 96000
+        }
       ],
-      "unresolved_count": 3,
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 3,
+      "peakNode": "Cast",
+      "complete": true,
+      "bytesPerRow": 24,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "et_clf",
       "task": "classification"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 4000,
-      "peak_node": "TreeEnsembleRegressor",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 4000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 8000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 16000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 1,
+      "peakNode": "TreeEnsembleRegressor",
+      "complete": true,
+      "bytesPerRow": 4,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "et_reg",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 4000,
-      "peak_node": "TreeEnsembleRegressor",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 24000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 48000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 96000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 2,
+      "peakNode": "N1",
+      "complete": true,
+      "bytesPerRow": 24,
+      "fixedBytes": 0,
+      "residual": 0.0,
+      "model": "gbc_clf",
+      "task": "classification"
+    },
+    {
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 4000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 8000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 16000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 1,
+      "peakNode": "TreeEnsembleRegressor",
+      "complete": true,
+      "bytesPerRow": 4,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "gbm_reg",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 64000,
-      "peak_node": "Pow",
-      "graph_nodes": 19,
-      "unresolved_outputs": [
-        "ArrayFeatureExtractor:array_feature_extractor_result",
-        "Cast:cast2_result",
-        "Reshape2:reshaped_result",
-        "Cast1:label",
-        "ZipMap:output_probability",
-        "Cast2:output_label"
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 64000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 128000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 256000
+        }
       ],
-      "unresolved_count": 6,
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 19,
+      "peakNode": "Pow",
+      "complete": true,
+      "bytesPerRow": 64,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "gnb",
       "task": "classification"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 4000,
-      "peak_node": "Identity",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 4000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 8000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 16000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 1,
+      "peakNode": "Identity",
+      "complete": true,
+      "bytesPerRow": 4,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "group_cumsum",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 4000,
-      "peak_node": "Identity",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 4000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 8000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 16000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 1,
+      "peakNode": "Identity",
+      "complete": true,
+      "bytesPerRow": 4,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "group_mom",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 4000,
-      "peak_node": "Identity",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 4000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 8000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 16000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 1,
+      "peakNode": "Identity",
+      "complete": true,
+      "bytesPerRow": 4,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "group_nearest",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 4000,
-      "peak_node": "Identity",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 4000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 8000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 16000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 1,
+      "peakNode": "Identity",
+      "complete": true,
+      "bytesPerRow": 4,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "group_yoy",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 8000,
-      "peak_node": "TreeEnsembleClassifier",
-      "graph_nodes": 3,
-      "unresolved_outputs": [
-        "TreeEnsembleClassifier:label",
-        "Cast:output_label",
-        "ZipMap:output_probability"
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 24000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 48000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 96000
+        }
       ],
-      "unresolved_count": 3,
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 3,
+      "peakNode": "Cast",
+      "complete": true,
+      "bytesPerRow": 24,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "histgbm_clf",
       "task": "classification"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 4000,
-      "peak_node": "TreeEnsembleRegressor",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 4000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 8000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 16000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 1,
+      "peakNode": "TreeEnsembleRegressor",
+      "complete": true,
+      "bytesPerRow": 4,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "histgbm_reg",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 24000,
-      "peak_node": "Gemm",
-      "graph_nodes": 4,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
-      "model": "index_i32",
-      "task": "classification"
-    },
-    {
-      "rows": 1000,
-      "peak_bytes": 24000,
-      "peak_node": "Gather",
-      "graph_nodes": 4,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
-      "model": "index_i64",
-      "task": "classification"
-    },
-    {
-      "rows": 1000,
-      "peak_bytes": 3216000,
-      "peak_node": "Tr_Transpose",
-      "graph_nodes": 24,
-      "unresolved_outputs": [
-        "knny_ArrayFeatureExtractor:knny_Z0",
-        "knny_Reshape:knny_reshaped0",
-        "bprob_Equal:bprob_C0",
-        "bprob_Equal1:bprob_C02",
-        "bprob_Cast:bprob_output0",
-        "bprob_Cast1:bprob_output02",
-        "bprob_ReduceSum:bprob_reduced0",
-        "bprob_ReduceSum1:bprob_reduced01"
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 3216000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 6432000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 12864000
+        }
       ],
-      "unresolved_count": 16,
+      "unresolvedCount": 5,
+      "unresolvedBlockingCount": 5,
+      "graphNodes": 24,
+      "peakNode": "Tr_Transpose",
+      "complete": false,
+      "bytesPerRow": 0,
+      "fixedBytes": 0,
+      "reason": "5 unresolved tensor(s) feed a declared output",
       "model": "knn_clf",
       "task": "classification"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 3216000,
-      "peak_node": "Tr_Transpose",
-      "graph_nodes": 11,
-      "unresolved_outputs": [
-        "knny_ArrayFeatureExtractor:knny_Z0",
-        "knny_Reshape:knny_reshaped0",
-        "Ca_Cast:Ca_output0"
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 3216000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 6432000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 12864000
+        }
       ],
-      "unresolved_count": 3,
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 11,
+      "peakNode": "Tr_Transpose",
+      "complete": true,
+      "bytesPerRow": 3216,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "knn_reg",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 4000,
-      "peak_node": "Identity",
-      "graph_nodes": 2,
-      "unresolved_outputs": [
-        "LgbmRegressor:output"
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 8000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 16000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 32000
+        }
       ],
-      "unresolved_count": 1,
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 2,
+      "peakNode": "Identity",
+      "complete": true,
+      "bytesPerRow": 8,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "lgb_reg",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 4000,
-      "peak_node": "LinearRegressor",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 4000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 8000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 16000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 1,
+      "peakNode": "LinearRegressor",
+      "complete": true,
+      "bytesPerRow": 4,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "lin_reg",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 24000,
-      "peak_node": "Cast",
-      "graph_nodes": 3,
-      "unresolved_outputs": [
-        "ZipMap:output_probability"
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 24000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 48000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 96000
+        }
       ],
-      "unresolved_count": 1,
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 3,
+      "peakNode": "Cast",
+      "complete": true,
+      "bytesPerRow": 24,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "log_reg",
       "task": "classification"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 128000,
-      "peak_node": "Add",
-      "graph_nodes": 13,
-      "unresolved_outputs": [
-        "ZipMap:output_probability",
-        "ArrayFeatureExtractor:array_feature_extractor_result",
-        "Reshape:reshaped_result",
-        "Cast1:label",
-        "Cast2:output_label"
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 12000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 24000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 48000
+        }
       ],
-      "unresolved_count": 5,
-      "model": "mc10",
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 2,
+      "peakNode": "Add",
+      "complete": true,
+      "bytesPerRow": 12,
+      "fixedBytes": 0,
+      "residual": 0.0,
+      "model": "logit_clf",
       "task": "classification"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 128000,
-      "peak_node": "Add",
-      "graph_nodes": 13,
-      "unresolved_outputs": [
-        "ZipMap:output_probability",
-        "ArrayFeatureExtractor:array_feature_extractor_result",
-        "Reshape:reshaped_result",
-        "Cast1:label",
-        "Cast2:output_label"
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 4000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 8000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 16000
+        }
       ],
-      "unresolved_count": 5,
-      "model": "mc5",
-      "task": "classification"
-    },
-    {
-      "rows": 1000,
-      "peak_bytes": 4000,
-      "peak_node": "Identity",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 1,
+      "peakNode": "Identity",
+      "complete": true,
+      "bytesPerRow": 4,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "mom",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 4000,
-      "peak_node": "Identity",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 24000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 48000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 96000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 11,
+      "peakNode": "ArrayFeatureExtractor",
+      "complete": true,
+      "bytesPerRow": 24,
+      "fixedBytes": 0,
+      "residual": 0.0,
+      "model": "multinomial_nb",
+      "task": "classification"
+    },
+    {
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 4000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 8000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 16000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 1,
+      "peakNode": "Identity",
+      "complete": true,
+      "bytesPerRow": 4,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "nearest",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 24000,
-      "peak_node": "Gemm",
-      "graph_nodes": 4,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
-      "model": "onehot_i32",
-      "task": "classification"
-    },
-    {
-      "rows": 1000,
-      "peak_bytes": 24000,
-      "peak_node": "OneHot",
-      "graph_nodes": 4,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
-      "model": "onehot_i64",
-      "task": "classification"
-    },
-    {
-      "rows": 1000,
-      "peak_bytes": 32000,
-      "peak_node": "LayerNormalization",
-      "graph_nodes": 5,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
-      "model": "op_ln",
-      "task": "classification"
-    },
-    {
-      "rows": 1000,
-      "peak_bytes": 48000,
-      "peak_node": "Add",
-      "graph_nodes": 7,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
-      "model": "op_onehot",
-      "task": "classification"
-    },
-    {
-      "rows": 1000,
-      "peak_bytes": 16000,
-      "peak_node": "Add",
-      "graph_nodes": 3,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 16000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 32000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 64000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 3,
+      "peakNode": "Add",
+      "complete": true,
+      "bytesPerRow": 16,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "q_lr",
       "task": "classification"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 16000,
-      "peak_node": "Softmax",
-      "graph_nodes": 4,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 16000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 32000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 64000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 4,
+      "peakNode": "Softmax",
+      "complete": true,
+      "bytesPerRow": 16,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "q_lr_fp16",
       "task": "classification"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 16004,
-      "peak_node": "mm_output_quantized_cast",
-      "graph_nodes": 7,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 16004
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 32004
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 64004
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 7,
+      "peakNode": "mm_output_quantized_cast",
+      "complete": true,
+      "bytesPerRow": 16,
+      "fixedBytes": 4,
+      "residual": 0.0,
       "model": "q_lr_int8",
       "task": "classification"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 8000,
-      "peak_node": "Add",
-      "graph_nodes": 2,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 8000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 16000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 32000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 2,
+      "peakNode": "Add",
+      "complete": true,
+      "bytesPerRow": 8,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "q_ridge",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 10000,
-      "peak_node": "MatMul",
-      "graph_nodes": 3,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 10000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 20000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 40000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 3,
+      "peakNode": "MatMul",
+      "complete": true,
+      "bytesPerRow": 10,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "q_ridge_fp16",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 8005,
-      "peak_node": "MatMulInteger",
-      "graph_nodes": 6,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 8005
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 16005
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 32005
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 6,
+      "peakNode": "MatMulInteger",
+      "complete": true,
+      "bytesPerRow": 8,
+      "fixedBytes": 5,
+      "residual": 0.0,
       "model": "q_ridge_int8",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 4000,
-      "peak_node": "Identity",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 4000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 8000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 16000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 1,
+      "peakNode": "Identity",
+      "complete": true,
+      "bytesPerRow": 4,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "ratio",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 4000,
-      "peak_node": "TreeEnsembleRegressor",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
-      "model": "real_diabetes",
-      "task": "regression"
-    },
-    {
-      "rows": 1000,
-      "peak_bytes": 8000,
-      "peak_node": "TreeEnsembleClassifier",
-      "graph_nodes": 3,
-      "unresolved_outputs": [
-        "TreeEnsembleClassifier:label",
-        "Cast:output_label",
-        "ZipMap:output_probability"
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 4000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 8000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 16000
+        }
       ],
-      "unresolved_count": 3,
-      "model": "real_pima",
-      "task": "classification"
-    },
-    {
-      "rows": 1000,
-      "peak_bytes": 12000,
-      "peak_node": "TreeEnsembleClassifier",
-      "graph_nodes": 3,
-      "unresolved_outputs": [
-        "TreeEnsembleClassifier:label",
-        "Cast:output_label",
-        "ZipMap:output_probability"
-      ],
-      "unresolved_count": 3,
-      "model": "real_wine",
-      "task": "classification"
-    },
-    {
-      "rows": 1000,
-      "peak_bytes": 4000,
-      "peak_node": "TreeEnsembleRegressor",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 1,
+      "peakNode": "TreeEnsembleRegressor",
+      "complete": true,
+      "bytesPerRow": 4,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "reg",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 64000,
-      "peak_node": "Add",
-      "graph_nodes": 7,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 64000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 128000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 256000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 7,
+      "peakNode": "Add",
+      "complete": true,
+      "bytesPerRow": 64,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "reg_mlp",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 4000,
-      "peak_node": "LinearRegressor",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 4000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 8000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 16000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 1,
+      "peakNode": "LinearRegressor",
+      "complete": true,
+      "bytesPerRow": 4,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "ridge",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 4000,
-      "peak_node": "Identity",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 4000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 8000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 16000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 1,
+      "peakNode": "Identity",
+      "complete": true,
+      "bytesPerRow": 4,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "roll",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 4000,
-      "peak_node": "Identity",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 4000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 8000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 16000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 1,
+      "peakNode": "Identity",
+      "complete": true,
+      "bytesPerRow": 4,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "roll_group",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 4000,
-      "peak_node": "Identity",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 4000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 8000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 16000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 1,
+      "peakNode": "Identity",
+      "complete": true,
+      "bytesPerRow": 4,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "roll_max",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 4000,
-      "peak_node": "Identity",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 4000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 8000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 16000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 1,
+      "peakNode": "Identity",
+      "complete": true,
+      "bytesPerRow": 4,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "roll_min",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 4000,
-      "peak_node": "Identity",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 4000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 8000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 16000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 1,
+      "peakNode": "Identity",
+      "complete": true,
+      "bytesPerRow": 4,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "roll_std_p",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 4000,
-      "peak_node": "Identity",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 4000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 8000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 16000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 1,
+      "peakNode": "Identity",
+      "complete": true,
+      "bytesPerRow": 4,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "roll_std_s",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 4000,
-      "peak_node": "Identity",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 4000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 8000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 16000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 1,
+      "peakNode": "Identity",
+      "complete": true,
+      "bytesPerRow": 4,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "roll_var_p",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 4000,
-      "peak_node": "Identity",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 4000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 8000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 16000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 1,
+      "peakNode": "Identity",
+      "complete": true,
+      "bytesPerRow": 4,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "roll_var_s",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 4000,
-      "peak_node": "Identity",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 4000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 8000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 16000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 1,
+      "peakNode": "Identity",
+      "complete": true,
+      "bytesPerRow": 4,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "same_pos",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 4000,
-      "peak_node": "Identity",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 4000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 8000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 16000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 1,
+      "peakNode": "Identity",
+      "complete": true,
+      "bytesPerRow": 4,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "share",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 4000,
-      "peak_node": "Identity",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 4000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 8000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 16000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 1,
+      "peakNode": "Identity",
+      "complete": true,
+      "bytesPerRow": 4,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "share_hns",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 4000,
-      "peak_node": "Identity",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 4000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 8000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 16000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 1,
+      "peakNode": "Identity",
+      "complete": true,
+      "bytesPerRow": 4,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "share_prefix",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 8000,
-      "peak_node": "Slice",
-      "graph_nodes": 4,
-      "unresolved_outputs": [
-        "TreeEnsembleClassifier:label",
-        "TreeEnsembleClassifier:probabilities",
-        "Cast:output_label",
-        "ZipMap:output_probability"
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 24000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 48000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 96000
+        }
       ],
-      "unresolved_count": 4,
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 4,
+      "peakNode": "Cast",
+      "complete": true,
+      "bytesPerRow": 24,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "sig_clf",
       "task": "classification"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 4016,
-      "peak_node": "Add",
-      "graph_nodes": 2,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
-      "model": "static_batch4",
-      "task": "regression"
-    },
-    {
-      "rows": 1000,
-      "peak_bytes": 8000,
-      "peak_node": "TreeEnsembleClassifier",
-      "graph_nodes": 3,
-      "unresolved_outputs": [
-        "TreeEnsembleClassifier:label",
-        "Cast:output_label",
-        "ZipMap:output_probability"
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 24000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 48000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 96000
+        }
       ],
-      "unresolved_count": 3,
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 3,
+      "peakNode": "Cast",
+      "complete": true,
+      "bytesPerRow": 24,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "static_clf",
       "task": "classification"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 4000,
-      "peak_node": "LinearRegressor",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 4000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 8000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 16000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 1,
+      "peakNode": "LinearRegressor",
+      "complete": true,
+      "bytesPerRow": 4,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "static_reg",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 8000,
-      "peak_node": "Cast",
-      "graph_nodes": 4,
-      "unresolved_outputs": [
-        "SVMc:label",
-        "SVMc:SVM02",
-        "Cast1:output_label",
-        "ZipMap:output_probability"
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 24000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 48000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 96000
+        }
       ],
-      "unresolved_count": 4,
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 4,
+      "peakNode": "Cast",
+      "complete": true,
+      "bytesPerRow": 24,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "svc",
       "task": "classification"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 4000,
-      "peak_node": "Cast",
-      "graph_nodes": 2,
-      "unresolved_outputs": [
-        "SVM:SVM03"
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 8000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 16000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 32000
+        }
       ],
-      "unresolved_count": 1,
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 2,
+      "peakNode": "Cast",
+      "complete": true,
+      "bytesPerRow": 8,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "svr",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 4000,
-      "peak_node": "Identity",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 4000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 8000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 16000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 1,
+      "peakNode": "Identity",
+      "complete": true,
+      "bytesPerRow": 4,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "time",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 48000,
-      "peak_node": "/Relu",
-      "graph_nodes": 4,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
-      "model": "torch_mlp",
-      "task": "classification"
-    },
-    {
-      "rows": 1000,
-      "peak_bytes": 4000,
-      "peak_node": "Identity",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 4000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 8000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 16000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 1,
+      "peakNode": "Identity",
+      "complete": true,
+      "bytesPerRow": 4,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "transform",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 4000,
-      "peak_node": "Identity",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 4000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 8000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 16000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 1,
+      "peakNode": "Identity",
+      "complete": true,
+      "bytesPerRow": 4,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "trend",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 4000,
-      "peak_node": "Identity",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 4000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 8000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 16000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 1,
+      "peakNode": "Identity",
+      "complete": true,
+      "bytesPerRow": 4,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "trend_idx",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 256000,
-      "peak_node": "Transpose",
-      "graph_nodes": 11,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
-      "model": "ts_attn",
-      "task": "forecasting"
-    },
-    {
-      "rows": 1000,
-      "peak_bytes": 16000,
-      "peak_node": "Add",
-      "graph_nodes": 2,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
-      "model": "ts_cumsum",
-      "task": "forecasting"
-    },
-    {
-      "rows": 1000,
-      "peak_bytes": 16000,
-      "peak_node": "Add",
-      "graph_nodes": 2,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
-      "model": "ts_flat",
-      "task": "forecasting"
-    },
-    {
-      "rows": 1000,
-      "peak_bytes": 32000,
-      "peak_node": "MatMul",
-      "graph_nodes": 3,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
-      "model": "ts_group_lag",
-      "task": "forecasting"
-    },
-    {
-      "rows": 1000,
-      "peak_bytes": 16000,
-      "peak_node": "Add",
-      "graph_nodes": 2,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
-      "model": "ts_group_stream",
-      "task": "forecasting"
-    },
-    {
-      "rows": 1000,
-      "peak_bytes": 32000,
-      "peak_node": "MatMul",
-      "graph_nodes": 3,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
-      "model": "ts_lag",
-      "task": "forecasting"
-    },
-    {
-      "rows": 1000,
-      "peak_bytes": 32000,
-      "peak_node": "MatMul",
-      "graph_nodes": 3,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
-      "model": "ts_mlp",
-      "task": "forecasting"
-    },
-    {
-      "rows": 1000,
-      "peak_bytes": 16000,
-      "peak_node": "MatMul",
-      "graph_nodes": 3,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
-      "model": "ts_multi",
-      "task": "forecasting"
-    },
-    {
-      "rows": 1000,
-      "peak_bytes": 16000,
-      "peak_node": "MatMul",
-      "graph_nodes": 3,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
-      "model": "ts_pass",
-      "task": "forecasting"
-    },
-    {
-      "rows": 1000,
-      "peak_bytes": 28000,
-      "peak_node": "MatMul",
-      "graph_nodes": 3,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
-      "model": "ts_rec",
-      "task": "forecasting"
-    },
-    {
-      "rows": 1000,
-      "peak_bytes": 32000,
-      "peak_node": "MatMul",
-      "graph_nodes": 3,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
-      "model": "ts_roll",
-      "task": "forecasting"
-    },
-    {
-      "rows": 1000,
-      "peak_bytes": 8000,
-      "peak_node": "TreeEnsembleRegressor",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
-      "model": "ts_step",
-      "task": "forecasting"
-    },
-    {
-      "rows": 1000,
-      "peak_bytes": 8000,
-      "peak_node": "TreeEnsembleRegressor",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
-      "model": "ts_step_last",
-      "task": "forecasting"
-    },
-    {
-      "rows": 1000,
-      "peak_bytes": 8000,
-      "peak_node": "TreeEnsembleRegressor",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
-      "model": "ts_step_max",
-      "task": "forecasting"
-    },
-    {
-      "rows": 1000,
-      "peak_bytes": 8000,
-      "peak_node": "TreeEnsembleRegressor",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
-      "model": "ts_step_multi",
-      "task": "forecasting"
-    },
-    {
-      "rows": 1000,
-      "peak_bytes": 8000,
-      "peak_node": "TreeEnsembleRegressor",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
-      "model": "ts_step_sum",
-      "task": "forecasting"
-    },
-    {
-      "rows": 1000,
-      "peak_bytes": 512000,
-      "peak_node": "node_linear_3",
-      "graph_nodes": 12,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
-      "model": "ts_torch",
-      "task": "forecasting"
-    },
-    {
-      "rows": 1000,
-      "peak_bytes": 28000,
-      "peak_node": "TreeEnsembleRegressor",
-      "graph_nodes": 2,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
-      "model": "ts_tree",
-      "task": "forecasting"
-    },
-    {
-      "rows": 1000,
-      "peak_bytes": 20000,
-      "peak_node": "MatMul",
-      "graph_nodes": 3,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
-      "model": "ts_uni",
-      "task": "forecasting"
-    },
-    {
-      "rows": 1000,
-      "peak_bytes": 4000,
-      "peak_node": "Identity",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 4000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 8000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 16000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 1,
+      "peakNode": "Identity",
+      "complete": true,
+      "bytesPerRow": 4,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "tzunsupported",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 4000,
-      "peak_node": "Identity",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 4000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 8000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 16000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 1,
+      "peakNode": "Identity",
+      "complete": true,
+      "bytesPerRow": 4,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "unit_price",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 64000,
-      "peak_node": "Add",
-      "graph_nodes": 16,
-      "unresolved_outputs": [
-        "ZipMap:output_probability",
-        "ArrayFeatureExtractor:array_feature_extractor_result",
-        "Reshape:reshaped_result",
-        "Cast1:label",
-        "Cast2:output_label"
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 320000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 640000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 1280000
+        }
       ],
-      "unresolved_count": 5,
-      "model": "vocab_100",
-      "task": "classification"
-    },
-    {
-      "rows": 1000,
-      "peak_bytes": 64000,
-      "peak_node": "Add",
-      "graph_nodes": 16,
-      "unresolved_outputs": [
-        "ZipMap:output_probability",
-        "ArrayFeatureExtractor:array_feature_extractor_result",
-        "Reshape:reshaped_result",
-        "Cast1:label",
-        "Cast2:output_label"
-      ],
-      "unresolved_count": 5,
-      "model": "vocab_50k",
-      "task": "classification"
-    },
-    {
-      "rows": 1000,
-      "peak_bytes": 64000,
-      "peak_node": "Add",
-      "graph_nodes": 16,
-      "unresolved_outputs": [
-        "ZipMap:output_probability",
-        "ArrayFeatureExtractor:array_feature_extractor_result",
-        "Reshape:reshaped_result",
-        "Cast1:label",
-        "Cast2:output_label"
-      ],
-      "unresolved_count": 5,
-      "model": "vocab_5k",
-      "task": "classification"
-    },
-    {
-      "rows": 1000,
-      "peak_bytes": 320000,
-      "peak_node": "MatMul",
-      "graph_nodes": 7,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 7,
+      "peakNode": "MatMul",
+      "complete": true,
+      "bytesPerRow": 320,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "wide64_reg",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 64000,
-      "peak_node": "MatMul",
-      "graph_nodes": 7,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 64000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 128000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 256000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 7,
+      "peakNode": "MatMul",
+      "complete": true,
+      "bytesPerRow": 64,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "wide8_reg",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 256000,
-      "peak_node": "Cast",
-      "graph_nodes": 8,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 256000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 512000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 1024000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 8,
+      "peakNode": "Cast",
+      "complete": true,
+      "bytesPerRow": 256,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "wide_multi",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 192000,
-      "peak_node": "MatMul",
-      "graph_nodes": 7,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 192000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 384000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 768000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 7,
+      "peakNode": "MatMul",
+      "complete": true,
+      "bytesPerRow": 192,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "wide_reg",
       "task": "regression"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 8000,
-      "peak_node": "TreeEnsembleClassifier",
-      "graph_nodes": 1,
-      "unresolved_outputs": [
-        "TreeEnsembleClassifier:label"
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 16000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 32000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 64000
+        }
       ],
-      "unresolved_count": 1,
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 1,
+      "peakNode": "TreeEnsembleClassifier",
+      "complete": true,
+      "bytesPerRow": 16,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "xgb_clf",
       "task": "classification"
     },
     {
-      "rows": 1000,
-      "peak_bytes": 64000,
-      "peak_node": "MatMul",
-      "graph_nodes": 6,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
-      "model": "xnn_nr",
-      "task": "regression"
-    },
-    {
-      "rows": 1000,
-      "peak_bytes": 64000,
-      "peak_node": "MatMul",
-      "graph_nodes": 7,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
-      "model": "xnn_rs",
-      "task": "regression"
-    },
-    {
-      "rows": 1000,
-      "peak_bytes": 4000,
-      "peak_node": "Identity",
-      "graph_nodes": 1,
-      "unresolved_outputs": [],
-      "unresolved_count": 0,
+      "kind": "per-row",
+      "samples": [
+        {
+          "rows": 1000,
+          "peakBytes": 4000
+        },
+        {
+          "rows": 2000,
+          "peakBytes": 8000
+        },
+        {
+          "rows": 4000,
+          "peakBytes": 16000
+        }
+      ],
+      "unresolvedCount": 0,
+      "unresolvedBlockingCount": 0,
+      "graphNodes": 1,
+      "peakNode": "Identity",
+      "complete": true,
+      "bytesPerRow": 4,
+      "fixedBytes": 0,
+      "residual": 0.0,
       "model": "yoy",
       "task": "regression"
     }

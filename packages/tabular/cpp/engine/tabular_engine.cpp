@@ -192,6 +192,42 @@ void TabularEngine::attach(LoadedModelSession model, schema::TabularSchema schem
   tzProvider_ = std::move(tzProvider);
 }
 
+void TabularEngine::admitPart3(std::size_t inputRows) const {
+  if (!manifest_.part3Estimate.present) {
+    return;
+  }
+  // Static-extent models feed the exported batch K per forward, so that — not the
+  // caller's row count — is the dimension the coefficient scales with.
+  std::size_t effectiveRows = 0;
+  if (!contract_.dynamicBatch) {
+    effectiveRows = contract_.fixedBatch;
+  } else if (!part3EffectiveRows(inputRows, schema_, effectiveRows)) {
+    throw TabularException(TabularErrorCode::BatchTooLarge,
+                           "part③ activation estimate: effective batch dimension overflows");
+  }
+  const auto admission =
+      part3Admission(effectiveRows, manifest_.part3Estimate, limitsForTier(tier_));
+  if (!admission.estimated || admission.withinLimit) {
+    return;
+  }
+  if (admission.overflow) {
+    throw TabularException(TabularErrorCode::BatchTooLarge,
+                           "part③ activation estimate overflows on " +
+                               std::to_string(effectiveRows) + " effective rows");
+  }
+  // Worded as an estimate, not a bound: the number is the ONNX graph's live
+  // intermediate-tensor peak, and exceeding it rejects the batch instead of
+  // letting the run reach the allocator unguarded.
+  throw TabularException(
+      TabularErrorCode::BatchTooLarge,
+      "part③ activation estimate of " + std::to_string(admission.bytes) +
+          " bytes (fixedBytes " + std::to_string(manifest_.part3Estimate.fixedBytes) +
+          " + bytesPerRow " + std::to_string(manifest_.part3Estimate.bytesPerRow) + " × " +
+          std::to_string(effectiveRows) +
+          " effective rows) exceeds the provisional tier ceiling of " +
+          std::to_string(limitsForTier(tier_).maxPart3Bytes) + " bytes");
+}
+
 void TabularEngine::unload() {
   model_.session.reset();
   // Release the session-private staged directory now, not at engine destruction
@@ -378,6 +414,7 @@ std::vector<Prediction> TabularEngine::predict(const RawTable& rows, const RawTa
     throw TabularException(TabularErrorCode::BatchTooLarge,
                            "input batch exceeds the placeholder total input-size limit");
   }
+  admitPart3(rows.size());
   // A static-extent model keeps its exported batch shape: the engine runs the
   // rows in K-row chunks, so the row count must be a multiple of K. Reject here
   // rather than let ORT see a mismatched shape (that would only surface as
@@ -477,6 +514,7 @@ std::vector<Prediction> TabularEngine::runForecastSeries(const RawTable& rows,
     throw TabularException(TabularErrorCode::BatchTooLarge,
                            "input batch exceeds the placeholder total input-size limit");
   }
+  admitPart3(rows.size());
 
   const auto memBeforeFeature = platform::readProcessMemory();
   const auto featureStart = std::chrono::steady_clock::now();
@@ -760,6 +798,7 @@ std::vector<Prediction> TabularEngine::processChunk(const RawTable& rows) {
     throw TabularException(TabularErrorCode::BatchTooLarge,
                            "streaming chunk exceeds the placeholder total input-size limit");
   }
+  admitPart3(rows.size());
 
   // §16.4.9: forecasting streams over the raw rows it retains, not over the
   // row-feature state machine below (which resolves one chunk in isolation).
@@ -891,6 +930,11 @@ std::vector<Prediction> TabularEngine::processForecastChunk(const RawTable& rows
     throw TabularException(TabularErrorCode::BatchTooLarge,
                            "streaming chunk exceeds the placeholder total input-size limit");
   }
+  // Per-chunk approximation: a forecast chunk's forward batch is the windows it
+  // closes, which is bounded by the retained tail (already capped at
+  // kMaxForecastStreamLookback) plus these rows, so the chunk row count is the
+  // conservative stand-in for the effective dimension charged here.
+  admitPart3(rows.size());
   // Throws when the schema cannot run chunked; done before any state changes.
   const std::size_t lookback = forecastStreamLookback();
 
