@@ -19,6 +19,13 @@ namespace nitro::onnx::tabular::engine {
 std::vector<std::size_t> forecastingWindowStarts(std::size_t T, std::size_t L,
                                                  std::size_t stride);
 
+// §16.4.2 passthrough layout: the caller already laid the rows out as
+// consecutive non-overlapping blocks of `L` positions. Window i covers
+// `[i*L, (i+1)*L)`; there are no derived overlaps and the stride is not used.
+// Throws SERIES_SHAPE_INVALID when `T` is not a multiple of `L` (a trailing
+// partial block cannot fill a window) and CONFIG_INVALID when L is zero.
+std::vector<std::size_t> forecastingPassthroughStarts(std::size_t T, std::size_t L);
+
 // Window count for the admission estimate only: arithmetic count without
 // materializing the starts. Returns 0 when `T < L` (no window can form); the
 // SERIES_TOO_SHORT rejection itself lives in `forecastingWindowStarts`.

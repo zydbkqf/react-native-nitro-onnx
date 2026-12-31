@@ -45,6 +45,7 @@ export type {
   ForecastingPrediction,
   TabularPrediction,
   PredictOptions,
+  ForecastOptions,
   RunTiming,
   VocabResidentEstimate,
   StreamResidentEstimate,

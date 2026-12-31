@@ -68,8 +68,18 @@ class TabularEngine {
   // Runs one batch. Throws BATCH_EMPTY on an empty batch, BATCH_TOO_LARGE when
   // the row count exceeds the safeguard limit, and a coded TabularException on
   // a core failure or output validation violation.
-  std::vector<Prediction> predict(const RawTable& rows,
-                                  const RawTable* history = nullptr) const;
+  //
+  // A forecasting schema takes one complete ordered series in `rows` (or one
+  // grouped multi-series table when `sequenceColumn` is declared); `history` is
+  // rejected there and `futureRows` is only consumed by a recursive schema.
+  std::vector<Prediction> predict(const RawTable& rows, const RawTable* history = nullptr,
+                                  const RawTable* futureRows = nullptr) const;
+
+  // §16.4 dedicated forecasting entry: same admission as `predict`, but the
+  // schema must be forecasting and `futureRows` carries the horizon covariates a
+  // recursive schema needs. Rejects CONFIG_INVALID on a non-forecasting schema.
+  std::vector<Prediction> forecast(const RawTable& rows,
+                                   const RawTable* futureRows = nullptr) const;
 
   // §16.2 streaming counterpart of `predict`. Feeds one chunk in arrival order;
   // the bounded incremental aggregates (rows-kind rolling, cumsum, prefix share)
@@ -122,14 +132,35 @@ class TabularEngine {
   // and records stage timings, RSS deltas and the fixed-slot observation estimate.
   // `outputRows` is the model output batch axis: row count for regular tasks,
   // window count for forecasting (§16.4).
+  // `outputOverride` replaces the schema output binding for this run only (a
+  // recursive step reads a one-column output while the schema declares H).
   std::vector<Prediction> runFeatureMatrix(
       const FeatureMatrix& matrix, std::size_t outputRows,
       std::chrono::steady_clock::time_point featureStart,
-      const platform::ProcessMemory& memBeforeFeature, std::size_t estimateRows) const;
+      const platform::ProcessMemory& memBeforeFeature, std::size_t estimateRows,
+      const schema::OutputBinding* outputOverride = nullptr) const;
 
-  // Resolves the forecasting timeColumn and rejects a series that is not
+  // Resolves the forecasting timeColumn and rejects a sequence that is not
   // non-decreasing; windows follow the declared time order, not row arrival order.
-  void validateForecastingOrder(const RawTable& rows) const;
+  // `futureRows` (recursive only) must keep the order going after the series.
+  void validateForecastingOrder(const RawTable& rows, const RawTable* futureRows = nullptr) const;
+
+  // One ordered series through the forecasting path: window admission, feature
+  // derivation, forward run. Grouped schemas split their table and call this once
+  // per series; a recursive schema takes the `runForecastRecursive` branch.
+  std::vector<Prediction> runForecastSeries(const RawTable& rows,
+                                            const RawTable* futureRows) const;
+
+  // §16.4.4 recursive multi-step: H forwards, each re-deriving the features over
+  // the series so far, with every produced step written back into the feedback
+  // column and the horizon covariates taken from `futureRows`.
+  std::vector<Prediction> runForecastRecursive(const RawTable& rows,
+                                               const RawTable* futureRows) const;
+
+  // §16.4.6 multi-series grouping: splits `rows` on the sequence column, runs one
+  // series per group in first-appearance order and tags each prediction.
+  std::vector<Prediction> runForecastGrouped(const RawTable& rows,
+                                             const RawTable* futureRows) const;
 
   LoadedModelSession model_;
   schema::TabularSchema schema_;

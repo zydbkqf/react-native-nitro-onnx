@@ -193,6 +193,14 @@ export type ContinuousFeature = ContinuousBase & FeatureDeps & {
     slopeAxis: "index" | "time";
     timeUnit?: CalendarUnit;
 } | ContinuousBase & SingleDeps & {
+    /** Positional lag (§16.4.1): the dependency value `lagSteps` positions back
+     *  in the schema's time-ordered sequence, inside the same group. Rows before
+     *  that position are missing and route through the feature `missing` spec;
+     *  the operator closes over the sequence, so the streaming path rejects it. */
+    op: "lag";
+    lagSteps?: number;
+    grouping?: GroupingSpec;
+} | ContinuousBase & SingleDeps & {
     op: "cumsum";
     grouping: GroupingSpec;
     reset: {
@@ -291,13 +299,33 @@ export interface TabularSchema {
     rowKey?: string;
     /** Forecasting (§16.4): history length L, prediction horizon H, window slide
      *  stride (default 1) and optional supervised target column. Required when
-     *  task is "forecasting". Forecasting consumes one complete ordered series:
-     *  multi-series grouping is not supported, and the one-shot `history` option
-     *  is rejected for this task. */
+     *  task is "forecasting". The one-shot `history` option is rejected for this
+     *  task; a multi-series table opts into `sequenceColumn` grouping instead. */
     windowLength?: number;
     horizon?: number;
     stride?: number;
     target?: string;
+    /** §16.4.2 `"engine"` (default) derives overlapping windows from one ordered
+     *  series; `"passthrough"` takes rows already laid out as consecutive
+     *  non-overlapping blocks of `windowLength` and requires `stride` 1. */
+    windowing?: "engine" | "passthrough";
+    /** §16.4.3 `"sequence"` (default) binds rank-3 `[N, L, F]`; `"flattened"`
+     *  binds rank-2 `[N, L*F]` for models that flatten the window themselves, with
+     *  the binding `shape` width declared as `windowLength * columns.length`. */
+    inputLayout?: "sequence" | "flattened";
+    /** §16.4.4 `"direct"` (default) runs all H steps in one forward; `"recursive"`
+     *  feeds each produced step back into `feedbackColumn` and re-derives the
+     *  features for the next step, consuming `futureRows` per horizon step. */
+    multiStep?: "direct" | "recursive";
+    /** §16.4.6 raw column carrying the series id. Windows stay inside one series
+     *  and each prediction carries that id in `sequenceId`. */
+    sequenceColumn?: string;
+    /** §16.4.5 (recursive only) columns whose horizon values the caller supplies.
+     *  Every raw column a binding reads must be the feedback column, the time
+     *  column, the sequence column or listed here; load rejects anything else. */
+    knownFutureColumns?: string[];
+    /** §16.4.4 (recursive only) raw column that receives each produced step. */
+    feedbackColumn?: string;
     features: {
         continuous: ContinuousFeature[];
         categorical: CategoricalFeature[];
@@ -357,6 +385,9 @@ export interface RegressionPrediction {
 export interface ForecastingPrediction {
     task: "forecasting";
     values: number[];
+    /** Series id of the window (§16.4.6); present only when the schema declares
+     *  `sequenceColumn`. */
+    sequenceId?: string;
 }
 export type TabularPrediction = ClassificationPrediction | RegressionPrediction | ForecastingPrediction;
 export interface PredictOptions {
@@ -365,6 +396,13 @@ export interface PredictOptions {
      *  series in `rows` and does not extend its window from history. P0 keeps no
      *  cross-call state. */
     history?: Record<string, CellValue[]>;
+}
+/** §16.4.4 horizon context for `forecast()`. */
+export interface ForecastOptions {
+    /** One row per horizon step carrying the `knownFutureColumns` (and the time /
+     *  sequence columns). Required by a `multiStep: "recursive"` schema and
+     *  rejected by a direct one, which never reads past the window. */
+    futureRows?: Record<string, CellValue[]>;
 }
 /**
  * Stage timings of the most recent `predict`, in milliseconds. Null before the
@@ -515,12 +553,20 @@ export interface ExecutionEvidence {
 export interface TabularSession extends HybridObject<TabularPlatforms> {
     load(config: TabularConfig): Promise<void>;
     /**
-     * Run one-shot inference. For forecasting the caller passes a single complete
-     * ordered series: rows must be non-decreasing on `timeColumn`, multi-series
-     * grouping is unsupported, and `options.history` is rejected (the history
-     * rows cannot extend the forecasting window).
+     * Run one-shot inference. For forecasting the caller passes one complete
+     * ordered series (or a multi-series table when `sequenceColumn` is declared):
+     * rows must be non-decreasing on `timeColumn` per series, `options.history` is
+     * rejected, and a recursive schema additionally needs `forecast()` to carry
+     * `futureRows`.
      */
     predict(rows: Record<string, CellValue[]>, options?: PredictOptions): Promise<TabularPrediction[]>;
+    /**
+     * §16.4 dedicated forecasting entry: same admission as `predict`, but the
+     * schema must be forecasting and `options.futureRows` carries the horizon
+     * covariates a `multiStep: "recursive"` schema needs. A non-forecasting schema
+     * is rejected with CONFIG_INVALID.
+     */
+    forecast(rows: Record<string, CellValue[]>, options?: ForecastOptions): Promise<ForecastingPrediction[]>;
     /**
      * §16.2 streaming counterpart of `predict`. Feeds one chunk in arrival order;
      * the bounded incremental aggregates (rows-kind rolling, cumsum, prefix share)

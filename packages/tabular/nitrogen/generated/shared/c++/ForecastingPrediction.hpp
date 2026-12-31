@@ -32,6 +32,8 @@
 namespace margelo::nitro::onnx::tabular { enum class TabularTask; }
 
 #include "TabularTask.hpp"
+#include <optional>
+#include <string>
 #include <vector>
 
 namespace margelo::nitro::onnx::tabular {
@@ -43,10 +45,11 @@ namespace margelo::nitro::onnx::tabular {
   public:
     TabularTask task     SWIFT_PRIVATE;
     std::vector<double> values     SWIFT_PRIVATE;
+    std::optional<std::string> sequenceId     SWIFT_PRIVATE;
 
   public:
     ForecastingPrediction() = default;
-    explicit ForecastingPrediction(TabularTask task, std::vector<double> values): task(task), values(values) {}
+    explicit ForecastingPrediction(TabularTask task, std::vector<double> values, std::optional<std::string> sequenceId): task(task), values(values), sequenceId(sequenceId) {}
 
   public:
     friend bool operator==(const ForecastingPrediction& lhs, const ForecastingPrediction& rhs) = default;
@@ -63,13 +66,15 @@ namespace margelo::nitro {
       jsi::Object obj = arg.asObject(runtime);
       return margelo::nitro::onnx::tabular::ForecastingPrediction(
         JSIConverter<margelo::nitro::onnx::tabular::TabularTask>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "task"))),
-        JSIConverter<std::vector<double>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "values")))
+        JSIConverter<std::vector<double>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "values"))),
+        JSIConverter<std::optional<std::string>>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "sequenceId")))
       );
     }
     static inline jsi::Value toJSI(jsi::Runtime& runtime, const margelo::nitro::onnx::tabular::ForecastingPrediction& arg) {
       jsi::Object obj(runtime);
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "task"), JSIConverter<margelo::nitro::onnx::tabular::TabularTask>::toJSI(runtime, arg.task));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "values"), JSIConverter<std::vector<double>>::toJSI(runtime, arg.values));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "sequenceId"), JSIConverter<std::optional<std::string>>::toJSI(runtime, arg.sequenceId));
       return obj;
     }
     static inline bool canConvert(jsi::Runtime& runtime, const jsi::Value& value) {
@@ -82,6 +87,7 @@ namespace margelo::nitro {
       }
       if (!JSIConverter<margelo::nitro::onnx::tabular::TabularTask>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "task")))) return false;
       if (!JSIConverter<std::vector<double>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "values")))) return false;
+      if (!JSIConverter<std::optional<std::string>>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "sequenceId")))) return false;
       return true;
     }
   };

@@ -3,12 +3,14 @@
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
+#include <functional>
 #include <cmath>
 #include <cstdlib>
 #include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -61,6 +63,20 @@ std::string requireString(const JsonValue& object, std::string_view key) {
   const auto& value = requireField(object, key);
   if (!value.isString()) invalid("\"" + std::string(key) + "\" must be a string");
   return value.string();
+}
+
+// One of a small closed set of mode names; the message lists the alternatives.
+std::string parseEnumField(const JsonValue& value, const std::string& what,
+                           std::initializer_list<std::string_view> allowed) {
+  if (!value.isString()) invalid("\"" + what + "\" must be a string");
+  const std::string& text = value.string();
+  std::string options;
+  for (const auto option : allowed) {
+    if (text == option) return text;
+    if (!options.empty()) options += "|";
+    options += std::string(option);
+  }
+  invalid("\"" + what + "\" must be " + options);
 }
 
 std::string requireIdentifier(const JsonValue& object, std::string_view key) {
@@ -678,6 +694,8 @@ ContinuousFeature parseContinuous(const JsonValue& value) {
   } else if (op == "yoy" || op == "mom") {
     allowed = {"name", "op", "source", "inputs", "period", "alignment", "match",
                "missingPeriod", "aggregateMissing", "denominator"};
+  } else if (op == "lag") {
+    allowed = {"name", "op", "source", "inputs", "lagSteps", "grouping", "missing", "transform"};
   } else {
     allowed = {"name", "op", "source", "inputs", "denominator", "missing", "transform"};
   }
@@ -826,6 +844,21 @@ ContinuousFeature parseContinuous(const JsonValue& value) {
     if (behavior == "skip_continue") feature.missingBehavior = MissingBehavior::SkipContinue;
     else if (behavior == "propagate_missing") feature.missingBehavior = MissingBehavior::PropagateMissing;
     else invalid("feature \"" + feature.name + "\": missingBehavior must be skip_continue|propagate_missing");
+  } else if (feature.op == "lag") {
+    if (depCount != 1) {
+      invalid("lag feature \"" + feature.name + "\" must declare exactly one source column");
+    }
+    feature.lagSteps = 1;
+    if (const auto* steps = findField(value, "lagSteps")) {
+      if (!steps->isNumber()) invalid("feature \"" + feature.name + "\": lagSteps must be a number");
+      feature.lagSteps = parseInt(*steps, "lagSteps");
+      if (feature.lagSteps < 1) {
+        invalid("feature \"" + feature.name + "\": lagSteps must be >= 1");
+      }
+    }
+    if (findField(value, "grouping") != nullptr) {
+      feature.grouping = parseGrouping(value, feature.name);
+    }
   } else if (feature.op == "yoy" || feature.op == "mom") {
     if (depCount != 1) {
       invalid(feature.op + " feature \"" + feature.name + "\" must declare exactly one source column");
@@ -901,7 +934,9 @@ TabularSchema parseSchema(std::string_view json, std::string_view what) {
   if (!root.isObject()) invalid("document must be an object");
 
   rejectUnknownKeys(root, {"task", "features", "inputs", "output", "timeColumn", "sortBy",
-                           "rowKey", "calendar", "windowLength", "horizon", "stride", "target"},
+                           "rowKey", "calendar", "windowLength", "horizon", "stride", "target",
+                           "windowing", "inputLayout", "multiStep", "sequenceColumn",
+                           "knownFutureColumns", "feedbackColumn"},
                     "schema root");
 
   TabularSchema schema;
@@ -923,8 +958,66 @@ TabularSchema parseSchema(std::string_view json, std::string_view what) {
       if (!tgt->isString() || tgt->string().empty()) invalid("target must be a non-empty column name");
       schema.target = tgt->string();
     }
+
+    // §16.4.2-§16.4.6 windowing / layout / multi-step / grouping modes.
+    if (const auto* w = findField(root, "windowing")) {
+      const std::string mode = parseEnumField(*w, "windowing", {"engine", "passthrough"});
+      schema.windowing = mode == "passthrough" ? TabularSchema::Windowing::Passthrough
+                                               : TabularSchema::Windowing::Engine;
+    }
+    if (const auto* layout = findField(root, "inputLayout")) {
+      const std::string mode = parseEnumField(*layout, "inputLayout", {"sequence", "flattened"});
+      schema.inputLayout = mode == "flattened" ? TabularSchema::InputLayout::Flattened
+                                               : TabularSchema::InputLayout::Sequence;
+    }
+    if (const auto* step = findField(root, "multiStep")) {
+      const std::string mode = parseEnumField(*step, "multiStep", {"direct", "recursive"});
+      schema.multiStep = mode == "recursive" ? TabularSchema::MultiStep::Recursive
+                                             : TabularSchema::MultiStep::Direct;
+    }
+    if (const auto* seq = findField(root, "sequenceColumn")) {
+      if (!seq->isString() || seq->string().empty()) {
+        invalid("sequenceColumn must be a non-empty column name");
+      }
+      schema.sequenceColumn = seq->string();
+    }
+    if (const auto* known = findField(root, "knownFutureColumns")) {
+      if (!known->isArray()) invalid("knownFutureColumns must be an array");
+      for (const auto& item : known->items()) {
+        if (!item.isString() || item.string().empty()) {
+          invalid("knownFutureColumns entries must be non-empty strings");
+        }
+        schema.knownFutureColumns.push_back(item.string());
+      }
+    }
+    if (const auto* feedback = findField(root, "feedbackColumn")) {
+      if (!feedback->isString() || feedback->string().empty()) {
+        invalid("feedbackColumn must be a non-empty column name");
+      }
+      schema.feedbackColumn = feedback->string();
+    }
+    // Passthrough has no overlap by definition: the caller already laid the rows
+    // out as blocks of `windowLength`, so a stride other than 1 is ambiguous.
+    if (schema.windowing == TabularSchema::Windowing::Passthrough && schema.stride != 1) {
+      invalid("windowing passthrough requires stride 1");
+    }
+    // Recursive re-derives one step at a time: it needs an explicit feedback
+    // column, and a passthrough layout cannot slide the window it advances.
+    if (schema.multiStep == TabularSchema::MultiStep::Recursive) {
+      if (!schema.feedbackColumn) {
+        invalid("multiStep recursive requires a feedbackColumn");
+      }
+      if (schema.windowing == TabularSchema::Windowing::Passthrough) {
+        invalid("multiStep recursive does not support windowing passthrough");
+      }
+    } else if (findField(root, "feedbackColumn") != nullptr ||
+               findField(root, "knownFutureColumns") != nullptr) {
+      invalid("feedbackColumn and knownFutureColumns are only valid for multiStep recursive");
+    }
   } else {
-    for (const char* key : {"windowLength", "horizon", "stride", "target"}) {
+    for (const char* key : {"windowLength", "horizon", "stride", "target", "windowing",
+                            "inputLayout", "multiStep", "sequenceColumn",
+                            "knownFutureColumns", "feedbackColumn"}) {
       if (findField(root, key) != nullptr) {
         invalid(std::string(key) + " is only valid for the forecasting task");
       }
@@ -1047,6 +1140,79 @@ TabularSchema parseSchema(std::string_view json, std::string_view what) {
   // order (§5.10): references resolve, no self/dangling/duplicate dependency,
   // no cycle.
   schema.executionOrder = topologicalOrder(schema);
+
+  // §16.4.5 future-known covariate policy. A recursive run advances one step at a
+  // time past the observed series, so every raw column the model reads must have
+  // a horizon value: the fed-back target, the time axis, or a column the caller
+  // declared in knownFutureColumns. An unlisted column would leave the future
+  // step with a missing input, so reject it at load instead of at run time.
+  if (schema.task == Task::Forecasting &&
+      schema.multiStep == TabularSchema::MultiStep::Recursive) {
+    std::unordered_set<std::string> supplied;
+    supplied.insert(*schema.feedbackColumn);
+    if (schema.timeColumn) supplied.insert(*schema.timeColumn);
+    if (schema.sequenceColumn) supplied.insert(*schema.sequenceColumn);
+    for (const auto& column : schema.knownFutureColumns) supplied.insert(column);
+
+    std::unordered_map<std::string, const ContinuousFeature*> byName;
+    for (const auto& feature : schema.continuous) byName.emplace(feature.name, &feature);
+    std::function<void(const std::string&, std::unordered_set<std::string>&)> collectSources =
+        [&](const std::string& name, std::unordered_set<std::string>& out) {
+          const auto found = byName.find(name);
+          if (found == byName.end()) return;
+          const auto& feature = *found->second;
+          std::vector<FeatureRef> refs;
+          if (feature.inputs) {
+            refs = *feature.inputs;
+          } else {
+            for (const auto& source : feature.source) {
+              refs.push_back(FeatureRef{RefKind::Column, source});
+            }
+          }
+          for (const auto& ref : refs) {
+            if (ref.kind == RefKind::Column) {
+              out.insert(ref.name);
+            } else {
+              collectSources(ref.name, out);
+            }
+          }
+        };
+    std::unordered_set<std::string> sources;
+    for (const auto& column : boundFeatures) {
+      if (byName.count(column)) collectSources(column, sources);
+    }
+    for (const auto& feature : schema.categorical) {
+      if (boundFeatures.count(feature.name)) sources.insert(feature.source);
+    }
+    for (const auto& source : sources) {
+      if (!supplied.count(source)) {
+        invalid("recursive forecasting reads column \"" + source +
+                "\" past the observed series; list it in knownFutureColumns or make it "
+                "the feedbackColumn");
+      }
+    }
+
+    // The window's last row is the horizon row: it holds the known covariates but
+    // no observed feedback value yet. A feature that reads the feedback column
+    // directly would need that unknown cell, so only a `lag` may touch it.
+    for (const auto& feature : schema.continuous) {
+      if (feature.op == "lag" || feature.inputs.has_value()) continue;
+      for (const auto& source : feature.source) {
+        if (source == *schema.feedbackColumn) {
+          invalid("recursive forecasting feature \"" + feature.name +
+                  "\" reads the feedbackColumn \"" + *schema.feedbackColumn +
+                  "\" raw; use op \"lag\" so the horizon row stays resolvable");
+        }
+      }
+    }
+    for (const auto& feature : schema.categorical) {
+      if (feature.source == *schema.feedbackColumn && boundFeatures.count(feature.name)) {
+        invalid("recursive forecasting categorical feature \"" + feature.name +
+                "\" reads the feedbackColumn \"" + *schema.feedbackColumn +
+                "\" raw; use a lag on it instead");
+      }
+    }
+  }
 
   schema.output = parseOutput(requireField(root, "output"), schema.task);
   if (schema.task == Task::Forecasting) {

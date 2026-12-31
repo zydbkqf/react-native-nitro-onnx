@@ -46,6 +46,7 @@ export const TABULAR_ERROR_CODES = [
     "MODEL_RUN_FAILED",
     "TIMEZONE_UNSUPPORTED",
     "SERIES_TOO_SHORT",
+    "SERIES_SHAPE_INVALID",
 ];
 const CODES = new Set(TABULAR_ERROR_CODES);
 const CAUSES = new Set([
@@ -83,7 +84,7 @@ export class TabularError extends Error {
 }
 // Envelope wire form:
 //   BATCH_VALIDATION_FAILED: cause=FEATURE_INVALID rowIndex=3 feature=revenue source=rows; <detail>
-const ENVELOPE_RE = /^BATCH_VALIDATION_FAILED: cause=([A-Z][A-Z0-9_]*)(?:\s+rowIndex=(\d+))?(?:\s+feature=([^\s;]+))?(?:\s+source=(rows|history))?(?:;\s*([\s\S]*))?$/;
+const ENVELOPE_RE = /^BATCH_VALIDATION_FAILED: cause=([A-Z][A-Z0-9_]*)(?:\s+rowIndex=(\d+))?(?:\s+feature=([^\s;]+))?(?:\s+source=(rows|history|future))?(?:;\s*([\s\S]*))?$/;
 const CODE_RE = /^(?:[\w.$]+\([^)]*\):\s*)?([A-Z][A-Z0-9_]*):\s*([\s\S]*)$/;
 /**
  * Turns a native rejection into a TabularError.

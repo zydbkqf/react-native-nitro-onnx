@@ -4756,6 +4756,194 @@ static void streamingEngineChecks() {
   }
 }
 
+static void lagChecks() {
+  // Positional lag: row i reads row i-2; the first two rows are missing and fill
+  // from the feature MissingSpec.
+  {
+    const auto schema = parseContinuousSchema(
+        R"([{"name":"amt","op":"raw","source":["amt"]},)"
+        R"({"name":"lag2","op":"lag","source":["amt"],"lagSteps":2,"missing":{"kind":"fixed","value":-1.0}}])",
+        R"(["amt","lag2"])");
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute({
+      makeRow({{"amt", engine::CellValue(10.0)}}),
+      makeRow({{"amt", engine::CellValue(20.0)}}),
+      makeRow({{"amt", engine::CellValue(30.0)}}),
+    });
+    expectNear(requireFeature(rows, 0, "lag2"), -1.0, "lag underflow fills");
+    expectNear(requireFeature(rows, 1, "lag2"), -1.0, "lag underflow second row");
+    expectNear(requireFeature(rows, 2, "lag2"), 10.0, "lag two steps back");
+  }
+
+  // Default offset is one step; no MissingSpec leaves the slot absent.
+  {
+    const auto schema = parseContinuousSchema(
+        R"([{"name":"amt","op":"raw","source":["amt"]},)"
+        R"({"name":"lag1","op":"lag","source":["amt"]}])",
+        R"(["amt","lag1"])");
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute({
+      makeRow({{"amt", engine::CellValue(5.0)}}),
+      makeRow({{"amt", engine::CellValue(7.0)}}),
+    });
+    ++checks;
+    if (rows.has(0, "lag1")) recordFailure("lag1 default underflow", "row 0 must stay absent");
+    expectNear(requireFeature(rows, 1, "lag1"), 5.0, "lag1 default one step");
+  }
+
+  // Grouped lag never crosses a group boundary: B's first row is missing.
+  {
+    const auto schema = parseContinuousSchema(
+        R"([{"name":"amt","op":"raw","source":["amt"]},)"
+        R"({"name":"lag1","op":"lag","source":["amt"],"grouping":{"groupBy":["region"],"missingGroupPolicy":"missing"},"missing":{"kind":"fixed","value":-9.0}}])",
+        R"(["amt","lag1"])");
+    const auto rows = engine::FeatureEngine(schema, emptyVocabs).compute({
+      makeRow({{"amt", engine::CellValue(1.0)}, {"region", engine::CellValue(std::string("A"))}}),
+      makeRow({{"amt", engine::CellValue(2.0)}, {"region", engine::CellValue(std::string("A"))}}),
+      makeRow({{"amt", engine::CellValue(3.0)}, {"region", engine::CellValue(std::string("B"))}}),
+      makeRow({{"amt", engine::CellValue(4.0)}, {"region", engine::CellValue(std::string("B"))}}),
+    });
+    expectNear(requireFeature(rows, 1, "lag1"), 1.0, "grouped lag inside A");
+    expectNear(requireFeature(rows, 2, "lag1"), -9.0, "grouped lag B boundary");
+    expectNear(requireFeature(rows, 3, "lag1"), 3.0, "grouped lag inside B");
+  }
+
+  // lagSteps must be a positive integer; lag takes exactly one dependency.
+  expectSchemaCode(
+      R"({"task":"regression","features":{"continuous":[{"name":"l","op":"lag","source":["a"],"lagSteps":0}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["l"]}],"output":{"task":"regression","name":"y","dtype":"float32","kind":"regression","activation":"identity"}})",
+      TabularErrorCode::ConfigInvalid, "lag lagSteps zero");
+  expectSchemaCode(
+      R"({"task":"regression","features":{"continuous":[{"name":"l","op":"lag","source":["a","b"]}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["l"]}],"output":{"task":"regression","name":"y","dtype":"float32","kind":"regression","activation":"identity"}})",
+      TabularErrorCode::ConfigInvalid, "lag two dependencies");
+
+  // A lag feature closes over the sequence, so the streaming gate rejects it.
+  {
+    const auto schema = parseContinuousSchema(
+        R"([{"name":"amt","op":"raw","source":["amt"]},)"
+        R"({"name":"lag1","op":"lag","source":["amt"]}])",
+        R"(["amt","lag1"])");
+    const auto policy = engine::classifyStreaming(schema);
+    ++checks;
+    bool sawClosure = false;
+    for (const auto& feature : policy.features) {
+      if (feature.name == "lag1" && feature.kind == engine::StreamingKind::BatchClosure &&
+          feature.reason == "sequence_lag") {
+        sawClosure = true;
+      }
+    }
+    if (!sawClosure) recordFailure("lag streaming gate", "lag must classify as batch closure");
+  }
+}
+
+static void forecastModeChecks() {
+  const char* kRecursiveSchema =
+      R"({"task":"forecasting","timeColumn":"t","windowLength":2,"horizon":2,"target":"y",
+"multiStep":"recursive","feedbackColumn":"y","knownFutureColumns":["f0"],
+"features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]},{"name":"ylag","op":"lag","source":["y"]},{"name":"f0lag","op":"lag","source":["f0"]}]},
+"inputs":[{"name":"input","dtype":"float32","shape":["N",2,3],"columns":["f0","ylag","f0lag"]}],
+"output":{"task":"forecasting","name":"out","dtype":"float32","kind":"regression","activation":"identity"}})";
+
+  // Recursive schema parses through, with the feedback / future-known modes.
+  {
+    ++checks;
+    try {
+      const auto schema = schema::parseSchema(kRecursiveSchema, "schema.json");
+      ++checks;
+      if (schema.multiStep != schema::TabularSchema::MultiStep::Recursive ||
+          !schema.feedbackColumn || *schema.feedbackColumn != "y" ||
+          schema.knownFutureColumns.size() != 1 || schema.knownFutureColumns[0] != "f0") {
+        recordFailure("recursive schema fields", "multiStep/feedbackColumn/knownFuture mismatch");
+      }
+    } catch (const TabularException& e) {
+      recordFailure("recursive schema valid", e.what());
+    }
+  }
+
+  // A recursive schema must declare every horizon-unknown column: dropping the
+  // knownFutureColumns entry for f0 leaves its future values undefined.
+  expectSchemaCode(
+      R"({"task":"forecasting","timeColumn":"t","windowLength":2,"horizon":2,
+"multiStep":"recursive","feedbackColumn":"y",
+"features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]},{"name":"y","op":"raw","source":["y"]}]},
+"inputs":[{"name":"input","dtype":"float32","shape":["N",2,2],"columns":["f0","y"]}],
+"output":{"task":"forecasting","name":"out","dtype":"float32","kind":"regression","activation":"identity"}})",
+      TabularErrorCode::ConfigInvalid, "recursive undeclared future column");
+
+  // The window's last row is the horizon row and holds no observed feedback yet:
+  // a raw read of the feedbackColumn is rejected, a lag on it is accepted.
+  expectSchemaCode(
+      R"({"task":"forecasting","timeColumn":"t","windowLength":2,"horizon":2,
+"multiStep":"recursive","feedbackColumn":"y",
+"features":{"continuous":[{"name":"y","op":"raw","source":["y"]}]},
+"inputs":[{"name":"input","dtype":"float32","shape":["N",2,1],"columns":["y"]}],
+"output":{"task":"forecasting","name":"out","dtype":"float32","kind":"regression","activation":"identity"}})",
+      TabularErrorCode::ConfigInvalid, "recursive raw feedbackColumn");
+  {
+    ++checks;
+    try {
+      const auto schema = schema::parseSchema(
+          R"({"task":"forecasting","timeColumn":"t","windowLength":2,"horizon":2,
+"multiStep":"recursive","feedbackColumn":"y",
+"features":{"continuous":[{"name":"ylag","op":"lag","source":["y"]}]},
+"inputs":[{"name":"input","dtype":"float32","shape":["N",2,1],"columns":["ylag"]}],
+"output":{"task":"forecasting","name":"out","dtype":"float32","kind":"regression","activation":"identity"}})",
+          "schema.json");
+      if (schema.continuous.size() != 1 || schema.continuous[0].op != "lag") {
+        recordFailure("recursive lag feedback", "lag feature not parsed");
+      }
+    } catch (const TabularException& e) {
+      recordFailure("recursive lag feedback", e.what());
+    }
+  }
+
+
+  expectSchemaCode(
+      R"({"task":"forecasting","timeColumn":"t","windowLength":2,"horizon":2,"multiStep":"recursive",
+"features":{"continuous":[{"name":"y","op":"raw","source":["y"]}]},
+"inputs":[{"name":"input","dtype":"float32","shape":["N",2,1],"columns":["y"]}],
+"output":{"task":"forecasting","name":"out","dtype":"float32","kind":"regression","activation":"identity"}})",
+      TabularErrorCode::ConfigInvalid, "recursive without feedbackColumn");
+  expectSchemaCode(
+      R"({"task":"forecasting","timeColumn":"t","windowLength":2,"horizon":2,"multiStep":"recursive","feedbackColumn":"y","windowing":"passthrough",
+"features":{"continuous":[{"name":"y","op":"raw","source":["y"]}]},
+"inputs":[{"name":"input","dtype":"float32","shape":["N",2,1],"columns":["y"]}],
+"output":{"task":"forecasting","name":"out","dtype":"float32","kind":"regression","activation":"identity"}})",
+      TabularErrorCode::ConfigInvalid, "recursive with passthrough");
+
+  // Direct runs reject the recursive-only fields, and passthrough fixes stride 1.
+  expectSchemaCode(
+      R"({"task":"forecasting","timeColumn":"t","windowLength":2,"horizon":2,"feedbackColumn":"y",
+"features":{"continuous":[{"name":"y","op":"raw","source":["y"]}]},
+"inputs":[{"name":"input","dtype":"float32","shape":["N",2,1],"columns":["y"]}],
+"output":{"task":"forecasting","name":"out","dtype":"float32","kind":"regression","activation":"identity"}})",
+      TabularErrorCode::ConfigInvalid, "direct with feedbackColumn");
+  expectSchemaCode(
+      R"({"task":"forecasting","timeColumn":"t","windowLength":2,"horizon":2,"windowing":"passthrough","stride":2,
+"features":{"continuous":[{"name":"y","op":"raw","source":["y"]}]},
+"inputs":[{"name":"input","dtype":"float32","shape":["N",2,1],"columns":["y"]}],
+"output":{"task":"forecasting","name":"out","dtype":"float32","kind":"regression","activation":"identity"}})",
+      TabularErrorCode::ConfigInvalid, "passthrough with stride");
+
+  // The new mode keys are forecasting-only.
+  expectSchemaCode(
+      R"({"task":"regression","inputLayout":"flattened","features":{"continuous":[{"name":"y","op":"raw","source":["y"]}]},"inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["y"]}],"output":{"task":"regression","name":"out","dtype":"float32","kind":"regression","activation":"identity"}})",
+      TabularErrorCode::ConfigInvalid, "regression carries inputLayout");
+
+  // Passthrough window starts: consecutive blocks only, partial blocks rejected.
+  {
+    const auto starts = engine::forecastingPassthroughStarts(6, 3);
+    ++checks;
+    if (starts.size() != 2 || starts[0] != 0 || starts[1] != 3) {
+      recordFailure("passthrough starts", "T=6 L=3 must yield {0,3}");
+    }
+    ++checks;
+    try {
+      engine::forecastingPassthroughStarts(7, 3);
+      recordFailure("passthrough partial block", "T=7 L=3 must throw");
+    } catch (const TabularException& e) {
+      checkCode(e, TabularErrorCode::SeriesShapeInvalid, "passthrough partial block");
+    }
+  }
+}
+
 int main() {
   validSamplesParse();
   schemaRejections();
@@ -4782,6 +4970,8 @@ int main() {
   templateOffsetChecks();
   providerConsistencyChecks();
   forecastingChecks();
+  lagChecks();
+  forecastModeChecks();
   outputReaderChecks();
   batchLimitChecks();
   inputLimitChecks();

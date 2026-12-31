@@ -1,8 +1,10 @@
 #include "engine/tabular_engine.hpp"
 
 #include <chrono>
+#include <iterator>
 #include <limits>
 #include <memory>
+#include <string>
 #include <variant>
 
 #include "TabularErrors.hpp"
@@ -16,6 +18,57 @@
 namespace nitro::onnx::tabular::engine {
 
 namespace core = ::nitro_onnx::core;
+
+namespace {
+
+// Stable string form of a sequence-id cell. The id only groups rows and tags
+// predictions, so the formatting must be deterministic, not pretty.
+std::string sequenceKey(const CellValue& cell) {
+  if (const auto* text = std::get_if<std::string>(&cell)) return *text;
+  if (const auto* number = std::get_if<double>(&cell)) return std::to_string(*number);
+  if (const auto* flag = std::get_if<bool>(&cell)) return *flag ? "true" : "false";
+  return {};
+}
+
+// One row projected out of a columnar table; absent columns stay absent.
+RawRow rowFromTable(const RawTable& table, std::size_t row) {
+  RawRow out;
+  for (const auto& [name, cells] : table.columns) {
+    if (row < cells.size()) out.emplace(name, cells[row]);
+  }
+  return out;
+}
+
+// Appends one row to a columnar table. A column the row does not carry extends
+// with a missing cell, and a column the table does not have yet is backfilled
+// with missing cells for the rows already stored.
+void appendRow(RawTable& table, const RawRow& row) {
+  const CellValue missing{std::monostate{}};
+  for (auto& [name, cells] : table.columns) {
+    const auto found = row.find(name);
+    cells.push_back(found == row.end() ? missing : found->second);
+  }
+  for (const auto& [name, cell] : row) {
+    if (table.columns.count(name) != 0) continue;
+    auto& cells = table.columns[name];
+    cells.assign(table.rowCount, missing);
+    cells.push_back(cell);
+  }
+  table.rowCount += 1;
+}
+
+// Copies `count` rows out of a resolved feature matrix, keeping the slot table.
+FeatureMatrix sliceMatrix(const FeatureMatrix& matrix, std::size_t from, std::size_t count) {
+  FeatureMatrix out;
+  out.names = matrix.names;
+  out.index = matrix.index;
+  const std::size_t width = matrix.width();
+  out.data.assign(matrix.data.begin() + static_cast<std::ptrdiff_t>(from * width),
+                  matrix.data.begin() + static_cast<std::ptrdiff_t>((from + count) * width));
+  return out;
+}
+
+}  // namespace
 
 void TabularEngine::attach(LoadedModelSession model, schema::TabularSchema schema,
                            schema::Manifest manifest, ResolvedContract contract,
@@ -117,61 +170,48 @@ StreamResidentEstimate TabularEngine::streamResident() const {
   return est;
 }
 
-std::vector<Prediction> TabularEngine::predict(const RawTable& rows,
-                                               const RawTable* history) const {
+std::vector<Prediction> TabularEngine::forecast(const RawTable& rows,
+                                                const RawTable* futureRows) const {
+  if (schema_.task != schema::Task::Forecasting) {
+    throw TabularException(TabularErrorCode::ConfigInvalid,
+                           "forecast requires a schema whose task is \"forecasting\"");
+  }
+  return predict(rows, nullptr, futureRows);
+}
+
+std::vector<Prediction> TabularEngine::predict(const RawTable& rows, const RawTable* history,
+                                               const RawTable* futureRows) const {
   if (!model_.session) {
     throw TabularException(TabularErrorCode::NotLoaded, "engine has no loaded session");
   }
   if (rows.empty()) {
     throw TabularException(TabularErrorCode::BatchEmpty, "predict received an empty batch");
   }
-  const bool forecasting = schema_.task == schema::Task::Forecasting;
-  const std::size_t seriesLen = rows.size();
-  // A series shorter than the window cannot form any window; reject before the
-  // static-extent check so the error code does not depend on the model batch
-  // type (a static batch=1 model must not surface MODEL_CONTRACT_MISMATCH here).
-  if (forecasting &&
-      seriesLen < static_cast<std::size_t>(schema_.windowLength)) {
-    throw TabularException(TabularErrorCode::SeriesTooShort,
-                           "forecasting series of " + std::to_string(seriesLen) +
-                               " rows is shorter than windowLength " +
-                               std::to_string(schema_.windowLength));
-  }
-  // Forecasting batches over the derived window count, not the sequence length;
-  // the static-extent pair check applies to the actual result batch in both cases.
-  const std::size_t outputRows = forecasting
-      ? forecastingWindowCount(seriesLen, static_cast<std::size_t>(schema_.windowLength),
-                               static_cast<std::size_t>(schema_.stride))
-      : seriesLen;
-  if (!contract_.dynamicBatch && outputRows != contract_.fixedBatch) {
-    throw TabularException(TabularErrorCode::ModelContractMismatch,
-                           forecasting
-                               ? "predict produced " + std::to_string(outputRows) +
-                                     " windows, which does not match the static batch of " +
-                                     std::to_string(contract_.fixedBatch)
-                               : "predict batch of " + std::to_string(rows.size()) +
-                                     " rows does not match the static batch of " +
-                                     std::to_string(contract_.fixedBatch));
-  }
   const BatchLimits& limits = limitsForTier(tier_);
-  if (!batchWithinLimit(rows.size(), limits)) {
+  if (rows.size() > limits.maxBatchRows) {
     throw TabularException(TabularErrorCode::BatchTooLarge,
                            "predict batch of " + std::to_string(rows.size()) +
                                " rows exceeds the limit of " +
                                std::to_string(limits.maxBatchRows));
   }
 
-  // Forecasting consumes a complete ordered series; explicit history is a
-  // feature-context carrier for the row-per-sample tasks and does not extend the
-  // forecasting window. Reject it up front rather than letting history rows feed
-  // feature derivation while the slicing window still falls short.
-  if (forecasting && history != nullptr) {
-    throw TabularException(TabularErrorCode::ConfigInvalid,
-                           "forecasting does not accept history; pass the complete "
-                           "ordered series in rows");
+  if (schema_.task == schema::Task::Forecasting) {
+    // Forecasting consumes a complete ordered series; explicit history is a
+    // feature-context carrier for the row-per-sample tasks and does not extend
+    // the forecasting window.
+    if (history != nullptr) {
+      throw TabularException(TabularErrorCode::ConfigInvalid,
+                             "forecasting does not accept history; pass the complete "
+                             "ordered series in rows");
+    }
+    if (schema_.sequenceColumn) {
+      return runForecastGrouped(rows, futureRows);
+    }
+    return runForecastSeries(rows, futureRows);
   }
-  if (forecasting) {
-    validateForecastingOrder(rows);
+  if (futureRows != nullptr) {
+    throw TabularException(TabularErrorCode::ConfigInvalid,
+                           "futureRows is only valid for a recursive forecasting schema");
   }
 
   // History rows are prepended to the combined candidate matrix, so the row
@@ -196,9 +236,18 @@ std::vector<Prediction> TabularEngine::predict(const RawTable& rows,
                                " rows exceeds the limit of " +
                                std::to_string(limits.maxBatchRows));
   }
-  if (!batchWithinBudget(rows.size(), outputRows, schema_, nullptr, limits)) {
+  if (!batchWithinBudget(rows.size(), rows.size(), schema_, nullptr, limits)) {
     throw TabularException(TabularErrorCode::BatchTooLarge,
                            "input batch exceeds the placeholder total input-size limit");
+  }
+  // A static-extent model takes one fixed batch: reject a mismatched row count
+  // here, before the tensor reaches ORT (which would only surface as
+  // MODEL_RUN_FAILED and lose the contract diagnosis).
+  if (!contract_.dynamicBatch && rows.size() != contract_.fixedBatch) {
+    throw TabularException(TabularErrorCode::ModelContractMismatch,
+                           "predict batch of " + std::to_string(rows.size()) +
+                               " rows does not match the static batch of " +
+                               std::to_string(contract_.fixedBatch));
   }
 
   // RSS snapshots are taken outside the timed stage boundaries so the reading
@@ -209,31 +258,214 @@ std::vector<Prediction> TabularEngine::predict(const RawTable& rows,
                                tzProvider_ ? tzProvider_.get() : nullptr,
                                manifest_.usesFutureRows);
   const FeatureMatrix featureRows = features.compute(rows, history);
-  return runFeatureMatrix(featureRows, outputRows, featureStart, memBeforeFeature, combinedRows);
+  return runFeatureMatrix(featureRows, rows.size(), featureStart, memBeforeFeature, combinedRows);
 }
 
-void TabularEngine::validateForecastingOrder(const RawTable& rows) const {
+std::vector<Prediction> TabularEngine::runForecastSeries(const RawTable& rows,
+                                                        const RawTable* futureRows) const {
+  const BatchLimits& limits = limitsForTier(tier_);
+  const std::size_t historyLen = static_cast<std::size_t>(schema_.windowLength);
+  if (schema_.multiStep == schema::TabularSchema::MultiStep::Recursive) {
+    return runForecastRecursive(rows, futureRows);
+  }
+  if (futureRows != nullptr) {
+    throw TabularException(TabularErrorCode::ConfigInvalid,
+                           "a direct multi-step schema does not accept futureRows; only "
+                           "multiStep \"recursive\" reads horizon covariates");
+  }
+  const std::size_t seriesLen = rows.size();
+  // A series shorter than the window cannot form any window; reject before the
+  // static-extent check so the error code does not depend on the model batch
+  // type (a static batch=1 model must not surface MODEL_CONTRACT_MISMATCH here).
+  if (seriesLen < historyLen && schema_.windowing == schema::TabularSchema::Windowing::Engine) {
+    throw TabularException(TabularErrorCode::SeriesTooShort,
+                           "forecasting series of " + std::to_string(seriesLen) +
+                               " rows is shorter than windowLength " +
+                               std::to_string(schema_.windowLength));
+  }
+  const std::vector<std::size_t> starts =
+      schema_.windowing == schema::TabularSchema::Windowing::Passthrough
+          ? forecastingPassthroughStarts(seriesLen, historyLen)
+          : forecastingWindowStarts(seriesLen, historyLen,
+                                    static_cast<std::size_t>(schema_.stride));
+  const std::size_t outputRows = starts.size();
+  if (!contract_.dynamicBatch && outputRows != contract_.fixedBatch) {
+    throw TabularException(TabularErrorCode::ModelContractMismatch,
+                           "predict produced " + std::to_string(outputRows) +
+                               " windows, which does not match the static batch of " +
+                               std::to_string(contract_.fixedBatch));
+  }
+  if (!batchWithinLimit(rows.size(), limits)) {
+    throw TabularException(TabularErrorCode::BatchTooLarge,
+                           "predict batch of " + std::to_string(rows.size()) +
+                               " rows exceeds the limit of " +
+                               std::to_string(limits.maxBatchRows));
+  }
+  validateForecastingOrder(rows);
+  if (!batchWithinBudget(rows.size(), outputRows, schema_, nullptr, limits)) {
+    throw TabularException(TabularErrorCode::BatchTooLarge,
+                           "input batch exceeds the placeholder total input-size limit");
+  }
+
+  const auto memBeforeFeature = platform::readProcessMemory();
+  const auto featureStart = std::chrono::steady_clock::now();
+  const FeatureEngine features(schema_, vocabs_,
+                               tzProvider_ ? tzProvider_.get() : nullptr,
+                               manifest_.usesFutureRows);
+  const FeatureMatrix featureRows = features.compute(rows, nullptr);
+  return runFeatureMatrix(featureRows, outputRows, featureStart, memBeforeFeature, rows.size());
+}
+
+std::vector<Prediction> TabularEngine::runForecastGrouped(const RawTable& rows,
+                                                          const RawTable* futureRows) const {
+  const std::string& column = *schema_.sequenceColumn;
+  std::vector<std::pair<std::string, RawTable>> groups;
+  std::unordered_map<std::string, std::size_t> groupIndex;
+  for (std::size_t i = 0; i < rows.size(); ++i) {
+    const CellValue* cell = rows.find(i, column);
+    if (cell == nullptr || std::holds_alternative<std::monostate>(*cell)) {
+      ErrorContext ctx;
+      ctx.rowIndex = i;
+      ctx.feature = column;
+      ctx.source = RowSource::Rows;
+      throw TabularException(TabularErrorCode::FeatureInvalid,
+                             "sequenceColumn \"" + column + "\" has no value for row " +
+                                 std::to_string(i),
+                             ctx);
+    }
+    const std::string id = sequenceKey(*cell);
+    auto found = groupIndex.find(id);
+    if (found == groupIndex.end()) {
+      found = groupIndex.emplace(id, groups.size()).first;
+      groups.emplace_back(id, RawTable{});
+      groups.back().second.rowCount = 0;
+    }
+    RawTable& series = groups[found->second].second;
+    appendRow(series, rowFromTable(rows, i));
+  }
+
+  std::vector<Prediction> all;
+  for (auto& [id, series] : groups) {
+    auto part = runForecastSeries(series, futureRows);
+    for (auto& prediction : part) prediction.sequenceId = id;
+    all.insert(all.end(), std::make_move_iterator(part.begin()),
+               std::make_move_iterator(part.end()));
+  }
+  return all;
+}
+
+std::vector<Prediction> TabularEngine::runForecastRecursive(const RawTable& rows,
+                                                            const RawTable* futureRows) const {
+  if (futureRows == nullptr) {
+    throw TabularException(TabularErrorCode::ConfigInvalid,
+                           "recursive multi-step requires futureRows carrying the horizon "
+                           "covariates");
+  }
+  const BatchLimits& limits = limitsForTier(tier_);
+  const std::size_t historyLen = static_cast<std::size_t>(schema_.windowLength);
+  const std::size_t horizon = static_cast<std::size_t>(schema_.output.horizon);
+  const std::size_t seriesLen = rows.size();
+  if (seriesLen < historyLen) {
+    throw TabularException(TabularErrorCode::SeriesTooShort,
+                           "forecasting series of " + std::to_string(seriesLen) +
+                               " rows is shorter than windowLength " +
+                               std::to_string(schema_.windowLength));
+  }
+  if (futureRows->size() != horizon) {
+    throw TabularException(TabularErrorCode::ConfigInvalid,
+                           "futureRows carries " + std::to_string(futureRows->size()) +
+                               " rows but the horizon is " + std::to_string(horizon));
+  }
+  if (!contract_.dynamicBatch && contract_.fixedBatch != 1) {
+    throw TabularException(TabularErrorCode::ModelContractMismatch,
+                           "recursive forecasting runs one window per forward; the static "
+                           "batch must be 1");
+  }
+  if (!batchWithinLimit(seriesLen, limits) || !batchWithinLimit(futureRows->size(), limits)) {
+    throw TabularException(TabularErrorCode::BatchTooLarge,
+                           "recursive series or horizon rows exceed the batch row limit");
+  }
+  validateForecastingOrder(rows, futureRows);
+
+  // The feedback column value is the model output of the previous step; the
+  // schema load already rejected any other horizon-unknown column (§16.4.5).
+  const std::string& feedback = *schema_.feedbackColumn;
+  RawTable sequence;
+  for (std::size_t i = 0; i < rows.size(); ++i) appendRow(sequence, rowFromTable(rows, i));
+
+  schema::OutputBinding stepOutput = schema_.output;
+  stepOutput.horizon = 1;
+
+  std::vector<double> steps;
+  steps.reserve(horizon);
+  const auto memBeforeFeature = platform::readProcessMemory();
+  const auto featureStart = std::chrono::steady_clock::now();
+
+  for (std::size_t step = 0; step < horizon; ++step) {
+    RawRow horizonRow = rowFromTable(*futureRows, step);
+    horizonRow.erase(feedback);
+    appendRow(sequence, horizonRow);
+
+    // Re-derive the features over the whole series so far: lag / rolling / period
+    // features see the observed history plus every produced step.
+    const FeatureEngine features(schema_, vocabs_,
+                                 tzProvider_ ? tzProvider_.get() : nullptr,
+                                 /*usesFutureRows=*/true);
+    const FeatureMatrix matrix = features.compute(sequence, nullptr);
+    // The window ends *at* the horizon row: the appended step carries the known
+    // covariates and no feedback value, so every feedback-reading feature in the
+    // binding is a lag (load-time gate) and the last window row stays resolvable.
+    const std::size_t windowStart = sequence.size() - historyLen;
+    const FeatureMatrix window = sliceMatrix(matrix, windowStart, historyLen);
+    auto forward = runFeatureMatrix(window, 1, featureStart, memBeforeFeature,
+                                    sequence.size(), &stepOutput);
+    if (forward.empty() || forward.front().forecastValues.empty()) {
+      throw TabularException(TabularErrorCode::ModelContractMismatch,
+                             "recursive step produced no forecast value");
+    }
+    const double value = forward.front().forecastValues.front();
+    steps.push_back(value);
+    // Write the produced step back so the next window sees it as observed history.
+    auto& column = sequence.columns[feedback];
+    column.back() = CellValue(value);
+  }
+
+  Prediction prediction;
+  prediction.forecastValues = std::move(steps);
+  std::vector<Prediction> out;
+  out.push_back(std::move(prediction));
+  return out;
+}
+
+void TabularEngine::validateForecastingOrder(const RawTable& rows,
+                                             const RawTable* futureRows) const {
   const std::string& timeCol = *schema_.timeColumn;
   const auto* cal = schema_.calendar ? &*schema_.calendar : nullptr;
   UtcTimezoneProvider utcFallback;
   const ITimezoneProvider& tz = tzProvider_ ? *tzProvider_ : utcFallback;
 
   std::vector<long long> ordinals;
-  ordinals.reserve(rows.size());
-  for (std::size_t i = 0; i < rows.size(); ++i) {
-    ErrorContext ctx;
-    ctx.rowIndex = i;
-    ctx.feature = timeCol;
-    ctx.source = RowSource::Rows;
-    const CellValue* cell = rows.find(i, timeCol);
-    CalendarDate date;
-    if (cell == nullptr || !parseCalendarCell(*cell, cal, tz, date, ctx)) {
-      throw TabularException(TabularErrorCode::InvalidTime,
-                             "forecasting timeColumn \"" + timeCol + "\" has no resolvable "
-                             "value for row " + std::to_string(i), ctx);
+  ordinals.reserve(rows.size() + (futureRows ? futureRows->size() : 0));
+  auto collect = [&](const RawTable& table, const RowSource source, const char* label) {
+    for (std::size_t i = 0; i < table.size(); ++i) {
+      ErrorContext ctx;
+      ctx.rowIndex = i;
+      ctx.feature = timeCol;
+      ctx.source = source;
+      const CellValue* cell = table.find(i, timeCol);
+      CalendarDate date;
+      if (cell == nullptr || !parseCalendarCell(*cell, cal, tz, date, ctx)) {
+        throw TabularException(TabularErrorCode::InvalidTime,
+                               "forecasting timeColumn \"" + timeCol +
+                                   "\" has no resolvable value for " + label + " row " +
+                                   std::to_string(i),
+                               ctx);
+      }
+      ordinals.push_back(civilOrdinal(date.year, date.month, date.day));
     }
-    ordinals.push_back(civilOrdinal(date.year, date.month, date.day));
-  }
+  };
+  collect(rows, RowSource::Rows, "series");
+  if (futureRows != nullptr) collect(*futureRows, RowSource::Future, "horizon");
   if (!isNonDecreasingTime(ordinals.size(), ordinals.data())) {
     throw TabularException(TabularErrorCode::InvalidTime,
                            "forecasting series timeColumn is not non-decreasing");
@@ -243,7 +475,8 @@ void TabularEngine::validateForecastingOrder(const RawTable& rows) const {
 std::vector<Prediction> TabularEngine::runFeatureMatrix(
     const FeatureMatrix& matrix, const std::size_t outputRows,
     const std::chrono::steady_clock::time_point featureStart,
-    const platform::ProcessMemory& memBeforeFeature, std::size_t estimateRows) const {
+    const platform::ProcessMemory& memBeforeFeature, const std::size_t estimateRows,
+    const schema::OutputBinding* outputOverride) const {
   const auto tensorStart = std::chrono::steady_clock::now();
   const auto memAfterFeature = platform::readProcessMemory();
 
@@ -282,7 +515,8 @@ std::vector<Prediction> TabularEngine::runFeatureMatrix(
   }
   lastFixed_ = estimateFixedFeatureBytes(estimateRows, schema_);
 
-  return readOutputs(schema_.output, tensors.front(), outputRows);
+  return readOutputs(outputOverride ? *outputOverride : schema_.output, tensors.front(),
+                     outputRows);
 }
 
 std::vector<Prediction> TabularEngine::processChunk(const RawTable& rows) {

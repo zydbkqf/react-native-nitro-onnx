@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <limits>
 #include <string>
 #include <unordered_map>
@@ -24,8 +25,11 @@ struct Prediction {
   int classIndex = -1;
   std::vector<double> probabilities;
   double value = 0.0;
-  // Forecasting direct multi-step vector, one entry per horizon step (§16.4).
+  // Forecasting multi-step vector, one entry per horizon step (§16.4).
   std::vector<double> forecastValues;
+  // Series id a grouped forecasting window came from (§16.4.6); unset on every
+  // non-grouped run.
+  std::optional<std::string> sequenceId;
 };
 
 // Flat per-batch resolved feature matrix: row-major [N, F] doubles. A slot left

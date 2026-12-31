@@ -250,6 +250,10 @@ struct ContinuousFeature {
   std::optional<PeriodAlignment> alignment;
   std::optional<MatchSpec> match;
   std::optional<MissingPeriod> missingPeriod;
+
+  // lag (§16.4.1): positional offset k >= 1; the value of the dependency at
+  // position i - k inside the same group. Rows before position k are missing.
+  int lagSteps = 1;
 };
 
 struct TabularSchema {
@@ -277,6 +281,29 @@ struct TabularSchema {
   // Supervised target column name (training/export-side alignment; the inference
   // input window never carries future rows). Optional.
   std::optional<std::string> target;
+
+  // §16.4.2 windowing mode. Engine (default) derives windows from one ordered
+  // series; Passthrough takes rows already laid out as consecutive blocks of
+  // `windowLength` positions (no overlap, stride ignored).
+  enum class Windowing { Engine, Passthrough };
+  // §16.4.3 input layout. Sequence binds rank-3 [N, L, F]; Flattened binds
+  // rank-2 [N, L*F] for models that flatten the window themselves.
+  enum class InputLayout { Sequence, Flattened };
+  // §16.4.4 multi-step mode. Direct runs all H steps in one forward; Recursive
+  // feeds each predicted step back and re-derives features for the next step.
+  enum class MultiStep { Direct, Recursive };
+  Windowing windowing = Windowing::Engine;
+  InputLayout inputLayout = InputLayout::Sequence;
+  MultiStep multiStep = MultiStep::Direct;
+  // §16.4.6 multi-series grouping: raw column carrying the series id. Windows
+  // stay inside one series; predictions carry the series id.
+  std::optional<std::string> sequenceColumn;
+  // §16.4.5 covariate horizon policy: columns whose future values the caller
+  // supplies for a recursive run. Every raw column a binding reads must be the
+  // feedback column, the time column or listed here.
+  std::vector<std::string> knownFutureColumns;
+  // Recursive only: the raw column that receives each predicted step.
+  std::optional<std::string> feedbackColumn;
 };
 
 // §14.1 manifest. Hashes are computed over raw file bytes.

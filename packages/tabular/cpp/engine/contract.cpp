@@ -70,13 +70,20 @@ const core::TensorInfo* findTensor(const std::vector<core::TensorInfo>& infos,
   return nullptr;
 }
 
+// The rank a forecasting input must have: 3 for the sequence layout [N, L, F],
+// 2 for the flattened layout [N, L*F] (§16.4.3). Every other task is rank 2.
+std::size_t expectedInputRank(const schema::TabularSchema& schema) {
+  if (schema.task != schema::Task::Forecasting) return 2;
+  return schema.inputLayout == schema::TabularSchema::InputLayout::Flattened ? 2 : 3;
+}
+
 // Validates the metadata entry itself before any axis is read: a non-tensor or a
 // rank that is not expected must never reach a shape[axis] access (that would be
-// UB on an empty shape). Forecasting takes a rank-3 [N, L, F] input (§16.4);
-// every other task takes a rank-2 [N, F] input.
-void validateInputMeta(const core::TensorInfo& info, std::string_view name, schema::Task task) {
+// UB on an empty shape).
+void validateInputMeta(const core::TensorInfo& info, std::string_view name,
+                       const schema::TabularSchema& schema) {
   if (!info.isTensor) mismatch("input \"" + std::string(name) + "\" is not a tensor");
-  const std::size_t expectedRank = task == schema::Task::Forecasting ? 3 : 2;
+  const std::size_t expectedRank = expectedInputRank(schema);
   if (info.shape.size() != expectedRank) {
     mismatch("input \"" + std::string(name) + "\" rank must be " + std::to_string(expectedRank));
   }
@@ -94,9 +101,11 @@ std::int64_t fixedAxis(const std::string& axis) {
 }
 
 void checkInput(const schema::InputBinding& binding, const core::TensorInfo& info,
-                schema::Task task, ResolvedContract& contract) {
-  const bool forecasting = task == schema::Task::Forecasting;
-  const std::size_t expectedRank = forecasting ? 3 : 2;
+                const schema::TabularSchema& schema, ResolvedContract& contract) {
+  const bool forecasting = schema.task == schema::Task::Forecasting;
+  const bool flattened = forecasting &&
+                         schema.inputLayout == schema::TabularSchema::InputLayout::Flattened;
+  const std::size_t expectedRank = expectedInputRank(schema);
   if (binding.shape.size() != expectedRank) {
     mismatch("input \"" + binding.name + "\" rank must be " + std::to_string(expectedRank));
   }
@@ -129,8 +138,8 @@ void checkInput(const schema::InputBinding& binding, const core::TensorInfo& inf
 
   // Forecasting [N, L, F]: axis 1 is the fixed history length L, axis 2 the
   // fixed feature width F. Other tasks [N, F]: axis 1 is the feature width.
-  const std::size_t featureAxis = forecasting ? 2 : 1;
-  if (forecasting) {
+  const std::size_t featureAxis = forecasting && !flattened ? 2 : 1;
+  if (forecasting && !flattened) {
     const std::string& lenAxis = binding.shape[1];
     if (lenAxis == "N") mismatch("input \"" + binding.name + "\": history dimension must be fixed");
     const std::int64_t historyLen = fixedAxis(lenAxis);
@@ -149,7 +158,16 @@ void checkInput(const schema::InputBinding& binding, const core::TensorInfo& inf
   if (info.shape[featureAxis] != featureCount) {
     mismatch("input \"" + binding.name + "\" feature dimension does not match metadata");
   }
-  if (binding.columns.size() != static_cast<size_t>(featureCount)) {
+  if (flattened) {
+    // Flattened [N, L*F]: the width is the whole window, and the columns list the
+    // F positions the binder repeats across the L history steps.
+    if (binding.columns.size() == 0 ||
+        featureCount != static_cast<std::int64_t>(binding.columns.size()) *
+                             static_cast<std::int64_t>(schema.windowLength)) {
+      mismatch("input \"" + binding.name +
+               "\": flattened width must equal windowLength * columns.length");
+    }
+  } else if (binding.columns.size() != static_cast<size_t>(featureCount)) {
     mismatch("input \"" + binding.name + "\": columns.length must equal the feature dimension");
   }
 
@@ -157,7 +175,7 @@ void checkInput(const schema::InputBinding& binding, const core::TensorInfo& inf
 }
 
 void checkOutput(const schema::OutputBinding& output, const core::ModelMetadata& metadata,
-                 const ResolvedContract& contract) {
+                 const ResolvedContract& contract, bool recursive) {
   const auto* info = findTensor(metadata.outputs, output.name);
   if (info == nullptr) mismatch("output \"" + output.name + "\" is not in model metadata");
   if (!info->isTensor) mismatch("output \"" + output.name + "\" is not a tensor");
@@ -193,9 +211,17 @@ void checkOutput(const schema::OutputBinding& output, const core::ModelMetadata&
   checkQuant(*dtype, output.scale, output.zeroPoint, "output", output.name);
 
   if (output.task == schema::Task::Forecasting) {
+    if (output.horizon < 1) mismatch("forecasting output must declare a positive horizon");
+    if (recursive) {
+      // §16.4.4: a recursive model advances exactly one step per forward, so the
+      // output width is 1 and the declared horizon only drives the loop count.
+      if (info->shape[1] != 1) {
+        mismatch("recursive forecasting output must be one step wide");
+      }
+      return;
+    }
     // §16.4: direct multi-step output [N, H]; the width must match the declared
     // horizon and be a fixed extent.
-    if (output.horizon < 1) mismatch("forecasting output must declare a positive horizon");
     if (info->shape[1] != output.horizon) {
       mismatch("forecasting output horizon does not match metadata");
     }
@@ -236,13 +262,13 @@ ResolvedContract resolveContract(const schema::TabularSchema& schema,
     const auto* info = findTensor(metadata.inputs, binding.name);
     if (info == nullptr) mismatch("input \"" + binding.name + "\" is not in model metadata");
     // Check tensor kind and rank before touching any axis.
-    validateInputMeta(*info, binding.name, schema.task);
+    validateInputMeta(*info, binding.name, schema);
     if (info->shape[0] == -1) {
       sawDynamicBatch = true;
     } else {
       sawStaticBatch = true;
     }
-    checkInput(binding, *info, schema.task, contract);
+    checkInput(binding, *info, schema, contract);
   }
 
   // §8.1.3: one dynamic-batch input and one static-batch input is not allowed.
@@ -250,7 +276,9 @@ ResolvedContract resolveContract(const schema::TabularSchema& schema,
     mismatch("inputs must agree on a dynamic or static batch axis");
   }
 
-  checkOutput(schema.output, metadata, contract);
+  checkOutput(schema.output, metadata, contract,
+              schema.task == schema::Task::Forecasting &&
+                  schema.multiStep == schema::TabularSchema::MultiStep::Recursive);
   contract.outputName = schema.output.name;
   return contract;
 }

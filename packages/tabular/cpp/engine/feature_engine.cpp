@@ -915,6 +915,8 @@ std::vector<size_t> featureOrder(const schema::TabularSchema& schema,
 // period-reset cumsum, and the prefix/history share scopes are time-ordered.
 bool featureTimeOrdered(const schema::ContinuousFeature& f) {
   if (f.op == "yoy" || f.op == "mom") return true;
+  // lag reads the position k steps back in the ordered candidate sequence.
+  if (f.op == "lag") return true;
   if (f.op == "trend_slope") return f.slopeAxis == schema::SlopeAxis::Time;
   if (f.op == "cumsum") return f.resetPeriod != schema::ResetPeriod::None;
   if (f.op == "share") {
@@ -1185,6 +1187,74 @@ void applyPeriodFeatures(const schema::TabularSchema& schema, const RawTable& ro
 
 // Computes the operator result from already-resolved input values. std::nullopt
 // means the operator produced a missing value; a reject-policy violation throws.
+// §16.4.1 lag: the dependency value k positions back in the time-ordered
+// candidate sequence, inside the same group. The pass runs after the window and
+// period passes so a lag may read any earlier-computed node. Positions before k
+// (and positions whose group has fewer than k+1 earlier members) are missing and
+// route through the feature MissingSpec like every other batch operator.
+void applyLagFeatures(const schema::TabularSchema& schema, const RawTable& rows,
+                      FeatureMatrix& featureRows, size_t historySize,
+                      const ITimezoneProvider& tz) {
+  std::vector<size_t> rank;
+  std::vector<std::optional<std::string>> key;
+
+  for (const auto& feature : schema.continuous) {
+    if (feature.op != "lag") continue;
+
+    const size_t steps = static_cast<size_t>(feature.lagSteps);
+    const bool grouped = feature.grouping.has_value();
+    const bool rejectMissingKey = grouped && feature.grouping->missingGroupPolicy == "reject";
+
+    const auto order = featureOrder(schema, rows, /*timeOrdered=*/true, tz, historySize);
+    rank.resize(rows.size());
+    for (size_t p = 0; p < order.size(); ++p) rank[order[p]] = p;
+
+    key.assign(rows.size(), std::nullopt);
+    std::vector<bool> rowMissing(rows.size(), false);
+    std::unordered_map<std::string, std::vector<size_t>> groups;
+    for (size_t i = 0; i < rows.size(); ++i) {
+      if (grouped) {
+        const auto group = groupKey(*feature.grouping, rows, i);
+        if (!group) {
+          if (rejectMissingKey) {
+            reject(TabularErrorCode::FeatureInvalid,
+                   "lag feature \"" + feature.name + "\" has a missing group key (reject policy)",
+                   rowContext(i, historySize, feature.name));
+          }
+          rowMissing[i] = true;
+          continue;
+        }
+        key[i] = *group;
+        groups[*group].push_back(i);
+      } else {
+        groups[std::string()].push_back(i);
+      }
+    }
+
+    for (auto& [groupKeyName, indices] : groups) {
+      std::stable_sort(indices.begin(), indices.end(),
+                       [&](size_t a, size_t b) { return rank[a] < rank[b]; });
+      const auto dep = featureRefs(feature)[0];
+      for (size_t p = 0; p < indices.size(); ++p) {
+        const size_t target = indices[p];
+        if (rowMissing[target]) continue;
+        const auto ctx = rowContext(target, historySize, feature.name);
+        std::optional<double> value;
+        if (p >= steps) {
+          const size_t previous = indices[p - steps];
+          if (!rowMissing[previous]) {
+            value = resolveDependency(dep, rows, previous, featureRows, previous, feature.name, ctx);
+          }
+        }
+        if (value && !std::isfinite(*value)) value = std::nullopt;
+        if (!value) value = fillFromSpec(feature, ctx);
+        if (!value) continue;
+        featureRows.set(target, feature.name, *value);
+      }
+    }
+  }
+}
+
 std::optional<double> computeOperator(const schema::ContinuousFeature& feature,
                                       const std::vector<double>& inputs, ErrorContext context = {}) {
   if (feature.op == "raw") {
@@ -1285,7 +1355,8 @@ FeatureMatrix FeatureEngine::compute(const RawTable& rows,
       // for the batch has been computed.
       const bool batchLevel = feature.op == "share" || feature.op.rfind("rolling_", 0) == 0 ||
                               feature.op == "cumsum" || feature.op == "trend_slope" ||
-                              feature.op == "yoy" || feature.op == "mom";
+                              feature.op == "yoy" || feature.op == "mom" ||
+                              feature.op == "lag";
       if (batchLevel) continue;
 
       std::optional<double> value;
@@ -1358,6 +1429,8 @@ FeatureMatrix FeatureEngine::compute(const RawTable& rows,
   applyWindowFeatures(schema_, combined, matrix, hist.size(), tz_);
   // yoy / mom period matching runs after the window pass.
   applyPeriodFeatures(schema_, combined, matrix, hist.size(), tz_, usesFutureRows_);
+  // Positional lag reads the already-resolved dependency k positions earlier.
+  applyLagFeatures(schema_, combined, matrix, hist.size(), tz_);
 
   // Feature rows for the trailing `rows` segment only (§6.7); history rows are
   // context and are not returned. With no history the matrix already covers
@@ -1394,7 +1467,7 @@ bool streamingSupported(const schema::ContinuousFeature& f) {
   }
   // raw / difference / ratio / unit_price / time_component and transforms are
   // stateless; trend_slope (index axis) is not ported in this slice.
-  return f.op != "trend_slope" && f.op != "yoy" && f.op != "mom";
+  return f.op != "trend_slope" && f.op != "yoy" && f.op != "mom" && f.op != "lag";
 }
 
 }  // namespace
@@ -1476,7 +1549,8 @@ void StreamingFeatureEngine::resolveChunkRows(const RawTable& rows,
 
       const bool batchLevel = feature.op == "share" || feature.op.rfind("rolling_", 0) == 0 ||
                               feature.op == "cumsum" || feature.op == "trend_slope" ||
-                              feature.op == "yoy" || feature.op == "mom";
+                              feature.op == "yoy" || feature.op == "mom" ||
+                              feature.op == "lag";
       if (batchLevel) continue;
 
       ErrorContext ctx;

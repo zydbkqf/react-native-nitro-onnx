@@ -60,6 +60,11 @@ inline StreamingPolicy classifyStreaming(const schema::TabularSchema& schema) {
     if (f.op == "yoy" || f.op == "mom") {
       return {f.name, StreamingKind::BatchClosure, "period_align"};
     }
+    // §16.4.1 lag reads k positions back in the ordered sequence; a chunk feed
+    // would need a carried tail of k rows and the whole series to be ordered.
+    if (f.op == "lag") {
+      return {f.name, StreamingKind::BatchClosure, "sequence_lag"};
+    }
     if (f.op == "trend_slope") {
       if (f.slopeAxis.value_or(schema::SlopeAxis::Index) == schema::SlopeAxis::Time) {
         return {f.name, StreamingKind::BatchClosure, "time_axis_slope"};

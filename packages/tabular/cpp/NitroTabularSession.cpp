@@ -302,6 +302,7 @@ NitroTabularSession::predict(
             ForecastingPrediction forecasting;
             forecasting.task = TabularTask::FORECASTING;
             forecasting.values = prediction.forecastValues;
+            forecasting.sequenceId = prediction.sequenceId;
             results.emplace_back(std::move(forecasting));
           } else {
             RegressionPrediction regression;
@@ -309,6 +310,99 @@ NitroTabularSession::predict(
             regression.value = prediction.value;
             results.emplace_back(std::move(regression));
           }
+        }
+
+        const auto toMs = [](std::int64_t nanos) {
+          return static_cast<double>(nanos) / 1'000'000.0;
+        };
+        const auto toBytes = [](std::int64_t bytes) {
+          return static_cast<double>(bytes);
+        };
+        const std::int64_t totalNanos = boundaryNanos + stage.feature + stage.tensor + stage.run;
+        {
+          std::unique_lock lock(self->mutex_);
+          self->lastTiming_ = RunTiming(toMs(boundaryNanos), toMs(stage.feature),
+                                         toMs(stage.tensor), toMs(stage.run), toMs(totalNanos),
+                                         toBytes(rss.feature), toBytes(rss.tensor), toBytes(rss.run));
+        }
+        return results;
+      });
+}
+
+std::shared_ptr<Promise<std::vector<ForecastingPrediction>>>
+NitroTabularSession::forecast(const BoundaryColumns& rows,
+                              const std::optional<ForecastOptions>& options) {
+  {
+    std::unique_lock lock(mutex_);
+    assertLoadedUnderLock();
+  }
+
+  const auto boundaryStart = std::chrono::steady_clock::now();
+  const std::size_t rowCount = boundaryRowCount(rows);
+  if (rowCount > engine::kMaxBatchRows) {
+    throw ::nitro::onnx::tabular::TabularException(
+        ::nitro::onnx::tabular::TabularErrorCode::BatchTooLarge,
+        "forecast batch of " + std::to_string(rowCount) + " rows exceeds the limit");
+  }
+  const std::size_t incomingFuture =
+      (options.has_value() && options->futureRows.has_value())
+          ? boundaryRowCount(*options->futureRows) : 0;
+  if (incomingFuture > engine::kMaxBatchRows) {
+    throw ::nitro::onnx::tabular::TabularException(
+        ::nitro::onnx::tabular::TabularErrorCode::BatchTooLarge,
+        "futureRows of " + std::to_string(incomingFuture) + " rows exceeds the limit");
+  }
+  auto features = rowsFromSpec(rows);
+  std::optional<engine::RawTable> futureRows;
+  if (options.has_value() && options->futureRows.has_value()) {
+    futureRows = rowsFromSpec(*options->futureRows);
+  }
+  const auto boundaryNanos =
+      std::chrono::duration_cast<std::chrono::nanoseconds>(
+          std::chrono::steady_clock::now() - boundaryStart)
+          .count();
+
+  state::admitRun(mutex_, state_, inFlight_);
+  state::SyncRunGuard sync(inFlight_);
+
+  return state::spawnAdmitted<Promise<std::vector<ForecastingPrediction>>>(
+      sync, [self = std::dynamic_pointer_cast<NitroTabularSession>(shared_from_this()),
+             features = std::move(features), futureRows = std::move(futureRows), boundaryNanos]() {
+        RunGuard guard{self->inFlight_};
+        std::vector<engine::Prediction> outcome;
+        engine::StageNanos stage;
+        engine::StageRssDelta rss;
+        {
+          std::unique_lock lock(self->mutex_);
+          self->assertLoadedUnderLock();
+          try {
+            outcome = self->engine_.forecast(features, futureRows.has_value() ? &*futureRows : nullptr);
+          } catch (const ::nitro::onnx::tabular::TabularException& e) {
+            if (::nitro::onnx::tabular::isBatchValidationCause(e.code())) {
+              throw ::nitro::onnx::tabular::TabularException(
+                  ::nitro::onnx::tabular::TabularErrorCode::BatchValidationFailed,
+                  ::nitro::onnx::tabular::batchValidationEnvelope(e.code(), e.context(), e.detail()),
+                  e.context());
+            }
+            throw;
+          }
+          stage = self->engine_.lastStageTiming();
+          rss = self->engine_.lastRssDelta();
+        }
+
+        std::vector<ForecastingPrediction> results;
+        results.reserve(outcome.size());
+        for (const auto& prediction : outcome) {
+          if (prediction.forecastValues.empty()) {
+            throw ::nitro::onnx::tabular::TabularException(
+                ::nitro::onnx::tabular::TabularErrorCode::ModelContractMismatch,
+                "forecast produced a non-forecasting prediction");
+          }
+          ForecastingPrediction forecasting;
+          forecasting.task = TabularTask::FORECASTING;
+          forecasting.values = prediction.forecastValues;
+          forecasting.sequenceId = prediction.sequenceId;
+          results.emplace_back(std::move(forecasting));
         }
 
         const auto toMs = [](std::int64_t nanos) {
@@ -392,6 +486,7 @@ NitroTabularSession::processChunk(
             ForecastingPrediction forecasting;
             forecasting.task = TabularTask::FORECASTING;
             forecasting.values = prediction.forecastValues;
+            forecasting.sequenceId = prediction.sequenceId;
             results.emplace_back(std::move(forecasting));
           } else {
             RegressionPrediction regression;
@@ -493,6 +588,7 @@ std::shared_ptr<Promise<void>> NitroTabularSession::runStream(
               ForecastingPrediction forecasting;
               forecasting.task = TabularTask::FORECASTING;
               forecasting.values = prediction.forecastValues;
+              forecasting.sequenceId = prediction.sequenceId;
               results.emplace_back(std::move(forecasting));
             } else {
               RegressionPrediction regression;

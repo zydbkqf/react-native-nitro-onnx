@@ -36,7 +36,7 @@ inline const char* tabularErrorCodeName(TabularErrorCode code) {
 }
 
 // Which input segment a rejected row came from (§9.4 envelope context).
-enum class RowSource { Rows, History };
+enum class RowSource { Rows, History, Future };
 
 // Structured per-row context carried alongside a batch-validation rejection.
 // Empty fields are omitted from the envelope; the human-readable detail stays in
@@ -49,7 +49,15 @@ struct ErrorContext {
 };
 
 inline const char* rowSourceName(RowSource source) noexcept {
-  return source == RowSource::Rows ? "rows" : "history";
+  switch (source) {
+    case RowSource::Rows:
+      return "rows";
+    case RowSource::History:
+      return "history";
+    case RowSource::Future:
+      return "future";
+  }
+  return "rows";
 }
 
 // Codes carried by the BATCH_VALIDATION_FAILED envelope (design §9.4, scheme B).

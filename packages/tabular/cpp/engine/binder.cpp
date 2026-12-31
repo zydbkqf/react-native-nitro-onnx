@@ -103,14 +103,20 @@ std::vector<core::TensorView> buildInputs(const schema::TabularSchema& schema,
       reject(TabularErrorCode::ModelContractMismatch, "binding \"" + binding.name + "\" has no columns");
     }
     // §16.4 forecasting: the resolved position matrix holds T ordered positions;
-    // the binder slices it into [N, L, F] windows. Every other task stays [N, F].
+    // the binder slices it into [N, L] windows of `featureCount` columns. Every
+    // other task stays [N, F]. A passthrough schema takes the caller's own
+    // non-overlapping layout instead of deriving overlapping windows.
     const bool forecasting = schema.task == schema::Task::Forecasting;
     const std::size_t historyLen = forecasting ? static_cast<std::size_t>(schema.windowLength) : 1;
     std::vector<std::size_t> starts;
     std::size_t windowCount = rowsCount;
     if (forecasting) {
-      starts = forecastingWindowStarts(rowsCount, historyLen,
-                                       static_cast<std::size_t>(schema.stride));
+      if (schema.windowing == schema::TabularSchema::Windowing::Passthrough) {
+        starts = forecastingPassthroughStarts(rowsCount, historyLen);
+      } else {
+        starts = forecastingWindowStarts(rowsCount, historyLen,
+                                         static_cast<std::size_t>(schema.stride));
+      }
       windowCount = starts.size();
     }
     if (windowCount > kMaxInputElements / (historyLen * featureCount)) {
@@ -181,9 +187,13 @@ std::vector<core::TensorView> buildInputs(const schema::TabularSchema& schema,
     scratch.push_back(std::move(buffer));
     const auto& owned = scratch.back();
     std::vector<std::int64_t> shape;
-    if (forecasting) {
+    if (forecasting && schema.inputLayout == schema::TabularSchema::InputLayout::Sequence) {
       shape = {static_cast<std::int64_t>(windowCount), static_cast<std::int64_t>(historyLen),
                static_cast<std::int64_t>(featureCount)};
+    } else if (forecasting) {
+      // Flattened layout: the model takes [N, L*F] and flattens the window itself.
+      shape = {static_cast<std::int64_t>(windowCount),
+               static_cast<std::int64_t>(historyLen * featureCount)};
     } else {
       shape = {static_cast<std::int64_t>(windowCount), static_cast<std::int64_t>(featureCount)};
     }

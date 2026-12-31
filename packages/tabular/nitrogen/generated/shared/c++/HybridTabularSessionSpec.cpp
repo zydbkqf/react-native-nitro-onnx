@@ -16,6 +16,7 @@ namespace margelo::nitro::onnx::tabular {
     registerHybrids(this, [](Prototype& prototype) {
       prototype.registerHybridMethod("load", &HybridTabularSessionSpec::load);
       prototype.registerHybridMethod("predict", &HybridTabularSessionSpec::predict);
+      prototype.registerHybridMethod("forecast", &HybridTabularSessionSpec::forecast);
       prototype.registerHybridMethod("processChunk", &HybridTabularSessionSpec::processChunk);
       prototype.registerHybridMethod("runStream", &HybridTabularSessionSpec::runStream);
       prototype.registerHybridMethod("resetStream", &HybridTabularSessionSpec::resetStream);

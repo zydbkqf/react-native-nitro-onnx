@@ -35,7 +35,7 @@ std::vector<FeatureRef> depsOf(const ContinuousFeature& feature) {
 // nodes, so a batch-scope feature cannot be referenced as a dependency (§5.10).
 bool isBatchOp(const std::string& op) {
   return op == "share" || op.rfind("rolling_", 0) == 0 || op == "cumsum" ||
-         op == "trend_slope" || op == "yoy" || op == "mom";
+         op == "trend_slope" || op == "yoy" || op == "mom" || op == "lag";
 }
 
 }  // namespace

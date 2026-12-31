@@ -40,6 +40,9 @@ class NitroTabularSession final : public HybridTabularSessionSpec {
   std::shared_ptr<Promise<std::vector<std::variant<ClassificationPrediction, RegressionPrediction, ForecastingPrediction>>>>
   predict(const std::unordered_map<std::string, std::vector<std::variant<nitro::NullType, bool, std::string, double>>>& rows,
           const std::optional<PredictOptions>& options) override;
+  std::shared_ptr<Promise<std::vector<ForecastingPrediction>>> forecast(
+      const std::unordered_map<std::string, std::vector<std::variant<nitro::NullType, bool, std::string, double>>>& rows,
+      const std::optional<ForecastOptions>& options) override;
   std::shared_ptr<Promise<std::vector<std::variant<ClassificationPrediction, RegressionPrediction, ForecastingPrediction>>>>
   processChunk(const std::unordered_map<std::string, std::vector<std::variant<nitro::NullType, bool, std::string, double>>>& rows) override;
   std::shared_ptr<Promise<void>> runStream(

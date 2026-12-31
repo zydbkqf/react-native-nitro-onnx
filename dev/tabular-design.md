@@ -2557,7 +2557,7 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 
 > 状态：P2 首发设计，host 纯逻辑 → engine 编排 → TS/桥接 → fixture 双端对拍分期落地。本节冻结契约取舍；实现细节以本节为准，与 §2.2 / §15 里程碑互引。
 
-**定位**：端侧有序时间序列 → 引擎内滑窗切片 → 直接多步（direct multi-step）预测。首发收口：多协变量输入 `[N, L, F]`、小 MLP / 线性头（core ops Gemm）、direct 一次出 H 步；递归（recursive）多步、树模型时序、特征层滞后（lag）算子后续增强。
+**定位**：端侧有序时间序列 → 引擎内滑窗切片 → 直接多步（direct multi-step）预测。首发收口：多协变量输入 `[N, L, F]`、小 MLP / 线性头（core ops Gemm）、direct 一次出 H 步；递归（recursive）多步、树模型时序、特征层滞后（lag）算子后续增强 —— **这三种增强已于 2026-12-31 落地，见 §16.4.5**。
 
 **已拍板取舍（2026-12-30）**
 
@@ -2725,10 +2725,83 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 - ORT kernel 类型三元组约束（对照 v1.28 `onehot.cc` 注册表现证）：CPU OneHot 按 (indices, out, depth) 三元组注册，`int32` indices 仅配 int32/float depth，`int64` indices 配 int64 depth；脚本据此把 depth 标量 dtype 与 indices 对齐（i32 图 depth=int32，i64 图 depth=int64），不在图内插 Cast。此为 ORT kernel 特化限制，binder 不就 OneHot depth 另设硬编码约束。
 - 越界观测（非 binder 拒绝，遵循 ORT 原生语义）：索引 `4`（≥depth 4）→ 全 off 向量；`-1` 按 `index + depth` 折叠到 3。两端两图观测一致：`-1` → `[0.536,0.464]`，`4` → `[0.475,0.525]`。
 
-**挂账（不在首发）**
+**挂账（首发时口径；2026-12-31 后大部分已落地，见 §16.4.5）**
 
-- 特征层 lag 滞后算子、外生协变量未来已知性校验、递归多步、跨会话序列状态（复用 §16.2 流式）；逐时间步树聚合未实现。树模型时序最小通路（RF 吃展平窗 `[N,L·F]`）三端已跑通（见上表 `ts_tree`），宽批 / 宽特征下的 XNNPACK batch 塌缩复现与完整树时序形态仍挂账；深度族本轮仅验证二维分类通路（§3.2.1），深度族时序（注意力作用于序列 token）未建模。
-- 多序列分组成窗：首发按整条有序序列全局滑窗（单序列口径）；按序列 ID 分组、每组独立成窗的编排未建模，schema 也未提供序列 ID 绑定，后续增强。
+- ~~特征层 lag 滞后算子~~ / ~~外生协变量未来已知性校验~~ / ~~递归多步~~ / ~~透传模式~~ / ~~单变量窄口径~~ / ~~独立 forecast 入口~~ / ~~多序列分组~~ —— **已于 §16.4.5 全部落地并双机对拍**。
+- 仍挂账：跨会话序列状态（复用 §16.2 流式）；逐时间步树聚合（完整树时序形态）；XNNPACK 宽批 / 宽特征 TreeEnsemble batch 塌缩复现；深度族时序（注意力作用于序列 token）未建模。树模型时序最小通路（RF 吃展平窗 `[N,L·F]`，`ts_tree`）三端已跑通。
 
 
 
+
+### 16.4.5 后续增强 8 项落地（2026-12-31）
+
+> 状态：§16.4「后续增强」栏的 8 项全部落地并端侧对拍。本节冻结新增契约；与 §16.4 首发口径冲突处以本节为准（首发表格中的"后续"列即本节的已实现项）。
+
+**新增 schema 字段（全部 forecasting-only，非 forecasting 任务出现即 `CONFIG_INVALID`）**
+
+| 字段 | 取值 | 语义 |
+|---|---|---|
+| `windowing` | `"engine"`（缺省）/ `"passthrough"` | `engine` 由引擎按 `stride` 全局滑窗；`passthrough` 由调用方切好块，引擎只按 `windowLength` 顺序分块，强制 `stride == 1` |
+| `inputLayout` | `"sequence"`（缺省）/ `"flattened"` | `flattened` 时绑定层直接产出 rank-2 `[N, L·F]`，绑定 shape 的 `shape[1]` 须声明为 `windowLength * columns.length` |
+| `multiStep` | `"direct"`（缺省）/ `"recursive"` | `recursive` 逐向前向 H 次、预测回灌；要求 `feedbackColumn`，禁止 `windowing: "passthrough"` |
+| `sequenceColumn` | 列名 | 多序列分组：按该列首现顺序建组，每组独立成窗，每条预测带 `sequenceId` |
+| `feedbackColumn` | 列名 | `recursive` 的回灌目标列；H 步后该列最后一行即预测序列 |
+| `knownFutureColumns` | 列名数组 | `recursive` 中 H 行 futureRows 提供的未来已知外生协变量 |
+
+**16.4.5.1 lag 算子（`op: "lag"`）**
+
+- 依赖 `source` / `inputs` 单依赖，`lagSteps`（≥1，缺省 1），可选 `grouping`（按组内时间序回看，组间不串窗）与 `missing`。
+- 位置级语义：在**时间序**（`featureOrder`）内取该组第 `p − lagSteps` 位置已算出的值；`p < lagSteps` 或组内前序不足走 `MissingSpec`（缺省 `fixed 0`）。
+- 批级 pass：`applyLagFeatures` 在 window / period pass 之后执行，可读任意已算节点；流式闸三分类里归 `BatchClosure`（reason `sequence_lag`），`streamingSupported` 拒绝。
+
+**16.4.5.2 透传模式（`windowing: "passthrough"`）**
+
+- 调用方按 `windowLength` 切好块顺序传入；窗起点 `forecastingPassthroughStarts(T, L)`，`T % L != 0` 抛新顶层码 `SERIES_SHAPE_INVALID`（不静默丢尾块）。
+- 仍校验 `timeColumn` 非降序、静态 batch 与窗数一致；`stride` 必须 1。
+
+**16.4.5.3 单变量 `[N, L, 1]` 与 flattened `[N, L·F]`**
+
+- 单变量无需新语法：`columns.length == 1` 即窄口径，绑定 rank 仍 3。
+- `inputLayout: "flattened"` 只改绑定层 rank（`expectedInputRank` 返回 2）；契约层校验 `featureCount == windowLength * columns.length`，图内不再需要 Flatten。树模型时序走同一路径（`ts_tree` / `ts_flat`）。
+
+**16.4.5.4 多序列分组（`sequenceColumn`）**
+
+- 每行须在该列有值，缺值抛 `FEATURE_INVALID`（经 `BATCH_VALIDATION_FAILED` envelope，`cause=FEATURE_INVALID`，带 `rowIndex` / `feature` / `source`）。
+- 分组按首现顺序，组内保持行序；每组独立走 `runForecastSeries`（各自 admission / 预算 / 静态 batch 校验），结果按组序拼平，每条 `ForecastingPrediction` 带 `sequenceId`；非分组运行为 `null`。
+
+**16.4.5.5 递归多步（`multiStep: "recursive"`）**
+
+- 入口：`forecast(rows, { futureRows })`。`futureRows` 长度必须等于 `horizon`；缺省抛 `CONFIG_INVALID`；direct schema 传 `futureRows` 同样 `CONFIG_INVALID`。
+- **窗口口径**：每步把 horizon 行 append 到序列（剔除 feedback 列取值）→ 全序列重算特征 → 取**末尾 L 行**（窗口末行就是 horizon 行）→ 单窗前向 → 输出宽度按 1 校验 → 预测值写回 feedback 列末行。
+- 因此 **窗口末行不含 feedback 观测值**：绑定里读 `feedbackColumn` 的特征必须是 `lag`（`lagSteps ≥ 1`），raw 读法在加载期拒绝（`CONFIG_INVALID`）。`knownFutureColumns` 的列可 raw 读，其值取自 `futureRows`，与目标步对齐（`x[t]` 伴随 `y[t]`）。
+- 静态 batch 必须为 1（`dynamicBatch` 模型不限），否则 `MODEL_CONTRACT_MISMATCH`；每次前向的 `feature` 计时累加在本步的 `lastRunTiming` 里。
+- `SERIES_TOO_SHORT` 仍先于静态 batch 校验。
+
+**16.4.5.6 外生协变量「未来已知」校验（加载期）**
+
+- 在 `executionOrder` 建完后，对每个被 binding 消费的特征递归收集 raw 叶子列（含 categorical 的 `source`），必须 ⊆ `{feedbackColumn, timeColumn, sequenceColumn, knownFutureColumns}`，否则 `CONFIG_INVALID`（提示"列进 knownFutureColumns 或设为 feedbackColumn"）。
+- 仅 `recursive` 生效；direct / passthrough 出现 `feedbackColumn` / `knownFutureColumns` 直接拒绝。
+- 口径边界：只校验"列有未来值"，不校验语义上的真外生性（模型层面无法判定）；`timeColumn` / `sequenceColumn` 视为自带未来值。
+
+**API 与错误码**
+
+- `ForecastOptions { futureRows?: Record<string, CellValue[]> }`；`forecast(rows, options?) → ForecastingPrediction[]`，`ForecastingPrediction` 新增可选 `sequenceId`。
+- 新顶层错误码 `SERIES_SHAPE_INVALID`（passthrough 尾块不整）；`RowSource` 增加 `"future"`，future 段的 `INVALID_TIME` / 校验失败用该 source 标注。`TabularErrors.def`、`TabularErrors.hpp`、`src/internal/errors.ts` 三处同步。
+- `predict` 的 forecasting 分支与 `forecast` 共用编排（`predict(rows, history, futureRows)` 内部已分派）；JS 侧只有 `forecast` 暴露 `futureRows`。
+
+**端侧实跑（双机，CPU，单次短样本；tot ms / heap MB）**
+
+| fixture | 覆盖项 | 结果 | k62v1（10 / 3.8GB） | iolite（17 / 11.6GB） |
+|---|---|---|---|---|
+| `ts_lag` | lag 算子（3 窗 × H=2） | 3 窗逐格 OK | 1.27 / 11.0 | 0.30 / 12.9 |
+| `ts_uni` | 单变量 `[N,L,1]`（2 窗） | 2 窗 OK | 1.42 / 13.7 | 0.28 / 15.3 |
+| `ts_pass` | 透传分块（2 块） | 2 块 OK | 1.37 / 12.4 | 0.29 / 10.9 |
+| `ts_flat` | flattened `[N,L·F]`（3 窗 × H=2） | 3 窗 OK | 1.69 / 15.2 | 0.28 / 13.5 |
+| `ts_multi` | 分组 2 序列（8 窗，`sequenceId` A/B） | 8 窗 + id 全 OK | 1.17 / 18.3 | 0.12 / 12.6 |
+| `ts_rec` | 递归 H=3（feedback y + known-future x） | 3 步与 numpy 回放逐格一致 | 4.53（f=3.45，3 次全序列重算） | 0.61（f=0.52） |
+
+- 负向闸（双机均逐项命中）：`forecast` on regression → `CONFIG_INVALID`；recursive 无 futureRows → `CONFIG_INVALID`；direct 传 futureRows → `CONFIG_INVALID`；passthrough 7 行（L=3）→ `SERIES_SHAPE_INVALID`；2 行短序列 → `SERIES_TOO_SHORT`；分组缺 `sid` → `BATCH_VALIDATION_FAILED`（`cause=FEATURE_INVALID`）。
+- host 复核：`npm run test:parser` 827 checks / 0 failures（新增 `lagChecks` / `forecastModeChecks`：位置滞后、默认 1、分组不跨界、lagSteps=0、双依赖、流式闸、recursive 合法 schema、未声明未来列被拒、raw feedback 被拒、lag feedback 接受、无 feedbackColumn、recursive+passthrough、direct 带 feedbackColumn、passthrough+stride、非 forecasting 带 inputLayout、passthrough 起点与尾块）；`test:errors` / `build` / `check:spec-sync` 全绿。
+- 同轮回归：两台同一套标准链（派生算子 / 流式 chunk / dst / 全模型 fixture / 静态 batch / xlsx / providers / quant-ep / evidence / 常驻标定 / bench）0 FAIL；顺带修回 `predict` 静态 batch 前置闸（此前两行批次落到 ORT 才报 `MODEL_RUN_FAILED`，现按契约回 `MODEL_CONTRACT_MISMATCH`）。原始日志归档 `TestOnnx/results/2026-12-31-forecast/`（本地、不入库）。
+- fixture 生成脚本 `dev/tabular-spike/export_forecast_extensions.py`（6 个 fixture 的 `models/ schemas/ reference/`，线性头 numpy 参考，无需 onnxruntime）；harness 新增 `runForecastGuards` 七步负向/入口链。
+- 口径边界：本表为单批短样本，延迟 / heap 不代表量产长尾；`ts_rec` 的 feature 段耗时随 H 线性增长（每步全序列重算），大 T / 大 H 需另行标定；树时序仍只有 `ts_tree`（RF 展平窗 H=1）三端基线，完整树时序（逐时间步喂入再聚合）未建模。
