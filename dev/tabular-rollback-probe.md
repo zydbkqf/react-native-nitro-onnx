@@ -73,6 +73,30 @@ adb -s <serial> logcat -d -s ReactNativeJS:V   # 相位自动跑，末尾 export
 
 `AUTO_PHASE` 是 `App.tsx` 里的常量：改相位要先改它（Metro 热更即可，不必重装 APK；改了 fixture 资源才需要重装）。
 
+## 三·补、跑法（iOS 模拟器）
+
+iOS 侧 fixture 根是 `TestOnnx/ios/fixtures/`，在 Xcode 工程里是 **folder reference**（pbxproj `lastKnownFileType = folder`）——放进去的文件自动进 bundle，不用改工程，但**必须重新构建 app** 才生效。两个坑：① 这套 iOS fixture 目录此前只手工拷过部分 ts 模型，`ts_roll` / `xnn_nr` / `xnn_rs` / `static_batch4` 都缺，不拷就是 `ASSET_MISSING: manifest.json not found`；② iOS 上 `exportReport` 走不到 `DiagnosticsBridge`，日志只能靠**截图**取证。
+
+```bash
+cp dev/tabular-fixtures/ts_roll/* ~/Projects/TestOnnx/ios/fixtures/ts_roll/
+cp -R ~/Projects/TestOnnx/android/app/src/main/assets/fixtures/{xnn_nr,xnn_rs,static_batch4} ~/Projects/TestOnnx/ios/fixtures/
+
+cd ~/Projects/TestOnnx/ios
+export PATH="$HOME/.rubies/ruby-4.0.10/bin:$PATH"      # 系统 /usr/bin/bundle 走 ruby 2.6 不可用
+bundle exec pod install                                # CocoaPods 必须 bundle exec
+xcodebuild -workspace TestOnnx.xcworkspace -scheme TestOnnx -configuration Debug \
+  -sdk iphonesimulator -destination 'platform=iOS Simulator,id=0D6873DC-F53F-44B7-AB9E-679CC00F2E38' \
+  -derivedDataPath build/dd build
+
+UDID=0D6873DC-F53F-44B7-AB9E-679CC00F2E38
+xcrun simctl boot $UDID; xcrun simctl install $UDID ios/build/dd/Build/Products/Debug-iphonesimulator/TestOnnx.app
+xcrun simctl launch $UDID org.reactjs.native.example.TestOnnx   # Debug 构建，JS 走本机 Metro :8081
+sleep 80 && xcrun simctl io $UDID screenshot /tmp/ios-shot.png # 相位结果只能这样读
+```
+
+- `simctl launch --console` 基本只有启动噪音（RN `console.log` 不走该通道）；`log stream --predicate 'subsystem == "com.facebook.react.log"'` 与本轮过滤也抓不到 `[rollback]` 行。截图是可靠手段，本次 iOS 证据即截图（归档 `TestOnnx/results/2026-12-31-rollback/ios-sim-rollback.png`、`ios-sim-xnn-guard.png`，本地、不入库）。
+- iOS 顶部汇总行出现 `diag:export:NO_BRIDGE` 属预期，不代表断言失败：9 条子项全 `OK` 即为通过。
+
 ## 四、反向对照（证明用例有牙）
 
 改这条路径后要确认探针仍能拦住旧行为：把引擎改动暂时移出，重建 APK，同一探针应红 6 条。
@@ -94,5 +118,5 @@ git stash pop && cd TestOnnx/android && ./gradlew assembleDebug -PreactNativeArc
 
 ## 五、边界
 
-- 这条探针**不**覆盖 `provider: "xnnpack"` 在本机不可用时的放行分支：手上两台 Android 设备 XNNPACK 都可用，造不出该环境。该分支由 host 的 `providerGateChecks()`（`test:parser`）覆盖，见 §16.4.13。
+- 这条探针**不**覆盖 `provider: "xnnpack"` 在本机不可用时的放行分支：手上两台 Android 真机与 iOS 模拟器的 `listProviders()` 都报 XNNPACK 可用（iOS = CPU / XNNPACK / CoreML），三端都造不出"请求了但装不上"的环境。该分支由 host 的 `providerGateChecks()`（`test:parser`）覆盖，见 §16.4.13。若要端侧覆盖，找一台 ORT 构建里不带 XNNPACK EP 的 iOS/Android runtime 复跑 `xnn` 相位即可。
 - `ts_roll` 只对 `log1p` 域敏感；若将来特征算子集合变化，换一个"派生阶段必拒"的算子即可，探针逻辑不变。

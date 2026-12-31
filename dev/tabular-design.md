@@ -2913,17 +2913,19 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 
 在 `assembler.cpp` 契约解析之后加一道判据：**`contract.dynamicBatch` 与 XNNPACK 类 provider 同时成立即拒**，错误码 `PROVIDER_REQUIRES_STATIC_BATCH`（`TabularErrors.def` + `errors.ts` 双登记），消息直接写明「该 provider 把符号批维解析成 1，动态批模型只返回一行；请改用静态批 schema 或换 provider」。
 
-- 判据取「provider 名含 `xnnpack`（不分大小写）」，不取 `activeProviders()`：后者是 IO 归因、加载期拿不到，且 EP 是否真吃到某个节点由 ORT 分区决定（见 §16.1 #351 段的口径）。
+- 判据取「provider 名含 `xnnpack`（不分大小写）」，不取 `activeProviders()`：后者是 IO 归因、加载期拿不到，且 EP 是否真吃到某个节点由 ORT 分区决定（见 §16.1 #351 段的口径）。**本条已在 §16.4.13 修正**：子串匹配改为规范化精确名匹配，且判据从「请求的 provider 字符串」改为「`probeProvider()` 报的该 EP 实际可用」—— 请求 XNNPACK 但设备装不上、实际回落 CPU 时不再误拒。
 - 这是**保守拒绝**：`reg_mlp` 这类同样动态批的 MLP 本来也会塌缩，一并拒；而 `reg` 那种「恰好没被 XNNPACK 吃到」的模型也会被挡 —— 代价是放弃一个依赖 ORT 内部融合细节才成立的宽松，换来跨版本稳定（升级 ORT 后某节点被吃进 EP 就可能静默截断）。
 - 闸门只在 `dynamicBatch` 时触发；固定批 schema 走 §16.4.8 的静态批通道，XNNPACK 可用且值正确。
 
-**四、双机实跑（`AUTO_PHASE="xnn"`）**
+**四、端侧实跑（`AUTO_PHASE="xnn"`）**
 
-| 用例 | iolite（Android 17 / 11.6GB） | k62v1（Android 10 / 3.8GB） |
-|---|---|---|
-| A：`wide8_reg` / `xnn_nr` / `wide_reg` / `wide64_reg` / `wide_multi` / `reg_mlp` + XNNPACK | 6/6 载入即拒 `PROVIDER_REQUIRES_STATIC_BATCH` | 同 |
-| B：`wide8_reg` CPU 对照 | 8 行 OK | 同 |
-| C：`static_batch4` + XNNPACK 对拍 CPU | 4 行、maxDev 3e-8、evidence `XNNPACK/1of1` | 同 |
+| 用例 | iolite（Android 17 / 11.6GB） | k62v1（Android 10 / 3.8GB） | iOS 模拟器（iPhone 16 Pro / 18.1） |
+|---|---|---|---|
+| A：`wide8_reg` / `xnn_nr` / `wide_reg` / `wide64_reg` / `wide_multi` / `reg_mlp` + XNNPACK | 6/6 载入即拒 `PROVIDER_REQUIRES_STATIC_BATCH` | 同 | 同（iOS runtime 带 XNNPACK EP，报文同一条） |
+| B：`wide8_reg` CPU 对照 | 8 行 OK | 同 | 8 行 OK |
+| C：`static_batch4` + XNNPACK 对拍 CPU | 4 行、maxDev 3e-8、evidence `XNNPACK/1of1` | 同 | 4 行、maxDev 2.98e-8、evidence `XNNPACKExecutionProvider/1of1` |
+
+iOS 这一列是本轮复查时补跑的（fixture 先补 `xnn_nr` / `xnn_rs` / `static_batch4` 到 `ios/fixtures/` 再重建）。三端都探测到 XNNPACK 可用，因此「请求 XNNPACK、探测不可用、动态批放行」这条分支三端都造不出来，仍由 host `providerGateChecks()` 覆盖（§16.4.13）。
 
 `providers` 探针里 `fixtures/reg`（动态批）对 XNNPACK 改为按闸门跳过并记 `skip`，不再把它当失败。
 
@@ -3039,11 +3041,11 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 - **XNNPACK 闸门判据由“请求”改为“实际启用”**：`isXnnpackProvider()` → `isXnnpackProviderName()`（小写后精确匹配 `xnnpack` / `xnnpackexecutionprovider`，不再子串匹配）；判定逻辑抽到纯函数头 `cpp/package/provider_gate.hpp`（`isXnnpackProviderName` / `refuseXnnpackDynamicBatch`，`std::tolower` 前先转 `unsigned char`，避免非 ASCII 字节的未定义行为）；`assembler.cpp` 只负责 `core::probeProvider()` 取 `ProviderInfo`，再交给纯函数裁决，闸门条件改为 `contract.dynamicBatch && xnnpackWillBeEnabled(...)`。这样“请求 XNNPACK 但设备无可用 EP、实际回落 CPU”不再被误拒。刻意**不用** `core::Session::activeProviders()` 作判据：它是 IO 归因，`wide8_reg` 的 trace 里明明有 XNNPACK 节点，它却只报 `[CPUExecutionProvider]`（见 §16.4.12）。
 - **内存档位口径核对**：`batch_limit.hpp` 已符合评审要求（`kMidLimits = kLowLimits`，`maxStreamGroupEntries = 250_000`；`kHighLimits` 500_000；`maxBatchRows` / `maxHistoryRows` / `maxInputElementsTotal` / `maxResultBytesTotal` 保持占位）。Mid 无真机基线，fail-closed 不猜；README 口径改为逐档写清依据 —— `low` 250k（低档真机基线）、`mid` 250k（沿用 low 的保守取值、无独立标定）、`high` 500k（高档真机基线），并明确 row / element / result 与 part③ lump-sum 仍是占位、不构成完整生产内存安全保证。
 
-**三、端侧验证（双机 CPU）**
+**三、端侧验证（Android 双机 CPU + iOS 模拟器）**
 
 为让失败发生在「尾部已追加之后」，新造 fixture `ts_roll`（`ts_lag` 同模型 + `sid` 分组 + `f0` 挂 `log1p` 变换，域外即 `FeatureInvalid`），坏行走 `log1p domain requires x > -1`，报文回读为 `BATCH_VALIDATION_FAILED cause=FEATURE_INVALID feature=f0`。探针 `runStreamRollback` 五组断言，参考值取同 fixture 三段 chunk 直通拼接：
 
-| 场景 | 修后（iolite / k62v1） | 修前（反向对照，iolite） |
+| 场景 | 修后（iolite / k62v1 / iOS 模拟器） | 修前（反向对照，iolite） |
 |---|---|---|
 | 1 lag 尾部已追加后前向失败，重试同一 chunk | 失败码 `FEATURE_INVALID/f0` OK；重试 2/2 窗与参考逐值一致 OK | 失败后重试 `InvalidTime`（游标已泄漏）FAIL |
 | 2 A 成功 / B 失败，整批重试 | 重试 4/4 窗与参考逐值一致 OK | 重试 `InvalidTime`（A 已提交且游标泄漏）FAIL |
@@ -3051,8 +3053,11 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 | 4 `unload()` → 同会话 reload 同 `sequenceId` | reload 后 `sequenceStreams=0`、首 chunk 0 窗 OK | reload 后 `sequenceStreams=2`（旧 A/B 残留）FAIL |
 | 5 `sid` 为数值 / 空串 | 均 `BATCH_VALIDATION_FAILED`（报文分别指名类型与空串）OK | 不报错、静默接受（`std::to_string` / bool 分支）FAIL |
 
+- 三端逐条一致：两台 Android 真机与 iOS 模拟器（iPhone 16 Pro，iOS 18.1）均 9/9 OK，参考值三端逐位相同（`ref windows=0/2/2`，`A:[0.277883,0.019820] | B:[33.244595,9.131598] | A:[0.252510,0.323618] | B:[52.458714,54.663509]`）。
 - 反向对照的取法：把三处引擎改动 `git stash` 掉重建 APK，同一探针在基线代码上跑出 4 处 FAIL，恢复后全绿 —— 用例确实能拦住这几类回退。
-- 原始日志：`TestOnnx/results/2026-12-31-rollback/`（`iolite-rollback.log` / `k62v1-rollback.log` / `iolite-rollback-baseline.log`，本地、不入库）。
+- **iOS 侧取证方式与前序不同（本轮补充）**：iOS 上 `exportReport` 报 `DiagnosticsBridge unavailable` / `diag:export:NO_BRIDGE`（该桥只在 Android 侧落盘 `/data/user/0/com.testonnx/files/diag/`），且 `simctl launch --console` 与 `log stream`（含 `com.facebook.react.log` 子系统）都抓不到 RN `console.log` 行，只能 `xcrun simctl io <udid> screenshot` 截图读取逐条断言。结果：`rollback` 相位 9/9 OK；同一会话另跑 `xnn` 相位 9/9 OK（6 个动态批模型均 `PROVIDER_REQUIRES_STATIC_BATCH`，CPU 对照 `rows=8/8`，`static_batch4` 走 XNNPACK `rows=4/4 maxDev=2.98e-8 evidence=[XNNPACKExecutionProvider/1of1]`）。
+- iOS 侧 fixture 需单独部署：`ios/fixtures/` 是 Xcode folder reference，本轮补拷 `ts_roll`（此前缺失）与 `xnn_nr` / `xnn_rs` / `static_batch4`（此前缺失，导致首跑两条 `ASSET_MISSING`）；资源变更后必须重新 `xcodebuild` 才进 bundle。
+- 原始日志：`TestOnnx/results/2026-12-31-rollback/`（`iolite-rollback.log` / `k62v1-rollback.log` / `iolite-rollback-baseline.log` / `ios-sim-rollback.png` / `ios-sim-xnn-guard.png`，本地、不入库）。
 - **长期回归资产已入仓**：fixture 生成脚本 `dev/tabular-fixtures/export_rollback_fixture.py` + 产物 `dev/tabular-fixtures/ts_roll/`（模型/schema/manifest，已校成与 harness 部署字节一致），以及可照单执行的回归脚本 `dev/tabular-rollback-probe.md`（fixture 性质、5 组断言判据、预期日志、真机跑法、反向对照步骤、覆盖边界）。harness 本身不进主仓，但这三样足以在引擎改动后重建同样的端侧回归。
 - 既有分组 fixture（`ts_group_stream` / `ts_multi` / `ts_step_multi` / `ts_group_lag`）的 `sid` 全为字符串 `"A"`/`"B"`，键空间收紧不影响；`probes` 相位整链复跑确认一次性分组路径无回退。
 - host：`test:parser` 861 checks 0 failures（较上轮 +22，新增 `providerGateChecks()`：6 个规范名大小写变体命中、10 个近似名/含 `xnnpack` 子串/高字节名不命中、再加 6 条裁决表 —— 其中“请求 XNNPACK + 探测不可用 + 动态批”必须放行，这正是真机端造不出来的分支）、`test:errors` 12 pass / 0 fail、`check:spec-sync` OK、`tsc` OK。引擎 TU 不在 host 编译列表内（见 §16.1），故回滚语义只能靠端侧 fixture 验证，这也是本轮新增 `ts_roll` + 反向对照的原因。
