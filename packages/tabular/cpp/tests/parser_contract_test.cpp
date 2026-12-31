@@ -36,6 +36,7 @@
 #include "engine/value_cast.hpp"
 #include "engine/vocab_lookup.hpp"
 #include "package/manifest.hpp"
+#include "package/provider_gate.hpp"
 #include "platform/absolute_file.hpp"
 #include "platform/materialized_dir.hpp"
 #include "platform/process_memory.hpp"
@@ -5089,6 +5090,63 @@ static void forecastModeChecks() {
   }
 }
 
+
+// §16.4.13: the XNNPACK dynamic-batch gate must key on the provider this device
+// actually enables. The cases that matter are the ones a device cannot stage on
+// demand: "requested but unavailable" has to stay admitted (core falls back to
+// CPU), and a name that merely contains "xnnpack" is not this EP.
+static core::ProviderInfo providerInfo(std::string name, bool available) {
+  core::ProviderInfo info;
+  info.name = std::move(name);
+  info.available = available;
+  return info;
+}
+
+static void providerGateChecks() {
+  using package::isXnnpackProviderName;
+  using package::refuseXnnpackDynamicBatch;
+
+  const char* accepted[] = {"xnnpack", "XNNPACK", "Xnnpack",
+                            "XNNPACKExecutionProvider", "xnnpackexecutionprovider",
+                            "XnnpackExecutionProvider"};
+  for (const char* name : accepted) {
+    ++checks;
+    if (!isXnnpackProviderName(name)) recordFailure("gate/xnn-name", std::string("expected match for ") + name);
+  }
+  const char* rejected[] = {"", "cpu", "CPUExecutionProvider", "nnapi", "NnapiExecutionProvider",
+                            "xnnpack_custom", "XNNPACKExecutionProviderCustom",
+                            "xnnpack execution provider", "\xffnnpack", "\xc3\xa9xnnpack"};
+  for (const char* name : rejected) {
+    ++checks;
+    if (isXnnpackProviderName(name)) recordFailure("gate/xnn-name", std::string("expected no match for ") + name);
+  }
+
+  auto expectDecision = [](bool dynamicBatch, const core::ProviderInfo& info, bool want,
+                           const std::string& label) {
+    ++checks;
+    const bool got = refuseXnnpackDynamicBatch(dynamicBatch, info);
+    if (got != want) {
+      recordFailure("gate/decision",
+                    label + ": expected " + (want ? "refuse" : "admit") + " but got " +
+                        (got ? "refuse" : "admit"));
+    }
+  };
+  expectDecision(true, providerInfo("XNNPACKExecutionProvider", true), true,
+                 "dynamic batch + xnnpack available");
+  expectDecision(false, providerInfo("XNNPACKExecutionProvider", true), false,
+                 "static batch + xnnpack available");
+  // The case no device here can stage: requested, probed unavailable, core would
+  // run it on CPU -- a dynamic-batch model must stay admitted.
+  expectDecision(true, providerInfo("XNNPACKExecutionProvider", false), false,
+                 "dynamic batch + xnnpack unavailable (CPU fallback)");
+  expectDecision(true, providerInfo("CPUExecutionProvider", true), false,
+                 "dynamic batch + explicit CPU");
+  expectDecision(true, providerInfo("NnapiExecutionProvider", true), false,
+                 "dynamic batch + nnapi");
+  expectDecision(true, providerInfo("XNNPACKExecutionProviderCustom", true), false,
+                 "dynamic batch + non-canonical xnnpack-ish name");
+}
+
 int main() {
   validSamplesParse();
   schemaRejections();
@@ -5134,6 +5192,7 @@ int main() {
   envelopeContractChecks();
   invalidTimeContextChecks();
   streamingPolicyChecks();
+  providerGateChecks();
   streamingEngineChecks();
   processMemoryChecks();
 

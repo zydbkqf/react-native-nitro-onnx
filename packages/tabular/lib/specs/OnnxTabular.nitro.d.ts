@@ -325,7 +325,15 @@ export interface TabularSchema {
      *  features for the next step, consuming `futureRows` per horizon step. */
     multiStep?: "direct" | "recursive";
     /** §16.4.6 raw column carrying the series id. Windows stay inside one series
-     *  and each prediction carries that id in `sequenceId`. */
+     *  and each prediction carries that id in `sequenceId`.
+     *
+     *  §16.4.13 the value is a label, not a measurement: every row of a grouped
+     *  call must hold a non-empty string. `number`, `boolean` and `null` are
+     *  rejected instead of being formatted into the key space (`1.0000001` and
+     *  `1.0000002` would collapse, `"true"` and `true` would share a key), and an
+     *  empty string is rejected too. A cell that is present but holds a
+     *  non-string value rejects as `BATCH_VALIDATION_FAILED`; a row where the
+     *  column is missing entirely (no cell, or `null`) rejects as `FEATURE_INVALID`. */
     sequenceColumn?: string;
     /** §16.4.5 (recursive only) columns whose horizon values the caller supplies.
      *  Every raw column a binding reads must be the feedback column, the time

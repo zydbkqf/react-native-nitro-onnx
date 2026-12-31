@@ -1,0 +1,12 @@
+{
+  "revision": "0.1.0",
+  "opset": 18,
+  "exportFramework": "onnx hand-built (linear head)",
+  "exportedAt": "2026-12-31T00:00:00.000000+00:00",
+  "precision": "float32",
+  "usesFutureRows": false,
+  "modelFile": "model.onnx",
+  "assets": {},
+  "schemaSha256": "2b4a50428e4d6f6c8b294f571704f808b9788a7c2ae2c6fbf0df76b6399ea304",
+  "modelSha256": "ebdddca10cbc11bf6bfb5066d7931d92297e07e3ed59f05156ce8c744ac926c3"
+}

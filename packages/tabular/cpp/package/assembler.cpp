@@ -23,6 +23,8 @@
 #include "nitro_onnx/session/native_session.hpp"
 #include "nitro_onnx/session/serialized_session.hpp"
 
+#include "package/provider_gate.hpp"
+
 namespace nitro::onnx::tabular::package {
 
 namespace core = ::nitro_onnx::core;
@@ -30,40 +32,28 @@ namespace ns = ::nitro_onnx::session;
 
 namespace {
 
-// §16.4.12: the XNNPACK EP resolves a symbolic extent to 1 when it builds its
-// subgraph, so a dynamic-batch model produces one row whatever the input batch
-// (Android 1.28 trace: fused Gemm `[8,8] -> [1,1]`).
+// Probe result for the requested provider, or nullopt when nothing was requested
+// or the name cannot be probed at all.
 //
-// Identity is matched on canonical provider names only — the ORT name
-// `XNNPACKExecutionProvider` or the short form `xnnpack`, case-insensitive — so a
-// string that merely contains "xnnpack" is not treated as this EP.
-bool isXnnpackProviderName(const std::string& name) {
-  std::string lowered;
-  lowered.reserve(name.size());
-  for (const char c : name) lowered.push_back(static_cast<char>(std::tolower(c)));
-  return lowered == "xnnpack" || lowered == "xnnpackexecutionprovider";
-}
-
-// True only when the requested provider is XNNPACK *and* this device really
-// enables it. Core appends an unavailable EP as a no-op and falls back to CPU, so
-// gating on the requested name alone would refuse a dynamic-batch model on a
-// device that would have run it on CPU. The probe answers the built-in,
-// device-level and option-validation questions in one go, which is the same
-// admission core applies when it appends the EP.
-bool xnnpackWillBeEnabled(const std::optional<std::string>& provider,
-                          const std::optional<std::unordered_map<std::string, std::string>>& options) {
-  if (!provider.has_value() || provider->empty()) return false;
+// §16.4.12: the gate below must look at the provider this device actually enables,
+// not at the request string. Core appends an unavailable EP as a no-op and falls
+// back to CPU, so the name alone would refuse a dynamic-batch model that runs fine
+// on CPU. The probe answers the built-in, device-level and option-validation
+// questions in one go — the same admission core applies when appending the EP.
+std::optional<core::ProviderInfo> probeRequestedProvider(
+    const std::optional<std::string>& provider,
+    const std::optional<std::unordered_map<std::string, std::string>>& options) {
+  if (!provider.has_value() || provider->empty()) return std::nullopt;
   std::vector<core::ProviderOption> epOptions;
   if (options.has_value()) {
     for (const auto& [key, value] : *options) epOptions.push_back(core::ProviderOption{key, value});
   }
   try {
-    const core::ProviderInfo info = core::probeProvider(*provider, epOptions);
-    return info.available && isXnnpackProviderName(info.name);
+    return core::probeProvider(*provider, epOptions);
   } catch (const std::exception&) {
     // An unknown/broken name is reported by the session construction below with
     // its own error; it cannot be a silent XNNPACK session.
-    return false;
+    return std::nullopt;
   }
 }
 
@@ -193,7 +183,8 @@ AssemblyResult assemble(PackageReader reader,
   //     gate keys on the provider that will actually be enabled, not on the
   //     requested string: `provider: "xnnpack"` on a build/device without that EP
   //     runs on CPU and must stay admitted.
-  if (contract.dynamicBatch && xnnpackWillBeEnabled(provider, providerOptions)) {
+  if (const auto probed = probeRequestedProvider(provider, providerOptions);
+      probed.has_value() && refuseXnnpackDynamicBatch(contract.dynamicBatch, *probed)) {
     throw TabularException(TabularErrorCode::ProviderRequiresStaticBatch,
                            "provider \"" + *provider +
                                "\" resolves the symbolic batch dimension to 1, so a "

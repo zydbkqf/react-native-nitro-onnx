@@ -3031,11 +3031,13 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 **二、落地口径**
 
 - **草稿副本**：`ForecastStream` 结构体上移到首次使用之前，新增 `cloneStream()`（逐字段复制；`featureStream` 用 `std::make_unique<StreamingFeatureEngine>(*source)` 深拷贝）。`processForecastSeriesChunk()` 增第 4 参 `ForecastStream& stream`，只在这份草稿上执行，不再自己查 / 建 map 槽位。
+- **先组装后提交**：全部组前向成功后，先把 `all` 结果按序拼好并对 `all` / `forecastStreamOrder_` / `forecastStreams_` 按新增条数 `reserve`，再统一 promote。拼装与容量预留都落在提交之前，避免“结果拼接或容器扩容失败”发生在部分序列已提交之后。不做 OOM 事务框架 —— 注释已改成准确口径：“任一组处理或前向失败时不提交”，并显式写明提交循环内的分配失败不在保证范围内。
 - **整批统一提交**：`processForecastChunk()` 改为 Job 列表 —— 先按 `sequenceColumn` 切组（已有 ID 取 `cloneStream()` 深拷贝，新 ID 用冷草稿），新增序列上限检查在提交前统一判（超限 `BATCH_TOO_LARGE`，报文改为 “this chunk's new series would exceed the limit”）；全部组前向成功后才 `forecastStreams_[id] = std::move(job.draft)` 并按组序拼接预测。任一组抛出即整批不落盘：不前进游标、不追加尾部、不为未见过 ID 留下空 stream。
 - **`unload()` 收口**：在原有清理后追加 `forecastStreams_.clear()` / `forecastStreamOrder_.clear()` / `vocabs_.clear()`；`attach()` 会重新填 `vocabs_`，故清词表不影响 reload。
-- **`sequenceColumn` 收紧为标签而非度量**（评审方案一）：`sequenceKey(cell, column, ctx)` 只接受非空 `std::string`，其它类型抛 `BATCH_VALIDATION_FAILED`（“must hold a non-empty string; numeric and boolean ids are not accepted”），空串同码但报文区分。一次性分组路径与流式分组路径共用同一函数；流式组 key 只算一次（原实现误算两次）。
-- **XNNPACK 闸门判据由“请求”改为“实际启用”**：`isXnnpackProvider()` → `isXnnpackProviderName()`（小写后精确匹配 `xnnpack` / `xnnpackexecutionprovider`，不再子串匹配）；新增 `xnnpackWillBeEnabled(provider, options)` 走 `core::probeProvider()` 的 `available` 判定，闸门条件改为 `contract.dynamicBatch && xnnpackWillBeEnabled(...)`。这样“请求 XNNPACK 但设备无可用 EP、实际回落 CPU”不再被误拒。刻意**不用** `core::Session::activeProviders()` 作判据：它是 IO 归因，`wide8_reg` 的 trace 里明明有 XNNPACK 节点，它却只报 `[CPUExecutionProvider]`（见 §16.4.12）。
-- **内存档位口径核对**：`batch_limit.hpp` 已符合评审要求（`kMidLimits = kLowLimits`，`maxStreamGroupEntries = 250_000`；`kHighLimits` 500_000；`maxBatchRows` / `maxHistoryRows` / `maxInputElementsTotal` / `maxResultBytesTotal` 保持占位）。Mid 无真机基线，fail-closed 不猜；README 补一句口径，明确「条目档只有 low/mid/high 三档中的两档有实测支撑，其余仍是占位，不构成生产内存安全保证」。
+- **`sequenceColumn` 收紧为标签而非度量**（评审方案一）：`sequenceKey(cell, column, ctx)` 只接受非空 `std::string`，其它类型抛 `BATCH_VALIDATION_FAILED`（“must hold a non-empty string; numeric and boolean ids are not accepted”），空串同码但报文区分。一次性分组路径与流式分组路径共用同一函数；流式组 key 只算一次（原实现误算两次）。文档口径同步写进 spec 注释：值必须是**非空字符串**，**不接受 number / boolean / null**，空串也拒绝。
+  - 两处拒绝的分工：单元格**存在但不是字符串**（number / boolean）→ `BATCH_VALIDATION_FAILED`（键空间问题）；单元格**缺失或为 `null`**（该行根本没值）→ `FEATURE_INVALID`（feed 里缺值，与其它缺失值同口径）。两者都发生在分组阶段、都早于任何状态变更，报文分别点名“非字符串 / 空串 / 该行无值”。
+- **XNNPACK 闸门判据由“请求”改为“实际启用”**：`isXnnpackProvider()` → `isXnnpackProviderName()`（小写后精确匹配 `xnnpack` / `xnnpackexecutionprovider`，不再子串匹配）；判定逻辑抽到纯函数头 `cpp/package/provider_gate.hpp`（`isXnnpackProviderName` / `refuseXnnpackDynamicBatch`，`std::tolower` 前先转 `unsigned char`，避免非 ASCII 字节的未定义行为）；`assembler.cpp` 只负责 `core::probeProvider()` 取 `ProviderInfo`，再交给纯函数裁决，闸门条件改为 `contract.dynamicBatch && xnnpackWillBeEnabled(...)`。这样“请求 XNNPACK 但设备无可用 EP、实际回落 CPU”不再被误拒。刻意**不用** `core::Session::activeProviders()` 作判据：它是 IO 归因，`wide8_reg` 的 trace 里明明有 XNNPACK 节点，它却只报 `[CPUExecutionProvider]`（见 §16.4.12）。
+- **内存档位口径核对**：`batch_limit.hpp` 已符合评审要求（`kMidLimits = kLowLimits`，`maxStreamGroupEntries = 250_000`；`kHighLimits` 500_000；`maxBatchRows` / `maxHistoryRows` / `maxInputElementsTotal` / `maxResultBytesTotal` 保持占位）。Mid 无真机基线，fail-closed 不猜；README 口径改为逐档写清依据 —— `low` 250k（低档真机基线）、`mid` 250k（沿用 low 的保守取值、无独立标定）、`high` 500k（高档真机基线），并明确 row / element / result 与 part③ lump-sum 仍是占位、不构成完整生产内存安全保证。
 
 **三、端侧验证（双机 CPU）**
 
@@ -3051,5 +3053,6 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 
 - 反向对照的取法：把三处引擎改动 `git stash` 掉重建 APK，同一探针在基线代码上跑出 4 处 FAIL，恢复后全绿 —— 用例确实能拦住这几类回退。
 - 原始日志：`TestOnnx/results/2026-12-31-rollback/`（`iolite-rollback.log` / `k62v1-rollback.log` / `iolite-rollback-baseline.log`，本地、不入库）。
+- **长期回归资产已入仓**：fixture 生成脚本 `dev/tabular-fixtures/export_rollback_fixture.py` + 产物 `dev/tabular-fixtures/ts_roll/`（模型/schema/manifest，已校成与 harness 部署字节一致），以及可照单执行的回归脚本 `dev/tabular-rollback-probe.md`（fixture 性质、5 组断言判据、预期日志、真机跑法、反向对照步骤、覆盖边界）。harness 本身不进主仓，但这三样足以在引擎改动后重建同样的端侧回归。
 - 既有分组 fixture（`ts_group_stream` / `ts_multi` / `ts_step_multi` / `ts_group_lag`）的 `sid` 全为字符串 `"A"`/`"B"`，键空间收紧不影响；`probes` 相位整链复跑确认一次性分组路径无回退。
-- host：`test:parser` 839 checks 0 failures、`test:errors` 12 pass / 0 fail、`check:spec-sync` OK、`tsc` OK。引擎 TU 不在 host 编译列表内（见 §16.1），故回滚语义只能靠端侧 fixture 验证，这也是本轮新增 `ts_roll` + 反向对照的原因。
+- host：`test:parser` 861 checks 0 failures（较上轮 +22，新增 `providerGateChecks()`：6 个规范名大小写变体命中、10 个近似名/含 `xnnpack` 子串/高字节名不命中、再加 6 条裁决表 —— 其中“请求 XNNPACK + 探测不可用 + 动态批”必须放行，这正是真机端造不出来的分支）、`test:errors` 12 pass / 0 fail、`check:spec-sync` OK、`tsc` OK。引擎 TU 不在 host 编译列表内（见 §16.1），故回滚语义只能靠端侧 fixture 验证，这也是本轮新增 `ts_roll` + 反向对照的原因。

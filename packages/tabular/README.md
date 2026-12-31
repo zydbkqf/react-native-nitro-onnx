@@ -87,11 +87,12 @@ await session.unload();
   result doubles by output width (part ④); it does not cover the remaining
   FeatureEngine intermediates (group maps, strings) or ORT scratch (part ②/③).
   A separate observation-only fixed-slot upper bound (`estimateFixedFeatureBytes`)
-  does not enforce admission. `memoryTier` sizes only the streaming group-entry
-  ceiling from real-device data (`low`/`mid` 250k, `high` 500k); the row,
-  element, result ceilings and the part-③ lump-sum headroom stay placeholders
-  without per-tier evidence, `mid` has no device baseline, and nothing here is a
-  complete production memory-safety guarantee. Feature/contract failures return
+  does not enforce admission. `memoryTier` sizes the streaming group-entry ceiling
+  only: `low` 250k (low-tier device baseline), `mid` 250k carried over from `low`
+  as a conservative stand-in with no independent device calibration, `high` 500k
+  (high-memory device baseline). The row, element and result ceilings plus the
+  part-③ lump-sum headroom stay placeholders, so none of this is a complete
+  production memory-safety guarantee. Feature/contract failures return
   a `BATCH_VALIDATION_FAILED` envelope with a `cause` reused from the top-level
   code set, plus optional `rowIndex` (original rows index), `feature` and
   `source` (`rows`/`history`) parsed from the packed prefix.

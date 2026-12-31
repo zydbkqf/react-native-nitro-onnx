@@ -896,9 +896,12 @@ std::vector<Prediction> TabularEngine::processForecastChunk(const RawTable& rows
 
   // One job per series in this chunk: the durable stream is never touched while a
   // chunk is in flight. Each job carries an independent draft (a deep copy of the
-  // carried state, or a cold one for a new ID) and the windows it closed; only
-  // after every job's forward pass succeeded are the drafts promoted. A throw
-  // therefore leaves no advanced cursor, no appended tail and no empty stream.
+  // carried state, or a cold one for a new ID) and the windows it closed. Any
+  // failure while processing a group or during its forward pass leaves the
+  // durable streams untouched — no advanced cursor, no appended tail, no empty
+  // stream for an unseen ID. (Allocation failure *inside* the promote loop below
+  // is not covered: that would need a transaction framework for an OOM case that
+  // carries no partial-write hazard beyond a single series state.)
   struct Job {
     std::string id;
     RawTable rows;  // this group's rows; the non-grouped path reads `rows` directly
@@ -964,13 +967,27 @@ std::vector<Prediction> TabularEngine::processForecastChunk(const RawTable& rows
     job.predictions = processForecastSeriesChunk(job.id, jobRows, lookback, job.draft);
   }
 
-  // Every forward pass succeeded: promote the drafts and emit in group order.
+  // Every forward pass succeeded. Build the whole reply and reserve the
+  // bookkeeping containers before promoting anything, so a failed allocation
+  // cannot land between one series and the next: either the chunk commits whole
+  // or the durable streams stay as they were.
+  std::size_t totalPredictions = 0;
+  std::size_t newStreams = 0;
+  for (const auto& job : jobs) {
+    totalPredictions += job.predictions.size();
+    if (job.isNew) ++newStreams;
+  }
   std::vector<Prediction> all;
+  all.reserve(totalPredictions);
+  for (auto& job : jobs) {
+    all.insert(all.end(), std::make_move_iterator(job.predictions.begin()),
+               std::make_move_iterator(job.predictions.end()));
+  }
+  forecastStreamOrder_.reserve(forecastStreamOrder_.size() + newStreams);
+  forecastStreams_.reserve(forecastStreams_.size() + newStreams);
   for (auto& job : jobs) {
     if (job.isNew) forecastStreamOrder_.push_back(job.id);
     forecastStreams_[job.id] = std::move(job.draft);
-    all.insert(all.end(), std::make_move_iterator(job.predictions.begin()),
-               std::make_move_iterator(job.predictions.end()));
   }
   return all;
 }

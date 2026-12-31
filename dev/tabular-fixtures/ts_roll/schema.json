@@ -1,0 +1,60 @@
+{
+  "task": "forecasting",
+  "timeColumn": "t",
+  "windowLength": 3,
+  "horizon": 2,
+  "stride": 2,
+  "target": "y",
+  "features": {
+    "continuous": [
+      {
+        "name": "f0",
+        "op": "raw",
+        "source": [
+          "f0"
+        ],
+        "transform": [
+          {
+            "kind": "log1p"
+          }
+        ]
+      },
+      {
+        "name": "f1lag",
+        "op": "lag",
+        "source": [
+          "f1"
+        ],
+        "lagSteps": 1,
+        "missing": {
+          "kind": "fixed",
+          "value": 0.0
+        }
+      }
+    ],
+    "categorical": []
+  },
+  "inputs": [
+    {
+      "name": "input",
+      "dtype": "float32",
+      "shape": [
+        "N",
+        3,
+        2
+      ],
+      "columns": [
+        "f0",
+        "f1lag"
+      ]
+    }
+  ],
+  "output": {
+    "task": "forecasting",
+    "name": "variable",
+    "dtype": "float32",
+    "kind": "regression",
+    "activation": "identity"
+  },
+  "sequenceColumn": "sid"
+}
