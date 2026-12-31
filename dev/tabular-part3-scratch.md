@@ -172,7 +172,37 @@ M3 = fixedBytes + bytesPerRow × effectiveRows
 差异来自模型级系数：同 schema、同 caps 下 `knn_reg` 与 `svc` 相差 130 倍，只看 schema 的闸门无法
 同时做到「不误拒 svc」与「拦住 knn」，这正是让模型包携带系数的理由。
 
-## 八、维护
+## 八、端侧验证（iOS 模拟器，本机已跑）
+
+准入闸在 engine 层（不进 `test:parser` 编译列表），所以 host 只能测数学，闸门本身要在端侧证。
+最小可复现步骤（harness 在本地，不入库）：
+
+1. 给一个 fixture 的 `manifest.json` 塞一个明显超预算的系数，例如
+   `"part3Estimate": {"version":1,"method":"onnx-live-tensor-v1","kind":"per-row","bytesPerRow":100000000,"fixedBytes":0}`
+   （`svc` 的探针批次是 8 行 → M3 = 800 MB，远高于 96 MiB）。
+2. 因为 iOS 侧 `ios/fixtures` 是 Xcode folder reference，改完必须重新 `xcodebuild` 才进 bundle。
+3. `simctl install` + `terminate` + `launch`，等自动链跑完截图（RN `console.log` 抓不到，只能截图）。
+
+实测结果（iPhone 18 Pro 模拟器）：`model:svc` 变为
+`FAIL(BATCH_TOO_LARGE)`，报文为
+
+```
+part③ activation estimate of 800000000 bytes (fixedBytes 0 + bytesPerRow 100000000
+× 8 effective rows) exceeds the provisional tier ceiling of 100663296 bytes
+```
+
+`effectiveRows = 8` 与该探针的批次一致，说明 effectiveRows 取的是实际送进 ORT 的批次维。
+反向对照：把字段删掉重新构建运行，`model:svc` 回到 `OK` —— 缺失字段不带任何行为变化。
+
+其余 81 个 fixture（都没有该字段）在同一次运行里照旧 `model:*:OK`，即「缺失 = 未知 ≠ 零」在整批
+语料上成立。证据落在 harness `results/2026-12-31-part3-manifest/`
+（`ios-sim-gate-reject.png` / `ios-sim-gate-absent.png`）。
+
+注意该 harness 快照比仓库旧：`static_reg:twoRow` / `static_clf:twoRow` 记 `FAIL(not rejected)` 是因为
+静态批已改为 K 行分块（2 % 1 == 0 合法），`ep:*FAIL(PROVIDER_REQUIRES_STATIC_BATCH)` 是 XNNPACK
+动态批闸按设计拒绝 —— 两类都与 part③ 无关，读这批日志时要先分清。
+
+## 九、维护
 
 fixture 集新增/替换模型后：
 
