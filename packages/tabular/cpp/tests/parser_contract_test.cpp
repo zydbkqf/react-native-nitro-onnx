@@ -5246,7 +5246,8 @@ static void part3ManifestChecks() {
 // §11.4 part ③ admission math: peak = fixedBytes + bytesPerRow × effectiveRows,
 // checked, against the provisional per-tier ceiling. The KNN / SVC pair is the
 // motivating case: the same schema caps admit both, but their activation cost
-// differs by 400×, so only the model-level coefficient can separate them.
+// differs by 134× (3216 vs 24 B/row on the current fixtures), so only the
+// model-level coefficient can separate them.
 static void part3AdmissionChecks() {
   const auto& low = engine::limitsForTier(engine::MemoryTier::Low);
   const auto& high = engine::limitsForTier(engine::MemoryTier::High);
@@ -5258,8 +5259,11 @@ static void part3AdmissionChecks() {
   knn.kind = schema::Part3Estimate::Kind::PerRow;
   knn.bytesPerRow = 3216;
 
+  // 24 B/row is the measured coefficient of the SVC fixture (part3-baseline.json),
+  // not a round test value: the KNN/SVC contrast only traces back to the baseline
+  // if the test charges the numbers the baseline actually recorded.
   schema::Part3Estimate svc = knn;
-  svc.bytesPerRow = 8;
+  svc.bytesPerRow = 24;
 
   // KNN at the row cap would need ~3 GB of activations and is rejected; a small
   // batch of the same model still runs.
@@ -5279,7 +5283,7 @@ static void part3AdmissionChecks() {
   // SVC shares the schema caps and stays admitted at the same scale.
   ++checks;
   if (!engine::part3Admission(1'000'000, svc, low).withinLimit) {
-    recordFailure("part3 svc same scale", "8 B/row at 1M rows should stay admitted");
+    recordFailure("part3 svc same scale", "24 B/row at 1M rows should stay admitted");
   }
 
   // No coefficient: the gate reports unknown and changes nothing.
@@ -5341,10 +5345,30 @@ static void part3AdmissionChecks() {
   const auto schema = [](const char* json) {
     return schema::parseSchema(json, "schema.json");
   };
+  const auto classification = schema(kValidClassificationSchema);
+  const auto sequence = schema(
+      R"({"task":"forecasting","timeColumn":"t","windowLength":10,"horizon":2,"stride":1,)"
+      R"("target":"y","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}]},)"
+      R"("inputs":[{"name":"input","dtype":"float32","shape":["N",10,1],"columns":["f0"]}],)"
+      R"("output":{"task":"forecasting","name":"y","dtype":"float32","kind":"regression",)"
+      R"("activation":"identity"}})");
+  const auto perStep = schema(
+      R"({"task":"forecasting","timeColumn":"t","windowLength":10,"horizon":2,"stride":1,)"
+      R"("inputLayout":"perStep","target":"y",)"
+      R"("features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}]},)"
+      R"("inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f0"]}],)"
+      R"("output":{"task":"forecasting","name":"y","dtype":"float32","kind":"regression",)"
+      R"("activation":"identity"}})");
+  const auto passthrough = schema(
+      R"({"task":"forecasting","timeColumn":"t","windowLength":10,"horizon":2,)"
+      R"("windowing":"passthrough","stride":1,"target":"y",)"
+      R"("features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}]},)"
+      R"("inputs":[{"name":"input","dtype":"float32","shape":["N",10,1],"columns":["f0"]}],)"
+      R"("output":{"task":"forecasting","name":"y","dtype":"float32","kind":"regression",)"
+      R"("activation":"identity"}})");
   ++checks;
   {
     std::size_t rows = 0;
-    const auto classification = schema(kValidClassificationSchema);
     if (!engine::part3EffectiveRows(1234, classification, rows) || rows != 1234) {
       recordFailure("part3 effective rows regular", "a row task must use the row count");
     }
@@ -5352,12 +5376,6 @@ static void part3AdmissionChecks() {
   ++checks;
   {
     std::size_t rows = 0;
-    const auto sequence = schema(
-        R"({"task":"forecasting","timeColumn":"t","windowLength":10,"horizon":2,"stride":1,)"
-        R"("target":"y","features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}]},)"
-        R"("inputs":[{"name":"input","dtype":"float32","shape":["N",10,1],"columns":["f0"]}],)"
-        R"("output":{"task":"forecasting","name":"y","dtype":"float32","kind":"regression",)"
-        R"("activation":"identity"}})");
     if (!engine::part3EffectiveRows(100, sequence, rows) || rows != 91) {
       recordFailure("part3 effective rows forecast", "100 rows of L=10 must derive 91 windows");
     }
@@ -5365,15 +5383,42 @@ static void part3AdmissionChecks() {
   ++checks;
   {
     std::size_t rows = 0;
-    const auto perStep = schema(
-        R"({"task":"forecasting","timeColumn":"t","windowLength":10,"horizon":2,"stride":1,)"
-        R"("inputLayout":"perStep","target":"y",)"
-        R"("features":{"continuous":[{"name":"f0","op":"raw","source":["f0"]}]},)"
-        R"("inputs":[{"name":"input","dtype":"float32","shape":["N",1],"columns":["f0"]}],)"
-        R"("output":{"task":"forecasting","name":"y","dtype":"float32","kind":"regression",)"
-        R"("activation":"identity"}})");
     if (!engine::part3EffectiveRows(100, perStep, rows) || rows != 910) {
       recordFailure("part3 effective rows per-step", "per-step must charge windows × L rows");
+    }
+  }
+  // Passthrough cuts non-overlapping blocks, so its slide is L: 25 rows hold 2 blocks,
+  // not the 16 windows the `stride` arithmetic would derive.
+  ++checks;
+  {
+    std::size_t rows = 0;
+    if (!engine::part3EffectiveRows(25, passthrough, rows) || rows != 2) {
+      recordFailure("part3 effective rows passthrough", "passthrough must slide by L, not by stride");
+    }
+  }
+
+  // Streaming forecasting charges the windows the chunk closes, tail included. A
+  // 2-row chunk on a 9-row tail closes 2 windows; re-deriving from the 2 rows would
+  // yield 0 and let the forward through uncharged.
+  ++checks;
+  {
+    std::size_t rows = 0;
+    if (!engine::part3WindowEffectiveRows(2, sequence, rows) || rows != 2) {
+      recordFailure("part3 stream windows sequence", "2 closed windows must charge 2 rows");
+    }
+  }
+  ++checks;
+  {
+    std::size_t rows = 0;
+    if (!engine::part3WindowEffectiveRows(2, perStep, rows) || rows != 20) {
+      recordFailure("part3 stream windows per-step", "2 windows × L=10 must charge 20 rows");
+    }
+  }
+  ++checks;
+  {
+    std::size_t rows = 0;
+    if (engine::part3WindowEffectiveRows(std::numeric_limits<std::size_t>::max(), perStep, rows)) {
+      recordFailure("part3 stream windows overflow", "windows × L must fail closed on overflow");
     }
   }
 }

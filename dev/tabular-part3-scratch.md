@@ -51,10 +51,17 @@ python3 -m venv ~/.venvs/tabular-tools && ~/.venvs/tabular-tools/bin/pip install
    忽略它是安全的。
 6. 同一张图在 base、2×、4× 三个批次规模各跑一次，线性拟合
    `peak ≈ fixedBytes + bytesPerRow × rows`；残差 > 2% 判为非线性，**不硬拟合**，同样 `complete=false`。
-   固定批次导出的模型（输入首维是具体整数）只给 `fixedBytes`，标 `kind: "fixed"`。
+   采样点少于 3 个时不拟合：两点必然落在同一条直线上、残差恒为 0（1MB / 20MB / 4MB 这种曲线两端照样能连成
+   一条线），所以 `--scales 2` 只作诊断，不产出 `part3Estimate`。固定批次导出的模型（输入首维是具体整数）
+   只给 `fixedBytes`，标 `kind: "fixed"`。
+7. dtype 只认固定元素宽度的类型（含 `UINT16/32/64`、`COMPLEX64/128`、`FLOAT8*`）；不在表里的 dtype 与子字节
+   打包 / 变长类型（`INT4`/`UINT4`/`FLOAT4E2M1`/`STRING`）记 unresolved，不猜 4 字节 —— 猜 4 字节会把
+   `UINT64`、`COMPLEX64/128` 低估一半到四分之三。影响声明输出即 `complete=false`。
+8. `--self-test` 不读模型，只验判据：线性样本可拟合、1MB/20MB/4MB 被判非线性、两点不产系数、不完整估算
+   不产 manifest 片段（当前 6 条）。
 
 输出字段：`kind` / `bytesPerRow` / `fixedBytes` / `complete` / `samples` / `unresolvedCount` /
-`unresolvedBlockingCount` / `residual` / `peakNode`。`--manifest` 直接给 manifest 片段。
+`unresolvedBlockingCount` / `unsupportedDtypeCount` / `residual` / `peakNode`。`--manifest` 直接给 manifest 片段。
 
 ## 三、语料结果（本机 74 个模型，base rows=1000）
 
@@ -132,7 +139,12 @@ M3 = fixedBytes + bytesPerRow × effectiveRows
 | Forecasting sequence | 派生窗口数 N = (T−L)/stride + 1 |
 | Forecasting perStep | N × windowLength |
 | 固定批模型 | 导出批 K（每 chunk 都喂 K） |
-| 流式 forecast chunk | 该 chunk 行数（近似：一次前向闭合的窗口数上界由保留尾部 + chunk 决定，尾部已被 `kMaxForecastStreamLookback` 限住） |
+| 流式 forecast chunk | 本次 chunk **实际闭合的窗口数**（含借助保留尾部闭合的窗口；perStep 再乘 L） |
+
+流式那一行不是「chunk 行数」再推一次窗口：chunk 与保留尾部共同闭合窗口，拿 chunk 行数重新推窗口会
+**低估**（L=10、尾部 9 行、本 chunk 2 行 → 实际闭合 2 个窗口，按 2 行推导得 0 个），闸门等于放过未计费的
+前向。实现在 `processForecastSeriesChunk` 里按 `newWindows` 计费（`admitPart3Windows`），仍在任何 durable
+状态写入之前。一次性 forecasting 走 `part3EffectiveRows`，passthrough 窗口按 L 切块、不按 `stride`。
 
 乘加一律 `checkedMul` / `checkedAdd`，溢出直接拒（`BATCH_TOO_LARGE`）。超预算同样拒，报文里带上
 `fixedBytes`、`bytesPerRow`、`effectiveRows` 与档位上限，便于定位。

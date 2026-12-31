@@ -167,6 +167,16 @@ class TabularEngine {
   // a manifest without the field changes nothing.
   void admitPart3(std::size_t inputRows) const;
 
+  // Streaming forecasting variant: `closedWindows` is the window count this chunk
+  // actually closes (carried tail included), i.e. the batch a forward pass will
+  // see. Deriving windows from the chunk's own row count would undercount — a
+  // 2-row chunk on a 9-row tail closes 2 windows but derives 0 — so the streaming
+  // path charges the count it is about to send rather than the chunk length.
+  void admitPart3Windows(std::size_t closedWindows) const;
+
+  // Charges an already-resolved effective batch dimension.
+  void admitPart3Effective(std::size_t effectiveRows) const;
+
   // Builds dense inputs from `matrix`, runs the core session, parses the output
   // and records stage timings, RSS deltas and the fixed-slot observation estimate.
   // `outputRows` is the model output batch axis: row count for regular tasks,

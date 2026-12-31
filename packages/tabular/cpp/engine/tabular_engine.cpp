@@ -205,6 +205,24 @@ void TabularEngine::admitPart3(std::size_t inputRows) const {
     throw TabularException(TabularErrorCode::BatchTooLarge,
                            "part③ activation estimate: effective batch dimension overflows");
   }
+  admitPart3Effective(effectiveRows);
+}
+
+void TabularEngine::admitPart3Windows(std::size_t closedWindows) const {
+  if (!manifest_.part3Estimate.present) {
+    return;
+  }
+  std::size_t effectiveRows = 0;
+  if (!contract_.dynamicBatch) {
+    effectiveRows = contract_.fixedBatch;
+  } else if (!part3WindowEffectiveRows(closedWindows, schema_, effectiveRows)) {
+    throw TabularException(TabularErrorCode::BatchTooLarge,
+                           "part③ activation estimate: effective batch dimension overflows");
+  }
+  admitPart3Effective(effectiveRows);
+}
+
+void TabularEngine::admitPart3Effective(std::size_t effectiveRows) const {
   const auto admission =
       part3Admission(effectiveRows, manifest_.part3Estimate, limitsForTier(tier_));
   if (!admission.estimated || admission.withinLimit) {
@@ -930,11 +948,11 @@ std::vector<Prediction> TabularEngine::processForecastChunk(const RawTable& rows
     throw TabularException(TabularErrorCode::BatchTooLarge,
                            "streaming chunk exceeds the placeholder total input-size limit");
   }
-  // Per-chunk approximation: a forecast chunk's forward batch is the windows it
-  // closes, which is bounded by the retained tail (already capped at
-  // kMaxForecastStreamLookback) plus these rows, so the chunk row count is the
-  // conservative stand-in for the effective dimension charged here.
-  admitPart3(rows.size());
+  // No part③ charge here: a chunk's forward batch is the windows it closes, and that
+  // count is only known per series once the carried tail is taken into account (see
+  // processForecastSeriesChunk, which charges admitPart3Windows before each forward).
+  // Charging the chunk row count would derive windows from it a second time and
+  // undercount any chunk shorter than windowLength.
   // Throws when the schema cannot run chunked; done before any state changes.
   const std::size_t lookback = forecastStreamLookback();
 
@@ -1098,6 +1116,10 @@ std::vector<Prediction> TabularEngine::processForecastSeriesChunk(const std::str
   const std::size_t newWindows = windowCount - stream.nextWindow;
   const std::size_t firstStart = stream.nextWindow * stride;
   const std::size_t lastEnd = newWindows == 0 ? 0 : (windowCount - 1) * stride + historyLen;
+  // Charge the windows this chunk closes — tail included — because that is the batch
+  // the forward below actually sends. Still before any durable mutation: `stream` is a
+  // draft that the caller discards when this throws.
+  admitPart3Windows(newWindows);
   const auto memBeforeFeature = platform::readProcessMemory();
   const auto featureStart = std::chrono::steady_clock::now();
   std::vector<Prediction> predictions;

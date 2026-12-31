@@ -109,7 +109,7 @@ struct BatchLimits {
 // margin instead of being placed at it, and Low/Mid share one conservative value
 // (no Mid device baseline). This gate is meant to stop the gross mismatches the
 // schema-only caps cannot see (knn_clf 3216 B/row → 3067 MB of activations at the
-// 1M-row cap, versus svc 8 B/row → 8 MB); it is NOT a device memory safety proof.
+// 1M-row cap, versus svc 24 B/row → 24 MB); it is NOT a device memory safety proof.
 constexpr std::size_t kProvisionalLowPart3Bytes = std::size_t(96) << 20;
 constexpr std::size_t kProvisionalHighPart3Bytes = std::size_t(128) << 20;
 constexpr BatchLimits kLowLimits{1'000'000,
@@ -357,6 +357,39 @@ inline bool batchWithinBudget(std::size_t inputRows, std::size_t resultRows,
 //   - forecasting per-step layout: N × windowLength (each window is L step rows);
 //   - static-extent models: the exported batch K (the caller of this helper
 //     overrides it, since the schema alone only carries "N").
+// Windows a forecasting input can form under the schema's windowing mode. Passthrough
+// cuts non-overlapping blocks of L rows, so its slide is L regardless of `stride`;
+// deriving it with `stride` would overcount and over-reject.
+inline std::size_t forecastWindowCountForSchema(std::size_t totalRows,
+                                               const schema::TabularSchema& schema) noexcept {
+  const std::size_t historyLen = static_cast<std::size_t>(schema.windowLength);
+  if (historyLen == 0 || totalRows < historyLen) {
+    return 0;
+  }
+  if (schema.windowing == schema::TabularSchema::Windowing::Passthrough) {
+    return totalRows / historyLen;
+  }
+  return forecastingWindowCount(totalRows, historyLen, static_cast<std::size_t>(schema.stride));
+}
+
+// Effective batch dimension for a known window count (streaming forecasting). The
+// chunk's own row count is not usable here in either direction: a chunk forms windows
+// together with the carried tail, so deriving from it undercounts (2-row chunk on a
+// 9-row tail closes 2 windows, derives 0) and the gate would pass unchecked work.
+inline bool part3WindowEffectiveRows(std::size_t closedWindows,
+                                     const schema::TabularSchema& schema,
+                                     std::size_t& out) noexcept {
+  if (schema.inputLayout == schema::TabularSchema::InputLayout::PerStep) {
+    const std::size_t historyLen = static_cast<std::size_t>(schema.windowLength);
+    if (historyLen == 0) {
+      return false;
+    }
+    return checkedMul(closedWindows, historyLen, out);
+  }
+  out = closedWindows;
+  return true;
+}
+
 // Returns false when the derivation itself overflows.
 inline bool part3EffectiveRows(std::size_t inputRows, const schema::TabularSchema& schema,
                                std::size_t& out) noexcept {
@@ -364,17 +397,10 @@ inline bool part3EffectiveRows(std::size_t inputRows, const schema::TabularSchem
     out = inputRows;
     return true;
   }
-  const std::size_t historyLen = static_cast<std::size_t>(schema.windowLength);
-  if (historyLen == 0) {
+  if (schema.windowLength <= 0) {
     return false;
   }
-  const std::size_t windowCount =
-      forecastingWindowCount(inputRows, historyLen, static_cast<std::size_t>(schema.stride));
-  if (schema.inputLayout == schema::TabularSchema::InputLayout::PerStep) {
-    return checkedMul(windowCount, historyLen, out);
-  }
-  out = windowCount;
-  return true;
+  return part3WindowEffectiveRows(forecastWindowCountForSchema(inputRows, schema), schema, out);
 }
 
 // Outcome of the part ③ gate. `estimated == false` means the manifest carried no

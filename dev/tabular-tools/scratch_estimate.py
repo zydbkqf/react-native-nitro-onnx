@@ -38,18 +38,36 @@ from pathlib import Path
 import onnx
 from onnx import TensorProto, numpy_helper, shape_inference
 
-# ONNX TensorProto dtype → 元素字节数
+# ONNX TensorProto dtype → 元素字节数。只收固定元素宽度的类型：不在表里的
+# dtype 一律按「无法可靠计量」处理（记 unresolved，不影响声明输出则单列），
+# 不允许回退成 4 字节——UINT64 / COMPLEX64 / COMPLEX128 会被那样低估。
 DTYPE_BYTES = {
     TensorProto.FLOAT: 4,
     TensorProto.DOUBLE: 8,
     TensorProto.FLOAT16: 2,
     TensorProto.BFLOAT16: 2,
+    TensorProto.FLOAT8E4M3FN: 1,
+    TensorProto.FLOAT8E4M3FNUZ: 1,
+    TensorProto.FLOAT8E5M2: 1,
+    TensorProto.FLOAT8E5M2FNUZ: 1,
     TensorProto.INT64: 8,
     TensorProto.INT32: 4,
     TensorProto.INT16: 2,
     TensorProto.INT8: 1,
+    TensorProto.UINT64: 8,
+    TensorProto.UINT32: 4,
+    TensorProto.UINT16: 2,
     TensorProto.UINT8: 1,
     TensorProto.BOOL: 1,
+    TensorProto.COMPLEX64: 8,
+    TensorProto.COMPLEX128: 16,
+}
+# 子字节打包（INT4/UINT4/FLOAT4）与变长（STRING）没有「每元素整字节数」，
+# 显式列出以便诊断里区分「未知 dtype」与「已知但不可按字节计量」。
+PACKED_OR_VARIABLE_DTYPES = {
+    getattr(TensorProto, name)
+    for name in ("INT4", "UINT4", "FLOAT4E2M1", "STRING")
+    if hasattr(TensorProto, name)
 }
 
 METHOD = "onnx-live-tensor-v1"
@@ -57,6 +75,8 @@ VERSION = 1
 
 # 线性拟合的相对容差：残差超过峰值的这个比例就判为非线性，不产出系数。
 LINEARITY_TOLERANCE = 0.02
+# 可准入系数的最小采样点数：两点拟合的残差恒为 0，无法验证中间是否存在非线性。
+MIN_FIT_SAMPLES = 3
 
 
 def _concrete_dims(shape, rows: int):
@@ -148,7 +168,11 @@ def _declared_output_fallback(schema: dict, rows: int):
     else:
         shape = [rows, 1]
     dtype = output.get("dtype", "float32")
-    elem = {"float32": 4, "float16": 2, "int8": 1, "uint8": 1}.get(dtype, 4)
+    elem = {"float32": 4, "float16": 2, "int8": 1, "uint8": 1, "float64": 8, "int32": 4}.get(
+        dtype, 0
+    )
+    if not elem:
+        return None
     return name, shape, elem
 
 
@@ -567,6 +591,7 @@ def peak_activation_bytes(model_path: Path, schema: dict, rows: int):
     peak_node = ""
     unresolved_blocking = []
     unresolved_dead = []
+    dtype_unresolved = 0
     for node in inferred.graph.node:
         # 先产出（此时输入还没释放，OR 内核同时在用量最大）
         for name in node.output:
@@ -579,16 +604,24 @@ def peak_activation_bytes(model_path: Path, schema: dict, rows: int):
                     continue
             dtype, dims = known.get(name, (0, None))
             size = _bytes_of(dims)
-            if size == 0:
+            elem = DTYPE_BYTES.get(dtype)
+            if size == 0 or elem is None:
                 if name in nontensor:
                     continue
                 entry = f"{node.name or node.op_type}:{name}"
+                if size != 0:
+                    # 形状可解析但 dtype 不能按字节计量：不猜 4 字节，按未解析记账。
+                    if dtype in PACKED_OR_VARIABLE_DTYPES:
+                        entry += " (packed/variable dtype)"
+                    else:
+                        entry += f" (unsupported dtype {dtype})"
+                    dtype_unresolved += 1
                 if name in affecting:
                     unresolved_blocking.append(entry)
                 else:
                     unresolved_dead.append(entry)
                 continue
-            live[name] = size * DTYPE_BYTES.get(dtype, 4)
+            live[name] = size * elem
         mark = sum(live.values())
         if mark > peak:
             peak, peak_node = mark, (node.name or node.op_type)
@@ -609,12 +642,17 @@ def peak_activation_bytes(model_path: Path, schema: dict, rows: int):
         "unresolved_count": len(unresolved_blocking) + len(unresolved_dead),
         "unresolved_blocking_count": len(unresolved_blocking),
         "unresolved_dead_count": len(unresolved_dead),
+        "unsupported_dtype_count": dtype_unresolved,
     }
 
 
 def _fit_linear(samples):
-    """samples: [(rows, peak_bytes)]，返回 (bytesPerRow, fixedBytes, residual) 或 None。"""
-    if len(samples) < 2:
+    """samples: [(rows, peak_bytes)]，返回 (bytesPerRow, fixedBytes, residual) 或 None。
+
+    至少三个采样点才拟合：两点必然落在同一条直线上，残差恒为 0，中间的非线性
+    无法被察觉（1MB / 20MB / 4MB 这样的曲线两端照样能连成一条线）。
+    """
+    if len(samples) < MIN_FIT_SAMPLES:
         return None
     (r1, p1), (r2, p2) = samples[0], samples[-1]
     if r2 == r1:
@@ -645,6 +683,7 @@ def estimate_package(model_path: Path, schema: dict, batch_scale: int, sample_ba
             "samples": [{"rows": fixed_batch, "peakBytes": int(stat["peak_bytes"])}],
             "unresolvedCount": stat["unresolved_count"],
             "unresolvedBlockingCount": stat["unresolved_blocking_count"],
+            "unsupportedDtypeCount": stat["unsupported_dtype_count"],
             "graphNodes": stat["graph_nodes"],
             "peakNode": stat["peak_node"],
             "declaredBatch": fixed_batch,
@@ -676,6 +715,7 @@ def estimate_package(model_path: Path, schema: dict, batch_scale: int, sample_ba
         "samples": samples,
         "unresolvedCount": max(stat["unresolved_count"] for stat in stats),
         "unresolvedBlockingCount": blocking,
+        "unsupportedDtypeCount": max(stat["unsupported_dtype_count"] for stat in stats),
         "graphNodes": stats[0]["graph_nodes"],
         "peakNode": stats[0]["peak_node"],
     }
@@ -690,7 +730,12 @@ def estimate_package(model_path: Path, schema: dict, batch_scale: int, sample_ba
         )
         return result
     if fit is None:
-        result.update({"complete": False, "bytesPerRow": 0, "fixedBytes": 0, "reason": "no usable fit"})
+        reason = (
+            f"fewer than {MIN_FIT_SAMPLES} samples cannot verify linearity"
+            if len(samples) < MIN_FIT_SAMPLES
+            else "no usable fit"
+        )
+        result.update({"complete": False, "bytesPerRow": 0, "fixedBytes": 0, "reason": reason})
         return result
     slope, intercept, residual = fit
     if residual > LINEARITY_TOLERANCE:
@@ -740,9 +785,53 @@ def _fmt_mb(value: int) -> str:
     return f"{value / (1024 * 1024):.2f}"
 
 
+def _self_test() -> int:
+    """拟合与系数产出的纯逻辑自检：不读模型，只验判据是否 fail-closed。"""
+
+    def fit(samples):
+        return _fit_linear(samples)
+
+    checks = 0
+    failures = 0
+
+    def check(ok, label):
+        nonlocal checks, failures
+        checks += 1
+        if not ok:
+            failures += 1
+            print(f"FAIL {label}")
+
+    linear = fit([(1000, 4000), (2000, 7600), (4000, 14800)])
+    check(linear is not None, "linear samples must fit")
+    if linear:
+        _, _, residual = linear
+        check(residual <= LINEARITY_TOLERANCE, "linear samples must stay inside tolerance")
+
+    # 端点能连成直线、中间点却完全不符合线性：两点拟合看不出来，三点必须判出来。
+    nonlinear = fit([(1000, 1 << 20), (2000, 20 << 20), (4000, 4 << 20)])
+    check(nonlinear is not None and nonlinear[2] > LINEARITY_TOLERANCE,
+          "1MB/20MB/4MB must be flagged non-linear")
+
+    check(fit([(1000, 1 << 20), (2000, 2 << 20)]) is None,
+          "two samples must not produce a coefficient")
+
+    check(manifest_fragment({"kind": "per-row", "complete": False}) is None,
+          "an incomplete estimate must not emit a manifest fragment")
+    check(
+        manifest_fragment(
+            {"kind": "per-row", "complete": True, "bytesPerRow": 3216, "fixedBytes": 0}
+        )
+        == {"version": VERSION, "method": METHOD, "kind": "per-row", "bytesPerRow": 3216,
+            "fixedBytes": 0},
+        "a complete estimate must emit the documented fragment",
+    )
+    print(f"self-test: {checks} checks, {failures} failures")
+    return 1 if failures else 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--fixtures", required=True, help="fixtures 根目录（含 <name>/model.onnx）")
+    parser.add_argument("--fixtures", default="", help="fixtures 根目录（含 <name>/model.onnx）")
     parser.add_argument(
         "--rows",
         type=int,
@@ -754,7 +843,7 @@ def main() -> int:
         type=int,
         default=3,
         choices=[2, 3],
-        help="采样几个批次规模拟合（2 或 3，默认 3：base、2×、4×）",
+        help="采样几个批次规模拟合（默认 3：base、2×、4×）；2 只作诊断，不产出 part3Estimate",
     )
     parser.add_argument("--models", default="", help="逗号分隔的模型名，默认全部")
     parser.add_argument("--json", default="", help="把结果写到该 JSON 路径")
@@ -765,7 +854,23 @@ def main() -> int:
         action="store_true",
         help="把 part3Estimate 写回 <name>/manifest.json（打包期由发布工具执行）",
     )
+    parser.add_argument(
+        "--self-test",
+        action="store_true",
+        help="只跑拟合与系数产出的逻辑自检（不需要 --fixtures）：验证非线性与两点采样被拒",
+    )
     args = parser.parse_args()
+
+    if args.self_test:
+        return _self_test()
+    if not args.fixtures:
+        parser.error("--fixtures is required unless --self-test")
+    if args.scales < MIN_FIT_SAMPLES:
+        print(
+            f"warning: --scales {args.scales} is diagnostic only — fewer than "
+            f"{MIN_FIT_SAMPLES} samples cannot verify linearity, so no part3Estimate "
+            "will be emitted for any model"
+        )
 
     root = Path(args.fixtures)
     wanted = {m.strip() for m in args.models.split(",") if m.strip()}
