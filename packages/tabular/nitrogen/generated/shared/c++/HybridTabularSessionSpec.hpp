@@ -29,6 +29,10 @@ namespace margelo::nitro::onnx::tabular { struct RunTiming; }
 namespace margelo::nitro::onnx::tabular { struct ProcessMemoryInfo; }
 // Forward declaration of `ExecutionEvidence` to properly resolve imports.
 namespace margelo::nitro::onnx::tabular { struct ExecutionEvidence; }
+// Forward declaration of `VocabResidentEstimate` to properly resolve imports.
+namespace margelo::nitro::onnx::tabular { struct VocabResidentEstimate; }
+// Forward declaration of `StreamResidentEstimate` to properly resolve imports.
+namespace margelo::nitro::onnx::tabular { struct StreamResidentEstimate; }
 
 #include <NitroModules/Promise.hpp>
 #include "TabularConfig.hpp"
@@ -46,6 +50,8 @@ namespace margelo::nitro::onnx::tabular { struct ExecutionEvidence; }
 #include "RunTiming.hpp"
 #include "ProcessMemoryInfo.hpp"
 #include "ExecutionEvidence.hpp"
+#include "VocabResidentEstimate.hpp"
+#include "StreamResidentEstimate.hpp"
 
 namespace margelo::nitro::onnx::tabular {
 
@@ -86,6 +92,8 @@ namespace margelo::nitro::onnx::tabular {
       virtual std::shared_ptr<Promise<void>> unload() = 0;
       virtual std::variant<nitro::NullType, RunTiming> lastRunTiming() = 0;
       virtual ProcessMemoryInfo processMemory() = 0;
+      virtual VocabResidentEstimate vocabResidentEstimate() = 0;
+      virtual StreamResidentEstimate streamResidentEstimate() = 0;
       virtual std::vector<std::string> activeProviders() = 0;
       virtual std::vector<ExecutionEvidence> executionEvidence() = 0;
 

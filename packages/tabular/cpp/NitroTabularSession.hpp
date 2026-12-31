@@ -50,6 +50,8 @@ class NitroTabularSession final : public HybridTabularSessionSpec {
   std::shared_ptr<Promise<void>> unload() override;
   std::variant<nitro::NullType, RunTiming> lastRunTiming() override;
   ProcessMemoryInfo processMemory() override;
+  VocabResidentEstimate vocabResidentEstimate() override;
+  StreamResidentEstimate streamResidentEstimate() override;
   std::vector<std::string> activeProviders() override;
   std::vector<ExecutionEvidence> executionEvidence() override;
 

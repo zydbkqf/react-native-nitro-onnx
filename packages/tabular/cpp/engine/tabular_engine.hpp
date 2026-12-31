@@ -109,6 +109,14 @@ class TabularEngine {
   // batch; not an admission cap. See estimateFixedFeatureBytes for the scope.
   const FeatureFixedEstimate& lastFixedEstimate() const noexcept { return lastFixed_; }
 
+  // Observation-only resident-byte estimate for the loaded category vocab maps;
+  // not an admission cap and not a whole-process upper bound.
+  VocabResidentEstimate vocabResident() const;
+
+  // Observation-only resident-byte estimate for the carried streaming state;
+  // zero before the first chunk. Not an admission cap.
+  StreamResidentEstimate streamResident() const;
+
  private:
   // Builds dense inputs from `matrix`, runs the core session, parses the output
   // and records stage timings, RSS deltas and the fixed-slot observation estimate.

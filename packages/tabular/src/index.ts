@@ -46,6 +46,8 @@ export type {
   TabularPrediction,
   PredictOptions,
   RunTiming,
+  VocabResidentEstimate,
+  StreamResidentEstimate,
   TabularSession,
   EvidenceState,
   ExecutionEvidence,

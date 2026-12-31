@@ -550,6 +550,32 @@ ProcessMemoryInfo NitroTabularSession::processMemory() {
       memory.available);
 }
 
+VocabResidentEstimate NitroTabularSession::vocabResidentEstimate() {
+  std::unique_lock lock(mutex_);
+  if (!engine_.isLoaded()) {
+    return VocabResidentEstimate(0.0, 0.0, 0.0);
+  }
+  const auto est = engine_.vocabResident();
+  return VocabResidentEstimate(
+      static_cast<double>(est.entryBytes),
+      static_cast<double>(est.keyBytes),
+      static_cast<double>(est.totalBytes));
+}
+
+StreamResidentEstimate NitroTabularSession::streamResidentEstimate() {
+  std::unique_lock lock(mutex_);
+  if (!engine_.isLoaded()) {
+    return StreamResidentEstimate(0.0, 0.0, 0.0, 0.0, 0.0);
+  }
+  const auto est = engine_.streamResident();
+  return StreamResidentEstimate(
+      static_cast<double>(est.featureMapBytes),
+      static_cast<double>(est.cumsumBytes),
+      static_cast<double>(est.rollingBytes),
+      static_cast<double>(est.prefixBytes),
+      static_cast<double>(est.totalBytes));
+}
+
 std::vector<std::string> NitroTabularSession::activeProviders() {
   std::unique_lock lock(mutex_);
   if (!engine_.isLoaded()) {

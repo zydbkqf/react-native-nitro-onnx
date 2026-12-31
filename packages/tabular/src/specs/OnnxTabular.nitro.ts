@@ -493,6 +493,41 @@ export interface ProcessMemoryInfo {
 }
 
 /**
+ * Observation-only resident-byte estimate for the loaded category vocab maps.
+ * A fixed-coefficient upper bound, not an admission cap and not a whole-process
+ * memory upper bound: hash bucket arrays, allocator arena retention and
+ * fragmentation are not counted.
+ */
+export interface VocabResidentEstimate {
+  /** Hash node + int value overhead, bytes. */
+  entryBytes: number;
+  /** Key character bytes charged at a fixed ceiling, bytes. */
+  keyBytes: number;
+  /** entryBytes + keyBytes. */
+  totalBytes: number;
+}
+
+/**
+ * Observation-only resident-byte estimate for the streaming cross-chunk state.
+ * Reflects the current distinct group cardinality; zero before the first
+ * `processChunk` / `runStream`. A fixed-coefficient upper bound, not an admission
+ * cap and not a whole-process memory upper bound: bucket arrays, arena retention
+ * and fragmentation are not counted.
+ */
+export interface StreamResidentEstimate {
+  /** Feature-name map keys + state objects, bytes. */
+  featureMapBytes: number;
+  /** cumsum group entries, bytes. */
+  cumsumBytes: number;
+  /** rolling group entries plus retained samples, bytes. */
+  rollingBytes: number;
+  /** prefix-share group entries, bytes. */
+  prefixBytes: number;
+  /** Sum of the four resident maps, bytes. */
+  totalBytes: number;
+}
+
+/**
  * Node-level placement verdict for one requested EP, inferred from the ORT
  * profiling trace. Mirrors the core `EpExecutionState` values as stable strings.
  * `cpu-only`/`ep-only`/`mixed` require every node to be attributed and the
@@ -576,6 +611,21 @@ export interface TabularSession extends HybridObject<TabularPlatforms> {
    * different unit than the external `dumpsys meminfo` PSS baseline.
    */
   processMemory(): ProcessMemoryInfo;
+  /**
+   * Observation-only resident-byte estimate for the loaded category vocab maps.
+   * Fixed-coefficient upper bound; does not gate admission. Bucket arrays,
+   * allocator arena retention and fragmentation are not counted, so this is
+   * not a whole-process memory upper bound.
+   */
+  vocabResidentEstimate(): VocabResidentEstimate;
+  /**
+   * Observation-only resident-byte estimate for the carried streaming state.
+   * Zero before the first `processChunk` / `runStream`; otherwise it reflects
+   * the current distinct group cardinality. Fixed-coefficient upper bound; does
+   * not gate admission. Bucket arrays, arena retention and fragmentation are
+   * not counted.
+   */
+  streamResidentEstimate(): StreamResidentEstimate;
   /**
    * Execution providers the loaded session attributes to its model inputs and
    * outputs (core `SessionGetEpDeviceForInputs/Outputs`). Empty before `load()`

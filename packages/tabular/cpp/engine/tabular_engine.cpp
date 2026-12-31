@@ -52,6 +52,36 @@ std::vector<core::ExecutionEvidence> TabularEngine::executionEvidence() const {
   return model_.session->finishProfilingAndGetEvidence();
 }
 
+VocabResidentEstimate TabularEngine::vocabResident() const {
+  std::size_t entries = 0;
+  for (const auto& [name, vocab] : vocabs_) {
+    entries += vocab.size();
+  }
+  return estimateVocabResidentBytes(entries);
+}
+
+StreamResidentEstimate TabularEngine::streamResident() const {
+  if (!streamEngine_) {
+    return {};
+  }
+  const auto& state = streamEngine_->state();
+  std::size_t features = 0;
+  std::size_t cumsum = 0;
+  std::size_t rolling = 0;
+  std::size_t prefix = 0;
+  std::size_t samples = 0;
+  for (const auto& [featureName, featureState] : state.features) {
+    ++features;
+    cumsum += featureState.cumsum.size();
+    rolling += featureState.rolling.size();
+    prefix += featureState.prefix.size();
+    for (const auto& [group, rollingState] : featureState.rolling) {
+      samples += rollingState.samples.size();
+    }
+  }
+  return estimateStreamResidentBytes(features, cumsum, rolling, prefix, samples);
+}
+
 std::vector<Prediction> TabularEngine::predict(const RawTable& rows,
                                                const RawTable* history) const {
   if (!model_.session) {
