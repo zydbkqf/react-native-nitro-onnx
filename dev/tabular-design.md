@@ -2881,6 +2881,7 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 | `stream-ts_group` 冷启动重放首 chunk | id = [A] | `resetStream()` 清空整池 |
 | `stream-ts_multi`（既有分组 fixture，stride 1 / H 1） | 0 / [A,A,B,B] / [A,A,B,B] 窗，8 窗逐值一致 | 一次性参考的 A..A,B..B 顺序在分块后被交错，逐序列比分块前一致 |
 | `stream-grouped-perstep-unsupported`（`ts_step_multi`） | `CONFIG_INVALID` | 分组放开后，perStep 与分组的组合仍拒 |
+| `stream-ts_group` / `stream-ts_multi` 常驻探针 | 分块后 `sequenceStreams=2`、`featureRowBytes>0`、`totalBytes` 非零；`resetStream()` 后 `sequenceStreams=0` / `featureRowBytes=0`（双机） | 时序通道的常驻估算确实反映池状态与携带特征行，冷启动清零 |
 
 ### 16.4.10 算子级增量状态与 torch 导出通路（2026-12-31）
 
