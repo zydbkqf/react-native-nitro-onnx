@@ -54,10 +54,20 @@ std::vector<core::ExecutionEvidence> TabularEngine::executionEvidence() const {
 
 VocabResidentEstimate TabularEngine::vocabResident() const {
   std::size_t entries = 0;
-  for (const auto& [name, vocab] : vocabs_) {
-    entries += vocab.size();
+  std::size_t buckets = 0;
+  std::size_t keyBytes = 0;
+  bool ok = true;
+ for (const auto& [name, vocab] : vocabs_) {
+    ok = checkedAdd(entries, vocab.size(), entries);
+    ok = checkedAdd(buckets, vocab.bucketCount(), buckets);
+    ok = checkedAdd(keyBytes, vocab.keyBytes(), keyBytes);
   }
-  return estimateVocabResidentBytes(entries);
+  auto est = estimateVocabResidentBytes(entries, buckets, keyBytes);
+  if (!ok) {
+    est.entryBytes = est.keyBytesEstimated = est.totalBytes =
+        std::numeric_limits<std::size_t>::max();
+  }
+  return est;
 }
 
 StreamResidentEstimate TabularEngine::streamResident() const {
@@ -66,20 +76,45 @@ StreamResidentEstimate TabularEngine::streamResident() const {
   }
   const auto& state = streamEngine_->state();
   std::size_t features = 0;
-  std::size_t cumsum = 0;
-  std::size_t rolling = 0;
-  std::size_t prefix = 0;
+  std::size_t cumsumEntries = 0;
+  std::size_t cumsumBuckets = 0;
+  std::size_t rollingEntries = 0;
+  std::size_t rollingBuckets = 0;
+  std::size_t prefixEntries = 0;
+  std::size_t prefixBuckets = 0;
   std::size_t samples = 0;
+  std::size_t keyBytes = 0;
+  bool ok = true;
   for (const auto& [featureName, featureState] : state.features) {
-    ++features;
-    cumsum += featureState.cumsum.size();
-    rolling += featureState.rolling.size();
-    prefix += featureState.prefix.size();
+    ok = checkedAdd(features, 1, features);
+    ok = checkedAdd(cumsumEntries, featureState.cumsum.size(), cumsumEntries);
+    ok = checkedAdd(cumsumBuckets, featureState.cumsum.bucket_count(), cumsumBuckets);
+ ok = checkedAdd(rollingEntries, featureState.rolling.size(), rollingEntries);
+    ok = checkedAdd(rollingBuckets, featureState.rolling.bucket_count(), rollingBuckets);
+    ok = checkedAdd(prefixEntries, featureState.prefix.size(), prefixEntries);
+    ok = checkedAdd(prefixBuckets, featureState.prefix.bucket_count(), prefixBuckets);
     for (const auto& [group, rollingState] : featureState.rolling) {
-      samples += rollingState.samples.size();
+      ok = checkedAdd(samples, rollingState.samples.size(), samples);
+    }
+    for (const auto& [group, _] : featureState.cumsum) {
+      ok = checkedAdd(keyBytes, group.size(), keyBytes);
+    }
+    for (const auto& [group, _] : featureState.rolling) {
+      ok = checkedAdd(keyBytes, group.size(), keyBytes);
+    }
+    for (const auto& [group, _] : featureState.prefix) {
+      ok = checkedAdd(keyBytes, group.size(), keyBytes);
     }
   }
-  return estimateStreamResidentBytes(features, cumsum, rolling, prefix, samples);
+  auto est = estimateStreamResidentBytes(features, cumsumEntries, cumsumBuckets,
+                                         rollingEntries, rollingBuckets,
+                                         prefixEntries, prefixBuckets, samples,
+                                         keyBytes);
+  if (!ok) {
+    est.featureMapBytes = est.cumsumBytes = est.rollingBytes = est.prefixBytes =
+        est.totalBytes = std::numeric_limits<std::size_t>::max();
+  }
+  return est;
 }
 
 std::vector<Prediction> TabularEngine::predict(const RawTable& rows,

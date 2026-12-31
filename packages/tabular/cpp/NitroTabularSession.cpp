@@ -553,22 +553,34 @@ ProcessMemoryInfo NitroTabularSession::processMemory() {
 VocabResidentEstimate NitroTabularSession::vocabResidentEstimate() {
   std::unique_lock lock(mutex_);
   if (!engine_.isLoaded()) {
-    return VocabResidentEstimate(0.0, 0.0, 0.0);
+    return VocabResidentEstimate(0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
   }
   const auto est = engine_.vocabResident();
   return VocabResidentEstimate(
+      static_cast<double>(est.entryCount),
+      static_cast<double>(est.bucketCount),
+      static_cast<double>(est.keyBytesActual),
       static_cast<double>(est.entryBytes),
-      static_cast<double>(est.keyBytes),
+      static_cast<double>(est.keyBytesEstimated),
       static_cast<double>(est.totalBytes));
 }
 
 StreamResidentEstimate NitroTabularSession::streamResidentEstimate() {
   std::unique_lock lock(mutex_);
   if (!engine_.isLoaded()) {
-    return StreamResidentEstimate(0.0, 0.0, 0.0, 0.0, 0.0);
+    return StreamResidentEstimate(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
   }
   const auto est = engine_.streamResident();
   return StreamResidentEstimate(
+      static_cast<double>(est.featureCount),
+      static_cast<double>(est.cumsumEntries),
+      static_cast<double>(est.cumsumBuckets),
+      static_cast<double>(est.rollingEntries),
+      static_cast<double>(est.rollingBuckets),
+      static_cast<double>(est.prefixEntries),
+      static_cast<double>(est.prefixBuckets),
+      static_cast<double>(est.rollingSamples),
+      static_cast<double>(est.keyBytesActual),
       static_cast<double>(est.featureMapBytes),
       static_cast<double>(est.cumsumBytes),
       static_cast<double>(est.rollingBytes),

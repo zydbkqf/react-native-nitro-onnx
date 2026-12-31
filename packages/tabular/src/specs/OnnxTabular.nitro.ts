@@ -493,33 +493,78 @@ export interface ProcessMemoryInfo {
 }
 
 /**
- * Observation-only resident-byte estimate for the loaded category vocab maps.
- * A fixed-coefficient upper bound, not an admission cap and not a whole-process
- * memory upper bound: hash bucket arrays, allocator arena retention and
- * fragmentation are not counted.
+ * Resident-memory observation for the loaded category vocab maps. The `*Bytes`
+ * fields are a fixed-coefficient **structural estimate**, NOT a conservative
+ * upper bound on actual resident memory: the fixed key billing length can be
+ * shorter than the real key, and bucket arrays, rehash spare capacity, allocator
+ * metadata and arena retention are not counted. The estimate can under-count,
+ * so actual resident bytes may be higher. The `entryCount` / `bucketCount` /
+ * `keyBytesActual` fields are measured facts read from the live map, kept so the
+ * estimate coefficient can later be back-fitted against on-device RSS/PSS.
+ *
+ * On internal overflow the byte fields fall back to a size_t sentinel (`2^64-1`
+ * on 64-bit); after conversion to a JS number this is NOT a precise byte count —
+ * treat it as "overflow / unavailable", not a real size.
  */
 export interface VocabResidentEstimate {
-  /** Hash node + int value overhead, bytes. */
+  // ── Measured facts ──
+  /** Number of vocabulary entries. */
+  entryCount: number;
+  /** Current number of hash buckets. */
+  bucketCount: number;
+  /** Total UTF-8 bytes of all category keys. */
+  keyBytesActual: number;
+  // ── Fixed-coefficient structural estimate (not an upper bound) ──
+  /** Hash node amortization + int value overhead, bytes. */
   entryBytes: number;
-  /** Key character bytes charged at a fixed ceiling, bytes. */
-  keyBytes: number;
-  /** entryBytes + keyBytes. */
+  /** Key bytes billed at the fixed per-entry key length, bytes. */
+  keyBytesEstimated: number;
+  /** entryBytes + keyBytesEstimated. */
   totalBytes: number;
 }
 
 /**
- * Observation-only resident-byte estimate for the streaming cross-chunk state.
- * Reflects the current distinct group cardinality; zero before the first
- * `processChunk` / `runStream`. A fixed-coefficient upper bound, not an admission
- * cap and not a whole-process memory upper bound: bucket arrays, arena retention
- * and fragmentation are not counted.
+ * Resident-memory observation for the streaming cross-chunk state. Reflects the
+ * current distinct group cardinality; all facts are zero before the first
+ * `processChunk` / `runStream`. The `*Bytes` fields are a fixed-coefficient
+ **structural estimate**, NOT a conservative upper bound: the fixed key billing
+ * length can be shorter than the real key, and bucket arrays, rehash spare
+ * capacity, allocator metadata, arena retention, and the rolling deque's
+ * block/map allocation and unused block capacity are not counted. Actual
+ * resident bytes may be higher. The `*Entries` / `*Buckets` / `rollingSamples` /
+ * `keyBytesActual` fields are measured facts from the live state, kept for
+ * coefficient back-fitting against on-device RSS/PSS.
+ *
+ * On internal overflow the byte fields fall back to a size_t sentinel; after
+ * conversion to a JS number this is NOT a precise byte count — treat it as
+ * "overflow / unavailable".
  */
 export interface StreamResidentEstimate {
+  // ── Measured facts ──
+  /** Number of features holding stream state. */
+  featureCount: number;
+  /** cumsum group entries. */
+  cumsumEntries: number;
+  /** cumsum hash buckets. */
+  cumsumBuckets: number;
+  /** rolling group entries. */
+  rollingEntries: number;
+  /** rolling hash buckets. */
+  rollingBuckets: number;
+  /** prefix-share group entries. */
+  prefixEntries: number;
+  /** prefix-share hash buckets. */
+  prefixBuckets: number;
+  /** Retained rolling samples across all groups. */
+  rollingSamples: number;
+  /** Total serialized grouping-key bytes across all maps. */
+  keyBytesActual: number;
+  // ── Fixed-coefficient structural estimate (not an upper bound) ──
   /** Feature-name map keys + state objects, bytes. */
   featureMapBytes: number;
   /** cumsum group entries, bytes. */
   cumsumBytes: number;
-  /** rolling group entries plus retained samples, bytes. */
+  /** rolling group entries plus retained sample payload, bytes. */
   rollingBytes: number;
   /** prefix-share group entries, bytes. */
   prefixBytes: number;
@@ -612,18 +657,19 @@ export interface TabularSession extends HybridObject<TabularPlatforms> {
    */
   processMemory(): ProcessMemoryInfo;
   /**
-   * Observation-only resident-byte estimate for the loaded category vocab maps.
-   * Fixed-coefficient upper bound; does not gate admission. Bucket arrays,
-   * allocator arena retention and fragmentation are not counted, so this is
-   * not a whole-process memory upper bound.
+   * Resident-memory observation for the loaded category vocab maps. The byte
+   * fields are a fixed-coefficient structural estimate (not an upper bound);
+   * measured entry/bucket/key facts are included for later coefficient
+   * back-fitting. Bucket arrays, arena retention and fragmentation are not
+   * counted.
    */
   vocabResidentEstimate(): VocabResidentEstimate;
   /**
-   * Observation-only resident-byte estimate for the carried streaming state.
-   * Zero before the first `processChunk` / `runStream`; otherwise it reflects
-   * the current distinct group cardinality. Fixed-coefficient upper bound; does
-   * not gate admission. Bucket arrays, arena retention and fragmentation are
-   * not counted.
+   * Resident-memory observation for the carried streaming state. Zero before
+   * the first `processChunk` / `runStream`; otherwise it reflects the current
+   * distinct group cardinality. Byte fields are a structural estimate (not an
+   * upper bound); measured facts are included for back-fitting. Bucket arrays,
+   * arena retention and deque block capacity are not counted.
    */
   streamResidentEstimate(): StreamResidentEstimate;
   /**

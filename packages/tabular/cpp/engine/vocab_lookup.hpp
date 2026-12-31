@@ -30,6 +30,19 @@ class VocabLookup {
 
   std::size_t size() const { return index_.size(); }
 
+  // Current number of hash buckets (measured fact, not an allocation size).
+  std::size_t bucketCount() const { return index_.bucket_count(); }
+
+  // Total UTF-8 key bytes across all entries (measured fact, excludes the SSO /
+  // heap block overhead and string object itself).
+  std::size_t keyBytes() const {
+    std::size_t total = 0;
+    for (const auto& [key, value] : index_) {
+      total += key.size();
+    }
+    return total;
+  }
+
  private:
   std::unordered_map<std::string, int> index_;
 };

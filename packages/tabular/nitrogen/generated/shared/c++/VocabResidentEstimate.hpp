@@ -35,13 +35,16 @@ namespace margelo::nitro::onnx::tabular {
    */
   struct VocabResidentEstimate final {
   public:
+    double entryCount     SWIFT_PRIVATE;
+    double bucketCount     SWIFT_PRIVATE;
+    double keyBytesActual     SWIFT_PRIVATE;
     double entryBytes     SWIFT_PRIVATE;
-    double keyBytes     SWIFT_PRIVATE;
+    double keyBytesEstimated     SWIFT_PRIVATE;
     double totalBytes     SWIFT_PRIVATE;
 
   public:
     VocabResidentEstimate() = default;
-    explicit VocabResidentEstimate(double entryBytes, double keyBytes, double totalBytes): entryBytes(entryBytes), keyBytes(keyBytes), totalBytes(totalBytes) {}
+    explicit VocabResidentEstimate(double entryCount, double bucketCount, double keyBytesActual, double entryBytes, double keyBytesEstimated, double totalBytes): entryCount(entryCount), bucketCount(bucketCount), keyBytesActual(keyBytesActual), entryBytes(entryBytes), keyBytesEstimated(keyBytesEstimated), totalBytes(totalBytes) {}
 
   public:
     friend bool operator==(const VocabResidentEstimate& lhs, const VocabResidentEstimate& rhs) = default;
@@ -57,15 +60,21 @@ namespace margelo::nitro {
     static inline margelo::nitro::onnx::tabular::VocabResidentEstimate fromJSI(jsi::Runtime& runtime, const jsi::Value& arg) {
       jsi::Object obj = arg.asObject(runtime);
       return margelo::nitro::onnx::tabular::VocabResidentEstimate(
+        JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "entryCount"))),
+        JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "bucketCount"))),
+        JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "keyBytesActual"))),
         JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "entryBytes"))),
-        JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "keyBytes"))),
+        JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "keyBytesEstimated"))),
         JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "totalBytes")))
       );
     }
     static inline jsi::Value toJSI(jsi::Runtime& runtime, const margelo::nitro::onnx::tabular::VocabResidentEstimate& arg) {
       jsi::Object obj(runtime);
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "entryCount"), JSIConverter<double>::toJSI(runtime, arg.entryCount));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "bucketCount"), JSIConverter<double>::toJSI(runtime, arg.bucketCount));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "keyBytesActual"), JSIConverter<double>::toJSI(runtime, arg.keyBytesActual));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "entryBytes"), JSIConverter<double>::toJSI(runtime, arg.entryBytes));
-      obj.setProperty(runtime, PropNameIDCache::get(runtime, "keyBytes"), JSIConverter<double>::toJSI(runtime, arg.keyBytes));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "keyBytesEstimated"), JSIConverter<double>::toJSI(runtime, arg.keyBytesEstimated));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "totalBytes"), JSIConverter<double>::toJSI(runtime, arg.totalBytes));
       return obj;
     }
@@ -77,8 +86,11 @@ namespace margelo::nitro {
       if (!nitro::isPlainObject(runtime, obj)) {
         return false;
       }
+      if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "entryCount")))) return false;
+      if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "bucketCount")))) return false;
+      if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "keyBytesActual")))) return false;
       if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "entryBytes")))) return false;
-      if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "keyBytes")))) return false;
+      if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "keyBytesEstimated")))) return false;
       if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "totalBytes")))) return false;
       return true;
     }

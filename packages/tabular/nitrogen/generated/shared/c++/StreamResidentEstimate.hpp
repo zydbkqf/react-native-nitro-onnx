@@ -35,6 +35,15 @@ namespace margelo::nitro::onnx::tabular {
    */
   struct StreamResidentEstimate final {
   public:
+    double featureCount     SWIFT_PRIVATE;
+    double cumsumEntries     SWIFT_PRIVATE;
+    double cumsumBuckets     SWIFT_PRIVATE;
+    double rollingEntries     SWIFT_PRIVATE;
+    double rollingBuckets     SWIFT_PRIVATE;
+    double prefixEntries     SWIFT_PRIVATE;
+    double prefixBuckets     SWIFT_PRIVATE;
+    double rollingSamples     SWIFT_PRIVATE;
+    double keyBytesActual     SWIFT_PRIVATE;
     double featureMapBytes     SWIFT_PRIVATE;
     double cumsumBytes     SWIFT_PRIVATE;
     double rollingBytes     SWIFT_PRIVATE;
@@ -43,7 +52,7 @@ namespace margelo::nitro::onnx::tabular {
 
   public:
     StreamResidentEstimate() = default;
-    explicit StreamResidentEstimate(double featureMapBytes, double cumsumBytes, double rollingBytes, double prefixBytes, double totalBytes): featureMapBytes(featureMapBytes), cumsumBytes(cumsumBytes), rollingBytes(rollingBytes), prefixBytes(prefixBytes), totalBytes(totalBytes) {}
+    explicit StreamResidentEstimate(double featureCount, double cumsumEntries, double cumsumBuckets, double rollingEntries, double rollingBuckets, double prefixEntries, double prefixBuckets, double rollingSamples, double keyBytesActual, double featureMapBytes, double cumsumBytes, double rollingBytes, double prefixBytes, double totalBytes): featureCount(featureCount), cumsumEntries(cumsumEntries), cumsumBuckets(cumsumBuckets), rollingEntries(rollingEntries), rollingBuckets(rollingBuckets), prefixEntries(prefixEntries), prefixBuckets(prefixBuckets), rollingSamples(rollingSamples), keyBytesActual(keyBytesActual), featureMapBytes(featureMapBytes), cumsumBytes(cumsumBytes), rollingBytes(rollingBytes), prefixBytes(prefixBytes), totalBytes(totalBytes) {}
 
   public:
     friend bool operator==(const StreamResidentEstimate& lhs, const StreamResidentEstimate& rhs) = default;
@@ -59,6 +68,15 @@ namespace margelo::nitro {
     static inline margelo::nitro::onnx::tabular::StreamResidentEstimate fromJSI(jsi::Runtime& runtime, const jsi::Value& arg) {
       jsi::Object obj = arg.asObject(runtime);
       return margelo::nitro::onnx::tabular::StreamResidentEstimate(
+        JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "featureCount"))),
+        JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "cumsumEntries"))),
+        JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "cumsumBuckets"))),
+        JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "rollingEntries"))),
+        JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "rollingBuckets"))),
+        JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "prefixEntries"))),
+        JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "prefixBuckets"))),
+        JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "rollingSamples"))),
+        JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "keyBytesActual"))),
         JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "featureMapBytes"))),
         JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "cumsumBytes"))),
         JSIConverter<double>::fromJSI(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "rollingBytes"))),
@@ -68,6 +86,15 @@ namespace margelo::nitro {
     }
     static inline jsi::Value toJSI(jsi::Runtime& runtime, const margelo::nitro::onnx::tabular::StreamResidentEstimate& arg) {
       jsi::Object obj(runtime);
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "featureCount"), JSIConverter<double>::toJSI(runtime, arg.featureCount));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "cumsumEntries"), JSIConverter<double>::toJSI(runtime, arg.cumsumEntries));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "cumsumBuckets"), JSIConverter<double>::toJSI(runtime, arg.cumsumBuckets));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "rollingEntries"), JSIConverter<double>::toJSI(runtime, arg.rollingEntries));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "rollingBuckets"), JSIConverter<double>::toJSI(runtime, arg.rollingBuckets));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "prefixEntries"), JSIConverter<double>::toJSI(runtime, arg.prefixEntries));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "prefixBuckets"), JSIConverter<double>::toJSI(runtime, arg.prefixBuckets));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "rollingSamples"), JSIConverter<double>::toJSI(runtime, arg.rollingSamples));
+      obj.setProperty(runtime, PropNameIDCache::get(runtime, "keyBytesActual"), JSIConverter<double>::toJSI(runtime, arg.keyBytesActual));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "featureMapBytes"), JSIConverter<double>::toJSI(runtime, arg.featureMapBytes));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "cumsumBytes"), JSIConverter<double>::toJSI(runtime, arg.cumsumBytes));
       obj.setProperty(runtime, PropNameIDCache::get(runtime, "rollingBytes"), JSIConverter<double>::toJSI(runtime, arg.rollingBytes));
@@ -83,6 +110,15 @@ namespace margelo::nitro {
       if (!nitro::isPlainObject(runtime, obj)) {
         return false;
       }
+      if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "featureCount")))) return false;
+      if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "cumsumEntries")))) return false;
+      if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "cumsumBuckets")))) return false;
+      if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "rollingEntries")))) return false;
+      if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "rollingBuckets")))) return false;
+      if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "prefixEntries")))) return false;
+      if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "prefixBuckets")))) return false;
+      if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "rollingSamples")))) return false;
+      if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "keyBytesActual")))) return false;
       if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "featureMapBytes")))) return false;
       if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "cumsumBytes")))) return false;
       if (!JSIConverter<double>::canConvert(runtime, obj.getProperty(runtime, PropNameIDCache::get(runtime, "rollingBytes")))) return false;

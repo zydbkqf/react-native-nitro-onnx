@@ -538,38 +538,74 @@ inline std::size_t entriesFromBudget(std::size_t batchBudgetBytes,
 //
 // Unlike the per-batch part ② fixed slots above, these cover memory that stays
 // resident for the whole session lifetime: the streaming cross-chunk group
-// state and the loaded category vocabulary. They are conservative fixed-coefficient
-// upper bounds for harness RSS/HeapAlloc comparison, not admission caps and not
-// whole-process memory upper bounds. The unordered_map bucket arrays, allocator
-// arena retention, fragmentation, JS/Hermes heap and ORT scratch are NOT counted;
-// the real resident baseline is read externally on-device (§15.1.1 / §16).
+// state and the loaded category vocabulary.
+//
+// IMPORTANT — the byte fields are a FIXED-COEFFICIENT STRUCTURAL ESTIMATE, NOT a
+// conservative upper bound on actual resident memory:
+//  - the fixed key billing length (`kKeyPartChars`) can be shorter than the real
+//    serialized key, so key bytes may be under-estimated;
+//  - unordered_map bucket arrays, rehash spare capacity, allocator metadata and
+//    arena retention are not counted;
+//  - the rolling deque's block/map allocation and unused block capacity are not
+//    counted; only the retained sample payload is.
+// Actual resident bytes can therefore be higher than the estimate. The measured
+// facts (entry/bucket counts, real key bytes, sample count) are reported alongside
+// so the estimate coefficient can be back-fitted against on-device RSS/PSS later.
+// These are observation-only: not admission caps, not whole-process upper bounds,
+// and the JS/Hermes heap and ORT scratch are excluded. The real resident
+// baseline is read externally on-device (§15.1.1 / §16).
 
 // Streaming state carried across chunks (§16.2): `features` map plus the cumsum /
-// rolling / prefix-share group maps. Each entry is a serialized grouping-key
-// string + its state value + a hash node; keys are variable-length, so a fixed
-// character ceiling is charged (over-estimate, see kKeyPartChars).
+// rolling / prefix-share group maps.
 struct StreamResidentEstimate {
+  // ── Measured facts read from the live containers ──
+  std::size_t featureCount;
+  std::size_t cumsumEntries;
+  std::size_t cumsumBuckets;
+  std::size_t rollingEntries;
+  std::size_t rollingBuckets;
+  std::size_t prefixEntries;
+  std::size_t prefixBuckets;
+  std::size_t rollingSamples;
+  std::size_t keyBytesActual;  // Σ serialized grouping-key bytes across all maps
+
+  // ── Fixed-coefficient structural estimate (NOT an upper bound) ──
   std::size_t featureMapBytes;  // feature-name keys + FeatureStreamState objects
   std::size_t cumsumBytes;
-  std::size_t rollingBytes;     // RollingState objects + retained samples
+  std::size_t rollingBytes;     // RollingState objects + retained sample payload
   std::size_t prefixBytes;
   std::size_t totalBytes;
 };
 
-// Estimates the resident bytes of a streaming session. `featureCount` is the
-// number of features holding stream state; the `*Entries` counts are the current
-// distinct grouping-key slots in each map; `rollingSamples` is the retained
-// sample total across all rolling groups (Σ per-group window size). Entry counts
-// are runtime cardinality (high-cardinality groupBy grows these without bound),
-// so they cannot be derived statically from the schema.
+// Estimates the structural resident bytes of a streaming session. The `*Entries`
+// / `*Buckets` / `rollingSamples` / `keyBytesActual` terms are measured facts
+// from the live state; `featureCount` is the number of features holding stream
+// state. Entry counts are runtime cardinality (high-cardinality groupBy grows
+// these without bound), so they cannot be derived statically from the schema.
+// On arithmetic overflow every estimate field falls back to the size_t sentinel
+// (not a real byte count); see the sentinel note at the bridge layer.
 inline StreamResidentEstimate estimateStreamResidentBytes(
     std::size_t featureCount,
     std::size_t cumsumEntries,
+    std::size_t cumsumBuckets,
     std::size_t rollingEntries,
+    std::size_t rollingBuckets,
     std::size_t prefixEntries,
+    std::size_t prefixBuckets,
     std::size_t rollingSamples,
+    std::size_t keyBytesActual,
     std::size_t keyChars = kKeyPartChars) noexcept {
   StreamResidentEstimate est{};
+  est.featureCount = featureCount;
+  est.cumsumEntries = cumsumEntries;
+  est.cumsumBuckets = cumsumBuckets;
+  est.rollingEntries = rollingEntries;
+  est.rollingBuckets = rollingBuckets;
+  est.prefixEntries = prefixEntries;
+  est.prefixBuckets = prefixBuckets;
+  est.rollingSamples = rollingSamples;
+  est.keyBytesActual = keyBytesActual;
+
   bool ok = true;
 
   const auto entryBlock = [&](std::size_t entries, std::size_t valueBytes,
@@ -616,25 +652,34 @@ inline StreamResidentEstimate estimateStreamResidentBytes(
 }
 
 // Category vocabulary resident for the session lifetime (§5.1 / §16 vocab row):
-// one `unordered_map<string,int>` per categorical feature. The value is an int;
-// the key string is variable-length, charged at a fixed character ceiling.
+// one `unordered_map<string,int>` per categorical feature.
 struct VocabResidentEstimate {
-  std::size_t entryBytes;  // hash node + string object + int value
-  std::size_t keyBytes;
+  // ── Measured facts read from the live map ──
+  std::size_t entryCount;
+  std::size_t bucketCount;
+  std::size_t keyBytesActual;  // Σ category-key bytes
+  // ── Fixed-coefficient structural estimate (NOT an upper bound) ──
+  std::size_t entryBytes;     // hash node amortization + int value
+  std::size_t keyBytesEstimated;  // fixed keyChars ceiling per entry
   std::size_t totalBytes;
 };
 
 inline VocabResidentEstimate estimateVocabResidentBytes(
-    std::size_t entries, std::size_t keyChars = kKeyPartChars) noexcept {
-  VocabResidentEstimate est{};
+    std::size_t entryCount, std::size_t bucketCount, std::size_t keyBytesActual,
+    std::size_t keyChars = kKeyPartChars) noexcept {
+ VocabResidentEstimate est{};
+  est.entryCount = entryCount;
+  est.bucketCount = bucketCount;
+  est.keyBytesActual = keyBytesActual;
+
   std::size_t node, value;
-  bool ok = checkedMul(entries, kKeySlotOverhead, node) &&
-            checkedMul(entries, sizeof(int), value) &&
+  bool ok = checkedMul(entryCount, kKeySlotOverhead, node) &&
+            checkedMul(entryCount, sizeof(int), value) &&
             checkedAdd(node, value, est.entryBytes) &&
-            checkedMul(entries, keyChars, est.keyBytes) &&
-            checkedAdd(est.entryBytes, est.keyBytes, est.totalBytes);
+            checkedMul(entryCount, keyChars, est.keyBytesEstimated) &&
+            checkedAdd(est.entryBytes, est.keyBytesEstimated, est.totalBytes);
   if (!ok) {
-    est.entryBytes = est.keyBytes = est.totalBytes =
+    est.entryBytes = est.keyBytesEstimated = est.totalBytes =
         std::numeric_limits<std::size_t>::max();
   }
   return est;

@@ -3480,26 +3480,34 @@ static void fixedEstimateChecks() {
 // Session-resident observation estimates: streaming cross-chunk group state and
 // the loaded vocab map. Observation-only pure functions; no admission gating.
 static void residentEstimateChecks() {
-  // Zero cardinality: every resident term is zero.
+  // Zero cardinality: every resident term is zero; measured facts are zero too.
   {
-    const auto est = engine::estimateStreamResidentBytes(0, 0, 0, 0, 0);
+    const auto est = engine::estimateStreamResidentBytes(0, 0, 0, 0, 0, 0, 0, 0, 0);
     ++checks;
     if (est.featureMapBytes != 0 || est.cumsumBytes != 0 || est.rollingBytes != 0 ||
-        est.prefixBytes != 0 || est.totalBytes != 0) {
+        est.prefixBytes != 0 || est.totalBytes != 0 || est.keyBytesActual != 0 ||
+        est.rollingSamples != 0) {
       recordFailure("resident stream empty", "zero-cardinality resident bytes must be 0");
     }
   }
 
-  // Fixed-coefficient build: two stream features, cumsum/rolling/prefix groups and
-  // a retained rolling sample total. Each entry charges node overhead + key chars +
+  // Structural estimate: two stream features, cumsum/rolling/prefix groups and a
+  // retained rolling sample total. Each entry charges node overhead + key chars +
   // state value; rolling adds the per-sample payload on top of the RollingState.
+  // The measured counts/key bytes are echoed back unchanged.
   {
     const std::size_t features = 2;
     const std::size_t cumsum = 10;
+    const std::size_t cumsumBuckets = 13;
     const std::size_t rolling = 8;
+    const std::size_t rollingBuckets = 11;
     const std::size_t prefix = 5;
+    const std::size_t prefixBuckets = 7;
     const std::size_t samples = 24;
-    const auto est = engine::estimateStreamResidentBytes(features, cumsum, rolling, prefix, samples);
+    const std::size_t keyBytesActual = 137;
+    const auto est = engine::estimateStreamResidentBytes(
+        features, cumsum, cumsumBuckets, rolling, rollingBuckets, prefix,
+        prefixBuckets, samples, keyBytesActual);
 
     const auto block = [&](std::size_t entries, std::size_t valueBytes) {
       return entries * (engine::kKeySlotOverhead + engine::kKeyPartChars + valueBytes);
@@ -3521,35 +3529,53 @@ static void residentEstimateChecks() {
     if (est.totalBytes != featureMap + cumsumBytes + rollingBytes + prefixBytes) {
       recordFailure("resident stream total", "stream total must sum all resident maps");
     }
-  }
-
-  // Vocab map: entries × (node overhead + int value) plus fixed character ceiling.
-  {
-    const std::size_t entries = 100;
-    const auto est = engine::estimateVocabResidentBytes(entries);
-    const std::size_t entryBytes =
-        entries * (engine::kKeySlotOverhead + sizeof(int));
-    const std::size_t keyBytes = entries * engine::kKeyPartChars;
     ++checks;
-    if (est.entryBytes != entryBytes || est.keyBytes != keyBytes ||
-        est.totalBytes != entryBytes + keyBytes) {
-      recordFailure("resident vocab", "vocab resident bytes mismatch");
+    if (est.featureCount != features || est.cumsumEntries != cumsum ||
+        est.cumsumBuckets != cumsumBuckets || est.rollingEntries != rolling ||
+        est.rollingBuckets != rollingBuckets || est.prefixEntries != prefix ||
+        est.prefixBuckets != prefixBuckets || est.rollingSamples != samples ||
+        est.keyBytesActual != keyBytesActual) {
+      recordFailure("resident stream facts", "measured facts must echo back unchanged");
     }
   }
 
-  // Overflow falls back to sentinel max on every field instead of wrapping.
+  // Vocab map: entries × (node overhead + int value) plus fixed character ceiling.
+  // Measured entry/bucket/key-byte facts are echoed back unchanged.
+  {
+    const std::size_t entries = 100;
+    const std::size_t buckets = 127;
+    const std::size_t keyBytesActual = 640;
+    const auto est = engine::estimateVocabResidentBytes(entries, buckets, keyBytesActual);
+    const std::size_t entryBytes =
+        entries * (engine::kKeySlotOverhead + sizeof(int));
+    const std::size_t keyBytesEstimated = entries * engine::kKeyPartChars;
+    ++checks;
+    if (est.entryBytes != entryBytes || est.keyBytesEstimated != keyBytesEstimated ||
+        est.totalBytes != entryBytes + keyBytesEstimated) {
+      recordFailure("resident vocab", "vocab resident bytes mismatch");
+    }
+    ++checks;
+    if (est.entryCount != entries || est.bucketCount != buckets ||
+        est.keyBytesActual != keyBytesActual) {
+      recordFailure("resident vocab facts", "measured facts must echo back unchanged");
+    }
+  }
+
+  // Overflow falls back to sentinel max on every estimate field instead of
+  // wrapping; measured facts are retained as the input.
   {
     const std::size_t max = std::numeric_limits<std::size_t>::max();
     const std::size_t huge = max / engine::kKeySlotOverhead + 1;
-    const auto stream = engine::estimateStreamResidentBytes(huge, huge, huge, huge, huge);
+    const auto stream = engine::estimateStreamResidentBytes(
+        huge, huge, huge, huge, huge, huge, huge, huge, huge);
     ++checks;
     if (stream.featureMapBytes != max || stream.cumsumBytes != max ||
         stream.rollingBytes != max || stream.prefixBytes != max || stream.totalBytes != max) {
       recordFailure("resident stream overflow", "stream overflow did not fall back to sentinel");
     }
-    const auto vocab = engine::estimateVocabResidentBytes(huge);
+    const auto vocab = engine::estimateVocabResidentBytes(huge, huge, huge);
     ++checks;
-    if (vocab.entryBytes != max || vocab.keyBytes != max || vocab.totalBytes != max) {
+    if (vocab.entryBytes != max || vocab.keyBytesEstimated != max || vocab.totalBytes != max) {
       recordFailure("resident vocab overflow", "vocab overflow did not fall back to sentinel");
     }
   }
