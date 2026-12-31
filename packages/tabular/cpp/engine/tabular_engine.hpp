@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 
@@ -37,6 +38,11 @@ struct StageRssDelta {
   std::int64_t tensor = 0;
   std::int64_t run = 0;
 };
+
+// Largest feature lookback (rows retained ahead of the next window start) the
+// §16.4.9 forecasting stream will keep. Bounded so a pathological lag / rolling
+// window cannot turn the carried tail into an unbounded buffer.
+constexpr std::size_t kMaxForecastStreamLookback = 4096;
 
 // The orchestration half of one loaded session: it owns the core session, the
 // verified schema/manifest and the resolved contract, and turns resolved feature
@@ -162,6 +168,16 @@ class TabularEngine {
   std::vector<Prediction> runForecastGrouped(const RawTable& rows,
                                              const RawTable* futureRows) const;
 
+  // §16.4.9 streaming forecasting: keeps the raw-row tail a window needs (plus
+  // the widest feature lookback) across `processChunk` calls, re-derives the
+  // features over the retained tail and emits only the windows this chunk
+  // completed. Returns the predictions for the newly closed windows.
+  std::vector<Prediction> processForecastChunk(const RawTable& rows);
+
+  // Lookback rows the retained tail must keep ahead of the next window start;
+  // throws ConfigInvalid when the schema cannot run on the chunked path.
+  std::size_t forecastStreamLookback() const;
+
   LoadedModelSession model_;
   schema::TabularSchema schema_;
   schema::Manifest manifest_;
@@ -176,6 +192,19 @@ class TabularEngine {
   // Streaming state machine, lazily built on the first `processChunk`; released
   // with the one-shot resources on `unload()`.
   std::unique_ptr<engine::StreamingFeatureEngine> streamEngine_;
+  // §16.4.9 carried forecasting state: the raw rows still needed for the next
+  // window plus the window cursor. Present only on the forecasting chunk path.
+  struct ForecastStream {
+    RawTable buffer;             // retained rows; `bufferStart` is row 0's global index
+    std::size_t bufferStart = 0;
+    std::size_t totalRows = 0;   // rows fed since the stream went cold
+    std::size_t nextWindow = 0;  // windows already emitted
+    // Last accepted timeColumn ordinal, so the chunk feed is held to the same
+    // non-decreasing rule the one-shot path applies to the whole series.
+    bool hasLastOrdinal = false;
+    long long lastOrdinal = 0;
+  };
+  std::optional<ForecastStream> forecastStream_;
 };
 
 }  // namespace nitro::onnx::tabular::engine

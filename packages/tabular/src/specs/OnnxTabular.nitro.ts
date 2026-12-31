@@ -684,6 +684,21 @@ export interface TabularSession extends HybridObject<TabularPlatforms> {
    * The explicit `history` option of the one-shot path does not apply here: the
    * carried state is the streaming cursor itself. Call `resetStream()` to drop
    * the carried state and start cold.
+   *
+   * §16.4.9 forecasting on the same path: a forecasting schema returns
+   * `ForecastingPrediction` and only emits a window once the chunk feed has
+   * closed it, so the returned length varies per chunk (0..stride-spaced
+   * windows) and the concatenation over all chunks equals the one-shot
+   * `forecast()` result for the same series. To reproduce that, the engine keeps
+   * the raw rows a window still needs (`forecastStreamLookback()` rows ahead of
+   * the next window start) and recomputes window features over that tail — it is
+   * not an operator-level incremental state. Schemas whose features or layout
+   * span the series start, period or batch reject on the first chunk with
+   * CONFIG_INVALID: `sequenceColumn` grouping, `inputLayout: "perStep"`,
+   * `multiStep: "recursive"`, `multiStep: "direct"` with static batch, and the
+   * cumsum / yoy / mom / trend_slope / share kernels or a duration windowing.
+   * Arrival order must keep the `timeColumn` non-decreasing, and the lookback
+   * must fit in `kMaxForecastStreamLookback` (4096) rows.
    */
   processChunk(rows: Record<string, CellValue[]>): Promise<TabularPrediction[]>;
   /**

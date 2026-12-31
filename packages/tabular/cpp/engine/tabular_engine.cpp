@@ -68,6 +68,41 @@ FeatureMatrix sliceMatrix(const FeatureMatrix& matrix, std::size_t from, std::si
   return out;
 }
 
+// Appends `rows` onto `buffer`, widening the column set on the fly; rows that
+// predate a newly seen column read as missing. Used only by the §16.4.9
+// forecasting stream, where the retained tail and the incoming chunk may carry
+// the same columns in a different order.
+void appendRawRows(RawTable& buffer, const RawTable& rows) {
+  for (const auto& kv : rows.columns) {
+    auto it = buffer.columns.find(kv.first);
+    if (it == buffer.columns.end()) {
+      std::vector<CellValue> column(buffer.rowCount, CellValue{});
+      column.insert(column.end(), kv.second.begin(), kv.second.end());
+      buffer.columns.emplace(kv.first, std::move(column));
+    } else {
+      it->second.insert(it->second.end(), kv.second.begin(), kv.second.end());
+    }
+  }
+  // Columns absent from this chunk grow with missing values to stay aligned.
+  for (auto& kv : buffer.columns) {
+    if (rows.columns.find(kv.first) == rows.columns.end()) {
+      kv.second.resize(buffer.rowCount + rows.rowCount, CellValue{});
+    }
+  }
+  buffer.rowCount += rows.rowCount;
+}
+
+// Copies `count` rows starting at `from` out of a raw table.
+RawTable sliceRawRows(const RawTable& table, std::size_t from, std::size_t count) {
+  RawTable out;
+  out.rowCount = count;
+  for (const auto& kv : table.columns) {
+    const auto begin = kv.second.begin() + static_cast<std::ptrdiff_t>(from);
+    out.columns.emplace(kv.first, std::vector<CellValue>(begin, begin + static_cast<std::ptrdiff_t>(count)));
+  }
+  return out;
+}
+
 // Reduces the L per-window step rows of a per-step (§16.4.7) forward back to one
 // horizon row per window. `steps` holds N*L predictions in window-major order;
 // the first row of each window supplies the non-value fields (sequence id).
@@ -675,6 +710,12 @@ std::vector<Prediction> TabularEngine::processChunk(const RawTable& rows) {
                            "streaming chunk exceeds the placeholder total input-size limit");
   }
 
+  // §16.4.9: forecasting streams over the raw rows it retains, not over the
+  // row-feature state machine below (which resolves one chunk in isolation).
+  if (schema_.task == schema::Task::Forecasting) {
+    return processForecastChunk(rows);
+  }
+
   const auto memBeforeFeature = platform::readProcessMemory();
   const auto featureStart = std::chrono::steady_clock::now();
   if (!streamEngine_) {
@@ -691,10 +732,175 @@ std::vector<Prediction> TabularEngine::processChunk(const RawTable& rows) {
   return outcome;
 }
 
+std::size_t TabularEngine::forecastStreamLookback() const {
+  if (!contract_.dynamicBatch) {
+    throw TabularException(TabularErrorCode::ConfigInvalid,
+                           "streaming forecasting requires a dynamic batch axis");
+  }
+  if (schema_.multiStep == schema::TabularSchema::MultiStep::Recursive) {
+    throw TabularException(TabularErrorCode::ConfigInvalid,
+                           "multiStep recursive cannot run on the streaming chunk path");
+  }
+  if (schema_.sequenceColumn) {
+    throw TabularException(TabularErrorCode::ConfigInvalid,
+                           "sequenceColumn grouping cannot run on the streaming chunk path");
+  }
+  if (schema_.inputLayout == schema::TabularSchema::InputLayout::PerStep) {
+    // Per-step binds N*L rows and aggregates them back; the chunk path closes a
+    // variable number of windows per call, so this layout stays one-shot only.
+    throw TabularException(TabularErrorCode::ConfigInvalid,
+                           "inputLayout perStep cannot run on the streaming chunk path");
+  }
+  // A window needs its own L rows, and a feature needs its own lookback ahead of
+  // the window start; the tail keeps the max of the two.
+  std::size_t lookback = static_cast<std::size_t>(schema_.windowLength) - 1;
+  for (const auto& feature : schema_.continuous) {
+    if (feature.op == "lag") {
+      lookback = std::max(lookback, static_cast<std::size_t>(feature.lagSteps));
+    } else if (feature.op.rfind("rolling_", 0) == 0 && feature.window) {
+      if (feature.window->kind != schema::WindowKind::Rows) {
+        throw TabularException(TabularErrorCode::ConfigInvalid,
+                               "feature \"" + feature.name +
+                                   "\": a duration window cannot run on the streaming chunk path");
+      }
+      lookback = std::max(lookback, static_cast<std::size_t>(feature.window->size));
+    } else if (feature.op == "cumsum" || feature.op == "yoy" || feature.op == "mom" ||
+               feature.op == "trend_slope" || feature.op == "share") {
+      // These close over the series start (cumsum), the aligned period (yoy /
+      // mom), the whole time axis (trend_slope) or the batch denominator (share):
+      // a bounded tail cannot reproduce them, so they stay on the one-shot path.
+      throw TabularException(TabularErrorCode::ConfigInvalid,
+                             "feature \"" + feature.name + "\" op \"" + feature.op +
+                                 "\" cannot run on the streaming chunk path");
+    }
+  }
+  if (lookback > kMaxForecastStreamLookback) {
+    throw TabularException(TabularErrorCode::ConfigInvalid,
+                           "forecast stream lookback of " + std::to_string(lookback) +
+                               " rows exceeds the limit of " +
+                               std::to_string(kMaxForecastStreamLookback));
+  }
+  return lookback;
+}
+
+std::vector<Prediction> TabularEngine::processForecastChunk(const RawTable& rows) {
+  if (rows.empty()) {
+    throw TabularException(TabularErrorCode::BatchEmpty, "streaming chunk is empty");
+  }
+  const BatchLimits& limits = limitsForTier(tier_);
+  if (!batchWithinLimit(rows.size(), limits)) {
+    throw TabularException(TabularErrorCode::BatchTooLarge,
+                           "streaming chunk of " + std::to_string(rows.size()) +
+                               " rows exceeds the limit of " +
+                               std::to_string(limits.maxBatchRows));
+  }
+  if (!batchWithinBudget(rows.size(), schema_, nullptr, limits)) {
+    throw TabularException(TabularErrorCode::BatchTooLarge,
+                           "streaming chunk exceeds the placeholder total input-size limit");
+  }
+  // Throws when the schema cannot run chunked; done before any state changes.
+  const std::size_t lookback = forecastStreamLookback();
+  const std::size_t historyLen = static_cast<std::size_t>(schema_.windowLength);
+  // A passthrough schema cuts non-overlapping blocks, so its slide equals L.
+  const std::size_t stride =
+      schema_.windowing == schema::TabularSchema::Windowing::Passthrough
+          ? historyLen
+          : static_cast<std::size_t>(schema_.stride);
+
+  if (!forecastStream_) {
+    forecastStream_.emplace();
+  }
+  ForecastStream& stream = *forecastStream_;
+  // Arrival order must keep the series time-ordered chunk to chunk, otherwise the
+  // windows are formed over a reordered sequence (silently wrong horizon).
+  if (schema_.timeColumn) {
+    const std::string& timeCol = *schema_.timeColumn;
+    const auto* cal = schema_.calendar ? &*schema_.calendar : nullptr;
+    UtcTimezoneProvider utcFallback;
+    const ITimezoneProvider& tz = tzProvider_ ? *tzProvider_ : utcFallback;
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+      ErrorContext ctx;
+      ctx.rowIndex = i;
+      ctx.feature = timeCol;
+      ctx.source = RowSource::Rows;
+      CalendarDate date;
+      const CellValue* cell = rows.find(i, timeCol);
+      if (cell == nullptr || !parseCalendarCell(*cell, cal, tz, date, ctx)) {
+        throw TabularException(TabularErrorCode::InvalidTime,
+                               "forecasting timeColumn \"" + timeCol +
+                                   "\" has no resolvable value for streaming row " +
+                                   std::to_string(i),
+                               ctx);
+      }
+      const long long ordinal = civilOrdinal(date.year, date.month, date.day);
+      if (stream.hasLastOrdinal && ordinal < stream.lastOrdinal) {
+        throw TabularException(TabularErrorCode::InvalidTime,
+                               "forecasting stream timeColumn went backwards at chunk row " +
+                                   std::to_string(i));
+      }
+      stream.lastOrdinal = ordinal;
+      stream.hasLastOrdinal = true;
+    }
+  }
+  appendRawRows(stream.buffer, rows);
+  stream.totalRows += rows.size();
+
+  const std::size_t windowCount =
+      stream.totalRows < historyLen
+          ? 0
+          : (schema_.windowing == schema::TabularSchema::Windowing::Passthrough
+                 ? stream.totalRows / historyLen
+                 : (stream.totalRows - historyLen) / stride + 1);
+  const std::size_t newWindows = windowCount - stream.nextWindow;
+  const auto memBeforeFeature = platform::readProcessMemory();
+  const auto featureStart = std::chrono::steady_clock::now();
+  std::vector<Prediction> predictions;
+  if (newWindows != 0) {
+    if (newWindows > limits.maxBatchRows) {
+      throw TabularException(TabularErrorCode::BatchTooLarge,
+                             "streaming chunk closed " + std::to_string(newWindows) +
+                                 " windows, which exceeds the limit of " +
+                                 std::to_string(limits.maxBatchRows));
+    }
+    const std::size_t firstStart = stream.nextWindow * stride;
+    const std::size_t lastEnd = (windowCount - 1) * stride + historyLen;
+    // Feature lookback rows sit ahead of the first window; keep them in the slice
+    // so window / lag operators resolve exactly like the one-shot path.
+    const std::size_t fromGlobal = firstStart >= lookback ? firstStart - lookback : 0;
+    const std::size_t fromLocal = fromGlobal - stream.bufferStart;
+    const RawTable slice =
+        sliceRawRows(stream.buffer, fromLocal, lastEnd - stream.bufferStart - fromLocal);
+    const FeatureEngine features(schema_, vocabs_, tzProvider_ ? tzProvider_.get() : nullptr,
+                                 manifest_.usesFutureRows);
+    const FeatureMatrix matrix = features.compute(slice, nullptr);
+    // The binder derives the window starts from the matrix it receives, so hand it
+    // exactly the rows the new windows cover, starting at the lookback offset.
+    const FeatureMatrix windows = sliceMatrix(matrix, firstStart - fromGlobal, lastEnd - firstStart);
+    predictions = runFeatureMatrix(windows, newWindows, featureStart, memBeforeFeature,
+                                   stream.totalRows);
+    stream.nextWindow = windowCount;
+  }
+  // Retain only what the next window (or the next chunk's partial row) needs.
+  const std::size_t nextStart = windowCount * stride;
+  const std::size_t keepFrom = nextStart >= lookback ? nextStart - lookback : 0;
+  if (keepFrom < stream.totalRows) {
+    const std::size_t drop = keepFrom - stream.bufferStart;
+    if (drop != 0) {
+      stream.buffer = sliceRawRows(stream.buffer, drop, stream.buffer.rowCount - drop);
+      stream.bufferStart = keepFrom;
+    }
+  } else {
+    stream.buffer = RawTable{};
+    stream.bufferStart = stream.totalRows;
+  }
+  return predictions;
+}
+
 void TabularEngine::resetStream() {
   if (streamEngine_) {
     streamEngine_->resetStream();
   }
+  forecastStream_.reset();
 }
 
 }  // namespace nitro::onnx::tabular::engine

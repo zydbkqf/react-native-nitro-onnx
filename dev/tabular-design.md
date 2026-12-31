@@ -2730,7 +2730,9 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 - ~~特征层 lag 滞后算子~~ / ~~外生协变量未来已知性校验~~ / ~~递归多步~~ / ~~透传模式~~ / ~~单变量窄口径~~ / ~~独立 forecast 入口~~ / ~~多序列分组~~ —— **已于 §16.4.5 全部落地并双机对拍**。
 - ~~逐时间步树聚合（完整树时序形态）~~ —— 已于 §16.4.7 落地（`inputLayout:"perStep"` + `stepAggregation`，`ts_step` / `ts_step_last` 双机对拍）。
 - ~~静态 batch>1~~ —— 已于 §16.4.8 落地（K ∈ [1,64] 分块，`static_batch4` 双机对拍）。
-- 仍挂账：跨会话序列状态（复用 §16.2 流式）；XNNPACK 宽批 / 宽特征 TreeEnsemble batch 塌缩复现；深度族时序（注意力作用于序列 token）未建模。树模型时序两条形态均已跑通：展平窗 `[N,L·F]`（`ts_tree`）与逐时间步 `[(N·L),F]` + 聚合（`ts_step*`，§16.4.7）。
+- ~~跨会话序列状态~~ —— 已于 §16.4.9 落地（forecasting 接入 `processChunk` / `resetStream`，`stream-ts_lag` / `stream-ts_pass` 双机对拍）；按序列 ID 各自保留独立状态仍未做（分组在场流式被闸拒）。
+- ~~深度族时序~~（模型侧）—— 已于 §16.4.9 打通：`ts_attn` 用 core ops 手搓自注意力 + token 池化，走既有 `[N,L,F]` sequence 绑定；训练侧 torch → ONNX 导出仍是挂账。
+- 仍挂账：XNNPACK 宽批 / 宽特征 TreeEnsemble batch 塌缩复现；按序列 ID 分组的流式状态；§16.2 里 lag / cumsum 等算子的真正增量状态（当前流式时序是尾部整段重算）。树模型时序两条形态均已跑通：展平窗 `[N,L·F]`（`ts_tree`）与逐时间步 `[(N·L),F]` + 聚合（`ts_step*`，§16.4.7）。
 
 
 
@@ -2840,6 +2842,37 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 - 参考值由 numpy 直接对树求值（两叶单分裂：`x ≤ 0.5` → (1,2)，否则 (3,4)）。输入序列刻意构造为「w0 全低叶、w1–w4 高叶位置不同」，四种聚合在同一批行上给出四套不同图案（mean `[1,1.5,1.5,2,2.5]`、last `[1,3,1,3,3]`、sum `[4,6,6,8,10]`、max `[1,3,3,3,3]` 的首列），因此聚合规则与行序都无法互相掩盖；分组 fixture 两个序列的窗内高叶数分别为 0/1/2 与 2/1/0，`sequenceId` 按首现顺序 A×3、B×3 输出。
 - host：`perStepChecks()`（perStep 合法 + 默认 last、`stepAggregation` 脱离 perStep 被拒、recursive+perStep 被拒、perStep+静态 batch 被拒）→ `test:parser` 836 checks / 0 failures。
 - 覆盖收口：`last` / `mean` / `sum` / `max` 四档聚合与 `sequenceColumn` 分组均已端侧 fixture 覆盖（双机各 26 条 `ts_step*` 断言 0 FAIL）；分组路径逐序列各自聚合（`runForecastGrouped` → `runForecastSeries`），`sequenceId` 取该窗首行。
+
+### 16.4.9 流式时序与深度族序列模型（2026-12-31）
+
+**定位**：§16.2 的流式路径（`processChunk` / `resetStream`）此前只服务行级任务，时序只能整条序列一次性 `forecast()`。本轮把 forecasting 接进同一条 chunk 路径，并补一个真正由注意力作用于序列 token 的序列模型 fixture，先在端侧把「深度族时序」这条口子打通（此前只有展平的线性头 / 树模型）。
+
+**一、流式时序（`processChunk` on forecasting）**
+
+- 分派：`processChunk` 在映射特征前按 `schema_.task == Forecasting` 分派到 `processForecastChunk()`；行级任务仍走原 `StreamingFeatureEngine` 增量链路。
+- 会话状态 `ForecastStream`：`buffer`（保留的原始尾部行）、`bufferStart`（buffer 首行在全局序列中的下标）、`totalRows`（冷启动以来累计行数）、`nextWindow`（已发出的窗口数）、`hasLastOrdinal` / `lastOrdinal`（跨 chunk 的时间单调游标）。
+- 窗口发射时机：只在**本 chunk 完成后**重算窗口总数 `windowCount`（engine：`(T-L)/stride+1`；passthrough：`T/L`），`newWindows = windowCount - nextWindow`，只对新增窗前向。因此**单次返回条数随 chunk 变化**（0 到多个），全流拼接等于一次性 `forecast()` 的结果。
+- lookback：`forecastStreamLookback() = max(L-1, lagSteps, rolling 行窗口 size)`，上限 `kMaxForecastStreamLookback = 4096`。保留 `nextWindow*stride - lookback` 起的原始尾部，特征在该尾部上**整段重算**（`FeatureEngine::compute` + 切矩阵），不做算子级增量状态。
+- 加载期 / 首 chunk 闸（`ConfigInvalid`）：`sequenceColumn` 分组、`inputLayout: "perStep"`、`multiStep: "recursive"`、静态 batch、`cumsum` / `yoy` / `mom` / `trend_slope` / `share` 算子、duration 类窗口。理由分别是：分组需要按序列 ID 独立状态、perStep 的 `N·L` 绑定与变窗数不兼容、recursive 需要逐步回灌、这些算子的值取决于序列起点或整窗聚合，尾部重算给不出正确口径。
+- 时间序：每个 chunk 的 `timeColumn` 都必须可解析且对 `lastOrdinal` 非递减，否则 `InvalidTime`（与一次性路径的非递减校验同口径，但按到达顺序增量校验）。
+- `resetStream()` 一并清 `forecastStream_`，冷启动重放首个 chunk 必须复现同样的窗口数。
+
+**实跑（双机 CPU）**：
+
+| 场景 | 结果 | 说明 |
+|---|---|---|
+| `stream-ts_lag` 3/3/2 行 | 1/1/1 窗，三窗与一次性参考一致（双机） | engine 窗口 L=3 stride=2；`resetStream()` 后首 chunk 复现第 0 窗 |
+| `stream-ts_pass` 2/2/2 行 | 0/1/1 窗，两窗一致（双机） | passthrough 按 L 块闭合；冷启动首 chunk 保持 0 窗 |
+| `stream-ts_attn` 4/3/3 行 | 1/1/2 窗，四窗一致（双机） | 注意力序列模型同一路径可用 |
+| `stream-recursive-unsupported` | `CONFIG_INVALID`（双机） | recursive 不进 chunk 路径 |
+| `stream-grouped-unsupported` | `CONFIG_INVALID`（双机） | sequenceColumn 分组拒绝 |
+| `stream-perstep-unsupported` | `CONFIG_INVALID`（双机） | perStep 布局拒绝 |
+
+**二、深度族时序（注意力作用于序列 token）**
+
+- fixture `ts_attn`：`[N, L=4, F=2]` → Q/K/V 三次 `MatMul` → `Transpose`(K) → `MatMul` 打分 → `Div`(1/√D) → `Softmax`(axis=-1) → `MatMul`(A,V) → `ReduceMean`(axes=[1], keepdims=0) 池化 → `MatMul`+`Add` 输出 `[N, H=2]`，全部 core ops，`opset 18`（`ReduceMean` 的 axes 走输入而不是属性）。权重为固定 seed 随机，参考值用 numpy 复算并已与 onnxruntime 对齐到 3e-8。
+- 绑定口径不变：走既有 `inputLayout: "sequence"` 的 `[N, L, F]` sequence 输入；引擎只负责滑窗与窗→位置映射，注意力图本身对引擎透明。这意味深度族时序**不需要新布局**，缺的只是模型侧的导出通路（HF 现成表格模型多无绑定层可直接用的 ONNX）。
+- 未做的仍在挂账：训练侧（torch → ONNX）的深度族时序导出、跨会话「按序列 ID 保留独立状态」、以及 §16.2 里 tabular 流式增量本体（lag / cumsum 的算子级状态）。
 
 ### 16.4.8 静态 batch>1 拆批（2026-12-31）
 
