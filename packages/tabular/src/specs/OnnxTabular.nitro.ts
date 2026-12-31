@@ -608,6 +608,10 @@ export interface StreamResidentEstimate {
   rollingSamples: number;
   /** Total serialized grouping-key bytes across all maps. */
   keyBytesActual: number;
+  /** Live forecast sequence streams (§16.4.11); 1..N when a grouped forecasting schema is streamed, 0 otherwise. */
+  sequenceStreams: number;
+  /** Retained resolved feature-row payload across all sequence streams, bytes (measured). */
+  featureRowBytes: number;
   // ── Fixed-coefficient structural estimate (not an upper bound) ──
   /** Feature-name map keys + state objects, bytes. */
   featureMapBytes: number;
@@ -617,7 +621,7 @@ export interface StreamResidentEstimate {
   rollingBytes: number;
   /** prefix-share group entries, bytes. */
   prefixBytes: number;
-  /** Sum of the four resident maps, bytes. */
+  /** Sum of the four resident maps plus `featureRowBytes`, bytes. */
   totalBytes: number;
 }
 
@@ -701,8 +705,16 @@ export interface TabularSession extends HybridObject<TabularPlatforms> {
    *   and the window features are rebuilt over it on each chunk, because `lag`
    *   reads positions before the window start.
    *
+   * A `sequenceColumn` schema streams one cursor per series (§16.4.11): the chunk
+   * is split by series ID, each series keeps its own window cursor, feature
+   * state and time-ordinal check, and every emitted prediction carries its
+   * `sequenceId`. Series may interleave freely across chunks as long as each
+   * series stays time-ordered; at most `kMaxForecastStreamSequences` (256) series
+   * may be live at once, and a new series beyond that rejects with BATCH_TOO_LARGE
+   * instead of evicting a cursor.
+   *
    * Schemas whose features or layout span the period / batch / time axis reject
-   * on the first chunk with CONFIG_INVALID: `sequenceColumn` grouping,
+   * on the first chunk with CONFIG_INVALID:
    * `inputLayout: "perStep"`, `multiStep: "recursive"`, `multiStep: "direct"` with
    * static batch, `yoy` / `mom`, batch-scope `share`, `trend_slope`, duration
    * windowing, and `lag` mixed with `cumsum` / prefix `share` (neither pass can
@@ -749,9 +761,12 @@ export interface TabularSession extends HybridObject<TabularPlatforms> {
   /**
    * Resident-memory observation for the carried streaming state. Zero before
    * the first `processChunk` / `runStream`; otherwise it reflects the current
-   * distinct group cardinality. Byte fields are a structural estimate (not an
-   * upper bound); measured facts are included for back-fitting. Bucket arrays,
-   * arena retention and deque block capacity are not counted.
+   * distinct group cardinality, and on a streaming forecasting schema the live
+   * sequence streams (`sequenceStreams`) with their carried feature rows
+   * (`featureRowBytes`). Byte fields are a structural estimate (not an upper
+   * bound); measured facts are included for back-fitting. Bucket arrays, arena
+   * retention, deque block capacity and the per-stream column name/index tables
+   * are not counted.
    */
   streamResidentEstimate(): StreamResidentEstimate;
   /**

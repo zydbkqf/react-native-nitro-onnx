@@ -2734,7 +2734,8 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 - ~~深度族时序~~（模型侧）—— 已于 §16.4.9 打通：`ts_attn` 用 core ops 手搓自注意力 + token 池化，走既有 `[N,L,F]` sequence 绑定；训练侧 torch → ONNX 导出仍是挂账。
 - ~~§16.2 里 lag / cumsum 等算子的真正增量状态~~ —— 已于 §16.4.10 落地：流式时序默认走算子级增量（`cumsum` / `rolling_*` / prefix `share` 跨 chunk 续算），只有含 `lag` 的 schema 仍走尾部重算。
 - ~~深度族时序训练侧导出~~ —— 已于 §16.4.10 打通（torch 训练 → ONNX 导出 → 现有 `[N,L,F]` 绑定，`ts_torch` 双机对拍）。
-- 仍挂账：XNNPACK 宽批 / 宽特征 TreeEnsemble batch 塌缩复现；按序列 ID 分组的流式状态。树模型时序两条形态均已跑通：展平窗 `[N,L·F]`（`ts_tree`）与逐时间步 `[(N·L),F]` + 聚合（`ts_step*`，§16.4.7）。
+- ~~按序列 ID 分组的流式状态~~ —— 已于 §16.4.11 落地（每序列独立游标与算子级增量状态，`stream-ts_group` / `stream-ts_multi` 双机对拍），并把 `sequenceStreams` / `featureRowBytes` 补进常驻估算。
+- 仍挂账：XNNPACK 宽批 / 宽特征 TreeEnsemble batch 塌缩复现。树模型时序两条形态均已跑通：展平窗 `[N,L·F]`（`ts_tree`）与逐时间步 `[(N·L),F]` + 聚合（`ts_step*`，§16.4.7）。
 
 
 
@@ -2845,6 +2846,42 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 - host：`perStepChecks()`（perStep 合法 + 默认 last、`stepAggregation` 脱离 perStep 被拒、recursive+perStep 被拒、perStep+静态 batch 被拒）→ `test:parser` 836 checks / 0 failures。
 - 覆盖收口：`last` / `mean` / `sum` / `max` 四档聚合与 `sequenceColumn` 分组均已端侧 fixture 覆盖（双机各 26 条 `ts_step*` 断言 0 FAIL）；分组路径逐序列各自聚合（`runForecastGrouped` → `runForecastSeries`），`sequenceId` 取该窗首行。
 
+### 16.4.11 按序列 ID 分组的流式状态与常驻口径（2026-12-31）
+
+**定位**：§16.4.9 / §16.4.10 的流式时序只有一个游标，`sequenceColumn` 分组在首 chunk 就被闸拒。本轮把游标换成**按序列 ID 的状态池**，并把时序通道的常驻估算补进 `streamResidentEstimate()`。
+
+**一、状态池**
+
+- 结构：`ForecastStream` 从 `std::optional` 单实例改为 `std::unordered_map<std::string, ForecastStream>` + `forecastStreamOrder_`（首次出现顺序，供 `resetStream()` 与常驻报告确定遍历序）。无 `sequenceColumn` 时键为空串，行为与单游标完全一致。
+- 分派：`processForecastChunk()` 只在有 `sequenceColumn` 时按该列切组（保持组内相对行序），每组调 `processForecastSeriesChunk(id, rows, lookback)`；无分组时直接走后者。
+- 每序列独立持有：`buffer` / `featureStartRow` 游标、`featureStream`（算子级增量状态）、`hasLastOrdinal` / `lastOrdinal`（时间单调校验）。因此 `cumsum` / prefix `share` 的起点是**该序列自身首行**，与一次性分组路径（每组独立 `runForecastSeries`）口径一致。
+- 发射顺序：每组在 chunk 内按**首次出现顺序**输出，`Prediction.sequenceId` 打上组 ID —— 与一次性分组路径（§16.4.6）同规则；跨 chunk 的到达交错不影响各序列窗口编号。
+- 时间序：`timeColumn` 非递减改为**按序列**判定（各序列各自与自己的 `lastOrdinal` 比），所以不同序列的时间戳可以完全重叠或交错。
+- 上限：`kMaxForecastStreamSequences = 256`。新序列超限时 `BATCH_TOO_LARGE` 并 fail-closed，不做 LRU 驱逐 —— 丢掉一个游标等于静默重开该序列的窗口，比报错更糟。
+- 仍拒：`inputLayout:"perStep"`（`N·L` 绑定与变窗数不兼容）、`multiStep:"recursive"`、静态 batch、`lag` 与 `cumsum`/prefix `share` 混合、`yoy`/`mom`/`trend_slope`/batch-scope `share`/duration 窗口。分组本身不再在拒绝名单内。
+
+**二、常驻口径收口**
+
+`StreamResidentEstimate` 增两个字段，并把两处来源合并统计：
+
+| 字段 | 含义 | 性质 |
+|---|---|---|
+| `sequenceStreams` | 当前活跃的时序序列流数量（未分组流式时为 1，非流式时为 0） | 实测 |
+| `featureRowBytes` | 各序列携带的特征行 payload 之和（`data.size()*sizeof(double)`） | 实测，直接计入 `totalBytes` |
+
+- `streamResident()` 现在同时累加行任务的 `streamEngine_->state()` 与池中每个 `featureStream->state()`（同一时刻只有一条路径活着），再叠加 `featureRowBytes`。因此增量通道「零分组状态 + 大量携带特征行」这种形态此前报 0 字节的问题被修掉。
+- 口径不变：字节数仍是**固定系数结构估算，不是上界**；每序列的列名/索引表、deque 块容量、bucket 数组与分配器保留均未计入（文档与 spec 同步写明）。
+
+**实跑（双机 CPU）**：
+
+| 场景 | 结果 | 说明 |
+|---|---|---|
+| `ts_group_stream` 一次性（行序 A0..A7,B0..B6） | 6 窗，`sequenceId` = A,A,A,B,B,B | 两序列长度 8 / 7 不同，窗口数各 3 |
+| `stream-ts_group` 交错 3 chunk（A0-3,B0-1 / B2-5,A4-5 / A6-7,B6） | 每 chunk 发射 id = [A] / [B,B,A] / [A,B]，6 窗逐值与 numpy 参考一致 | 顺序为 chunk 内组首次出现序；B 的 `cumsum` 从 B 自身首行起算，状态串了就对不上 |
+| `stream-ts_group` 冷启动重放首 chunk | id = [A] | `resetStream()` 清空整池 |
+| `stream-ts_multi`（既有分组 fixture，stride 1 / H 1） | 0 / [A,A,B,B] / [A,A,B,B] 窗，8 窗逐值一致 | 一次性参考的 A..A,B..B 顺序在分块后被交错，逐序列比分块前一致 |
+| `stream-grouped-perstep-unsupported`（`ts_step_multi`） | `CONFIG_INVALID` | 分组放开后，perStep 与分组的组合仍拒 |
+
 ### 16.4.10 算子级增量状态与 torch 导出通路（2026-12-31）
 
 **定位**：§16.4.9 的流式时序把「尾部原始行整段重算」当唯一实现，因此 `cumsum` / `share` 这类以序列起点为基准的算子只能被闸拒。本轮把流式时序拆成两条特征通道，默认走**算子级增量**；同时补上深度族时序缺的**训练侧 torch → ONNX 导出通路**。
@@ -2885,6 +2922,8 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 - 会话状态 `ForecastStream`：`buffer`（保留的原始尾部行）、`bufferStart`（buffer 首行在全局序列中的下标）、`totalRows`（冷启动以来累计行数）、`nextWindow`（已发出的窗口数）、`hasLastOrdinal` / `lastOrdinal`（跨 chunk 的时间单调游标）。
 - 窗口发射时机：只在**本 chunk 完成后**重算窗口总数 `windowCount`（engine：`(T-L)/stride+1`；passthrough：`T/L`），`newWindows = windowCount - nextWindow`，只对新增窗前向。因此**单次返回条数随 chunk 变化**（0 到多个），全流拼接等于一次性 `forecast()` 的结果。
 - lookback：`forecastStreamLookback() = max(L-1, lagSteps, rolling 行窗口 size)`，上限 `kMaxForecastStreamLookback = 4096`。保留 `nextWindow*stride - lookback` 起的原始尾部，特征在该尾部上**整段重算**（`FeatureEngine::compute` + 切矩阵），不做算子级增量状态。
+> 2026-12-31 更新：本节的闸表已被 §16.4.10 / §16.4.11 改写 —— `cumsum` / prefix `share` 与 `sequenceColumn` 分组均已放开，现行拒绝口径见 §16.4.11。
+
 - 加载期 / 首 chunk 闸（`ConfigInvalid`）：`sequenceColumn` 分组、`inputLayout: "perStep"`、`multiStep: "recursive"`、静态 batch、`cumsum` / `yoy` / `mom` / `trend_slope` / `share` 算子、duration 类窗口。理由分别是：分组需要按序列 ID 独立状态、perStep 的 `N·L` 绑定与变窗数不兼容、recursive 需要逐步回灌、这些算子的值取决于序列起点或整窗聚合，尾部重算给不出正确口径。
 - 时间序：每个 chunk 的 `timeColumn` 都必须可解析且对 `lastOrdinal` 非递减，否则 `InvalidTime`（与一次性路径的非递减校验同口径，但按到达顺序增量校验）。
 - `resetStream()` 一并清 `forecastStream_`，冷启动重放首个 chunk 必须复现同样的窗口数。

@@ -664,7 +664,8 @@ VocabResidentEstimate NitroTabularSession::vocabResidentEstimate() {
 StreamResidentEstimate NitroTabularSession::streamResidentEstimate() {
   std::unique_lock lock(mutex_);
   if (!engine_.isLoaded()) {
-    return StreamResidentEstimate(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    return StreamResidentEstimate(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+                                  0.0, 0.0);
   }
   const auto est = engine_.streamResident();
   return StreamResidentEstimate(
@@ -677,6 +678,8 @@ StreamResidentEstimate NitroTabularSession::streamResidentEstimate() {
       static_cast<double>(est.prefixBuckets),
       static_cast<double>(est.rollingSamples),
       static_cast<double>(est.keyBytesActual),
+      static_cast<double>(est.sequenceStreams),
+      static_cast<double>(est.featureRowBytes),
       static_cast<double>(est.featureMapBytes),
       static_cast<double>(est.cumsumBytes),
       static_cast<double>(est.rollingBytes),

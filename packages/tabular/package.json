@@ -1,6 +1,6 @@
 {
   "name": "@react-native-nitro-onnx/tabular",
-  "version": "0.3.26",
+  "version": "0.3.27",
   "description": "On-device structured-data prediction for react-native-nitro-onnx: schema-driven feature binding, classification and regression over ONNX TreeEnsemble / MLP models",
   "license": "MIT",
   "author": {

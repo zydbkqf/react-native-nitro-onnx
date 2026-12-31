@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -43,6 +44,13 @@ struct StageRssDelta {
 // §16.4.9 forecasting stream will keep. Bounded so a pathological lag / rolling
 // window cannot turn the carried tail into an unbounded buffer.
 constexpr std::size_t kMaxForecastStreamLookback = 4096;
+
+// Largest number of concurrently live per-sequence forecast streams (§16.4.11).
+// A grouped schema keeps one cursor and one feature state per series ID, so a
+// high-cardinality sequence column would otherwise grow the carried state without
+// bound. Exceeding it fails closed instead of evicting: dropping a series cursor
+// would silently restart its windows.
+constexpr std::size_t kMaxForecastStreamSequences = 256;
 
 // The orchestration half of one loaded session: it owns the core session, the
 // verified schema/manifest and the resolved contract, and turns resolved feature
@@ -92,15 +100,24 @@ class TabularEngine {
   // are carried across chunks in a lazily built `StreamingFeatureEngine`. A
   // schema with a batch-closure or an unported feature is rejected when the
   // first chunk arrives (ConfigInvalid). `resetStream()` drops the carried state.
+  //
+  // A forecasting schema streams through `processForecastChunk` instead. With a
+  // `sequenceColumn` the chunk is split by series ID and each series keeps its
+  // own cursor and feature state (§16.4.11); rows of one series may be spread
+  // over several chunks in any interleaving, but must stay time-ordered within
+  // that series.
   std::vector<Prediction> processChunk(const RawTable& rows);
-
   // Drops all carried incremental state; the next chunk starts cold. No-op when
   // the streaming engine was never built.
   void resetStream();
 
-  // True once the streaming path has built its state machine (after the first
-  // successful `processChunk`). Observation only; does not gate the one-shot path.
-  bool isStreaming() const noexcept { return static_cast<bool>(streamEngine_); }
+  // True once a streaming path has built its state machine (after the first
+  // successful `processChunk`): the row-feature engine or, on a forecasting
+  // schema, the per-sequence stream pool. Observation only; does not gate the
+  // one-shot path.
+  bool isStreaming() const noexcept {
+    return static_cast<bool>(streamEngine_) || !forecastStreams_.empty();
+  }
 
   const schema::TabularSchema& schema() const { return schema_; }
 
@@ -168,11 +185,16 @@ class TabularEngine {
   std::vector<Prediction> runForecastGrouped(const RawTable& rows,
                                              const RawTable* futureRows) const;
 
-  // §16.4.9 streaming forecasting: keeps the raw-row tail a window needs (plus
-  // the widest feature lookback) across `processChunk` calls, re-derives the
-  // features over the retained tail and emits only the windows this chunk
-  // completed. Returns the predictions for the newly closed windows.
+  // §16.4.9 streaming forecasting entry: splits the chunk by sequence ID (§16.4.11)
+  // and runs one per-series chunk step per group. Returns the predictions for the
+  // newly closed windows, tagged with their series ID when the schema is grouped.
   std::vector<Prediction> processForecastChunk(const RawTable& rows);
+
+  // One series' share of a chunk: retains the raw tail or carries resolved feature
+  // rows (per `forecastStreamLookback()`), emits the windows this chunk completed.
+  // `id` is empty on a non-grouped schema.
+  std::vector<Prediction> processForecastSeriesChunk(const std::string& id, const RawTable& rows,
+                                                     std::size_t lookback);
 
   // Lookback rows the retained tail must keep ahead of the next window start;
   // throws ConfigInvalid when the schema cannot run on the chunked path.
@@ -192,15 +214,17 @@ class TabularEngine {
   // Streaming state machine, lazily built on the first `processChunk`; released
   // with the one-shot resources on `unload()`.
   std::unique_ptr<engine::StreamingFeatureEngine> streamEngine_;
-  // §16.4.9 carried forecasting state: the raw rows still needed for the next
-  // window plus the window cursor. Present only on the forecasting chunk path.
+  // §16.4.9 / §16.4.11 carried forecasting state: one stream per series ID (the
+  // empty string on a non-grouped schema), each holding the raw rows or resolved
+  // feature rows still needed for its next window plus its own window cursor.
   struct ForecastStream {
     RawTable buffer;             // retained rows; `bufferStart` is row 0's global index
     std::size_t bufferStart = 0;
     std::size_t totalRows = 0;   // rows fed since the stream went cold
     std::size_t nextWindow = 0;  // windows already emitted
     // Last accepted timeColumn ordinal, so the chunk feed is held to the same
-    // non-decreasing rule the one-shot path applies to the whole series.
+    // non-decreasing rule the one-shot path applies to the whole series. Each
+    // series carries its own, since groups interleave freely across chunks.
     bool hasLastOrdinal = false;
     long long lastOrdinal = 0;
     // Operator-level incremental mode (forecastStreamLookback() == 0): every
@@ -212,7 +236,10 @@ class TabularEngine {
     engine::FeatureMatrix featureRows;  // rows [featureStartRow, +rowCount())
     std::size_t featureStartRow = 0;
   };
-  std::optional<ForecastStream> forecastStream_;
+  std::unordered_map<std::string, ForecastStream> forecastStreams_;
+  // First-appearance order of the live streams, so `resetStream()` and the
+  // resident report walk them deterministically.
+  std::vector<std::string> forecastStreamOrder_;
 };
 
 }  // namespace nitro::onnx::tabular::engine

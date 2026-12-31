@@ -3576,6 +3576,39 @@ static void residentEstimateChecks() {
     }
   }
 
+  // §16.4.11 forecasting pool: the live stream count and the carried feature-row
+  // payload are measured facts; the payload is added to the total as-is so a
+  // carried row buffer shows up even when no group state exists at all.
+  {
+    const std::size_t sequenceStreams = 3;
+    const std::size_t featureRowBytes = 4096;
+    const auto explored = engine::estimateStreamResidentBytes(0, 0, 0, 0, 0, 0, 0, 0, 0,
+                                                              engine::kKeyPartChars,
+                                                              sequenceStreams,
+                                                              featureRowBytes);
+    ++checks;
+    if (explored.sequenceStreams != sequenceStreams ||
+        explored.featureRowBytes != featureRowBytes) {
+      recordFailure("resident forecast pool facts", "pool facts must echo back unchanged");
+    }
+    ++checks;
+    if (explored.totalBytes != featureRowBytes) {
+      recordFailure("resident forecast pool total",
+                    "row payload must be the whole total when no group state exists");
+    }
+    const auto both = engine::estimateStreamResidentBytes(1, 0, 0, 0, 0, 0, 0, 0, 0,
+                                                          engine::kKeyPartChars, 1,
+                                                          featureRowBytes);
+    const std::size_t featureMap =
+        1 * (engine::kKeySlotOverhead + engine::kKeyPartChars +
+             sizeof(engine::FeatureStreamState));
+    ++checks;
+    if (both.totalBytes != featureMap + featureRowBytes) {
+      recordFailure("resident forecast pool sum",
+                    "row payload must add to the structural estimate");
+    }
+  }
+
   // Vocab map: entries × (node overhead + int value) plus fixed character ceiling.
   // Measured entry/bucket/key-byte facts are echoed back unchanged.
   {

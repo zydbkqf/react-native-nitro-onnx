@@ -222,10 +222,10 @@ VocabResidentEstimate TabularEngine::vocabResident() const {
 }
 
 StreamResidentEstimate TabularEngine::streamResident() const {
-  if (!streamEngine_) {
+  const StreamState* const rowState = streamEngine_ ? &streamEngine_->state() : nullptr;
+  if (rowState == nullptr && forecastStreams_.empty()) {
     return {};
   }
-  const auto& state = streamEngine_->state();
   std::size_t features = 0;
   std::size_t cumsumEntries = 0;
   std::size_t cumsumBuckets = 0;
@@ -236,31 +236,52 @@ StreamResidentEstimate TabularEngine::streamResident() const {
   std::size_t samples = 0;
   std::size_t keyBytes = 0;
   bool ok = true;
-  for (const auto& [featureName, featureState] : state.features) {
-    ok = checkedAdd(features, 1, features);
-    ok = checkedAdd(cumsumEntries, featureState.cumsum.size(), cumsumEntries);
-    ok = checkedAdd(cumsumBuckets, featureState.cumsum.bucket_count(), cumsumBuckets);
- ok = checkedAdd(rollingEntries, featureState.rolling.size(), rollingEntries);
-    ok = checkedAdd(rollingBuckets, featureState.rolling.bucket_count(), rollingBuckets);
-    ok = checkedAdd(prefixEntries, featureState.prefix.size(), prefixEntries);
-    ok = checkedAdd(prefixBuckets, featureState.prefix.bucket_count(), prefixBuckets);
-    for (const auto& [group, rollingState] : featureState.rolling) {
-      ok = checkedAdd(samples, rollingState.samples.size(), samples);
+  const auto accumulate = [&](const StreamState& state) {
+    for (const auto& [featureName, featureState] : state.features) {
+      ok = checkedAdd(features, 1, features);
+      ok = checkedAdd(cumsumEntries, featureState.cumsum.size(), cumsumEntries);
+      ok = checkedAdd(cumsumBuckets, featureState.cumsum.bucket_count(), cumsumBuckets);
+      ok = checkedAdd(rollingEntries, featureState.rolling.size(), rollingEntries);
+      ok = checkedAdd(rollingBuckets, featureState.rolling.bucket_count(), rollingBuckets);
+      ok = checkedAdd(prefixEntries, featureState.prefix.size(), prefixEntries);
+      ok = checkedAdd(prefixBuckets, featureState.prefix.bucket_count(), prefixBuckets);
+      for (const auto& [group, rollingState] : featureState.rolling) {
+        ok = checkedAdd(samples, rollingState.samples.size(), samples);
+      }
+      for (const auto& [group, _] : featureState.cumsum) {
+        ok = checkedAdd(keyBytes, group.size(), keyBytes);
+      }
+      for (const auto& [group, _] : featureState.rolling) {
+        ok = checkedAdd(keyBytes, group.size(), keyBytes);
+      }
+      for (const auto& [group, _] : featureState.prefix) {
+        ok = checkedAdd(keyBytes, group.size(), keyBytes);
+      }
     }
-    for (const auto& [group, _] : featureState.cumsum) {
-      ok = checkedAdd(keyBytes, group.size(), keyBytes);
-    }
-    for (const auto& [group, _] : featureState.rolling) {
-      ok = checkedAdd(keyBytes, group.size(), keyBytes);
-    }
-    for (const auto& [group, _] : featureState.prefix) {
-      ok = checkedAdd(keyBytes, group.size(), keyBytes);
-    }
+  };
+
+  if (rowState != nullptr) accumulate(*rowState);
+
+  // §16.4.11: every live sequence carries its own feature state and its own
+  // carried feature rows, so both terms are summed across the pool.
+  std::size_t sequenceStreams = 0;
+  std::size_t featureRowBytes = 0;
+  std::size_t rowCount = 0;
+  for (const auto& id : forecastStreamOrder_) {
+    const auto found = forecastStreams_.find(id);
+    if (found == forecastStreams_.end()) continue;
+    ok = checkedAdd(sequenceStreams, 1, sequenceStreams);
+    const ForecastStream& stream = found->second;
+    if (stream.featureStream) accumulate(stream.featureStream->state());
+    ok = ok && checkedMul(stream.featureRows.data.size(), sizeof(double), rowCount) &&
+         checkedAdd(featureRowBytes, rowCount, featureRowBytes);
   }
+
   auto est = estimateStreamResidentBytes(features, cumsumEntries, cumsumBuckets,
                                          rollingEntries, rollingBuckets,
                                          prefixEntries, prefixBuckets, samples,
-                                         keyBytes);
+                                         keyBytes, kKeyPartChars, sequenceStreams,
+                                         featureRowBytes);
   if (!ok) {
     est.featureMapBytes = est.cumsumBytes = est.rollingBytes = est.prefixBytes =
         est.totalBytes = std::numeric_limits<std::size_t>::max();
@@ -752,10 +773,6 @@ std::size_t TabularEngine::forecastStreamLookback() const {
     throw TabularException(TabularErrorCode::ConfigInvalid,
                            "multiStep recursive cannot run on the streaming chunk path");
   }
-  if (schema_.sequenceColumn) {
-    throw TabularException(TabularErrorCode::ConfigInvalid,
-                           "sequenceColumn grouping cannot run on the streaming chunk path");
-  }
   if (schema_.inputLayout == schema::TabularSchema::InputLayout::PerStep) {
     // Per-step binds N*L rows and aggregates them back; the chunk path closes a
     // variable number of windows per call, so this layout stays one-shot only.
@@ -841,8 +858,62 @@ std::vector<Prediction> TabularEngine::processForecastChunk(const RawTable& rows
   }
   // Throws when the schema cannot run chunked; done before any state changes.
   const std::size_t lookback = forecastStreamLookback();
-  // A zero lookback means every feature is evaluated per row and carried, so the
-  // raw tail stays empty and only the resolved rows are retained.
+
+  if (!schema_.sequenceColumn) {
+    return processForecastSeriesChunk({}, rows, lookback);
+  }
+
+  // §16.4.11: split the chunk by series ID, preserving each series' relative row
+  // order, and feed every group through its own carried cursor. Groups are
+  // emitted in this chunk's first-appearance order, matching the one-shot
+  // grouped path (§16.4.6).
+  const std::string& column = *schema_.sequenceColumn;
+  std::vector<std::pair<std::string, RawTable>> groups;
+  std::unordered_map<std::string, std::size_t> groupIndex;
+  for (std::size_t i = 0; i < rows.size(); ++i) {
+    const CellValue* cell = rows.find(i, column);
+    if (cell == nullptr || std::holds_alternative<std::monostate>(*cell)) {
+      ErrorContext ctx;
+      ctx.rowIndex = i;
+      ctx.feature = column;
+      ctx.source = RowSource::Rows;
+      throw TabularException(TabularErrorCode::FeatureInvalid,
+                             "sequenceColumn \"" + column + "\" has no value for streaming row " +
+                                 std::to_string(i),
+                             ctx);
+    }
+    const std::string id = sequenceKey(*cell);
+    auto found = groupIndex.find(id);
+    if (found == groupIndex.end()) {
+      found = groupIndex.emplace(id, groups.size()).first;
+      groups.emplace_back(id, RawTable{});
+      groups.back().second.rowCount = 0;
+      if (forecastStreams_.find(id) == forecastStreams_.end() &&
+          forecastStreams_.size() >= kMaxForecastStreamSequences) {
+        throw TabularException(TabularErrorCode::BatchTooLarge,
+                               "streaming forecasting already carries " +
+                                   std::to_string(forecastStreams_.size()) +
+                                   " series states; a new series would exceed the limit of " +
+                                   std::to_string(kMaxForecastStreamSequences));
+      }
+    }
+    RawTable& series = groups[found->second].second;
+    appendRow(series, rowFromTable(rows, i));
+  }
+
+  std::vector<Prediction> all;
+  for (auto& [id, series] : groups) {
+    auto part = processForecastSeriesChunk(id, series, lookback);
+    all.insert(all.end(), std::make_move_iterator(part.begin()),
+               std::make_move_iterator(part.end()));
+  }
+  return all;
+}
+
+std::vector<Prediction> TabularEngine::processForecastSeriesChunk(const std::string& id,
+                                                                 const RawTable& rows,
+                                                                 std::size_t lookback) {
+  const BatchLimits& limits = limitsForTier(tier_);
   const bool incremental = lookback == 0;
   const std::size_t historyLen = static_cast<std::size_t>(schema_.windowLength);
   // A passthrough schema cuts non-overlapping blocks, so its slide equals L.
@@ -851,10 +922,12 @@ std::vector<Prediction> TabularEngine::processForecastChunk(const RawTable& rows
           ? historyLen
           : static_cast<std::size_t>(schema_.stride);
 
-  if (!forecastStream_) {
-    forecastStream_.emplace();
+  auto slot = forecastStreams_.find(id);
+  if (slot == forecastStreams_.end()) {
+    slot = forecastStreams_.emplace(id, ForecastStream{}).first;
+    forecastStreamOrder_.push_back(id);
   }
-  ForecastStream& stream = *forecastStream_;
+  ForecastStream& stream = slot->second;
   // Arrival order must keep the series time-ordered chunk to chunk, otherwise the
   // windows are formed over a reordered sequence (silently wrong horizon).
   if (schema_.timeColumn) {
@@ -886,6 +959,11 @@ std::vector<Prediction> TabularEngine::processForecastChunk(const RawTable& rows
       stream.hasLastOrdinal = true;
     }
   }
+  const auto tag = [&id](std::vector<Prediction>& predictions) {
+    if (id.empty()) return;
+    for (auto& prediction : predictions) prediction.sequenceId = id;
+  };
+
 
   // Nothing below mutates the durable carried state before the forward pass
   // succeeds: the chunk is drafted, then committed.
@@ -941,6 +1019,7 @@ std::vector<Prediction> TabularEngine::processForecastChunk(const RawTable& rows
           sliceMatrix(stream.featureRows, drop, stream.featureRows.rowCount() - drop);
       stream.featureStartRow = nextStart;
     }
+    tag(predictions);
     return predictions;
   }
 
@@ -984,6 +1063,7 @@ std::vector<Prediction> TabularEngine::processForecastChunk(const RawTable& rows
     stream.buffer = RawTable{};
     stream.bufferStart = stream.totalRows;
   }
+  tag(predictions);
   return predictions;
 }
 
@@ -991,7 +1071,8 @@ void TabularEngine::resetStream() {
   if (streamEngine_) {
     streamEngine_->resetStream();
   }
-  forecastStream_.reset();
+  forecastStreams_.clear();
+  forecastStreamOrder_.clear();
 }
 
 }  // namespace nitro::onnx::tabular::engine

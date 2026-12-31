@@ -589,6 +589,13 @@ struct StreamResidentEstimate {
   std::size_t prefixBuckets;
   std::size_t rollingSamples;
   std::size_t keyBytesActual;  // Σ serialized grouping-key bytes across all maps
+  // Live forecast sequence streams (§16.4.11), 0 when the schema is not streamed
+  // through the forecasting path.
+  std::size_t sequenceStreams;
+  // Σ retained resolved feature-row payload across all sequence streams, bytes.
+  // Measured (`data.size() * sizeof(double)`); the per-stream column name/index
+  // tables that hold those rows are not counted.
+  std::size_t featureRowBytes;
 
   // ── Fixed-coefficient structural estimate (NOT an upper bound) ──
   std::size_t featureMapBytes;  // feature-name keys + FeatureStreamState objects
@@ -603,6 +610,10 @@ struct StreamResidentEstimate {
 // from the live state; `featureCount` is the number of features holding stream
 // state. Entry counts are runtime cardinality (high-cardinality groupBy grows
 // these without bound), so they cannot be derived statically from the schema.
+// `sequenceStreams` / `featureRowBytes` are the §16.4.11 forecasting-pool terms:
+// the stream count is measured, the row payload is measured and added to the
+// total as-is (so a carried row buffer is visible even when no group state
+// exists, which is the incremental channel's normal shape).
 // On arithmetic overflow every estimate field falls back to the size_t sentinel
 // (not a real byte count); see the sentinel note at the bridge layer.
 inline StreamResidentEstimate estimateStreamResidentBytes(
@@ -615,7 +626,9 @@ inline StreamResidentEstimate estimateStreamResidentBytes(
     std::size_t prefixBuckets,
     std::size_t rollingSamples,
     std::size_t keyBytesActual,
-    std::size_t keyChars = kKeyPartChars) noexcept {
+    std::size_t keyChars = kKeyPartChars,
+    std::size_t sequenceStreams = 0,
+    std::size_t featureRowBytes = 0) noexcept {
   StreamResidentEstimate est{};
   est.featureCount = featureCount;
   est.cumsumEntries = cumsumEntries;
@@ -626,6 +639,8 @@ inline StreamResidentEstimate estimateStreamResidentBytes(
   est.prefixBuckets = prefixBuckets;
   est.rollingSamples = rollingSamples;
   est.keyBytesActual = keyBytesActual;
+  est.sequenceStreams = sequenceStreams;
+  est.featureRowBytes = featureRowBytes;
 
   bool ok = true;
 
@@ -669,7 +684,8 @@ inline StreamResidentEstimate estimateStreamResidentBytes(
 
   ok = checkedAdd(est.featureMapBytes, est.cumsumBytes, est.totalBytes) &&
        checkedAdd(est.totalBytes, est.rollingBytes, est.totalBytes) &&
-       checkedAdd(est.totalBytes, est.prefixBytes, est.totalBytes);
+       checkedAdd(est.totalBytes, est.prefixBytes, est.totalBytes) &&
+       checkedAdd(est.totalBytes, est.featureRowBytes, est.totalBytes);
   if (!ok) {
     overflow();
   }
