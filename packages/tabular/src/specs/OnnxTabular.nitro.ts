@@ -274,7 +274,7 @@ export type OutputDtype = "float32" | "float16" | "int8" | "uint8";
 
 // Input boundary dtypes extend the output boundary with a plain integer index
 // (int32 / int64) for category-id / lookup binding. The JS number carries the
-// index; an int64 outside the safe-integer range (|x| ≤ 2^53) is rejected
+// index; an int64 outside the safe-integer range (|x| ≤ 2^53-1) is rejected
 // natively rather than truncated.
 export type InputDtype = OutputDtype | "int32" | "int64";
 

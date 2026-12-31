@@ -1011,14 +1011,14 @@ static void valueCastChecks() {
     std::int64_t out = 0;
     const double safeMax = engine::kSafeIntegerMax;
     if (!engine::tryConvertInt64(safeMax, out) || out != static_cast<std::int64_t>(safeMax)) {
-      recordFailure("cast int64 safe max", "2^53 did not round-trip");
+      recordFailure("cast int64 safe max", "2^53-1 did not round-trip");
     }
     if (!engine::tryConvertInt64(-safeMax, out) || out != -static_cast<std::int64_t>(safeMax)) {
-      recordFailure("cast int64 safe min", "-2^53 did not round-trip");
+      recordFailure("cast int64 safe min", "-(2^53-1) did not round-trip");
     }
   }
 
-  // int64: beyond the 2^53 safe range, a non-integer and NaN are rejected;
+  // int64: beyond the 2^53-1 safe range, a non-integer and NaN are rejected;
   // out-of-range int64 values cannot be represented exactly by the double.
   ++checks;
   {

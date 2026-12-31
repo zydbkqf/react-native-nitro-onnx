@@ -2389,7 +2389,7 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 
 **复核记录（本轮）**：绑定层四 dtype 编码 / 解码、schema 量化参数、contract 校验与 host 往返 / 拒绝断言均已落地；core `DType`/`elementSize` 覆盖 Float16/Int8/UInt8 不构成阻塞。CPU 端侧量化 fixture 已入 harness 并两端对拍通过；B 类边界四类图 host CPU 可行性已探查（`probe_boundary.py`），Android 真机与 iOS 模拟器往返均已通过（`export_boundary_fixtures.py` 生成 fixture）；TreeEnsemble ML 域 INT8 已经 host 实证不可实例化（`probe_tree_int8.py`）；非 CPU EP 量化实跑本轮部分落地（Android XNNPACK/NNAPI、iOS CoreML/XNNPACK，见 §16.1 表）；QNN 链路已于 SM8750/v79 harness 探通（三族 + int8/fp16 量化图，见 dev/ep-analysis/），不据 host 纯逻辑断言承诺端侧数值。
 
-**增补（2026-12-30，整数索引输入）**：输入 binding 边界放开 `int32`/`int64` 纯整数索引（输出边界维持 float/half/int8/uint8）。`value_cast.hpp` 新增 `tryConvertInt32` / `tryConvertInt64`：编码前校验 finite + 精确整数 + 范围，int64 限 double 安全整数 `|x| ≤ 2^53-1`，越界 / 非整数 / NaN 抛 `FEATURE_INVALID`；host 单测覆盖 int32 边界、非整数 / 溢出 / NaN/Infinity、int64 安全区间与越界。契约层拆分输入 / 输出白名单，TS 拆 `InputDtype`/`OutputDtype`。本轮仅 host 契约 + 纯函数单测覆盖；binder int 索引编码分支尚缺端侧 int-index fixture 三端复测，挂账后续补 fixture。
+**增补（2026-12-30，整数索引输入）**：输入 binding 边界放开 `int32`/`int64` 纯整数索引（输出边界维持 float/half/int8/uint8）。`value_cast.hpp` 新增 `tryConvertInt32` / `tryConvertInt64`：编码前校验 finite + 精确整数 + 范围，int64 限 double 安全整数 `|x| ≤ 2^53-1`，越界 / 非整数 / NaN 抛 `FEATURE_INVALID`；host 单测覆盖 int32 边界、非整数 / 溢出 / NaN/Infinity、int64 安全区间与越界。契约层拆分输入 / 输出白名单，TS 拆 `InputDtype`/`OutputDtype`。端侧 Gather 整数索引链路已由 `index_i32`/`index_i64` fixture（`export_index_probe.py`，int32/int64 直入 Gather 静态嵌入表、无图内 Cast）三端对拍闭环：正向逐行概率对齐，非整数 / 超 int32 上界 / 超 2^53-1 / null 缺失均在编码前抛 `FEATURE_INVALID`。OneHot 与整数索引组合的端侧链路仍未单独补（现有 `op_onehot` 仍走 float 进图 Cast），留挂账。注意 Gather 负索引（如 `-1`）按 ORT 语义是倒数第一行、属合法输入；索引越界（如 `4`，超出嵌入表 [0, V-1]）是 ORT 运行时错误（`MODEL_RUN_FAILED`），不在 binder 编码前拒绝范围内。
 
 ### 16.3 Hugging Face 取模普查与可补模型族（调研 + 本机导出族三端对拍）
 
@@ -2590,7 +2590,7 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 > 此前两算子只在 host ORT 1.32 探针通过、端侧 1.28.2 未实证。静态 strings 已见两端二进制编译进 `core/providers/cpu/tensor/onehot.cc` 与 `GetOpSchema<LayerNormalization_Onnx_ver17>`；本轮用两个最小分类图在三端实际加载 + 推理 + 对拍闭环。
 >
 > `op_ln`（单 binding `[N,4]`）：Gemm → LayerNormalization → Relu → Gemm → Softmax，onnx 533B。
-> `op_onehot`（双 binding：cont `[N,3]` + cat `[N,1]`）：cat → Reshape 降一维 → Cast(int64) → OneHot(depth=4) → 与 cont 投影 Add → Gemm → Softmax，onnx 560B。类别索引仍以 float 标量进图、图内 Cast（binder int 索引准入仍是独立缺口，见 §3.2.1 挂账①）；探针只验证 OneHot / LayerNorm kernel 在端侧可跑。
+> `op_onehot`（双 binding：cont `[N,3]` + cat `[N,1]`）：cat → Reshape 降一维 → Cast(int64) → OneHot(depth=4) → 与 cont 投影 Add → Gemm → Softmax，onnx 560B。**三层状态需分开看**：① OneHot / LayerNorm kernel 在端侧 ORT 1.28.2 可跑（本表三端实证）；② binder 整数输入契约（int32/int64 索引直传，不再图内 Cast）已在 host 实现并经契约 + 纯函数单测覆盖（§3.2.1、§16.1 增补）；③ ② 与图内算子组合的端侧链路：Gather 整数索引已由 `index_i32`/`index_i64` 三端对拍闭环，OneHot 与整数输入组合仍未单独对拍（见 §16.1 增补挂账）。本探针当时的类别索引仍以 float 标量进图、图内 Cast(int64)，不代表 binder 整数输入已端侧闭环。
 
 | fixture | 端 | 机型 | tot ms | b / f / t / run ms | heap MB | rss f / t / r KB | 状态 |
 |---|---|---|---|---|---|---|---|
@@ -2603,7 +2603,7 @@ core 运行时是 dtype 中立的：`Tensor::fromData` 按 `elementSize(dtype)` 
 
 - 两算子三端加载、推理、逐行对拍全 OK；概率和=1、argmax 标签映射通过。`op_ln` 在 iolite / iOS 的分段计时与 heap 被 UI 滚动 / 调试横幅挤出未取到，只记标签 OK；`op_onehot` iOS 的 rss r=−8384KB 为段间净变化负值（观测-only，不代表内存回落上界）。
 - OneHot 输入索引为一维张量：`[N,1]` 二维索引经 Reshape 降维后再 OneHot，否则输出 rank 3 与后续 Gemm 秩不匹配。
-- 仍未实证的深度族算子：自注意力之外的规范化变体（Embed/Skip/Simplified LayerNorm）、以及嵌入宽槽在 schema 层的展开契约（挂账，非 kernel 问题）。
+- 仍未实证的深度族算子：自注意力之外的规范化变体（Embed/Skip/Simplified LayerNorm）。**整数索引不等于宽槽支持**：类别 ID 可作为 int32/int64 标量索引进图，但 schema 层仍未建立通用 one-hot 向量 / embedding 宽槽展开契约（一个语义特征 → 多维向量槽位的分组、维度声明与绑定层物化）；宽向量继续由模型图内部处理，宽槽建模归路线 A 输入形态缺口（§3.0、§8.1.1，挂账，非 kernel 问题）。
 
 **挂账（不在首发）**
 
